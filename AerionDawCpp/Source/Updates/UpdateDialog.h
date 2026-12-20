@@ -1,12 +1,49 @@
 #pragma once
 
 // The window that offers a newer release: what changed, then download, check
-// and install. The download runs on its own thread; a timer on the message
-// thread follows it, so closing the window mid-download simply cancels it.
+// and install. It opens either at the offer (Help › Check for Updates found a
+// release) or with the update already downloaded (the toolbar's update notice
+// after a download in the background). A download started here runs on its own
+// thread; a timer on the message thread follows it, so closing the window
+// mid-download simply cancels it.
 
 #include "../Views/ViewShared.h"
+#include "../UI/Dialogs.h"
 #include "UpdateChecker.h"
 
+//==============================================================================
+/** Downloads one asset of a release on its own thread. */
+class UpdateDownloadThread : public juce::Thread
+{
+public:
+    UpdateDownloadThread (Updates::Asset a, juce::File t)
+        : juce::Thread ("Aerion update download"), asset (std::move (a)), target (std::move (t)) {}
+
+    ~UpdateDownloadThread() override   { stopThread (10000); }
+
+    void run() override
+    {
+        error = Updates::download (asset, target, [this] (double p)
+        {
+            progress = p;
+            return ! threadShouldExit();
+        });
+        done = true;
+    }
+
+    static juce::File targetFor (const Updates::Asset& asset)
+    {
+        return Updates::getDownloadFolder().getChildFile (juce::File::createLegalFileName (asset.name));
+    }
+
+    const Updates::Asset asset;
+    const juce::File target;
+    std::atomic<double> progress { 0.0 };
+    std::atomic<bool> done { false };
+    juce::String error;   // read only once done is true
+};
+
+//==============================================================================
 class UpdateDialog : public juce::Component,
                      private juce::Timer
 {
@@ -14,14 +51,19 @@ public:
     /** The user chose Skip This Version. */
     std::function<void (const Updates::Release&)> onSkip;
 
-    /** The installer is downloaded and checked. installNow: the user wants
-        Aerion to close now, rather than install whenever it next closes. */
-    std::function<void (const juce::File& installer, bool installNow)> onInstallerReady;
+    /** The update is downloaded and checked. installNow: the user wants Aerion
+        to close (and, for a quiet install, open again) now, rather than install
+        whenever it next closes. */
+    std::function<void (const juce::File& downloaded, bool installNow)> onInstallerReady;
 
-    explicit UpdateDialog (Updates::Release r)
-        : release (std::move (r))
+    /** `downloaded`: the update is already downloaded and checked; the window
+        opens ready to install it. */
+    UpdateDialog (Updates::Release r, Updates::InstallMethod m, juce::File downloaded = {})
+        : release (std::move (r)), method (m)
     {
-        heading.setText ("Aerion DAW " + release.version.toString() + " is available", juce::dontSendNotification);
+        heading.setText ("Aerion DAW " + release.version.toString()
+                             + (downloaded.existsAsFile() ? " is ready to install" : " is available"),
+                         juce::dontSendNotification);
         heading.setFont (Theme::uiSize (17.0f).boldened());
         heading.setColour (juce::Label::textColourId, Theme::textMain);
         addAndMakeVisible (heading);
@@ -61,14 +103,17 @@ public:
             addAndMakeVisible (b);
 
         setSize (560, 480);
-        showOffer();
+
+        if (downloaded.existsAsFile())
+            showReady (downloaded);
+        else
+            showOffer();
     }
 
     ~UpdateDialog() override
     {
         stopTimer();
-        if (worker != nullptr)
-            worker->stopThread (10000);
+        worker.reset();
     }
 
     void paint (juce::Graphics& g) override   { g.fillAll (Theme::bgPanel); }
@@ -105,10 +150,12 @@ public:
     /** Opens the dialog in its own window. Returns it so the caller can tell
         whether one is already open. */
     static juce::Component::SafePointer<UpdateDialog> launch (Updates::Release release,
+                                                              Updates::InstallMethod method,
+                                                              juce::File downloaded,
                                                               std::function<void (const Updates::Release&)> onSkip,
                                                               std::function<void (const juce::File&, bool)> onInstallerReady)
     {
-        auto* dialog = new UpdateDialog (std::move (release));
+        auto* dialog = new UpdateDialog (std::move (release), method, std::move (downloaded));
         dialog->onSkip = std::move (onSkip);
         dialog->onInstallerReady = std::move (onInstallerReady);
 
@@ -140,28 +187,7 @@ public:
     }
 
 private:
-    class DownloadThread : public juce::Thread
-    {
-    public:
-        DownloadThread (const Updates::Release& r, juce::File t)
-            : juce::Thread ("Aerion update download"), release (r), target (std::move (t)) {}
-
-        void run() override
-        {
-            error = Updates::download (release, target, [this] (double p)
-            {
-                progress = p;
-                return ! threadShouldExit();
-            });
-            done = true;
-        }
-
-        const Updates::Release release;
-        const juce::File target;
-        std::atomic<double> progress { 0.0 };
-        std::atomic<bool> done { false };
-        juce::String error;   // read only once done is true
-    };
+    const Updates::Asset& asset() const   { return Updates::assetFor (release, method); }
 
     void setButtons (const juce::String& p, const juce::String& s, const juce::String& t)
     {
@@ -174,41 +200,41 @@ private:
         resized();
     }
 
+    void skip()
+    {
+        if (onSkip != nullptr)
+            onSkip (release);
+        close();
+    }
+
     void showOffer (const juce::String& message = {})
     {
         status.setText (message.isNotEmpty() ? message
-                                              : "Download size " + juce::File::descriptionOfSizeInBytes (release.assetSize) + ".",
+                                              : "Download size " + juce::File::descriptionOfSizeInBytes (asset().size) + ".",
                         juce::dontSendNotification);
         status.setColour (juce::Label::textColourId, message.isNotEmpty() ? Theme::meterRed : Theme::textMuted);
         progressBar.setVisible (false);
 
         setButtons (message.isNotEmpty() ? "Try Again" : "Download and Install", "Skip This Version", "Later");
         primary.onClick   = [this] { startDownload(); };
-        secondary.onClick = [this]
-        {
-            if (onSkip != nullptr)
-                onSkip (release);
-            close();
-        };
+        secondary.onClick = [this] { skip(); };
         tertiary.onClick  = [this] { close(); };
     }
 
     void startDownload()
     {
-        const auto target = Updates::getDownloadFolder().getChildFile (juce::File::createLegalFileName (release.assetName));
-        worker = std::make_unique<DownloadThread> (release, target);
+        worker = std::make_unique<UpdateDownloadThread> (asset(), UpdateDownloadThread::targetFor (asset()));
         worker->startThread();
 
         shownProgress = 0.0;
         progressBar.setVisible (true);
-        status.setText ("Downloading " + release.assetName + "...", juce::dontSendNotification);
+        status.setText ("Downloading " + asset().name + "...", juce::dontSendNotification);
         status.setColour (juce::Label::textColourId, Theme::textMuted);
 
         setButtons ("Cancel", {}, {});
         primary.onClick = [this]
         {
             stopTimer();
-            worker->stopThread (10000);
             worker.reset();
             showOffer();
         };
@@ -226,34 +252,51 @@ private:
             return;
 
         stopTimer();
-        worker->stopThread (1000);
         const auto error  = worker->error;
         const auto target = worker->target;
         worker.reset();
 
         if (error.isNotEmpty())
         {
-            juce::Logger::writeToLog ("Updates: download of " + release.assetName + " failed: " + error);
+            juce::Logger::writeToLog ("Updates: download of " + asset().name + " failed: " + error);
             showOffer (error);
             return;
         }
 
         juce::Logger::writeToLog ("Updates: downloaded and checked " + target.getFullPathName());
-        progressBar.setVisible (false);
-        status.setText ("Ready to install. Aerion closes first, asking to save your project.", juce::dontSendNotification);
-
-        setButtons ("Close Aerion and Install", "Install When Aerion Closes", {});
-        primary.onClick   = [this, target] { finish (target, true); };
-        secondary.onClick = [this, target] { finish (target, false); };
+        showReady (target);
     }
 
-    void finish (const juce::File& installer, bool installNow)
+    void showReady (const juce::File& downloaded)
+    {
+        progressBar.setVisible (false);
+        status.setColour (juce::Label::textColourId, Theme::textMuted);
+
+        if (Updates::installsQuietly (method))
+        {
+            status.setText ("Aerion closes, asking to save your project, and opens again with the update.",
+                            juce::dontSendNotification);
+            setButtons ("Restart Now", "Later", "Skip This Version");
+            secondary.onClick = [this, downloaded] { finish (downloaded, false); };
+        }
+        else
+        {
+            status.setText ("Ready to install. Aerion closes first, asking to save your project.", juce::dontSendNotification);
+            setButtons ("Close Aerion and Install", "Install When Aerion Closes", "Skip This Version");
+            secondary.onClick = [this, downloaded] { finish (downloaded, false); };
+        }
+
+        primary.onClick  = [this, downloaded] { finish (downloaded, true); };
+        tertiary.onClick = [this] { skip(); };
+    }
+
+    void finish (const juce::File& downloaded, bool installNow)
     {
         // Close first: closing deletes this component, so copy the callback.
         auto callback = onInstallerReady;
         close();
         if (callback != nullptr)
-            callback (installer, installNow);
+            callback (downloaded, installNow);
     }
 
     void close()
@@ -263,6 +306,7 @@ private:
     }
 
     Updates::Release release;
+    Updates::InstallMethod method;
 
     juce::Label heading, subheading, status;
     juce::TextEditor notes;
@@ -271,7 +315,7 @@ private:
     juce::ProgressBar progressBar { shownProgress };
     juce::TextButton primary, secondary, tertiary;
 
-    std::unique_ptr<DownloadThread> worker;
+    std::unique_ptr<UpdateDownloadThread> worker;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (UpdateDialog)
 };

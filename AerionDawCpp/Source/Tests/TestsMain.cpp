@@ -506,11 +506,13 @@ static int checkUpdatesAs (const juce::String& versionText)
     }
 
     const auto& update = *result.update;
-    std::cout << "Offered " << update.version.toString() << " (" << update.tag << "): " << update.assetName
-              << ", " << update.assetSize << " bytes, sha256 " << update.sha256 << std::endl;
+    const auto method = Updates::chooseInstallMethod (Updates::currentPlatform(), update, Updates::currentInstallation());
+    const auto& asset = Updates::assetFor (update, method);
+    std::cout << "Offered " << update.version.toString() << " (" << update.tag << "): " << asset.name
+              << ", " << asset.size << " bytes, sha256 " << asset.sha256 << std::endl;
 
-    const juce::TemporaryFile temp (update.assetName);
-    const auto error = Updates::download (update, temp.getFile(), [] (double) { return true; });
+    const juce::TemporaryFile temp (asset.name);
+    const auto error = Updates::download (asset, temp.getFile(), [] (double) { return true; });
     std::cout << (error.isEmpty() ? juce::String ("Downloaded and verified.") : "Download failed: " + error) << std::endl;
     return error.isEmpty() ? 0 : 1;
 }

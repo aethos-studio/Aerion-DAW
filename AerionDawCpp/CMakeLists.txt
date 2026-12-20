@@ -553,8 +553,17 @@ if (WIN32)
     # escaped double quotes, so the path is in single quotes.
     set(_aerion_wait_nsh "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/WaitForAerionToClose.nsh")
     string(REPLACE "/" "\\\\" _aerion_wait_nsh "${_aerion_wait_nsh}")
-    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!include '${_aerion_wait_nsh}'")
     set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS  "!include '${_aerion_wait_nsh}'")
+
+    # Updates started by Aerion run the installer silently (/S) and may ask it
+    # to keep the desktop shortcut (/DESKTOP) and to open Aerion again
+    # (/RELAUNCH); see AerionUpdate.nsh. Its functions go at the top level of
+    # the script, the calls into the install section.
+    set(_aerion_update_nsh "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/AerionUpdate.nsh")
+    string(REPLACE "/" "\\\\" _aerion_update_nsh "${_aerion_update_nsh}")
+    set(CPACK_NSIS_DEFINES "!include '${_aerion_update_nsh}'")
+    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!include '${_aerion_wait_nsh}'\n  Call AerionReadUpdateOptions")
+    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "Call AerionRelaunchIfAsked")
 
     # Start-menu + desktop shortcuts pointing at the installed exe.
     set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")

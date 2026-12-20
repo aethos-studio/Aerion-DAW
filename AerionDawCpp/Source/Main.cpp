@@ -117,7 +117,7 @@ public:
 
                 // Quitting never waits for a stuck plugin scan, so an update that
                 // is waiting to install must not wait for it either.
-                engine.onForcedQuit = [] { Updates::launchPendingInstaller(); };
+                engine.onForcedQuit = [] { Updates::applyPendingUpdate (AudioEngineManager::userSettingsOptions()); };
             }
 
             // Show the main window *behind* the splash first so there is no
@@ -173,8 +173,9 @@ public:
         mainWindow = nullptr;
         splashWindow = nullptr;
 
-        // Help › Check for Updates downloaded an installer to run once Aerion has closed.
-        Updates::launchPendingInstaller();
+        // A downloaded update installs once Aerion has closed (its settings are
+        // saved by now; this notes the version being installed in them).
+        Updates::applyPendingUpdate (AudioEngineManager::userSettingsOptions());
 
         if (appLogger != nullptr)
             juce::Logger::writeToLog ("=== Aerion shutting down ===");

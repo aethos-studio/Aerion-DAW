@@ -1,5 +1,11 @@
 #include "UpdateChecker.h"
 
+#if JUCE_MAC
+ #include <spawn.h>
+ #include <unistd.h>
+ extern char** environ;
+#endif
+
 // CMake sets both for the app and the tests: the release tag's version
 // (AERION_PACKAGE_VERSION) and the release stage (e.g. "Alpha").
 #ifndef AERION_BUILD_VERSION
@@ -41,16 +47,25 @@ namespace
         return {};
     }
 
-    juce::var installerAsset (const juce::var& assets, Platform platform)
+    /** The first asset whose name ends with `extension`, served over HTTPS. */
+    Asset findAsset (const juce::var& assets, const juce::String& extension)
     {
-        const auto extension = installerExtension (platform);
-
         if (extension.isNotEmpty())
             if (auto* list = assets.getArray())
-                for (const auto& asset : *list)
-                    if (asset["name"].toString().endsWithIgnoreCase (extension)
-                        && asset["browser_download_url"].toString().startsWithIgnoreCase ("https://"))
+                for (const auto& a : *list)
+                    if (a["name"].toString().endsWithIgnoreCase (extension)
+                        && a["browser_download_url"].toString().startsWithIgnoreCase ("https://"))
+                    {
+                        Asset asset;
+                        asset.name = a["name"].toString();
+                        asset.url  = a["browser_download_url"].toString();
+                        asset.size = (juce::int64) a["size"];
+
+                        const auto digest = a["digest"].toString();
+                        if (digest.startsWithIgnoreCase ("sha256:"))
+                            asset.sha256 = digest.substring (7).trim().toLowerCase();
                         return asset;
+                    }
 
         return {};
     }
@@ -62,11 +77,17 @@ namespace
                "User-Agent: Aerion-DAW/" + currentVersion().toString();
     }
 
-    juce::File& pendingInstaller()
+    std::optional<PendingUpdate>& pendingUpdate()
     {
-        static juce::File file;
-        return file;
+        static std::optional<PendingUpdate> pending;
+        return pending;
     }
+
+    // NSIS names the uninstaller after CPACK_NSIS_UNINSTALL_NAME (default
+    // "Uninstall"). Only a folder the installer made has it, so a local build
+    // never installs an update over itself.
+    constexpr const char* uninstallerName = "Uninstall.exe";
+    constexpr const char* windowsShortcutName = "Aerion DAW.lnk";
 }
 
 //==============================================================================
@@ -173,8 +194,8 @@ std::optional<Release> findUpdate (const juce::var& releases, const Version& cur
             if (best.has_value() && ! (best->version < *version))
                 continue;
 
-            const auto asset = installerAsset (r["assets"], platform);
-            if (! asset.isObject())
+            const auto installer = findAsset (r["assets"], installerExtension (platform));
+            if (! installer.isValid())
                 continue;
 
             Release release;
@@ -184,13 +205,10 @@ std::optional<Release> findUpdate (const juce::var& releases, const Version& cur
             release.notes      = r["body"].toString();
             release.pageUrl    = r["html_url"].toString();
             release.preRelease = preRelease;
-            release.assetName  = asset["name"].toString();
-            release.assetUrl   = asset["browser_download_url"].toString();
-            release.assetSize  = (juce::int64) asset["size"];
+            release.installer  = installer;
 
-            const auto digest = asset["digest"].toString();
-            if (digest.startsWithIgnoreCase ("sha256:"))
-                release.sha256 = digest.substring (7).trim().toLowerCase();
+            if (platform == Platform::macOS)
+                release.appArchive = findAsset (r["assets"], ".zip");
 
             best = release;
         }
@@ -268,7 +286,7 @@ juce::File getDownloadFolder()
                .getChildFile ("Updates");
 }
 
-juce::String download (const Release& release, const juce::File& target,
+juce::String download (const Asset& asset, const juce::File& target,
                        const std::function<bool (double)>& onProgress)
 {
     if (! target.getParentDirectory().createDirectory() || (target.exists() && ! target.deleteFile()))
@@ -280,7 +298,7 @@ juce::String download (const Release& release, const juce::File& target,
                              .withConnectionTimeoutMs (15000)
                              .withStatusCode (&status);
 
-    auto stream = juce::URL (release.assetUrl).createInputStream (options);
+    auto stream = juce::URL (asset.url).createInputStream (options);
 
     if (stream == nullptr)
         return "Could not reach GitHub. Check the internet connection and try again.";
@@ -294,7 +312,7 @@ juce::String download (const Release& release, const juce::File& target,
         if (out.failedToOpen())
             return "Could not write " + target.getFullPathName() + ".";
 
-        const auto total = release.assetSize > 0 ? release.assetSize : stream->getTotalLength();
+        const auto total = asset.size > 0 ? asset.size : stream->getTotalLength();
         constexpr int chunk = 64 * 1024;
         juce::HeapBlock<char> buffer (chunk);
         juce::int64 done = 0;
@@ -327,41 +345,245 @@ juce::String download (const Release& release, const juce::File& target,
         return "The download was cancelled.";
     }
 
-    const auto problem = verifyDownload (target, release);
+    const auto problem = verifyDownload (target, asset);
     if (problem.isNotEmpty())
         target.deleteFile();
     return problem;
 }
 
-juce::String verifyDownload (const juce::File& file, const Release& release)
+juce::String verifyDownload (const juce::File& file, const Asset& asset)
 {
     if (! file.existsAsFile())
-        return "The installer was not saved.";
+        return "The update was not saved.";
 
-    if (release.assetSize > 0 && file.getSize() != release.assetSize)
+    if (asset.size > 0 && file.getSize() != asset.size)
         return "The download is incomplete (" + juce::File::descriptionOfSizeInBytes (file.getSize())
-             + " of " + juce::File::descriptionOfSizeInBytes (release.assetSize) + "). Try again.";
+             + " of " + juce::File::descriptionOfSizeInBytes (asset.size) + "). Try again.";
 
-    if (release.sha256.isNotEmpty() && juce::SHA256 (file).toHexString() != release.sha256)
-        return "The installer does not match the release's checksum, so it may be damaged. Try again.";
+    if (asset.sha256.isNotEmpty() && juce::SHA256 (file).toHexString() != asset.sha256)
+        return "The update does not match the release's checksum, so it may be damaged. Try again.";
 
     return {};
 }
 
 //==============================================================================
-void setPendingInstaller (const juce::File& file)   { pendingInstaller() = file; }
-juce::File getPendingInstaller()                    { return pendingInstaller(); }
-
-bool launchPendingInstaller()
+bool canReplaceAppBundle (const juce::File& bundle)
 {
-    const auto file = getPendingInstaller();
-    if (! file.existsAsFile())
+    const auto path = bundle.getFullPathName();
+
+    return bundle.isDirectory()
+        && path.endsWithIgnoreCase (".app")
+        && ! path.startsWith ("/Volumes/")                // running from the disk image
+        && ! path.contains ("/AppTranslocation/")         // Gatekeeper's read-only copy
+        && ! path.contains ("_artefacts")                 // a local build
+        && bundle.hasWriteAccess()
+        && bundle.getParentDirectory().hasWriteAccess();
+}
+
+Installation currentInstallation()
+{
+    Installation here;
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+
+   #if JUCE_WINDOWS
+    here.app = exe.getParentDirectory();
+    here.canUpdateInPlace = here.app.getChildFile (uninstallerName).existsAsFile();
+
+    // The installer puts the shortcut on the all-users desktop (it runs as an
+    // administrator); look on the user's own as well.
+    const auto publicFolder = juce::SystemStats::getEnvironmentVariable ("PUBLIC", {});
+    here.hasDesktopShortcut = juce::File::getSpecialLocation (juce::File::userDesktopDirectory)
+                                  .getChildFile (windowsShortcutName).existsAsFile()
+                           || (publicFolder.isNotEmpty()
+                               && juce::File (publicFolder).getChildFile ("Desktop").getChildFile (windowsShortcutName).existsAsFile());
+   #elif JUCE_MAC
+    // .../Aerion DAW.app/Contents/MacOS/Aerion DAW
+    here.app = exe.getParentDirectory().getParentDirectory().getParentDirectory();
+    here.canUpdateInPlace = canReplaceAppBundle (here.app);
+   #else
+    here.app = exe.getParentDirectory();
+   #endif
+
+    return here;
+}
+
+InstallMethod chooseInstallMethod (Platform platform, const Release& release, const Installation& installation)
+{
+    if (! installation.canUpdateInPlace)
+        return InstallMethod::interactiveInstaller;
+
+    switch (platform)
+    {
+        case Platform::windows:     return InstallMethod::silentInstaller;
+        case Platform::macOS:       return release.appArchive.isValid() ? InstallMethod::replaceApp
+                                                                         : InstallMethod::interactiveInstaller;
+        case Platform::unsupported: break;
+    }
+    return InstallMethod::interactiveInstaller;
+}
+
+const Asset& assetFor (const Release& release, InstallMethod method)
+{
+    return method == InstallMethod::replaceApp ? release.appArchive : release.installer;
+}
+
+juce::String silentInstallerArguments (const juce::File& installFolder, bool relaunch, bool desktopShortcut)
+{
+    juce::String args ("/S");
+    if (relaunch)
+        args << " /RELAUNCH";
+    if (desktopShortcut)
+        args << " /DESKTOP";
+    return args << " /D=" << installFolder.getFullPathName();
+}
+
+juce::String replaceAppScript()
+{
+    // Unpacks next to the installed app (same volume, so the moves are
+    // renames), keeps the old bundle until the new one is in place and puts it
+    // back if that fails. Writes what it did to update.log beside the zip.
+    // The source file may have Windows line ends, which sh would read as part
+    // of each command.
+    return juce::String (R"SH(#!/bin/sh
+# Installs a downloaded Aerion DAW update once Aerion has quit.
+# Arguments: <pid of Aerion> <zip holding the .app> <installed .app> <1 to open it afterwards>
+pid="$1"; archive="$2"; app="$3"; relaunch="$4"
+exec >>"$(dirname "$archive")/update.log" 2>&1
+echo "$(date): installing $archive over $app"
+
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+
+work="$(dirname "$app")/.aerion-update-$$"
+rm -rf "$work"
+if ! mkdir "$work"; then echo "cannot write next to $app"; exit 1; fi
+if ! /usr/bin/ditto -x -k "$archive" "$work"; then echo "cannot unpack $archive"; rm -rf "$work"; exit 1; fi
+
+new="$(find "$work" -maxdepth 1 -name '*.app' -type d | head -n 1)"
+if [ -z "$new" ]; then echo "no app in $archive"; rm -rf "$work"; exit 1; fi
+
+old="$work/previous-version"
+if ! mv "$app" "$old"; then echo "cannot move the installed app"; rm -rf "$work"; exit 1; fi
+if ! mv "$new" "$app"; then echo "cannot move the new app in; putting the old one back"; mv "$old" "$app"; rm -rf "$work"; exit 1; fi
+
+rm -rf "$work"
+/usr/bin/xattr -dr com.apple.quarantine "$app" 2>/dev/null
+echo "installed"
+if [ "$relaunch" = "1" ]; then /usr/bin/open "$app"; fi
+exit 0
+)SH").removeCharacters ("\r");
+}
+
+//==============================================================================
+void setPendingUpdate (std::optional<PendingUpdate> update)   { pendingUpdate() = std::move (update); }
+std::optional<PendingUpdate> getPendingUpdate()                { return pendingUpdate(); }
+
+void setRelaunchAfterUpdate (bool relaunch)
+{
+    if (auto& pending = pendingUpdate())
+        pending->relaunch = relaunch;
+}
+
+namespace
+{
+   #if JUCE_MAC
+    /** Starts `sh script args...` in its own session, so it outlives Aerion. */
+    bool startDetachedShellScript (const juce::File& script, const juce::StringArray& args)
+    {
+        juce::StringArray all { "/bin/sh", script.getFullPathName() };
+        all.addArray (args);
+
+        std::vector<std::string> storage;
+        for (const auto& a : all)
+            storage.push_back (a.toStdString());
+        std::vector<char*> argv;
+        for (auto& s : storage)
+            argv.push_back (s.data());
+        argv.push_back (nullptr);
+
+        posix_spawnattr_t attr;
+        posix_spawnattr_init (&attr);
+        posix_spawnattr_setflags (&attr, POSIX_SPAWN_SETSID);
+        pid_t pid = 0;
+        const auto result = posix_spawn (&pid, "/bin/sh", nullptr, &attr, argv.data(), environ);
+        posix_spawnattr_destroy (&attr);
+        return result == 0;
+    }
+   #endif
+
+    bool startUpdate (const PendingUpdate& update)
+    {
+        switch (update.method)
+        {
+            case InstallMethod::silentInstaller:
+            {
+                const auto here = currentInstallation();
+                const auto args = silentInstallerArguments (here.app, update.relaunch, here.hasDesktopShortcut);
+                juce::Logger::writeToLog ("Updates: installing " + update.file.getFullPathName() + " " + args);
+                return update.file.startAsProcess (args);
+            }
+
+            case InstallMethod::replaceApp:
+            {
+               #if JUCE_MAC
+                const auto script = update.file.getSiblingFile ("apply-update.sh");
+                if (! script.replaceWithText (replaceAppScript()))
+                    return false;
+
+                const auto here = currentInstallation();
+                juce::Logger::writeToLog ("Updates: replacing " + here.app.getFullPathName() + " with " + update.file.getFullPathName());
+                return startDetachedShellScript (script, { juce::String ((int) getpid()),
+                                                           update.file.getFullPathName(),
+                                                           here.app.getFullPathName(),
+                                                           update.relaunch ? "1" : "0" });
+               #else
+                return false;
+               #endif
+            }
+
+            case InstallMethod::interactiveInstaller:
+                // Windows runs the installer (it asks for elevation itself);
+                // macOS opens the disk image in Finder.
+                juce::Logger::writeToLog ("Updates: starting " + update.file.getFullPathName());
+                return update.file.startAsProcess();
+        }
+        return false;
+    }
+}
+
+bool applyPendingUpdate (const juce::PropertiesFile::Options& userSettings)
+{
+    const auto update = std::exchange (pendingUpdate(), std::nullopt);
+    if (! update.has_value() || ! update->file.existsAsFile())
         return false;
 
-    // Windows runs the installer (it asks for elevation itself); macOS opens
-    // the disk image in Finder.
-    juce::Logger::writeToLog ("Updates: starting " + file.getFullPathName());
-    pendingInstaller() = juce::File();
-    return file.startAsProcess();
+    // Noted before starting, so the next start can tell whether it worked.
+    {
+        juce::PropertiesFile settings (userSettings);
+        settings.setValue (installingKey, update->version.toString());
+        settings.setValue (installingPageKey, update->pageUrl);
+        settings.saveIfNeeded();
+    }
+
+    const bool started = startUpdate (*update);
+    if (! started)
+        juce::Logger::writeToLog ("Updates: could not start the update");
+    return started;
+}
+
+LastUpdate takeLastUpdate (juce::PropertiesFile& settings, const Version& running)
+{
+    LastUpdate last;
+    const auto noted = Version::parse (settings.getValue (installingKey));
+    if (! noted.has_value())
+        return last;
+
+    last.version = *noted;
+    last.pageUrl = settings.getValue (installingPageKey);
+    last.result  = running < *noted ? LastUpdate::Result::failed : LastUpdate::Result::installed;
+
+    settings.removeValue (installingKey);
+    settings.removeValue (installingPageKey);
+    settings.saveIfNeeded();
+    return last;
 }
 }

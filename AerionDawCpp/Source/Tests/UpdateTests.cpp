@@ -87,11 +87,12 @@ public:
             expect (update.has_value());
             expectEquals (update->version.toString(), juce::String ("0.7.0"));
             expectEquals (update->tag, juce::String ("v0.7.0"));
-            expectEquals (update->assetName, juce::String ("AerionDAW-x-Windows.exe"));
-            expect (update->assetUrl.endsWith ("/v0.7.0/AerionDAW-x-Windows.exe"));
-            expectEquals (update->sha256, juce::String ("abcdef0123"));
-            expectEquals (update->assetSize, (juce::int64) 1234);
+            expectEquals (update->installer.name, juce::String ("AerionDAW-x-Windows.exe"));
+            expect (update->installer.url.endsWith ("/v0.7.0/AerionDAW-x-Windows.exe"));
+            expectEquals (update->installer.sha256, juce::String ("abcdef0123"));
+            expectEquals (update->installer.size, (juce::int64) 1234);
             expectEquals (update->notes, juce::String ("# Notes for v0.7.0"));
+            expect (! update->appArchive.isValid(), "Windows takes no app archive");
         }
 
         beginTest ("nothing is offered when the build is up to date");
@@ -122,32 +123,164 @@ public:
             const auto releases = list ({ release ("v0.6.0", false, false, { "AerionDAW-0.6.0-Darwin.dmg", "AerionDAW-0.6.0-Windows.exe" }),
                                           release ("v0.7.0", false, false, { "AerionDAW-0.7.0-Windows.exe" }) });
 
-            expectEquals (Updates::findUpdate (releases, v ("0.5.0"), false, Platform::macOS)->assetName,
+            expectEquals (Updates::findUpdate (releases, v ("0.5.0"), false, Platform::macOS)->installer.name,
                           juce::String ("AerionDAW-0.6.0-Darwin.dmg"));
-            expectEquals (Updates::findUpdate (releases, v ("0.5.0"), false, Platform::windows)->assetName,
+            expectEquals (Updates::findUpdate (releases, v ("0.5.0"), false, Platform::windows)->installer.name,
                           juce::String ("AerionDAW-0.7.0-Windows.exe"));
             expect (! Updates::findUpdate (releases, v ("0.5.0"), false, Platform::unsupported).has_value());
         }
 
-        beginTest ("a download is checked against the release's size and SHA-256");
+        beginTest ("macOS also gets the zipped app, when the release has one");
+        {
+            const auto releases = list ({ release ("v0.6.0", false, false, { "AerionDAW-0.6.0-macOS.dmg", "AerionDAW-0.6.0-macOS.zip",
+                                                                            "AerionDAW-0.6.0-Windows.exe" }) });
+            const auto mac = Updates::findUpdate (releases, v ("0.5.0"), false, Platform::macOS);
+            expect (mac.has_value());
+            expectEquals (mac->installer.name, juce::String ("AerionDAW-0.6.0-macOS.dmg"));
+            expectEquals (mac->appArchive.name, juce::String ("AerionDAW-0.6.0-macOS.zip"));
+            expectEquals (mac->appArchive.sha256, juce::String ("abcdef0123"));
+
+            // A zip alone is no installer: older releases and copies that cannot
+            // replace themselves need the disk image.
+            const auto zipOnly = list ({ release ("v0.6.0", false, false, { "AerionDAW-0.6.0-macOS.zip" }) });
+            expect (! Updates::findUpdate (zipOnly, v ("0.5.0"), false, Platform::macOS).has_value());
+        }
+
+        beginTest ("an installed copy updates quietly, anything else runs the installer");
+        {
+            using Updates::InstallMethod;
+            Updates::Release withZip, withoutZip;
+            withZip.installer.url    = withoutZip.installer.url = "https://example/AerionDAW-macOS.dmg";
+            withZip.appArchive.url   = "https://example/AerionDAW-macOS.zip";
+
+            Updates::Installation installed, other;
+            installed.canUpdateInPlace = true;
+
+            expect (Updates::chooseInstallMethod (Platform::windows, withoutZip, installed) == InstallMethod::silentInstaller);
+            expect (Updates::chooseInstallMethod (Platform::windows, withoutZip, other)     == InstallMethod::interactiveInstaller);
+            expect (Updates::chooseInstallMethod (Platform::macOS,   withZip,    installed) == InstallMethod::replaceApp);
+            expect (Updates::chooseInstallMethod (Platform::macOS,   withoutZip, installed) == InstallMethod::interactiveInstaller);
+            expect (Updates::chooseInstallMethod (Platform::macOS,   withZip,    other)     == InstallMethod::interactiveInstaller);
+
+            expect (&Updates::assetFor (withZip, InstallMethod::replaceApp) == &withZip.appArchive);
+            expect (&Updates::assetFor (withZip, InstallMethod::interactiveInstaller) == &withZip.installer);
+            expect (&Updates::assetFor (withZip, InstallMethod::silentInstaller) == &withZip.installer);
+
+            expect (Updates::installsQuietly (InstallMethod::silentInstaller));
+            expect (Updates::installsQuietly (InstallMethod::replaceApp));
+            expect (! Updates::installsQuietly (InstallMethod::interactiveInstaller));
+        }
+
+        beginTest ("the silent installer gets its folder last and unquoted");
+        {
+            const juce::File folder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Aerion DAW"));
+            const auto path = folder.getFullPathName();
+
+            expectEquals (Updates::silentInstallerArguments (folder, false, false), "/S /D=" + path);
+            expectEquals (Updates::silentInstallerArguments (folder, true, true), "/S /RELAUNCH /DESKTOP /D=" + path);
+            expectEquals (Updates::silentInstallerArguments (folder, false, true), "/S /DESKTOP /D=" + path);
+        }
+
+        beginTest ("the macOS update script is plain sh with Unix line ends");
+        {
+            const auto script = Updates::replaceAppScript();
+            expect (script.startsWith ("#!/bin/sh\n"));
+            expect (! script.containsChar ('\r'), "a carriage return would end up in each command");
+            expect (script.contains ("ditto -x -k"));
+            expect (script.contains ("kill -0 \"$pid\""), "waits for Aerion to quit");
+        }
+
+        beginTest ("only a bundle the user can replace updates in place");
+        {
+            const auto root = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                  .getChildFile ("AerionUpdateTests-" + juce::String::toHexString (juce::Random::getSystemRandom().nextInt()));
+            const auto app = root.getChildFile ("Aerion DAW.app");
+            const auto buildApp = root.getChildFile ("AerionDaw_artefacts").getChildFile ("Aerion DAW.app");
+            const auto notAnApp = root.getChildFile ("Aerion DAW");
+            for (const auto& dir : { app, buildApp, notAnApp })
+                expect (dir.createDirectory().wasOk());
+
+            expect (Updates::canReplaceAppBundle (app));
+            expect (! Updates::canReplaceAppBundle (buildApp), "a local build");
+            expect (! Updates::canReplaceAppBundle (notAnApp), "not a bundle");
+            expect (! Updates::canReplaceAppBundle (root.getChildFile ("Missing.app")));
+           #if JUCE_MAC
+            expect (! Updates::canReplaceAppBundle (juce::File ("/Volumes/Aerion DAW 0.5.5/Aerion DAW.app")), "the disk image");
+           #endif
+
+            root.deleteRecursively();
+        }
+
+        beginTest ("the next start reports whether the update went in");
+        {
+            juce::TemporaryFile temp (".settings");
+            juce::PropertiesFile::Options options;
+            options.applicationName = "AerionUpdateTests";
+            options.filenameSuffix  = "settings";
+            juce::PropertiesFile settings (temp.getFile(), options);
+
+            expect (Updates::takeLastUpdate (settings, v ("0.5.4")).result == Updates::LastUpdate::Result::none);
+
+            const auto note = [&settings] (const char* version)
+            {
+                settings.setValue (Updates::installingKey, version);
+                settings.setValue (Updates::installingPageKey, "https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.5");
+            };
+
+            note ("0.5.5");
+            auto last = Updates::takeLastUpdate (settings, v ("0.5.5"));
+            expect (last.result == Updates::LastUpdate::Result::installed);
+            expectEquals (last.version.toString(), juce::String ("0.5.5"));
+            expect (last.pageUrl.endsWith ("/v0.5.5"));
+            expect (! settings.containsKey (Updates::installingKey), "reported once");
+            expect (Updates::takeLastUpdate (settings, v ("0.5.5")).result == Updates::LastUpdate::Result::none);
+
+            note ("0.5.5");
+            expect (Updates::takeLastUpdate (settings, v ("0.5.4")).result == Updates::LastUpdate::Result::failed);
+
+            note ("0.5.5");
+            expect (Updates::takeLastUpdate (settings, v ("0.6.0")).result == Updates::LastUpdate::Result::installed,
+                    "a newer version counts too");
+        }
+
+        beginTest ("nothing is installed without a downloaded update");
+        {
+            juce::TemporaryFile temp (".settings");
+            juce::PropertiesFile::Options options;
+            options.applicationName = "AerionUpdateTests";
+            options.filenameSuffix  = "settings";
+            options.folderName      = temp.getFile().getParentDirectory().getFullPathName();
+
+            Updates::setPendingUpdate (std::nullopt);
+            expect (! Updates::applyPendingUpdate (options));
+
+            Updates::PendingUpdate missing;
+            missing.file = temp.getFile().getSiblingFile ("no-such-installer.exe");
+            missing.version = v ("0.5.5");
+            Updates::setPendingUpdate (missing);
+            expect (! Updates::applyPendingUpdate (options));
+            expect (! Updates::getPendingUpdate().has_value(), "taken, so a second quit path does not try again");
+        }
+
+        beginTest ("a download is checked against the asset's size and SHA-256");
         {
             const juce::TemporaryFile temp (".exe");
             const auto file = temp.getFile();
             file.replaceWithText ("installer bytes");
 
-            Updates::Release r;
-            r.assetSize = file.getSize();
-            r.sha256    = juce::SHA256 (file).toHexString();
-            expect (Updates::verifyDownload (file, r).isEmpty());
+            Updates::Asset a;
+            a.size   = file.getSize();
+            a.sha256 = juce::SHA256 (file).toHexString();
+            expect (Updates::verifyDownload (file, a).isEmpty());
 
-            r.sha256 = juce::String::repeatedString ("0", 64);
-            expect (Updates::verifyDownload (file, r).contains ("checksum"));
+            a.sha256 = juce::String::repeatedString ("0", 64);
+            expect (Updates::verifyDownload (file, a).contains ("checksum"));
 
-            r.sha256    = {};
-            r.assetSize = file.getSize() + 10;
-            expect (Updates::verifyDownload (file, r).contains ("incomplete"));
+            a.sha256 = {};
+            a.size   = file.getSize() + 10;
+            expect (Updates::verifyDownload (file, a).contains ("incomplete"));
 
-            expect (Updates::verifyDownload (file.getSiblingFile ("missing.exe"), r).isNotEmpty());
+            expect (Updates::verifyDownload (file.getSiblingFile ("missing.exe"), a).isNotEmpty());
         }
 
         beginTest ("this build knows its own version");

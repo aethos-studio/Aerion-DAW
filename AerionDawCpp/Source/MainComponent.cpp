@@ -483,6 +483,11 @@ MainComponent::MainComponent()
     menuBar.onCheckForUpdates        = [this] { updater.checkNow(); };
     menuBar.onAutoUpdateCheckChanged = [this] (bool on) { updater.setAutoCheckEnabled (on); };
     updater.onInstallRequested       = [this] { requestQuit(); };
+    updater.onNoticeChanged          = [this]
+    {
+        toolbar.setUpdateNotice (updater.getNotice(), updater.getNoticeTooltip());
+    };
+    toolbar.onUpdateNoticeClicked    = [this] { updater.noticeClicked(); };
 
     menuBar.onBeforeMenuOpen = [this]
     {
@@ -1431,7 +1436,13 @@ void MainComponent::requestQuit()
 
     Dialogs::askToSaveChanges ("Quit Aerion DAW", "Save changes before quitting?",
         [this] (Dialogs::SaveChoice choice) {
-            if (choice == Dialogs::SaveChoice::cancel) return;
+            if (choice == Dialogs::SaveChoice::cancel)
+            {
+                // Restart Now asked for this quit; a later quit installs the
+                // update without opening Aerion again.
+                Updates::setRelaunchAfterUpdate (false);
+                return;
+            }
             if (choice == Dialogs::SaveChoice::save)
             {
                 if (currentProjectFile.existsAsFile())

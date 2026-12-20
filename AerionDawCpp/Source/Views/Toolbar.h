@@ -33,6 +33,7 @@ public:
             case 11: return autoCrossfadeEnabled ? "Auto-crossfade (on)" : "Auto-crossfade (off)";
             case 12: return followPlayback ? "Follow playback (on): the view keeps the playhead in sight"
                                            : "Follow playback (off)";
+            case 13: return updateNoticeTooltip;
             default: return {};
         }
     }
@@ -50,6 +51,19 @@ public:
     std::function<void(int)>  onCountInChanged;
     std::function<void()> onToggleAutoCrossfade;
     std::function<void()> onToggleFollowPlayback;
+    std::function<void()> onUpdateNoticeClicked;
+
+    /** The update notice ("UPDATE READY", "UPDATED TO 0.5.5"); empty hides it. */
+    void setUpdateNotice (const juce::String& text, const juce::String& tooltip)
+    {
+        updateNotice = text;
+        updateNoticeTooltip = tooltip;
+        resized();
+        repaint();
+    }
+
+    juce::String getUpdateNotice() const   { return updateNotice; }
+    juce::Rectangle<int> getUpdateNoticeBounds() const   { return updatePill; }
 
     bool followPlayback = false;
     bool snapEnabled = true;
@@ -103,6 +117,17 @@ public:
         snapBounds   = { W - 164, btnY, btnS, btnS };
         xfadeBounds  = { W - 196, btnY, btnS, btnS };
 
+        // The update notice sits left of the right-hand group, sized to its
+        // text, and only where it clears the left-hand buttons.
+        updatePill = {};
+        if (updateNotice.isNotEmpty())
+        {
+            const int pillW = juce::roundToInt (juce::TextLayout::getStringWidth (noticeFont(), updateNotice)) + 24;
+            const juce::Rectangle<int> pill { xfadeBounds.getX() - 14 - pillW, btnY + 4, pillW, btnS - 8 };
+            if (pill.getX() > learnPill.getRight() + 12)
+                updatePill = pill;
+        }
+
         auto toggle = [this] (const juce::String& id, const juce::String& title, juce::Rectangle<int> r,
                               std::function<bool()> isOn)
         {
@@ -116,18 +141,34 @@ public:
             return c;
         };
 
-        proxies.sync ({ toggle ("inspector", "Inspector",                   inspectorBtn, [this] { return inspectorVisible; }),
+        std::vector<Accessibility::Control> controls {
+                        toggle ("inspector", "Inspector",                   inspectorBtn, [this] { return inspectorVisible; }),
                         toggle ("select",    "Select tool",                 selectBounds, [this] { return activeTool == EditTool::select; }),
                         toggle ("razor",     "Razor tool",                  razorBounds,  [this] { return activeTool == EditTool::razor; }),
                         toggle ("comp",      "Comp tool",                   compBounds,   [this] { return activeTool == EditTool::comp; }),
                         toggle ("punch",     "Punch in and out",            punchBtn,     [this] { return punchEnabled; }),
                         toggle ("pdc",       "Plugin delay compensation",   pdcBtn,       [this] { return pdcEnabled; }),
-                        toggle ("follow",    "Follow playback",             followBtn,    [this] { return followPlayback; }),
-                        toggle ("xfade",     "Auto-crossfade",              xfadeBounds,  [this] { return autoCrossfadeEnabled; }),
+                        toggle ("follow",    "Follow playback",             followBtn,    [this] { return followPlayback; }) };
+
+        if (! updatePill.isEmpty())
+        {
+            Accessibility::Control c;
+            c.id = "update";
+            c.title = updateNoticeTooltip.isNotEmpty() ? updateNoticeTooltip : updateNotice;
+            c.role = Accessibility::Role::button;
+            c.bounds = updatePill;
+            c.press = [this] { if (onUpdateNoticeClicked) onUpdateNoticeClicked(); };
+            controls.push_back (c);
+        }
+
+        for (auto c : { toggle ("xfade",     "Auto-crossfade",              xfadeBounds,  [this] { return autoCrossfadeEnabled; }),
                         toggle ("snap",      "Snap to grid",                snapBounds,   [this] { return snapEnabled; }),
                         toggle ("countin",   "Count-in",                    countInBtn,   [this] { return countInBars > 0; }),
                         toggle ("metronome", "Metronome",                   clickBtn,     [this] { return metronomeEnabled; }),
-                        toggle ("browser",   "Browser",                     browserBtn,   [this] { return browserVisible; }) });
+                        toggle ("browser",   "Browser",                     browserBtn,   [this] { return browserVisible; }) })
+            controls.push_back (c);
+
+        proxies.sync (controls);
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -177,6 +218,19 @@ public:
             g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
             g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
             g.drawText ("LEARN", learnPill, juce::Justification::centred, false);
+        }
+
+        // An update is ready, or Aerion was just updated.
+        if (! updatePill.isEmpty())
+        {
+            auto pill = updatePill.toFloat();
+            const bool hov = updatePill.contains (hoverPos);
+            g.setColour (Theme::accent.withAlpha (hov ? 0.4f : 0.25f));
+            g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+            g.setColour (Theme::accent);
+            g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
+            g.setFont (noticeFont());
+            g.drawText (updateNotice, updatePill, juce::Justification::centred, false);
         }
 
         // -- Right side --------------------------------------------------------
@@ -234,6 +288,12 @@ public:
         if (midiLearnOn && learnPill.contains (e.getPosition()))
         {
             if (onStopMidiLearn) onStopMidiLearn();
+            return;
+        }
+
+        if (updatePill.contains (e.getPosition()))
+        {
+            if (onUpdateNoticeClicked) onUpdateNoticeClicked();
             return;
         }
 
@@ -355,7 +415,11 @@ private:
     // Hit-test rectangles (laid out in resized, read in mouseDown)
     juce::Rectangle<int> snapBounds, selectBounds, razorBounds, compBounds;
     juce::Rectangle<int> inspectorBtn, browserBtn, clickBtn, punchBtn, pdcBtn, countInBtn;
-    juce::Rectangle<int> xfadeBounds, followBtn, learnPill;
+    juce::Rectangle<int> xfadeBounds, followBtn, learnPill, updatePill;
+
+    juce::String updateNotice, updateNoticeTooltip;
+
+    static juce::Font noticeFont()   { return Theme::uiSize (10.0f).withStyle (juce::Font::bold); }
 
     Accessibility::ProxyPool proxies { *this };
 
@@ -369,6 +433,8 @@ private:
         const int btnY = 6, btnS = 28;
         const int W = getWidth();
         if (W < 200) return 0;
+
+        if (updatePill.contains (p)) return 13;
 
         if (juce::Rectangle<int> (8,   btnY, btnS, btnS).contains (p)) return 1;
         if (juce::Rectangle<int> (52,  btnY, btnS, btnS).contains (p)) return 2;

@@ -5,6 +5,7 @@ name: release-package
 # (build-test.yml); run those first if you want a pre-release check.
 #
 # Installers are named after the tag (v0.5.0-alpha -> AerionDAW-0.5.0-alpha-Windows.exe / -macOS.dmg).
+# macOS also gets the app zipped (-macOS.zip), which the in-app updater installs in place.
 # Windows code signing, from Keeper (preferred) or repository secrets:
 #   KSM_CONFIG secret + KEEPER_CODESIGN_RECORD variable
 #                                                    fetch the certificate from a Keeper vault record:
@@ -344,15 +345,49 @@ jobs:
           xcrun stapler staple "$DMG"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 
+      # The in-app updater replaces an installed app with this zip instead of
+      # opening the DMG (Source/Updates/UpdateChecker.cpp, replaceAppScript).
+      # ditto keeps the bundle's symlinks, permissions and signature. The name
+      # must end in .zip; builds before 0.5.5 only look for the .dmg.
+      - name: Package (zipped app, for in-app updates)
+        id: zip_app
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          app=$(find build -maxdepth 4 -name "Aerion DAW.app" -type d | head -n 1)
+          if [ -z "$app" ]; then
+            echo "Built 'Aerion DAW.app' not found" >&2
+            exit 1
+          fi
+          mkdir -p dist-zip
+          zip="dist-zip/AerionDAW-${TAG_NAME#[vV]}-macOS.zip"
+          ditto -c -k --keepParent "$app" "$zip"
+          echo "path=$zip" >> "$GITHUB_OUTPUT"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
+      - name: Notarize zipped app
+        if: ${{ env.SIGN_IDENTITY != '' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != '' }}
+        env:
+          ZIP: ${{ steps.zip_app.outputs.path }}
+          APP: ${{ steps.zip_app.outputs.app }}
+        run: |
+          xcrun notarytool submit "$ZIP" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait --timeout 30m
+          xcrun stapler staple "$APP"
+          rm "$ZIP"
+          ditto -c -k --keepParent "$APP" "$ZIP"
+
       - name: Remove signing keychain
         if: ${{ always() && env.SIGN_KEYCHAIN != '' }}
         run: security delete-keychain "$SIGN_KEYCHAIN" || true
 
-      - name: Upload DMG
+      - name: Upload DMG and zipped app
         uses: actions/upload-artifact@v7
         with:
           name: aerion-macos-dmg
-          path: ${{ steps.find_dmg.outputs.path }}
+          path: |
+            ${{ steps.find_dmg.outputs.path }}
+            ${{ steps.zip_app.outputs.path }}
           if-no-files-found: error
 
   # Publishes whichever installers built, so a failed or skipped platform does
@@ -391,8 +426,14 @@ jobs:
           DRAFT: ${{ inputs.draft }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          shopt -s nullglob
-          files=(dist/windows/* dist/macos/*)
+          # Files at any depth: an artifact with files from several folders
+          # (the DMG and the zipped app) keeps those folders.
+          mapfile -t files < <(find dist -type f | sort)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No installers were downloaded."
+            exit 1
+          fi
+          printf 'Attaching %s\n' "${files[@]}"
           repo="${{ github.repository }}"
 
           explain_failure() {

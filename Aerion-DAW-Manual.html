@@ -426,13 +426,15 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>In the background it scans your computer for plugins: VST3 on Windows and macOS, plus Audio Units on macOS. The splash screen shows which plugin it is checking, and the <span class="ui">Plugins</span> tab of the Browser shows <em>SCANNING</em> until it finishes. Later starts only check plugins that are new or have been updated. Each plugin is checked in a separate process, so a plugin that crashes while being checked is skipped, and Aerion keeps running.</p>
 
   <h3 id="updates">Updates</h3>
-  <p>A few seconds after it starts, Aerion asks GitHub whether there is a newer version. If there is, a window shows what changed:</p>
+  <p>Aerion keeps itself up to date. A few seconds after it starts, it asks GitHub whether there is a newer version. If there is, it downloads it in the background and checks it against the checksum published with the release, so a damaged download is never installed. Then <span class="ui">UPDATE READY</span> appears in the toolbar.</p>
   <ul>
-    <li><span class="ui">Download and Install</span> downloads the installer for your system, with a progress bar, and checks it against the checksum published with the release, so a damaged download is never run. Then choose <span class="ui">Close Aerion and Install</span>, which asks to save your project as quitting does, or <span class="ui">Install When Aerion Closes</span>. On Windows the installer starts; on macOS the disk image opens, and you drag Aerion into <span class="ui">Applications</span> as when you first installed it.</li>
-    <li><span class="ui">Skip This Version</span> stops the automatic check from offering that version again.</li>
-    <li><span class="ui">Later</span> closes the window; Aerion asks again next time it starts.</li>
+    <li><strong>Nothing to do:</strong> the update installs the next time you quit Aerion, without any installer windows. On Windows, Windows asks once for permission to make changes.</li>
+    <li><strong>Restart now:</strong> click <span class="ui">UPDATE READY</span> to see what changed, then <span class="ui">Restart Now</span>. Aerion asks to save your project as quitting does, closes, and opens again on the new version a few seconds later.</li>
+    <li><span class="ui">Skip This Version</span> in the same window removes the download and stops Aerion from offering that version again.</li>
   </ul>
-  <p><span class="menu">Help › Check for Updates…</span> checks at once and tells you when you are up to date (on macOS it is in the <span class="menu">Aerion DAW</span> menu). Untick <span class="menu">Help › Check for Updates Automatically</span> to stop the check at startup. Alpha versions are also offered newer alpha and beta releases. The check only asks GitHub for the list of Aerion releases; it sends nothing but Aerion's version number.</p>
+  <p>After an update, the toolbar shows <span class="ui">UPDATED TO</span> and the new version for a few seconds; click it to open the release notes. If an update could not be installed, Aerion says so on its next start, with a link to the release page.</p>
+  <p><span class="menu">Help › Check for Updates…</span> checks at once and tells you when you are up to date (on macOS it is in the <span class="menu">Aerion DAW</span> menu). Untick <span class="menu">Help › Update Automatically</span> to stop the check and the download at startup. Alpha versions are also offered newer alpha and beta releases. The check only asks GitHub for the list of Aerion releases; it sends nothing but Aerion's version number.</p>
+  <p>A copy that can't update itself in place, such as an Aerion on macOS that you are not allowed to replace in <span class="ui">Applications</span>, gets the update window as before: <span class="ui">Download and Install</span>, then on Windows the installer starts, and on macOS the disk image opens so you can drag Aerion into <span class="ui">Applications</span>. Updating to 0.5.5 from an earlier version also works this way, once.</p>
 </section>
 
 <!-- 03 -->

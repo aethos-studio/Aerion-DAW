@@ -792,7 +792,7 @@ private:
         m.addSeparator();
         if (! inMacMenuBar)   // on macOS: Aerion > Check for Updates..., About Aerion DAW
             m.addItem (4, "Check for Updates...");
-        m.addItem (5, "Check for Updates Automatically", true, autoUpdateCheck);
+        m.addItem (5, "Update Automatically", true, autoUpdateCheck);
         if (! inMacMenuBar)
         {
             m.addSeparator();
