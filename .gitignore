@@ -53,8 +53,9 @@ scratch/
 notes/
 dev/
 
-# Agent handoff notes (local only — not for the public repo)
-AerionDawCpp/Documentation/CLAUDE_CODE_HANDOFF.md
+# Documentation Markdown (local only — not for the public repo), including
+# the agent handoff notes and the per-release notes in releases/
+AerionDawCpp/Documentation/**/*.md
 docs/
 scripts/
 build-debug.ps1
@@ -79,6 +80,3 @@ node_modules/
 
 # Release notes are pasted into the GitHub release, not tracked
 RELEASE_NOTES.md
-
-# Internal roadmap: ideas proved out in concept before the official ROADMAP.md
-AerionDawCpp/Documentation/ROADMAP_INTERNAL.md
