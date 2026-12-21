@@ -1,9 +1,19 @@
-# Aerion DAW Project Status — December 19, 2026 (v0.5.4 Alpha, built, not yet published)
+# Aerion DAW Project Status — December 21, 2026 (v0.5.0 Alpha — Milestone 6 Complete Core)
 
 ## Overview
-**v0.5.4 Alpha** (notes: `Documentation/releases/v0.5.4.md`) completes **Full Parameter Automation** (M6): any parameter in several lanes per track, per-track Read / Touch / Latch / Write (Tracktion's v2 recorder plus `Patches/tracktion/0003-automation-write-mode.patch`), Thin and Clear Automation, and Automation Follows Clips. It also puts the Piano Roll on a cached layer with the playhead drawn over it, gives the lane headers and the mode button screen-reader controls, and records the time-stretch licence check (`TIMESTRETCH.md`). Details under Recently shipped. **State of the release (December 19):** `build-test` passed on Windows and macOS for `67c3c7c` (November 9, run 42585673961), and `release-package` built both installers from the same commit into a **draft** pre-release `v0.5.4` (run 42587506362). The draft is not published, so nobody has been offered it, and its body is only the "Full Changelog" link: paste `releases/v0.5.4.md` into it before publishing. The automation has still not been tried in the running app.
+**v0.5.0 Alpha** (notes: `Documentation/releases/v0.5.0.md`) completes **Milestone 6: DAW Essentials — Complete Core** in its entirety. Earlier alpha builds during M6 development had used bare `v0.5.0`–`v0.5.4` pre-release tags and shifted milestone numbers up by `+0.1`; on December 20, 2026 the owner reclaimed **`v0.5.0`** as the complete Milestone 6 release and realigned the roadmap to **M6 = `v0.5.0`**, **M7 = `v0.6.0`**, **M8 = `v0.7.0`**, **M9 = `v0.8.0+`** (future pre-release test builds use `vX.Y.0-alpha.N`).
 
-**Where M6 stands:** all items are done except **Audio Warping & Time-Stretch** (with the clip gain envelope and per-clip pitch / speed), **Control Surface Support**, and confirming the **Update Mechanism** with a real update. **Planned next (December 19):** publish v0.5.4; **v0.5.5** adds clip copy, paste and duplicate to the Timeline (a basic editing gap found while reviewing the project; see Next Steps); **v0.6.0** time-stretch and control surfaces, which close M6.
+**Completed in December 2026 to close Milestone 6 (`v0.5.0`):**
+- **Quiet background updates (`f71de10`):** installed copies download updates in the background, show **UPDATE READY** in the toolbar, and install quietly on quit (or immediately with **Restart Now**) via silent NSIS (`/S [/RELAUNCH] [/DESKTOP] /D=...`, `Packaging/Windows/AerionUpdate.nsh`) on Windows and in-place `-macOS.zip` bundle swap on macOS, reporting **UPDATED TO …** on the next launch.
+- **Timeline multi-clip selection & copy, cut, paste and duplicate:** Ctrl/Cmd-click multi-selection (`Timeline::extraSelectedClipIDs`), `clip.copy` / `clip.cut` / `clip.paste` / `clip.duplicate` in `Keymap.h` (including DAW preset overrides), Edit and clip/empty-lane context menus, and `AudioEngineManager::copyClips` / `cutClips` / `pasteClips` / `duplicateClips` preserving relative track/time offsets across tracks (including folder sub-tracks) and carrying parameter automation when **Automation Follows Clips** is on.
+- **Mackie Control surface support:** `TRACKTION_ENABLE_CONTROL_SURFACES=1`, `MackieMCU` + up to 3 `MackieXT` extenders (up to 32 channels), settings persisted in user preferences, and **Audio › Control Surfaces…** (`ControlSurfacesWindow.h`). HUI is deferred (Tracktion Engine has no HUI implementation).
+- **SoundTouch time-stretch, speed, pitch & Follow Tempo:** enabled `TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1` via `target_compile_definitions(tracktion_engine INTERFACE ...)` (replacing a no-op CMake cache variable), added `setClipAutoTempo`, `setClipSpeedRatio` (`0.25×`–`4.0×`), `setClipPitchSemitones` (`±48 st`) and `syncClipTimeStretchMode`, wrapped `insertTempoAtBeat` in `EditTimecodeRemapperSnapshot`, added Inspector sliders/pills + accessibility proxies and clip context submenus, and added SoundTouch LGPL v2.1+ attribution.
+- **Real-time per-clip gain envelope:** `Source/Audio/ClipGainEnvelope.h` registers built-in `ClipGainEnvelope::Plugin` (`aerionClipGain`) on `clip.getPluginList()` (works on normal, reversed and warped clips alike, where `ClipEffects` cannot), reading lock-free double-buffered `<AERIONGAINENVELOPE>` points in clip-relative seconds (`-60` to `+24 dB`) with zero audio-thread allocations, edited directly over the clip waveform on the Timeline and toggled via **GAIN ENV** in the Inspector.
+- **Audio clip warp markers & transient ticks:** per-clip `setClipWarpEnabled` (`WarpTimeManager`), live piecewise-warped waveform tile caching (`warpHash`), faint detected transient ticks with 7 px transient snap on double-click marker insertion, draggable warp marker handles with beat-grid snap and `LeftRightResizeCursor`, right-click/Alt-click marker removal, and **WARP** toggle in the Inspector and clip context menu.
+
+Earlier Milestone 6 incremental alpha history (`v0.5.0`–`v0.5.4` pre-releases from October–November 2026) is preserved below for reference:
+
+**v0.5.4 Alpha (pre-release history, November 2026)** completed **Full Parameter Automation** (M6): any parameter in several lanes per track, per-track Read / Touch / Latch / Write (Tracktion's v2 recorder plus `Patches/tracktion/0003-automation-write-mode.patch`), Thin and Clear Automation, and Automation Follows Clips. It also put the Piano Roll on a cached layer with the playhead drawn over it, gave the lane headers and the mode button screen-reader controls, and recorded the time-stretch licence check (`TIMESTRETCH.md`).
 
 **v0.5.3 Alpha** was published on October 13 as a pre-release, built from `f4ff358`. **Added to v0.5.3 before its release** (October 12, tester feedback; in `Documentation/releases/v0.5.3.md`):
 
@@ -31,8 +41,8 @@
 | M3: DAW Essentials — Recording & Monitoring (v0.2.0) | **Complete** — Metronome, Count-In, Punch In/Out, PDC, multi-channel input routing, buffer safety readout, live recording waveform, full driver pack (ASIO/WASAPI/DirectSound/CoreAudio/ALSA/JACK/WinRT MIDI), Reset Audio Settings, per-track monitor modes, per-track MIDI controller selector |
 | M4: DAW Essentials — Project & Workflow (v0.3.0) | **Complete** — Save/Load (`.aerion`), Collect & Save, Bounce/Freeze, Mixdown + Stems export, Tempo Map, Time Signature changes, per-track input/monitor persistence, customisable keyboard shortcuts (`AerionKeymap`), Recent Projects, Auto-save / Crash Recovery, icon system |
 | M5: DAW Essentials — Polish & Stability (v0.4.0) | **Complete** (October 6, 2026) — performance (UI and audio), plugin crash protection (Windows), accessibility, error reporting, UI scaling, packaging; paid signing and out-of-process hosting deferred |
-| M6: DAW Essentials — Complete Core (v0.6.0) | **In progress** — groundwork for MIDI learn and control surfaces shipped in v0.5.0; update mechanism ships in v0.5.0 (done once the update from 0.5.0 to v0.5.1 has gone through); v0.5.1: sidechain routing (done), clip gain / normalise / reverse (gain envelope and pitch/speed to come), project templates; v0.5.2: track templates (Templates done), MIDI learn, loudness meter; v0.5.3: default MIDI mappings (MIDI Learn done), spectrum and phase correlation (Analysis Metering done), CLAP spike (done: not now); v0.5.4: full parameter automation (done); still to come: time-stretch, control surfaces |
-| M7–M9 + Future USPs | Not started — `AIManager` is still a 2-second mock; ONNX Runtime declared in CMake but intentionally not linked |
+| M6: DAW Essentials — Complete Core (v0.5.0) | **Code complete** (December 21, 2026) — quiet background updates (pending live installed-copy update confirmation), sidechain routing, project & track templates, MIDI learn + default mappings, Mackie Control (MCU + XT extenders; HUI deferred), loudness / spectrum / phase correlation meters, CLAP spike (deferred), full parameter automation, Timeline multi-clip copy / cut / paste / duplicate, SoundTouch time-stretch (Follow Tempo, speed, ±48 st pitch), real-time clip gain envelope, and audio warp markers + transient ticks |
+| M7–M9 + Future USPs (`v0.6.0+`) | Not started — `AIManager` is still a 2-second mock; ONNX Runtime declared in CMake but intentionally not linked |
 
 ---
 
@@ -193,33 +203,17 @@ What already exists versus what remains, verified against the source tree:
 
 ## Next Steps (priority order)
 
-Mirrors [`ROADMAP.md`](./ROADMAP.md) so the two documents agree. Updated December 19, 2026.
+Mirrors [`ROADMAP.md`](./ROADMAP.md) so the two documents agree. Updated December 21, 2026.
 
-**M6 — Complete Core (v0.6.0)** has three items left: confirm the Update Mechanism with a real update, Audio Warping & Time-Stretch (with the clip gain envelope and per-clip pitch / speed), and Control Surface Support. Everything else in M6 shipped in v0.5.1 to v0.5.4.
+**M6 — Complete Core (`v0.5.0`)** is code-complete and verified across unit tests (`AerionTests`) and headless paint/audio benchmarks (`AerionBench --verify` / `--snapshots` / `--audio`).
 
-**1. Publish v0.5.4 (needs a person).** The installers are built (draft release `v0.5.4`, from `67c3c7c`, `build-test` green on both platforms). Before publishing:
+**1. Package and publish the reclaimed `v0.5.0` release (needs the owner):**
+1. Decide how to handle the earlier October/November pre-release tags (`v0.5.0`–`v0.5.4` and withdrawn `v0.5.1.1`) on GitHub before running `release-package` for `v0.5.0` (note: installed `0.5.4` pre-release copies compare versions numerically, so they install the reclaimed `0.5.0` once manually, after which quiet updates handle `0.5.1` / `0.6.0-alpha.1`+).
+2. Run `build-test` on CI (Windows + macOS), then `release-package` for `v0.5.0` with `releases/v0.5.0.md`.
+3. Confirm a real silent Windows update (`/S /RELAUNCH /DESKTOP /D=...`) and macOS `-macOS.zip` bundle swap on hardware, plus physical Mackie Control surface testing if hardware is available.
 
-1. Confirm an installed v0.5.2 was offered v0.5.3 and installed it (closes Update Mechanism). Not recorded anywhere yet.
-2. Try the automation in the app on Windows: lanes for a plugin parameter, Touch / Latch / Write with the Mixer fader, a plugin window and a MIDI-learned controller, Thin Automation on a recorded pass, a clip moved with automation under it (in time and to another track), and save and reopen. Watch the Piano Roll playhead while playing. Recheck the "track faders not moving" report against the new modes.
-3. Paste `releases/v0.5.4.md` into the draft (its body is only the changelog link), untick draft, keep pre-release, publish. Then check that an installed v0.5.3 is offered it.
-4. Still open from v0.5.3: MIDI learn and its defaults with a hardware controller and a plugin's own window; the Meters window; the plugin drop on the master; the Export Mixdown tail slider with heavy plugins; the vertical zoom with many tracks and a keymap preset, on Windows and on a Mac.
-5. Take Release numbers for the Piano Roll playhead with a profiling build.
-
-**2a. v0.5.5: updates without installer windows (started December 20, user request: "like Ableton").** Built so far, see the release section of [`DEVELOPMENT.md`](./DEVELOPMENT.md): an installed copy downloads a newer release in the background after the startup check, shows **UPDATE READY** in the toolbar, and installs it at any quit with no installer window; **Restart Now** in the update window opens Aerion again on the new version. Windows runs the installer silently (`/S /D=<install folder>`, plus `/RELAUNCH` and `/DESKTOP` read by `Packaging/Windows/AerionUpdate.nsh`; Aerion is reopened through Explorer so it does not run as administrator). macOS replaces the bundle from a new `-macOS.zip` release asset with a script that waits for Aerion to quit. Local builds and Mac copies that can't be replaced keep the old flow. The next start shows **UPDATED TO …** or says the update did not install (`updates.installing` in the user settings). Help › Check for Updates Automatically is now **Update Automatically**. Builds up to 0.5.4 install 0.5.5 their old way. Tests in `UpdateTests` (install method, installer arguments, the script, the report after an update). Still to do: a real silent update on Windows from an installed build, and a Mac check of the zip flow (needs a Mac).
-
-**2. v0.5.5: clip copy, paste and duplicate in the Timeline.** Not on the roadmap before December 19: the Timeline can split, nudge, trim and delete clips, but not copy, cut, paste or duplicate them (the Piano Roll can, for notes). Every DAW user expects these, so they come before the remaining M6 items. Scope:
-
-- `edit.copy`, `edit.cut`, `edit.paste`, `clip.duplicate` in the keymap catalog (with keys in each `AerionKeymapPreset`), the Edit menu and the clip context menu; one undo step each.
-- Copy the selected clips (several, across tracks) to an Aerion clipboard; paste at the playhead onto the selected track, keeping the clips' relative times and tracks; duplicate places a copy right after the selection's end.
-- Pasted and duplicated clips bring the automation under them when **Automation Follows Clips** is on (reuse `moveClipAutomation`'s matching; the v0.5.4 notes say only moves are covered).
-- Tests in `AudioEngineTests` (audio and MIDI clips, several tracks, gain / reverse / fades kept, automation, save and reload) and an `AerionBench --verify` check; manual and release notes.
-
-**3. v0.6.0: time-stretch and control surfaces (closes M6).**
-
-- **Time-stretch** with SoundTouch first (already compiled in; `TIMESTRETCH.md`): audio clips follow tempo changes, per-clip speed and pitch in the Inspector, the clip gain envelope; then warp markers. Rubber Band (GPL) later as a *High quality* option, measured with `AerionBench --audio` first.
-- **Control surfaces:** Mackie Control (MCU) and HUI through Tracktion's control surface support; mostly settings UI and mapping to Aerion's tracks. Needs a hardware controller (or an MCU emulator) to try.
-
-After M6: Milestone 7, starting with Timecode & Sync (tester request, scoring to picture).
+**2. Start Milestone 7 — Pro Composition & Audio Editing (`v0.6.0`, pre-releases `v0.6.0-alpha.N`):**
+- **Timecode & Sync** (SMPTE timecode in transport and ruler, project start offset, MTC in/out — requested by testers for scoring to picture), followed by **Video Track**, **Command Palette + Action Registry**, **Chord Track**, and **Scale-Aware Piano Roll**.
 
 **Deferred from M5:**
 

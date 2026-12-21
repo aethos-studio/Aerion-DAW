@@ -173,6 +173,33 @@ public:
     /** Sets the clip gain so the clip peaks at kNormaliseTargetDb. False if the clip is silent or unreadable. */
     bool normaliseClip (tracktion::WaveAudioClip& clip);
 
+    // Time-stretch and pitch (SoundTouch)
+    static constexpr double kMinClipSpeedRatio     = 0.25;
+    static constexpr double kMaxClipSpeedRatio     = 4.0;
+    static constexpr float  kMinClipPitchSemitones = -48.0f;
+    static constexpr float  kMaxClipPitchSemitones =  48.0f;
+
+    void setClipAutoTempo      (tracktion::WaveAudioClip& clip, bool followTempo);
+    void setClipSpeedRatio     (tracktion::WaveAudioClip& clip, double speedRatio);
+    void setClipPitchSemitones (tracktion::WaveAudioClip& clip, float semitones);
+    static void syncClipTimeStretchMode (tracktion::AudioClipBase& clip);
+
+    // Audio clip warp markers (WarpTimeManager + SoundTouch)
+    void   setClipWarpEnabled   (tracktion::WaveAudioClip& clip, bool enabled);
+    int    insertClipWarpMarker (tracktion::WaveAudioClip& clip, double sourceTimeSecs, double warpTimeSecs);
+    double moveClipWarpMarker   (tracktion::WaveAudioClip& clip, int markerIndex, double newWarpTimeSecs, bool startTransaction = false);
+    void   removeClipWarpMarker (tracktion::WaveAudioClip& clip, int markerIndex);
+    void   resetClipWarpMarkers (tracktion::WaveAudioClip& clip);
+
+    // Clip copy, cut, paste and duplicate (Timeline). Preserves relative track
+    // and time offsets across tracks, and copies/cuts the automation under each
+    // clip when Automation Follows Clips is on.
+    bool copyClips (const juce::Array<tracktion::Clip*>& clips);
+    bool cutClips (const juce::Array<tracktion::Clip*>& clips);
+    bool hasCopiedClips() const noexcept { return ! clipClipboard.empty(); }
+    juce::Array<tracktion::Clip*> pasteClips (tracktion::Track* startTrack, double startTimeSecs);
+    juce::Array<tracktion::Clip*> duplicateClips (const juce::Array<tracktion::Clip*>& clips);
+
     // Bounce / Freeze
     void freezeTrack (tracktion::AudioTrack* track);
     void unfreezeTrack (tracktion::AudioTrack* track);
@@ -422,6 +449,30 @@ public:
     /** Learn turned on or off, or a mapping was added or removed. */
     std::function<void()> onMidiLearnChanged;
 
+    // Control surfaces: Mackie Control Universal (MCU) + up to 3 XT extenders.
+    static constexpr const char* kMackieMcuName = "Mackie Control Universal";
+    static constexpr int kMaxMackieExtenders = 3;
+
+    struct ControlSurfaceUnit
+    {
+        juce::String name;
+        juce::String midiInput;
+        juce::String midiOutput;
+        bool inputConnected  = false;
+        bool outputConnected = false;
+    };
+
+    bool isMackieControlEnabled() const;
+    void setMackieControlEnabled (bool enabled);
+    int  getMackieExtenderCount() const;
+    void setMackieExtenderCount (int numExtenders);
+    juce::Array<ControlSurfaceUnit> getMackieControlUnits() const;
+    void setMackieUnitMidiInput  (int unitIndex, const juce::String& portName);
+    void setMackieUnitMidiOutput (int unitIndex, const juce::String& portName);
+    juce::StringArray getControlSurfaceMidiInputs() const;
+    juce::StringArray getControlSurfaceMidiOutputs() const;
+    tracktion::ExternalController* getMackieController (int unitIndex = 0) const;
+
     // Volume Helpers
     static constexpr float kMinVolumeDb  = -60.0f;
     static constexpr float kMaxVolumeDb  =  30.0f;
@@ -521,7 +572,7 @@ private:
     bool handlePluginFault (const void* key, PluginFaultMonitor::Stage, const juce::String& reason);
     std::unique_ptr<tracktion::Edit> edit;
 
-    juce::ApplicationProperties appProperties;
+    mutable juce::ApplicationProperties appProperties;
     AerionKeymap keymap;
     bool hadCrash = false;
 
@@ -535,6 +586,30 @@ private:
         AudioEngineManager& owner;
     };
     std::unique_ptr<EditListener> editListener;
+
+    struct CopiedAutomationCurve
+    {
+        juce::String pluginName;
+        int pluginOccurrence = 0;
+        juce::String paramID;
+        int paramIndex = -1;
+        juce::Range<float> valueRange;
+        float startValue = 0.0f, endValue = 0.0f;
+        float startCurve = 0.0f, endCurve = 0.0f;
+        std::vector<tracktion::AutomationCurve::AutomationPoint> points;
+    };
+
+    struct CopiedClipEntry
+    {
+        juce::ValueTree state;
+        int trackOffset = 0;
+        double relativeStartSecs = 0.0;
+        double lengthSecs = 0.0;
+        double offsetSecs = 0.0;
+        std::vector<CopiedAutomationCurve> automation;
+    };
+
+    std::vector<CopiedClipEntry> clipClipboard;
 
     bool wasPlayingForAutomation = false;   // timerCallback: start Write passes when play starts
     juce::ReferenceCountedArray<tracktion::AutomatableParameter> paramsInGesture;
@@ -576,6 +651,7 @@ private:
     void restoreRuntimeStateFromXml (const juce::XmlElement& runtimeXml);
     void applyRestoredRuntimeStateToEdit();
     void attachEditListenerToCurrentEdit();
+    void syncControlSurfaceBindings();
     tracktion::Track* findTrackById (const juce::String& id) const;
     void cancelActiveFreezeJobs();
 

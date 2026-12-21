@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 # AERION_PACKAGE_VERSION. The update check, About dialog, crash reports,
 # installers, the exe's file version and the macOS bundle all follow it, so they
 # cannot disagree. A local build, with no tag, uses AERION_DEFAULT_VERSION.
-set(AERION_DEFAULT_VERSION 0.5.4)
+set(AERION_DEFAULT_VERSION 0.5.0)
 set(AERION_PACKAGE_VERSION "" CACHE STRING
     "Version of a release build: the release tag without its leading v; empty for a local build (AERION_DEFAULT_VERSION)")
 if (AERION_PACKAGE_VERSION)
@@ -32,7 +32,6 @@ include(FetchContent)
 set(TRACKTION_BUILD_EXAMPLES OFF CACHE BOOL "Disable Tracktion examples" FORCE)
 set(TRACKTION_BUILD_TESTS OFF CACHE BOOL "Disable Tracktion tests" FORCE)
 set(TRACKTION_BUILD_BENCHMARKS OFF CACHE BOOL "Disable Tracktion benchmarks" FORCE)
-set(TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH ON CACHE BOOL "Enable SoundTouch" FORCE)
 
 FetchContent_Declare(
     tracktion_engine
@@ -50,6 +49,10 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(tracktion_engine)
+target_compile_definitions(tracktion_engine INTERFACE
+    TRACKTION_ENABLE_CONTROL_SURFACES=1
+    TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+)
 
 # Aerion's changes to Tracktion Engine (see Patches/README.md). Applied to the
 # tree FetchContent uses, including a local FETCHCONTENT_SOURCE_DIR checkout.

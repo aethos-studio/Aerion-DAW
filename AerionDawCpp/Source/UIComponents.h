@@ -6,6 +6,7 @@
 #include "Views/ViewShared.h"
 #include "Views/PluginManagerWindow.h"
 #include "Views/MidiMappingsWindow.h"
+#include "Views/ControlSurfacesWindow.h"
 #include "Views/LoudnessWindow.h"
 #include "Views/DAWPanel.h"
 #include "Views/AboutDialog.h"

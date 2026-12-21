@@ -6,6 +6,8 @@
 #include "PluginManagerWindow.h"
 #include "PianoRoll.h"
 #include "../AutomationLanes.h"
+#include "../Audio/ClipGainEnvelope.h"
+#include <set>
 
 //==============================================================================
 class Timeline : public juce::Component,
@@ -151,8 +153,13 @@ public:
         audioEngine.removeListener (this);
     }
 
-    void setSelectedClip (tracktion::Clip* clip)
+    void setSelectedClip (tracktion::Clip* clip, bool keepExtra = false)
     {
+        if (! keepExtra)
+            extraSelectedClipIDs.clear();
+        else if (clip != nullptr)
+            extraSelectedClipIDs.erase (clip->itemID);
+
         if (selectedClipState.isValid())
             selectedClipState.removeListener (this);
 
@@ -167,8 +174,100 @@ public:
             selectedClipState.addListener (this);
     }
 
+    void setSelectedClips (const juce::Array<tracktion::Clip*>& clips)
+    {
+        extraSelectedClipIDs.clear();
+        tracktion::Clip* primary = nullptr;
+        for (auto* c : clips)
+        {
+            if (c == nullptr)
+                continue;
+            if (primary == nullptr)
+                primary = c;
+            else if (c != primary)
+                extraSelectedClipIDs.insert (c->itemID);
+        }
+        setSelectedClip (primary, true);
+    }
+
+    bool isClipSelected (const tracktion::Clip* clip) const
+    {
+        return clip != nullptr
+            && (clip == selectedClip || extraSelectedClipIDs.count (clip->itemID) > 0);
+    }
+
+    bool hasSelectedClips() const
+    {
+        return ! getSelectedClips().isEmpty();
+    }
+
+    juce::Array<tracktion::Clip*> getSelectedClips() const
+    {
+        juce::Array<tracktion::Clip*> out;
+        auto& ed = audioEngine.getEdit();
+        if (selectedClip != nullptr && tracktion::containsClip (ed, selectedClip))
+            out.add (selectedClip);
+
+        for (const auto& id : extraSelectedClipIDs)
+            if (auto* c = tracktion::findClipForID (ed, id))
+                if (! out.contains (c))
+                    out.add (c);
+
+        return out;
+    }
+
+    void toggleClipInSelection (tracktion::Clip* clip)
+    {
+        if (clip == nullptr)
+            return;
+
+        if (clip == selectedClip)
+        {
+            tracktion::Clip* promoted = nullptr;
+            for (auto it = extraSelectedClipIDs.begin(); it != extraSelectedClipIDs.end();)
+            {
+                if (auto* c = tracktion::findClipForID (audioEngine.getEdit(), *it))
+                {
+                    promoted = c;
+                    extraSelectedClipIDs.erase (it);
+                    break;
+                }
+                it = extraSelectedClipIDs.erase (it);
+            }
+            setSelectedClip (promoted, true);
+            return;
+        }
+
+        if (extraSelectedClipIDs.erase (clip->itemID) > 0)
+            return;
+
+        if (selectedClip == nullptr)
+            setSelectedClip (clip, false);
+        else
+            extraSelectedClipIDs.insert (clip->itemID);
+    }
+
+    bool deleteSelectedClips()
+    {
+        juce::Array<tracktion::Clip*> editable;
+        for (auto* c : getSelectedClips())
+            if (! isClipTrackFrozenOrFreezing (audioEngine, c))
+                editable.add (c);
+
+        if (editable.isEmpty())
+            return false;
+
+        audioEngine.getUndoManager().beginNewTransaction ("Delete Clips");
+        clearSelectedClip();
+        for (auto* c : editable)
+            c->removeFromParent();
+        repaint();
+        return true;
+    }
+
     void clearSelectedClip()
     {
+        extraSelectedClipIDs.clear();
         setSelectedClip (nullptr);
         dragMode = DragMode::none;
     }
@@ -206,6 +305,10 @@ public:
             return juce::MouseCursor::LeftRightResizeCursor;
         if (hoverDragMode == DragMode::fadeLeft || hoverDragMode == DragMode::fadeRight)
             return juce::MouseCursor::LeftRightResizeCursor;
+        if (hoverDragMode == DragMode::warpMarker)
+            return juce::MouseCursor::LeftRightResizeCursor;
+        if (hoverDragMode == DragMode::clipGainPoint)
+            return juce::MouseCursor::PointingHandCursor;
         if (hoverDragMode == DragMode::move)
             return juce::MouseCursor::DraggingHandCursor;
 
@@ -256,7 +359,19 @@ public:
             {
                 if (auto* clip = getClipAt (e.getPosition()))
                     if (! isClipTrackFrozenOrFreezing (audioEngine, clip))
-                        newHover = getSmartToolDragModeFor (*clip, e.getPosition());
+                    {
+                        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (clip);
+                        const auto cb = wave != nullptr ? getWaveClipBodyBounds (*wave) : juce::Rectangle<float>();
+
+                        if (wave != nullptr && ClipGainEnvelope::isShown (*wave)
+                            && hitTestClipGainPoint (*wave, clipGainCurveArea (cb), e.getPosition()) >= 0)
+                            newHover = DragMode::clipGainPoint;
+                        else if (wave != nullptr && wave->getWarpTime()
+                                 && hitTestWarpMarker (*wave, cb, e.getPosition()) >= 0)
+                            newHover = DragMode::warpMarker;
+                        else
+                            newHover = getSmartToolDragModeFor (*clip, e.getPosition());
+                    }
             }
 
             if (newHover != hoverDragMode)
@@ -354,7 +469,7 @@ public:
         rulerValueEditor.selectAll();
     }
 
-    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, loopStart, loopEnd, marker, tempoNode, timeSigNode };
+    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, marker, tempoNode, timeSigNode };
     DragMode dragMode = DragMode::none;
     DragMode hoverDragMode = DragMode::none;
 
@@ -1875,7 +1990,147 @@ public:
     static bool isClipEditDrag (DragMode m)
     {
         return m == DragMode::move || m == DragMode::trimLeft || m == DragMode::trimRight
-            || m == DragMode::fadeLeft || m == DragMode::fadeRight;
+            || m == DragMode::fadeLeft || m == DragMode::fadeRight
+            || m == DragMode::clipGainPoint || m == DragMode::warpMarker;
+    }
+
+    double getEffectiveWaveSpeed (const tracktion::WaveAudioClip& wave) const
+    {
+        double effectiveSpeed = juce::jmax (0.01, wave.getSpeedRatio());
+        if (wave.getAutoTempo())
+        {
+            const double srcSecs = wave.getSourceLength().inSeconds();
+            const double beats   = wave.getLoopInfo().getNumBeats();
+            const double editBpm = audioEngine.getEdit().tempoSequence.getTempoAt (wave.getPosition().getStart()).getBpm();
+            if (srcSecs > 0.0 && beats > 0.0 && editBpm > 0.0)
+                effectiveSpeed = (srcSecs * editBpm) / (beats * 60.0);
+        }
+        return effectiveSpeed;
+    }
+
+    static double clipRelTimeToWarpTime (const tracktion::WaveAudioClip& wave, double effectiveSpeed, double relClipSecs)
+    {
+        return (wave.getPosition().getOffset().inSeconds() + relClipSecs) * effectiveSpeed;
+    }
+
+    static double warpTimeToClipRelTime (const tracktion::WaveAudioClip& wave, double effectiveSpeed, double warpSecs)
+    {
+        return (warpSecs / juce::jmax (0.01, effectiveSpeed)) - wave.getPosition().getOffset().inSeconds();
+    }
+
+    static float warpTimeToScreenX (const tracktion::WaveAudioClip& wave, double effectiveSpeed,
+                                    double warpSecs, juce::Rectangle<float> cb)
+    {
+        const double clipLen = wave.getPosition().getLength().inSeconds();
+        if (clipLen <= 1.0e-6)
+            return cb.getX();
+        return cb.getX() + (float) (warpTimeToClipRelTime (wave, effectiveSpeed, warpSecs) / clipLen) * cb.getWidth();
+    }
+
+    static double screenXToWarpTime (const tracktion::WaveAudioClip& wave, double effectiveSpeed,
+                                     float x, juce::Rectangle<float> cb)
+    {
+        const double clipLen = wave.getPosition().getLength().inSeconds();
+        if (cb.getWidth() <= 1.0f || clipLen <= 0.0)
+            return juce::jmax (0.0, clipRelTimeToWarpTime (wave, effectiveSpeed, 0.0));
+        const double relT = juce::jlimit (0.0, clipLen, ((double) (x - cb.getX()) / (double) cb.getWidth()) * clipLen);
+        return juce::jmax (0.0, clipRelTimeToWarpTime (wave, effectiveSpeed, relT));
+    }
+
+    int hitTestWarpMarker (const tracktion::WaveAudioClip& wave, juce::Rectangle<float> cb, juce::Point<int> p) const
+    {
+        if (! wave.getWarpTime() || cb.isEmpty() || ! cb.contains (p.toFloat()))
+            return -1;
+
+        const double effectiveSpeed = getEffectiveWaveSpeed (wave);
+        const auto& markers = wave.getWarpTimeManager().getMarkers();
+        const bool inTopHandleBand = (float) p.y <= cb.getY() + 18.0f;
+        const float hitRadius = inTopHandleBand ? 6.5f : 4.0f;
+
+        int bestIdx = -1;
+        float bestDist = hitRadius + 1.0f;
+
+        for (int i = 0; i < markers.size(); ++i)
+        {
+            const float mx = warpTimeToScreenX (wave, effectiveSpeed, markers.getUnchecked (i)->warpTime.inSeconds(), cb);
+            // Leave the left/right 8 px clip trim zones free for trimming.
+            if (mx < cb.getX() + 8.0f || mx > cb.getRight() - 8.0f)
+                continue;
+
+            const float dist = std::abs ((float) p.x - mx);
+            if (dist <= hitRadius && dist < bestDist)
+            {
+                bestDist = dist;
+                bestIdx  = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    static juce::Rectangle<float> clipGainCurveArea (juce::Rectangle<float> cb)
+    {
+        return cb.reduced (3.0f, 4.0f);
+    }
+
+    static float clipGainTimeToX (double relTimeSecs, double clipLenSecs, juce::Rectangle<float> area)
+    {
+        if (clipLenSecs <= 1.0e-6)
+            return area.getX();
+        return area.getX() + (float) juce::jlimit (0.0, 1.0, relTimeSecs / clipLenSecs) * area.getWidth();
+    }
+
+    static double clipGainXToTime (float x, double clipLenSecs, juce::Rectangle<float> area)
+    {
+        if (area.getWidth() <= 1.0f || clipLenSecs <= 0.0)
+            return 0.0;
+        return juce::jlimit (0.0, clipLenSecs, ((double) (x - area.getX()) / (double) area.getWidth()) * clipLenSecs);
+    }
+
+    static float clipGainDbToY (float db, juce::Rectangle<float> area)
+    {
+        return area.getBottom() - ClipGainEnvelope::posFromDb (db) * area.getHeight();
+    }
+
+    static float clipGainYToDb (float y, juce::Rectangle<float> area)
+    {
+        if (area.getHeight() <= 1.0f)
+            return 0.0f;
+        const float pos = juce::jlimit (0.0f, 1.0f, (area.getBottom() - y) / area.getHeight());
+        return ClipGainEnvelope::dbFromPos (pos);
+    }
+
+    juce::Rectangle<float> getWaveClipBodyBounds (const tracktion::WaveAudioClip& wave)
+    {
+        auto* track = wave.getTrack();
+        for (auto& row : getVisibleRows())
+        {
+            if (row.track != track)
+                continue;
+
+            const auto pos = wave.getPosition();
+            auto cb = clipBodyArea (laneTop() + row.y - scrollY, getLaneHeight (track),
+                                    timeToX ((float) pos.getStart().inSeconds()),
+                                    (float) (pos.getLength().inSeconds() * pxPerSec));
+            return cb.withLeft (std::floor (cb.getX() + 0.5f)).withRight (std::floor (cb.getRight() + 0.5f));
+        }
+        return {};
+    }
+
+    int hitTestClipGainPoint (const tracktion::WaveAudioClip& wave, juce::Rectangle<float> envArea, juce::Point<int> p) const
+    {
+        if (envArea.isEmpty())
+            return -1;
+        const auto pts = ClipGainEnvelope::getPoints (wave);
+        const double clipLen = wave.getPosition().getLength().inSeconds();
+        constexpr float radius = 7.0f;
+        for (int i = 0; i < (int) pts.size(); ++i)
+        {
+            const float px = clipGainTimeToX (pts[(size_t) i].timeSecs, clipLen, envArea);
+            const float py = clipGainDbToY (pts[(size_t) i].db, envArea);
+            if (juce::Point<float> (px, py).getDistanceFrom (p.toFloat()) <= radius)
+                return i;
+        }
+        return -1;
     }
 
     /** A track's saved lane height: what its bottom edge was dragged to, saved
@@ -2460,7 +2715,7 @@ public:
 
                     // Clip styling: subtle shadow, rich gradient, crisp highlight.
                     AERION_PROFILE_SECTION (frameZone, "Timeline.clipFrame");
-                    clipFrames.draw (g, cb, tColor, selectedClip == clip, clip->isMuted());
+                    clipFrames.draw (g, cb, tColor, isClipSelected (clip), clip->isMuted());
                     AERION_PROFILE_SECTION_END (frameZone);
 
                     if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*>(clip))
@@ -2498,6 +2753,11 @@ public:
                             const float waveGain = recThumb != nullptr ? 1.0f
                                                  : juce::jlimit (0.0f, 4.0f, juce::Decibels::decibelsToGain (wave->getGainDB()));
                             const bool reversed = recThumb == nullptr && wave->getIsReversed();
+                            const bool warped   = recThumb == nullptr && ! reversed && wave->getWarpTime();
+                            const tracktion::HashCode warpHash = warped
+                                ? (wave->getWarpTimeManager().getHash() ^ (tracktion::HashCode) 0x517cc1b727220a95LL)
+                                : 0;
+                            const double effectiveSpeed = recThumb != nullptr ? 1.0 : getEffectiveWaveSpeed (*wave);
                             const double sourceLen = reversed ? tracktion::AudioFile (audioEngine.getEngine(), wave->getOriginalFile()).getLength()
                                                               : 0.0;
                             if (entry.width != fullW || entry.height != h || entry.software != softwareCtx
@@ -2505,12 +2765,16 @@ public:
                                 || ! juce::approximatelyEqual (entry.pxPerSec, pxPerSec)
                                 || ! juce::approximatelyEqual (entry.offset, offset)
                                 || ! juce::approximatelyEqual (entry.clipLen, clipLen)
+                                || ! juce::approximatelyEqual (entry.speed, effectiveSpeed)
                                 || ! juce::approximatelyEqual (entry.gain, waveGain)
                                 || entry.reversed != reversed
+                                || entry.warpHash != warpHash
                                 || entry.samplesLoaded != samplesNow)
                             {
                                 entry.gain          = waveGain;
                                 entry.reversed      = reversed;
+                                entry.warpHash      = warpHash;
+                                entry.speed         = effectiveSpeed;
                                 entry.tiles.clear();
                                 entry.pxPerSec      = pxPerSec;
                                 entry.offset        = offset;
@@ -2546,8 +2810,8 @@ public:
                                 auto& image = entry.tiles[tile];
                                 if (image.isNull())
                                 {
-                                    const double audioStart    = offset + (double) physX0 / scale * clipLen / (double) fullW;
-                                    const double audioDuration = (double) physW / scale * clipLen / (double) fullW;
+                                    const double audioStart    = (offset + (double) physX0 / scale * clipLen / (double) fullW) * effectiveSpeed;
+                                    const double audioDuration = ((double) physW / scale * clipLen / (double) fullW) * effectiveSpeed;
 
                                     // Opaque and matched to the renderer, so drawing it is a plain copy.
                                     image = makeImageFor (softwareCtx, juce::Image::RGB, physW, physH, false);
@@ -2557,6 +2821,38 @@ public:
                                         if (recThumb != nullptr)
                                         {
                                             recThumb->thumb->drawChannels (ig, { 0, 0, physW, physH }, audioStart, audioStart + audioDuration, 1.0f);
+                                        }
+                                        else if (warped && audioDuration > 1.0e-9)
+                                        {
+                                            auto& thumb = audioEngine.getThumbnailForClip (*wave, *this);
+                                            auto& wtm   = wave->getWarpTimeManager();
+                                            const double warpEnd = audioStart + audioDuration;
+
+                                            std::vector<double> splits;
+                                            splits.reserve ((size_t) wtm.getMarkers().size() + 2);
+                                            splits.push_back (audioStart);
+                                            for (auto* wm : wtm.getMarkers())
+                                            {
+                                                const double wt = wm->warpTime.inSeconds();
+                                                if (wt > audioStart + 1.0e-7 && wt < warpEnd - 1.0e-7)
+                                                    splits.push_back (wt);
+                                            }
+                                            splits.push_back (warpEnd);
+
+                                            for (size_t si = 0; si + 1 < splits.size(); ++si)
+                                            {
+                                                const double w0 = splits[si];
+                                                const double w1 = splits[si + 1];
+                                                const int px0 = juce::jlimit (0, physW, juce::roundToInt ((float) (((w0 - audioStart) / audioDuration) * (double) physW)));
+                                                const int px1 = juce::jlimit (px0, physW, juce::roundToInt ((float) (((w1 - audioStart) / audioDuration) * (double) physW)));
+                                                if (px1 <= px0)
+                                                    continue;
+
+                                                const auto s0 = wtm.warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (w0));
+                                                const auto s1 = wtm.warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (w1));
+                                                if (s1 > s0)
+                                                    thumb.drawChannel (ig, { px0, 0, px1 - px0, physH }, { s0, s1 }, 0, waveGain);
+                                            }
                                         }
                                         else
                                         {
@@ -2625,6 +2921,138 @@ public:
                         float hSize = 6.0f;
                         g.fillRect (cb.getX(), cb.getY(), hSize, hSize);
                         g.fillRect (cb.getRight() - hSize, cb.getY(), hSize, hSize);
+
+                        // Warp Audio overlay: faint detected transient ticks + draggable warp markers
+                        if (recThumb == nullptr && wave->getWarpTime() && cb.getWidth() > 10.0f)
+                        {
+                            juce::Graphics::ScopedSaveState warpClip (g);
+                            g.reduceClipRegion (cb.reduced (1.0f).getSmallestIntegerContainer());
+
+                            auto& wtm = wave->getWarpTimeManager();
+                            const double effSpeed = getEffectiveWaveSpeed (*wave);
+                            const auto transients = wtm.getTransientTimes();
+
+                            if (! transients.first && ! transientPollScheduled)
+                            {
+                                transientPollScheduled = true;
+                                juce::Timer::callAfterDelay (250, [safe = juce::Component::SafePointer<Timeline> (this)]
+                                {
+                                    if (safe != nullptr)
+                                    {
+                                        safe->transientPollScheduled = false;
+                                        safe->requestTimelineRefresh (false);
+                                    }
+                                });
+                            }
+
+                            g.setColour (Theme::textMain.withAlpha (0.20f));
+                            for (const auto& srcTransient : transients.second)
+                            {
+                                const double wt = wtm.sourceTimeToWarpTime (srcTransient).inSeconds();
+                                const float tx  = warpTimeToScreenX (*wave, effSpeed, wt, cb);
+                                if (tx > cb.getX() + 2.0f && tx < cb.getRight() - 2.0f)
+                                    g.drawLine (tx, cb.getY() + 3.0f, tx, cb.getBottom() - 3.0f, 1.0f);
+                            }
+
+                            const auto& markers = wtm.getMarkers();
+                            for (int i = 0; i < markers.size(); ++i)
+                            {
+                                const double wt = markers.getUnchecked (i)->warpTime.inSeconds();
+                                const float mx  = warpTimeToScreenX (*wave, effSpeed, wt, cb);
+                                if (mx < cb.getX() + 2.0f || mx > cb.getRight() - 2.0f)
+                                    continue;
+
+                                const bool activeMarker = (draggingWarpClipID == wave->itemID && draggingWarpMarkerIdx == i);
+                                const auto col = activeMarker ? Theme::accent : Theme::meterYellow;
+
+                                g.setColour (col.withAlpha (activeMarker ? 0.95f : 0.80f));
+                                g.drawLine (mx, cb.getY() + 2.0f, mx, cb.getBottom() - 2.0f, activeMarker ? 1.5f : 1.15f);
+
+                                juce::Path head;
+                                head.addTriangle (mx - 4.5f, cb.getY() + 2.0f,
+                                                  mx + 4.5f, cb.getY() + 2.0f,
+                                                  mx,        cb.getY() + 10.0f);
+                                g.setColour (col);
+                                g.fillPath (head);
+                                g.setColour (juce::Colours::black.withAlpha (0.55f));
+                                g.strokePath (head, juce::PathStrokeType (0.9f));
+
+                                if (activeMarker)
+                                {
+                                    currentTooltip.text = juce::String (wt, 3) + " s";
+                                    juce::Font font = Theme::uiSize (12.0f);
+                                    const int tw = font.getStringWidth (currentTooltip.text) + 10;
+                                    currentTooltip.bounds = juce::Rectangle<int> ((int) mx - tw / 2, (int) cb.getY() - 22, tw, 18);
+                                    currentTooltip.isValid = true;
+                                }
+                            }
+                        }
+
+                        // Per-clip real-time gain envelope curve and node handles
+                        const bool gainEnvShown  = recThumb == nullptr && ClipGainEnvelope::isShown (*wave);
+                        const bool gainEnvHasPts = recThumb == nullptr && ClipGainEnvelope::hasPoints (*wave);
+                        if (gainEnvShown || gainEnvHasPts)
+                        {
+                            const auto envArea = clipGainCurveArea (cb);
+                            if (envArea.getWidth() > 4.0f && envArea.getHeight() > 8.0f)
+                            {
+                                juce::Graphics::ScopedSaveState envClip (g);
+                                g.reduceClipRegion (cb.reduced (1.0f).getSmallestIntegerContainer());
+
+                                const float yZero = clipGainDbToY (0.0f, envArea);
+                                if (gainEnvShown)
+                                {
+                                    g.setColour (Theme::textMuted.withAlpha (0.32f));
+                                    g.drawLine (envArea.getX(), yZero, envArea.getRight(), yZero, 1.0f);
+                                }
+
+                                const auto pts = ClipGainEnvelope::getPoints (*wave);
+                                juce::Path envPath;
+                                if (pts.empty())
+                                {
+                                    envPath.startNewSubPath (envArea.getX(), yZero);
+                                    envPath.lineTo (envArea.getRight(), yZero);
+                                }
+                                else
+                                {
+                                    envPath.startNewSubPath (envArea.getX(), clipGainDbToY (pts.front().db, envArea));
+                                    for (const auto& pt : pts)
+                                        envPath.lineTo (clipGainTimeToX (pt.timeSecs, clipLen, envArea),
+                                                        clipGainDbToY (pt.db, envArea));
+                                    envPath.lineTo (envArea.getRight(), clipGainDbToY (pts.back().db, envArea));
+                                }
+
+                                g.setColour (Theme::accent.withAlpha (gainEnvShown ? 0.90f : 0.55f));
+                                g.strokePath (envPath, juce::PathStrokeType (gainEnvShown ? 1.75f : 1.25f));
+
+                                if (gainEnvShown)
+                                {
+                                    for (int i = 0; i < (int) pts.size(); ++i)
+                                    {
+                                        const float px = clipGainTimeToX (pts[(size_t) i].timeSecs, clipLen, envArea);
+                                        const float py = clipGainDbToY (pts[(size_t) i].db, envArea);
+                                        const bool activePt = (draggingGainEnvClipID == wave->itemID && draggingGainEnvPointIdx == i);
+                                        const float r = activePt ? 5.0f : 3.5f;
+                                        g.setColour (Theme::bgBase);
+                                        g.fillEllipse (px - r - 1.0f, py - r - 1.0f, (r + 1.0f) * 2.0f, (r + 1.0f) * 2.0f);
+                                        g.setColour (Theme::accent);
+                                        g.fillEllipse (px - r, py - r, r * 2.0f, r * 2.0f);
+
+                                        if (activePt)
+                                        {
+                                            const float dbVal = pts[(size_t) i].db;
+                                            currentTooltip.text = dbVal <= (ClipGainEnvelope::kMinDb + 0.05f)
+                                                ? juce::String ("-inf dB")
+                                                : juce::String::formatted ("%+.1f dB", dbVal);
+                                            juce::Font font = Theme::uiSize (12.0f);
+                                            const int tw = font.getStringWidth (currentTooltip.text) + 10;
+                                            currentTooltip.bounds = juce::Rectangle<int> ((int) px - tw / 2, (int) py - 24, tw, 18);
+                                            currentTooltip.isValid = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     else if (auto* midi = dynamic_cast<tracktion::MidiClip*>(clip))
                     {
@@ -3794,16 +4222,159 @@ public:
             return;
         }
 
-        if (e.mods.isPopupMenu())
-            if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (getClipAt (e.getPosition())))
+        if (auto* clickedWave = dynamic_cast<tracktion::WaveAudioClip*> (getClipAt (e.getPosition()));
+            clickedWave != nullptr
+            && ! e.mods.isCommandDown()
+            && ! isClipTrackFrozenOrFreezing (audioEngine, clickedWave))
+        {
+            const auto cb = getWaveClipBodyBounds (*clickedWave);
+
+            if (ClipGainEnvelope::isShown (*clickedWave))
             {
-                setSelectedClip (wave);
+                const auto envArea = clipGainCurveArea (cb);
+                const int hitPt = hitTestClipGainPoint (*clickedWave, envArea, e.getPosition());
+                if (hitPt >= 0)
+                {
+                    if (! isClipSelected (clickedWave))
+                        setSelectedClip (clickedWave, false);
+
+                    if (e.mods.isPopupMenu())
+                    {
+                        audioEngine.getUndoManager().beginNewTransaction ("Remove Clip Gain Point");
+                        ClipGainEnvelope::removePoint (*clickedWave, hitPt, &audioEngine.getUndoManager());
+                        dragMode = DragMode::none;
+                        repaint();
+                        return;
+                    }
+
+                    const auto pts = ClipGainEnvelope::getPoints (*clickedWave);
+                    audioEngine.getUndoManager().beginNewTransaction ("Edit Clip Gain Envelope");
+                    draggingGainEnvClipID   = clickedWave->itemID;
+                    draggingGainEnvPointIdx = hitPt;
+                    gainEnvDragStartY       = e.y;
+                    gainEnvDragStartDb      = hitPt < (int) pts.size() ? pts[(size_t) hitPt].db : 0.0f;
+                    dragMode = DragMode::clipGainPoint;
+                    repaint();
+                    return;
+                }
+            }
+
+            if (clickedWave->getWarpTime())
+            {
+                const int hitMarker = hitTestWarpMarker (*clickedWave, cb, e.getPosition());
+                if (hitMarker >= 0)
+                {
+                    if (! isClipSelected (clickedWave))
+                        setSelectedClip (clickedWave, false);
+
+                    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+                    {
+                        audioEngine.removeClipWarpMarker (*clickedWave, hitMarker);
+                        dragMode = DragMode::none;
+                        repaint();
+                        return;
+                    }
+
+                    audioEngine.getUndoManager().beginNewTransaction ("Move Warp Marker");
+                    draggingWarpClipID    = clickedWave->itemID;
+                    draggingWarpMarkerIdx = hitMarker;
+                    dragMode = DragMode::warpMarker;
+                    repaint();
+                    return;
+                }
+            }
+        }
+
+        if (e.mods.isPopupMenu())
+        {
+            if (auto* clicked = getClipAt (e.getPosition()))
+            {
+                if (! isClipSelected (clicked))
+                {
+                    setSelectedClip (clicked, false);
+                }
+                else if (clicked != selectedClip)
+                {
+                    if (selectedClip != nullptr)
+                        extraSelectedClipIDs.insert (selectedClip->itemID);
+                    setSelectedClip (clicked, true);
+                }
                 dragMode = DragMode::none;
-                showAudioClipContextMenu (*wave, e.getScreenPosition());
+                repaint();
+
+                if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (clicked))
+                    showAudioClipContextMenu (*wave, e.getScreenPosition());
+                else
+                    showClipContextMenu (*clicked, e.getScreenPosition());
                 return;
             }
 
-        setSelectedClip (getClipAt (e.getPosition()));
+            if (audioEngine.hasCopiedClips() && e.x >= kHeaderWidth && e.y >= kRulerH && e.y < laneBottom())
+            {
+                const int targetY = e.y - kRulerH + scrollY;
+                for (const auto& row : getVisibleRows())
+                {
+                    if (targetY >= row.y && targetY < row.y + row.height)
+                    {
+                        if (auto* ct = dynamic_cast<tracktion::ClipTrack*> (row.track))
+                        {
+                            double pasteTime = juce::jmax (0.0, xToTime ((float) e.x));
+                            if (snapEnabled)
+                            {
+                                auto& ts = audioEngine.getEdit().tempoSequence;
+                                const auto beats = ts.toBeats (tracktion::TimePosition::fromSeconds (pasteTime));
+                                const double snapped = std::round (beats.inBeats() / snapInterval) * snapInterval;
+                                pasteTime = ts.toTime (tracktion::BeatPosition::fromBeats (snapped)).inSeconds();
+                            }
+
+                            const bool editable = ! isClipTrackFrozenOrFreezing (audioEngine, nullptr)
+                                               && ! audioEngine.isTrackFreezing (ct)
+                                               && (dynamic_cast<tracktion::AudioTrack*> (ct) == nullptr
+                                                   || ! audioEngine.isTrackFrozen (dynamic_cast<tracktion::AudioTrack*> (ct)));
+                            juce::PopupMenu m;
+                            m.addItem (1, "Paste" + audioEngine.getKeymap().menuHint ("clip.paste"), editable);
+                            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ e.getScreenX(), e.getScreenY(), 1, 1 }),
+                                [safe = juce::Component::SafePointer<Timeline> (this), trackId = ct->itemID, pasteTime] (int r)
+                                {
+                                    if (safe == nullptr || r != 1)
+                                        return;
+                                    if (auto* dst = tracktion::findTrackForID (safe->audioEngine.getEdit(), trackId))
+                                    {
+                                        safe->setSelectedClips (safe->audioEngine.pasteClips (dst, pasteTime));
+                                        safe->requestTimelineRefresh (false);
+                                    }
+                                });
+                            return;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        auto* clicked = getClipAt (e.getPosition());
+        if (e.mods.isCommandDown() && clicked != nullptr)
+        {
+            toggleClipInSelection (clicked);
+            dragMode = DragMode::none;
+            repaint();
+            return;
+        }
+
+        if (clicked != nullptr && isClipSelected (clicked) && ! extraSelectedClipIDs.empty())
+        {
+            if (clicked != selectedClip)
+            {
+                if (selectedClip != nullptr)
+                    extraSelectedClipIDs.insert (selectedClip->itemID);
+                setSelectedClip (clicked, true);
+            }
+        }
+        else
+        {
+            setSelectedClip (clicked, false);
+        }
+
         if (selectedClip)
         {
             dragOffset = selectedClip->getPosition().getStart().inSeconds() - xToTime((float)e.x);
@@ -3846,17 +4417,64 @@ public:
         gainMenu.addItem (14, "Set Gain...", editable);
         gainMenu.addItem (15, "Reset to 0 dB", editable && gainDb != 0.0f);
 
+        const float pitchSt     = clip.getPitchChange();
+        const double speedRatio = clip.getSpeedRatio();
+        const bool followTempo  = clip.getAutoTempo();
+
+        juce::PopupMenu pitchMenu;
+        pitchMenu.addItem (40, "+12 st (+1 octave)", editable);
+        pitchMenu.addItem (41, "+7 st",              editable);
+        pitchMenu.addItem (42, "+1 st",              editable);
+        pitchMenu.addItem (43, "-1 st",              editable);
+        pitchMenu.addItem (44, "-7 st",              editable);
+        pitchMenu.addItem (45, "-12 st (-1 octave)", editable);
+        pitchMenu.addSeparator();
+        pitchMenu.addItem (46, "Set Pitch...",       editable);
+        pitchMenu.addItem (47, "Reset to 0 st",      editable && std::abs (pitchSt) > 1.0e-4f);
+
+        juce::PopupMenu speedMenu;
+        const bool speedEditable = editable && ! followTempo;
+        speedMenu.addItem (50, "0.50x (Half speed)",   speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 0.5));
+        speedMenu.addItem (51, "0.75x",                speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 0.75));
+        speedMenu.addItem (52, "1.00x (Normal)",       speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 1.0));
+        speedMenu.addItem (53, "1.25x",                speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 1.25));
+        speedMenu.addItem (54, "1.50x",                speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 1.5));
+        speedMenu.addItem (55, "2.00x (Double speed)", speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 2.0));
+        speedMenu.addSeparator();
+        speedMenu.addItem (56, "Set Speed...",         speedEditable);
+
+        auto& km = audioEngine.getKeymap();
         juce::PopupMenu m;
         m.addSectionHeader (clip.getName());
+        m.addItem (30, "Cut"       + km.menuHint ("clip.cut"),       editable);
+        m.addItem (31, "Copy"      + km.menuHint ("clip.copy"),      true);
+        m.addItem (32, "Paste"     + km.menuHint ("clip.paste"),     editable && audioEngine.hasCopiedClips());
+        m.addItem (33, "Duplicate" + km.menuHint ("clip.duplicate"), editable);
+        m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
+        m.addSeparator();
         m.addSubMenu ("Clip Gain (" + juce::String (gainDb, 1) + " dB)", gainMenu, editable);
+        m.addItem (16, "Show Gain Envelope", editable, ClipGainEnvelope::isShown (clip));
+        m.addItem (17, "Clear Gain Envelope", editable && ClipGainEnvelope::hasPoints (clip));
         m.addItem (1, "Normalise", editable);
         m.addItem (2, "Reverse", editable, clip.getIsReversed());
+        m.addSeparator();
+        m.addItem (3, "Follow Tempo", editable, followTempo);
+        m.addItem (4, "Warp Audio", editable, clip.getWarpTime());
+        m.addItem (5, "Reset Warp Markers", editable && clip.getWarpTime() && clip.getWarpTimeManager().getMarkers().size() > 2);
+        m.addSubMenu (juce::String ("Pitch (") + (pitchSt > 0.0f ? "+" : "") + juce::String (pitchSt, 1) + " st)", pitchMenu, editable);
+        m.addSubMenu ("Speed (" + (followTempo ? juce::String ("Follow Tempo") : juce::String (speedRatio, 2) + "x") + ")", speedMenu, speedEditable);
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
             [safe = juce::Component::SafePointer<Timeline> (this), id = clip.itemID] (int result)
             {
                 if (safe == nullptr || result == 0)
                     return;
+
+                if (result >= 30 && result <= 34)
+                {
+                    safe->handleClipEditMenuAction (result, id);
+                    return;
+                }
 
                 auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id));
                 if (wave == nullptr || isClipTrackFrozenOrFreezing (safe->audioEngine, wave))
@@ -3868,16 +4486,101 @@ public:
                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Normalise",
                                                                 "This clip is silent, or its audio file can't be read.");
                 }
-                else if (result == 2)  wave->setIsReversed (! wave->getIsReversed());
+                else if (result == 2)
+                {
+                    if (! wave->getIsReversed() && wave->getWarpTime())
+                        safe->audioEngine.setClipWarpEnabled (*wave, false);
+                    wave->setIsReversed (! wave->getIsReversed());
+                }
+                else if (result == 3)  safe->audioEngine.setClipAutoTempo (*wave, ! wave->getAutoTempo());
+                else if (result == 4)  safe->audioEngine.setClipWarpEnabled (*wave, ! wave->getWarpTime());
+                else if (result == 5)  safe->audioEngine.resetClipWarpMarkers (*wave);
                 else if (result == 10) wave->setGainDB (wave->getGainDB() + 3.0f);
                 else if (result == 11) wave->setGainDB (wave->getGainDB() + 1.0f);
                 else if (result == 12) wave->setGainDB (wave->getGainDB() - 1.0f);
                 else if (result == 13) wave->setGainDB (wave->getGainDB() - 3.0f);
                 else if (result == 15) wave->setGainDB (0.0f);
                 else if (result == 14) safe->askForClipGain (id);
+                else if (result == 16) ClipGainEnvelope::setShown (*wave, ! ClipGainEnvelope::isShown (*wave));
+                else if (result == 17)
+                {
+                    safe->audioEngine.getUndoManager().beginNewTransaction ("Clear Clip Gain Envelope");
+                    ClipGainEnvelope::clearPoints (*wave, &safe->audioEngine.getUndoManager());
+                }
+                else if (result == 40) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 12.0f);
+                else if (result == 41) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 7.0f);
+                else if (result == 42) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 1.0f);
+                else if (result == 43) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 1.0f);
+                else if (result == 44) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 7.0f);
+                else if (result == 45) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 12.0f);
+                else if (result == 46) safe->askForClipPitch (id);
+                else if (result == 47) safe->audioEngine.setClipPitchSemitones (*wave, 0.0f);
+                else if (result == 50) safe->audioEngine.setClipSpeedRatio (*wave, 0.5);
+                else if (result == 51) safe->audioEngine.setClipSpeedRatio (*wave, 0.75);
+                else if (result == 52) safe->audioEngine.setClipSpeedRatio (*wave, 1.0);
+                else if (result == 53) safe->audioEngine.setClipSpeedRatio (*wave, 1.25);
+                else if (result == 54) safe->audioEngine.setClipSpeedRatio (*wave, 1.5);
+                else if (result == 55) safe->audioEngine.setClipSpeedRatio (*wave, 2.0);
+                else if (result == 56) safe->askForClipSpeed (id);
 
                 safe->requestTimelineRefresh (false);
             });
+    }
+
+    void showClipContextMenu (tracktion::Clip& clip, juce::Point<int> screenPos)
+    {
+        const bool editable = ! isClipTrackFrozenOrFreezing (audioEngine, &clip);
+        auto& km = audioEngine.getKeymap();
+
+        juce::PopupMenu m;
+        m.addSectionHeader (clip.getName());
+        m.addItem (30, "Cut"       + km.menuHint ("clip.cut"),       editable);
+        m.addItem (31, "Copy"      + km.menuHint ("clip.copy"),      true);
+        m.addItem (32, "Paste"     + km.menuHint ("clip.paste"),     editable && audioEngine.hasCopiedClips());
+        m.addItem (33, "Duplicate" + km.menuHint ("clip.duplicate"), editable);
+        m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
+            [safe = juce::Component::SafePointer<Timeline> (this), id = clip.itemID] (int result)
+            {
+                if (safe != nullptr && result != 0)
+                    safe->handleClipEditMenuAction (result, id);
+            });
+    }
+
+    void handleClipEditMenuAction (int result, tracktion::EditItemID contextClipId)
+    {
+        auto clips = getSelectedClips();
+        if (clips.isEmpty())
+            if (auto* c = tracktion::findClipForID (audioEngine.getEdit(), contextClipId))
+                clips.add (c);
+
+        if (result == 31)
+        {
+            audioEngine.copyClips (clips);
+        }
+        else if (result == 30)
+        {
+            if (audioEngine.cutClips (clips))
+                clearSelectedClip();
+        }
+        else if (result == 32)
+        {
+            tracktion::Track* dst = nullptr;
+            if (auto* c = tracktion::findClipForID (audioEngine.getEdit(), contextClipId))
+                dst = c->getTrack();
+            setSelectedClips (audioEngine.pasteClips (dst, audioEngine.getTransportPosition()));
+        }
+        else if (result == 33)
+        {
+            setSelectedClips (audioEngine.duplicateClips (clips));
+        }
+        else if (result == 34)
+        {
+            deleteSelectedClips();
+        }
+
+        requestTimelineRefresh (false);
     }
 
     void askForClipGain (tracktion::EditItemID id)
@@ -3899,6 +4602,54 @@ public:
                 if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
                 {
                     w->setGainDB (owned->getTextEditorContents ("db").getFloatValue());
+                    safe->requestTimelineRefresh (false);
+                }
+            }), false);
+    }
+
+    void askForClipPitch (tracktion::EditItemID id)
+    {
+        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), id));
+        if (wave == nullptr)
+            return;
+
+        auto* alert = new juce::AlertWindow ("Clip Pitch", "Pitch shift in semitones (-48 to +48):", juce::AlertWindow::NoIcon);
+        alert->addTextEditor ("st", juce::String (wave->getPitchChange(), 1));
+        alert->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        alert->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe = juce::Component::SafePointer<Timeline> (this), alert, id] (int r)
+            {
+                std::unique_ptr<juce::AlertWindow> owned (alert);
+                if (safe == nullptr || r != 1)
+                    return;
+                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
+                {
+                    safe->audioEngine.setClipPitchSemitones (*w, owned->getTextEditorContents ("st").getFloatValue());
+                    safe->requestTimelineRefresh (false);
+                }
+            }), false);
+    }
+
+    void askForClipSpeed (tracktion::EditItemID id)
+    {
+        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), id));
+        if (wave == nullptr)
+            return;
+
+        auto* alert = new juce::AlertWindow ("Clip Speed", "Playback speed ratio (0.25 to 4.00):", juce::AlertWindow::NoIcon);
+        alert->addTextEditor ("speed", juce::String (wave->getSpeedRatio(), 2));
+        alert->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        alert->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe = juce::Component::SafePointer<Timeline> (this), alert, id] (int r)
+            {
+                std::unique_ptr<juce::AlertWindow> owned (alert);
+                if (safe == nullptr || r != 1)
+                    return;
+                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
+                {
+                    safe->audioEngine.setClipSpeedRatio (*w, owned->getTextEditorContents ("speed").getDoubleValue());
                     safe->requestTimelineRefresh (false);
                 }
             }), false);
@@ -4027,8 +4778,12 @@ public:
                     selectedIds.removeString (track->itemID.toString());
                     // Clear selection before delete: clips on this track are destroyed and
                     // selectedClip would otherwise dangle until parentChanged runs.
+                    if (auto* ct = dynamic_cast<tracktion::ClipTrack*> (track))
+                        for (auto* c : ct->getClips())
+                            if (c != nullptr)
+                                extraSelectedClipIDs.erase (c->itemID);
                     if (selectedClip != nullptr && selectedClip->getTrack() == track)
-                        clearSelectedClip();
+                        setSelectedClip (nullptr, true);
                     audioEngine.deleteTrack (track);
                     if (onTrackSelected) onTrackSelected (nullptr);
                     repaint();
@@ -4289,6 +5044,90 @@ public:
             return;
         }
 
+        if (dragMode == DragMode::clipGainPoint && draggingGainEnvClipID.isValid() && draggingGainEnvPointIdx >= 0)
+        {
+            if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), draggingGainEnvClipID)))
+            {
+                if (! isClipTrackFrozenOrFreezing (audioEngine, wave))
+                {
+                    const auto oldClipArea    = getClipPaintBounds (*wave);
+                    const auto oldTooltipArea = currentTooltip.isValid ? currentTooltip.bounds : juce::Rectangle<int>();
+                    const auto envArea        = clipGainCurveArea (getWaveClipBodyBounds (*wave));
+                    const double clipLen      = wave->getPosition().getLength().inSeconds();
+                    const double newRelT      = clipGainXToTime ((float) e.x, clipLen, envArea);
+
+                    float newDb = 0.0f;
+                    if (e.mods.isShiftDown())
+                    {
+                        newDb = juce::jlimit (ClipGainEnvelope::kMinDb, ClipGainEnvelope::kMaxDb,
+                                              gainEnvDragStartDb - (float) (e.y - gainEnvDragStartY) * 0.05f);
+                    }
+                    else
+                    {
+                        newDb = clipGainYToDb ((float) e.y, envArea);
+                        gainEnvDragStartY  = e.y;
+                        gainEnvDragStartDb = newDb;
+                    }
+
+                    draggingGainEnvPointIdx = ClipGainEnvelope::movePoint (*wave, draggingGainEnvPointIdx,
+                                                                           newRelT, newDb, &audioEngine.getUndoManager());
+                    repaint (oldClipArea.getUnion (getClipPaintBounds (*wave)));
+                    if (! oldTooltipArea.isEmpty())
+                        repaint (oldTooltipArea);
+                    if (currentTooltip.isValid)
+                        repaint (currentTooltip.bounds);
+                }
+            }
+            return;
+        }
+
+        if (dragMode == DragMode::warpMarker && draggingWarpClipID.isValid() && draggingWarpMarkerIdx >= 0)
+        {
+            if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), draggingWarpClipID)))
+            {
+                if (! isClipTrackFrozenOrFreezing (audioEngine, wave) && wave->getWarpTime())
+                {
+                    const auto oldClipArea    = getClipPaintBounds (*wave);
+                    const auto oldTooltipArea = currentTooltip.isValid ? currentTooltip.bounds : juce::Rectangle<int>();
+                    const auto cb             = getWaveClipBodyBounds (*wave);
+                    const double effSpeed     = getEffectiveWaveSpeed (*wave);
+                    double targetWarp         = screenXToWarpTime (*wave, effSpeed, (float) e.x, cb);
+
+                    if (! e.mods.isShiftDown() && ! e.mods.isAltDown())
+                    {
+                        const auto& markers = wave->getWarpTimeManager().getMarkers();
+                        if (draggingWarpMarkerIdx < markers.size())
+                        {
+                            const double unwarpedSrc = markers.getUnchecked (draggingWarpMarkerIdx)->sourceTime.inSeconds();
+                            const float srcX = warpTimeToScreenX (*wave, effSpeed, unwarpedSrc, cb);
+                            if (std::abs ((float) e.x - srcX) <= 4.0f)
+                            {
+                                targetWarp = unwarpedSrc;
+                            }
+                            else if (snapEnabled && snapInterval > 0.0)
+                            {
+                                auto& ts = audioEngine.getEdit().tempoSequence;
+                                const double clipStart = wave->getPosition().getStart().inSeconds();
+                                const double editT     = clipStart + warpTimeToClipRelTime (*wave, effSpeed, targetWarp);
+                                const double beats     = ts.toBeats (tracktion::TimePosition::fromSeconds (juce::jmax (0.0, editT))).inBeats();
+                                const double snappedB  = std::round (beats / snapInterval) * snapInterval;
+                                const double snappedT  = ts.toTime (tracktion::BeatPosition::fromBeats (snappedB)).inSeconds();
+                                targetWarp = juce::jmax (0.0, clipRelTimeToWarpTime (*wave, effSpeed, snappedT - clipStart));
+                            }
+                        }
+                    }
+
+                    audioEngine.moveClipWarpMarker (*wave, draggingWarpMarkerIdx, targetWarp, false);
+                    repaint (oldClipArea.getUnion (getClipPaintBounds (*wave)));
+                    if (! oldTooltipArea.isEmpty())
+                        repaint (oldTooltipArea);
+                    if (currentTooltip.isValid)
+                        repaint (currentTooltip.bounds);
+                }
+            }
+            return;
+        }
+
         if (selectedClip && dragMode != DragMode::none) {
             if (isClipTrackFrozenOrFreezing (audioEngine, selectedClip))
             {
@@ -4410,6 +5249,7 @@ public:
     double snapInterval = 1.0;
     EditTool activeTool = EditTool::select;
     tracktion::Clip* selectedClip = nullptr;
+    std::set<tracktion::EditItemID> extraSelectedClipIDs;
     juce::ValueTree selectedClipState;
     bool selectedClipRebindPending = false;
     tracktion::Track* trackBeingRenamed = nullptr;
@@ -4560,7 +5400,14 @@ public:
         // can move the clip to another track or crossfade its neighbours, so
         // bring the whole view up to date once here.
         if (isClipEditDrag (dragMode))
+        {
+            currentTooltip.isValid  = false;
+            draggingGainEnvClipID   = {};
+            draggingGainEnvPointIdx = -1;
+            draggingWarpClipID      = {};
+            draggingWarpMarkerIdx   = -1;
             repaint();
+        }
 
         dragMode = DragMode::none;
     }
@@ -4685,6 +5532,68 @@ public:
                     {
                         // Delete unwanted wave clips on MIDI tracks
                         existingClip->removeFromParent();
+                        repaint();
+                        return;
+                    }
+                    else if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (existingClip);
+                             wave != nullptr && (wave->getWarpTime() || ClipGainEnvelope::isShown (*wave)))
+                    {
+                        const auto cb = getWaveClipBodyBounds (*wave);
+                        const bool gainShown = ClipGainEnvelope::isShown (*wave);
+                        const bool addWarpHere = wave->getWarpTime()
+                                              && (! gainShown || (float) e.y <= cb.getY() + 18.0f);
+
+                        if (addWarpHere)
+                        {
+                            auto& wtm = wave->getWarpTimeManager();
+                            const double effSpeed = getEffectiveWaveSpeed (*wave);
+                            double warpT = screenXToWarpTime (*wave, effSpeed, (float) e.x, cb);
+
+                            // Snap to the nearest detected transient within 7 px unless Shift is held.
+                            if (! e.mods.isShiftDown())
+                            {
+                                const auto transients = wtm.getTransientTimes();
+                                float bestDist = 7.5f;
+                                for (const auto& tr : transients.second)
+                                {
+                                    const double tw = wtm.sourceTimeToWarpTime (tr).inSeconds();
+                                    const float tx  = warpTimeToScreenX (*wave, effSpeed, tw, cb);
+                                    const float d   = std::abs ((float) e.x - tx);
+                                    if (d <= 7.0f && d < bestDist)
+                                    {
+                                        bestDist = d;
+                                        warpT = tw;
+                                    }
+                                }
+                            }
+
+                            const double srcT = wtm.warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (warpT)).inSeconds();
+                            audioEngine.insertClipWarpMarker (*wave, srcT, warpT);
+                        }
+                        else if (gainShown)
+                        {
+                            const auto envArea = clipGainCurveArea (cb);
+                            const int hitPt = hitTestClipGainPoint (*wave, envArea, e.getPosition());
+                            if (hitPt >= 0)
+                            {
+                                const auto pts = ClipGainEnvelope::getPoints (*wave);
+                                if (hitPt < (int) pts.size())
+                                {
+                                    audioEngine.getUndoManager().beginNewTransaction ("Reset Clip Gain Point");
+                                    ClipGainEnvelope::movePoint (*wave, hitPt, pts[(size_t) hitPt].timeSecs, 0.0f, &audioEngine.getUndoManager());
+                                }
+                            }
+                            else
+                            {
+                                const double clipLen = wave->getPosition().getLength().inSeconds();
+                                const double relT    = clipGainXToTime ((float) e.x, clipLen, envArea);
+                                const float db       = clipGainYToDb ((float) e.y, envArea);
+                                audioEngine.getUndoManager().beginNewTransaction ("Add Clip Gain Point");
+                                ClipGainEnvelope::addPoint (*wave, relT, db, &audioEngine.getUndoManager());
+                            }
+                        }
+
+                        setSelectedClip (wave, false);
                         repaint();
                         return;
                     }
@@ -4874,6 +5783,13 @@ private:
     float automationDragStartVal = 0.0f;
     int   automationDragStartY   = 0;
     bool automationGestureActive = false;
+    tracktion::EditItemID draggingGainEnvClipID;
+    int   draggingGainEnvPointIdx = -1;
+    float gainEnvDragStartDb      = 0.0f;
+    int   gainEnvDragStartY       = 0;
+    tracktion::EditItemID draggingWarpClipID;
+    int   draggingWarpMarkerIdx   = -1;
+    bool  transientPollScheduled  = false;
     bool dragging = false;
     tracktion::Track*      dragSourceTrack      = nullptr;
     int                    dropInsertBeforeRowIdx = -1;
@@ -5040,6 +5956,7 @@ private:
         double        pxPerSec      = 0.0;
         double        offset        = 0.0;     // clip offset into the source, seconds
         double        clipLen       = 0.0;
+        double        speed         = 1.0;
         int           width         = 0;       // whole waveform, pixels
         int           height        = 0;
         juce::int64   samplesLoaded = -1;
@@ -5047,6 +5964,7 @@ private:
         float         scale         = 1.0f;    // tiles are in physical pixels at this scale
         float         gain          = 1.0f;    // clip gain, as a vertical zoom
         bool          reversed      = false;
+        tracktion::HashCode warpHash = 0;      // non-zero when warped, tracks marker positions
     };
     std::map<uint64_t, WaveformCacheEntry> waveformCache;
     ClipFrameCache clipFrames;   // nine-slice clip bodies, see UI/ClipFrame.h

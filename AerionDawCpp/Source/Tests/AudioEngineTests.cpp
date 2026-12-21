@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../AudioEngine.h"
+#include "../Audio/ClipGainEnvelope.h"
 #include "../AutomationLanes.h"
 #include "../ProjectData.h"
 #include "../ScannerProcesses.h"
@@ -1137,6 +1138,550 @@ public:
             transport.freePlaybackContext();
             edit.engine.getDeviceManager().removeHostedAudioDeviceInterface();
             engine.deleteTrack (track);
+        }
+
+        beginTest ("copy, cut, paste and duplicate clips across tracks with automation and undo");
+        {
+            AudioEngineManager engine;
+            const bool savedFollow = engine.isAutomationFollowingClips();
+            const auto wav = writeTestWav ("aerion_clip_clipboard.wav", 3.0, 0.4f);
+
+            auto* t1 = engine.addAudioTrack();
+            auto* t2 = engine.addMidiTrack();
+            expect (t1 != nullptr && t2 != nullptr);
+
+            auto* wave = engine.insertAudioClipOnTrack (t1, wav, 1.0);
+            expect (wave != nullptr);
+            wave->setLength (tracktion::TimeDuration::fromSeconds (2.0), true);
+            wave->setGainDB (-4.5f);
+            wave->setFadeIn (tracktion::TimeDuration::fromSeconds (0.2));
+            wave->setIsReversed (true);
+
+            auto midiPtr = t2->insertMIDIClip ("Lead", tracktion::TimeRange (tracktion::TimePosition::fromSeconds (2.0),
+                                                                             tracktion::TimePosition::fromSeconds (4.0)), nullptr);
+            expect (midiPtr != nullptr);
+            midiPtr->getSequence().addNote (64, tracktion::BeatPosition::fromBeats (0.5),
+                                            tracktion::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+
+            auto* vol1 = engine.getAutomationParam (t1, AudioEngineManager::AutomationParamKind::Volume);
+            expect (vol1 != nullptr);
+            vol1->getCurve().addPoint (tracktion::TimePosition::fromSeconds (0.0), 0.2f, 0.0f);
+            vol1->getCurve().addPoint (tracktion::TimePosition::fromSeconds (1.1), 0.2f, 0.0f);
+            vol1->getCurve().addPoint (tracktion::TimePosition::fromSeconds (2.0), 0.85f, 0.0f);
+            vol1->getCurve().addPoint (tracktion::TimePosition::fromSeconds (2.9), 0.2f, 0.0f);
+            vol1->getCurve().addPoint (tracktion::TimePosition::fromSeconds (4.0), 0.2f, 0.0f);
+
+            engine.setAutomationFollowsClips (true);
+
+            // Copy across two tracks and paste onto t2 at 5.0 s (auto-creates a third track for the second clip).
+            expect (engine.copyClips ({ wave, midiPtr.get() }));
+            expect (engine.hasCopiedClips());
+
+            const auto pasted = engine.pasteClips (t2, 5.0);
+            expectEquals (pasted.size(), 2);
+            expect (engine.getAudioTracks().size() >= 3);
+
+            auto* pastedWave = dynamic_cast<tracktion::WaveAudioClip*> (pasted[0]);
+            auto* pastedMidi = dynamic_cast<tracktion::MidiClip*> (pasted[1]);
+            expect (pastedWave != nullptr && pastedMidi != nullptr);
+            if (pastedWave != nullptr && pastedMidi != nullptr)
+            {
+                expect (pastedWave->itemID != wave->itemID);
+                expect (pastedWave->getTrack() == t2);
+                expectWithinAbsoluteError (pastedWave->getPosition().getStart().inSeconds(), 5.0, 1.0e-3);
+                expectWithinAbsoluteError (pastedWave->getPosition().getLength().inSeconds(), 2.0, 1.0e-3);
+                expectWithinAbsoluteError (pastedWave->getGainDB(), -4.5f, 1.0e-3f);
+                expectWithinAbsoluteError (pastedWave->getFadeIn().inSeconds(), 0.2, 1.0e-3);
+                expect (pastedWave->getIsReversed());
+
+                auto* vol2 = engine.getAutomationParam (t2, AudioEngineManager::AutomationParamKind::Volume);
+                expect (vol2 != nullptr && vol2->getCurve().getNumPoints() > 0);
+                if (vol2 != nullptr)
+                    expectWithinAbsoluteError (vol2->getCurve().getValueAt (tracktion::TimePosition::fromSeconds (6.0)), 0.85f, 0.05f);
+
+                expect (pastedMidi->itemID != midiPtr->itemID);
+                expect (pastedMidi->getTrack() == engine.getAudioTracks()[2]);
+                expectWithinAbsoluteError (pastedMidi->getPosition().getStart().inSeconds(), 6.0, 1.0e-3);
+                expectEquals (pastedMidi->getSequence().getNotes().size(), 1);
+                if (! pastedMidi->getSequence().getNotes().isEmpty())
+                    expectEquals (pastedMidi->getSequence().getNotes()[0]->getNoteNumber(), 64);
+            }
+
+            // One undo step reverts the multi-track paste.
+            engine.undo();
+            expectEquals (t2->getClips().size(), 1);
+            engine.redo();
+            expectEquals (t2->getClips().size(), 2);
+            engine.undo();
+
+            // Duplicate places copies right after the selection's end (maxEnd - minStart = 4.0 - 1.0 = 3.0 s)
+            // and copies automation when Automation Follows Clips is on.
+            const auto duped = engine.duplicateClips ({ wave, midiPtr.get() });
+            expectEquals (duped.size(), 2);
+            if (duped.size() == 2)
+            {
+                expectWithinAbsoluteError (duped[0]->getPosition().getStart().inSeconds(), 4.0, 1.0e-3);
+                expectWithinAbsoluteError (duped[1]->getPosition().getStart().inSeconds(), 5.0, 1.0e-3);
+                expectWithinAbsoluteError (vol1->getCurve().getValueAt (tracktion::TimePosition::fromSeconds (5.0)), 0.85f, 0.05f);
+            }
+            engine.undo();
+            expectEquals (t1->getClips().size(), 1);
+            expectEquals (t2->getClips().size(), 1);
+
+            // Cut removes the clip and its automation bump; pasting with Automation Follows Clips off leaves automation untouched.
+            expect (engine.cutClips ({ wave }));
+            expectEquals (t1->getClips().size(), 0);
+            expectWithinAbsoluteError (vol1->getCurve().getValueAt (tracktion::TimePosition::fromSeconds (2.0)), 0.2f, 0.05f);
+
+            engine.setAutomationFollowsClips (false);
+            auto* t3 = engine.addAudioTrack();
+            auto* vol3 = engine.getAutomationParam (t3, AudioEngineManager::AutomationParamKind::Volume);
+            const auto pastedNoAuto = engine.pasteClips (t3, 0.0);
+            expectEquals (pastedNoAuto.size(), 1);
+            expect (vol3 != nullptr && vol3->getCurve().getNumPoints() == 0);
+
+            // Save and reload keeps the pasted clip.
+            const auto tempProj = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                      .getChildFile ("aerion_clip_paste_roundtrip.aerion");
+            tempProj.deleteFile();
+            engine.saveProject (tempProj);
+            {
+                AudioEngineManager reloaded;
+                reloaded.loadProject (tempProj);
+                expect (reloaded.getAudioTracks().size() >= 3);
+                auto* rt3 = reloaded.getAudioTracks().getLast();
+                expectEquals (rt3->getClips().size(), 1);
+                if (auto* rw = dynamic_cast<tracktion::WaveAudioClip*> (rt3->getClips()[0]))
+                {
+                    expectWithinAbsoluteError (rw->getGainDB(), -4.5f, 1.0e-3f);
+                    expect (rw->getIsReversed());
+                }
+            }
+
+            tempProj.deleteFile();
+            wav.deleteFile();
+            engine.setAutomationFollowsClips (savedFollow);
+        }
+
+        beginTest ("Mackie Control surface + XT extenders drive tracks and persist settings");
+        {
+            AudioEngineManager engine;
+            const bool savedEnabled = engine.isMackieControlEnabled();
+            const int  savedXtCount = engine.getMackieExtenderCount();
+            juce::StringArray savedIns, savedOuts;
+            {
+                engine.setMackieExtenderCount (AudioEngineManager::kMaxMackieExtenders);
+                for (const auto& u : engine.getMackieControlUnits())
+                {
+                    savedIns.add (u.midiInput);
+                    savedOuts.add (u.midiOutput);
+                }
+            }
+
+            engine.setMackieControlEnabled (true);
+            engine.setMackieExtenderCount (1);
+            engine.setMackieUnitMidiInput  (0, "Aerion Test MCU In");
+            engine.setMackieUnitMidiOutput (0, "Aerion Test MCU Out");
+            engine.setMackieUnitMidiInput  (1, "Aerion Test XT1 In");
+            engine.setMackieUnitMidiOutput (1, "Aerion Test XT1 Out");
+
+            const auto units = engine.getMackieControlUnits();
+            expectEquals (units.size(), 2);
+            if (units.size() == 2)
+            {
+                expectEquals (units[0].name, juce::String ("Mackie Control Universal"));
+                expect (units[1].name.contains ("XT #1"));
+                expectEquals (units[0].midiInput,  juce::String ("Aerion Test MCU In"));
+                expectEquals (units[0].midiOutput, juce::String ("Aerion Test MCU Out"));
+                expectEquals (units[1].midiInput,  juce::String ("Aerion Test XT1 In"));
+                expectEquals (units[1].midiOutput, juce::String ("Aerion Test XT1 Out"));
+            }
+
+            // A fresh engine restores enabled state, XT count and saved ports.
+            {
+                AudioEngineManager second;
+                expect (second.isMackieControlEnabled());
+                expectEquals (second.getMackieExtenderCount(), 1);
+                const auto restored = second.getMackieControlUnits();
+                expectEquals (restored.size(), 2);
+                if (restored.size() == 2)
+                {
+                    expectEquals (restored[0].midiInput,  juce::String ("Aerion Test MCU In"));
+                    expectEquals (restored[1].midiOutput, juce::String ("Aerion Test XT1 Out"));
+                }
+            }
+
+            // Add 10 tracks so main MCU covers Ch 1-8 and XT #1 covers Ch 9-10.
+            juce::Array<tracktion::AudioTrack*> tracks;
+            for (int i = 0; i < 10; ++i)
+                tracks.add (engine.addAudioTrack());
+
+            auto* mcuCtrl = engine.getMackieController (0);
+            auto* xt1Ctrl = engine.getMackieController (1);
+            expect (mcuCtrl != nullptr && xt1Ctrl != nullptr);
+
+            if (mcuCtrl != nullptr && xt1Ctrl != nullptr)
+            {
+                // MCU Mute Ch 1 (note 0x10), Solo Ch 1 (note 0x08), Fader Ch 1 (pitch wheel ch 1).
+                const float initialDb = engine.getTrackVolumeDb (tracks[0]);
+                mcuCtrl->getControlSurface().acceptMidiMessage (0, juce::MidiMessage::noteOn (1, 0x10, (juce::uint8) 127));
+                expect (tracks[0]->isMuted (false), "MCU Mute Ch 1 did not mute Track 1");
+
+                mcuCtrl->getControlSurface().acceptMidiMessage (0, juce::MidiMessage::noteOn (1, 0x08, (juce::uint8) 127));
+                expect (tracks[0]->isSolo (false), "MCU Solo Ch 1 did not solo Track 1");
+
+                mcuCtrl->getControlSurface().acceptMidiMessage (0, juce::MidiMessage::pitchWheel (1, 4096));
+                expect (std::abs (engine.getTrackVolumeDb (tracks[0]) - initialDb) > 1.0f, "MCU Fader Ch 1 did not move Track 1 volume");
+
+                // XT #1 Ch 1 maps to Track 9 (tracks[8]).
+                expect (! tracks[8]->isMuted (false));
+                xt1Ctrl->getControlSurface().acceptMidiMessage (0, juce::MidiMessage::noteOn (1, 0x10, (juce::uint8) 127));
+                expect (tracks[8]->isMuted (false), "XT #1 Mute Ch 1 did not mute Track 9");
+            }
+
+            // Replacing the Edit re-attaches ExternalControllerManager; disabling detaches it.
+            engine.createNewProject();
+            expect (engine.getEngine().getExternalControllerManager().isAttachedToEdit (engine.getEdit()));
+            engine.setMackieControlEnabled (false);
+            expect (! engine.getEngine().getExternalControllerManager().isAttachedToEdit (engine.getEdit()));
+
+            // Restore user's original control-surface settings.
+            engine.setMackieExtenderCount (AudioEngineManager::kMaxMackieExtenders);
+            for (int i = 0; i < savedIns.size(); ++i)
+            {
+                engine.setMackieUnitMidiInput  (i, savedIns[i]);
+                engine.setMackieUnitMidiOutput (i, savedOuts[i]);
+            }
+            engine.setMackieExtenderCount (savedXtCount);
+            engine.setMackieControlEnabled (savedEnabled);
+        }
+
+        beginTest ("SoundTouch time-stretch: speed, pitch and Follow Tempo stretch audio");
+        {
+            AudioEngineManager engine;
+            const auto wav = writeTestWav ("aerion_timestretch.wav", 2.0, 0.5f);
+
+            engine.setTempo (120.0);
+            auto* track = engine.addAudioTrack();
+            expect (track != nullptr);
+
+            auto* stretched = engine.insertAudioClipOnTrack (track, wav, 0.0);
+            auto* unstretched = engine.insertAudioClipOnTrack (track, wav, 6.0);
+            expect (stretched != nullptr && unstretched != nullptr);
+
+            // Speed ratio rescales clip length and enables SoundTouch; undo restores both.
+            engine.setClipSpeedRatio (*stretched, 2.0);
+            expectWithinAbsoluteError (stretched->getSpeedRatio(), 2.0, 1.0e-4);
+            expectWithinAbsoluteError (stretched->getPosition().getLength().inSeconds(), 1.0, 1.0e-3);
+            expect (stretched->getTimeStretchMode() == tracktion::TimeStretcher::soundtouchBetter);
+            engine.undo();
+            expectWithinAbsoluteError (stretched->getSpeedRatio(), 1.0, 1.0e-4);
+            expectWithinAbsoluteError (stretched->getPosition().getLength().inSeconds(), 2.0, 1.0e-3);
+
+            // Pitch shift clamps within +-48 st, keeps length and uses SoundTouch.
+            engine.setClipPitchSemitones (*stretched, 60.0f);
+            expectWithinAbsoluteError (stretched->getPitchChange(), 48.0f, 1.0e-3f);
+            engine.setClipPitchSemitones (*stretched, 7.0f);
+            expectWithinAbsoluteError (stretched->getPitchChange(), 7.0f, 1.0e-3f);
+            expectWithinAbsoluteError (stretched->getPosition().getLength().inSeconds(), 2.0, 1.0e-3);
+            expect (stretched->getTimeStretchMode() == tracktion::TimeStretcher::soundtouchBetter);
+
+            // Follow Tempo stretches the clip from 2.0 s to 4.0 s when tempo drops 120 -> 60 BPM,
+            // while the clip without Follow Tempo stays 2.0 s long.
+            engine.setClipAutoTempo (*stretched, true);
+            expect (stretched->getAutoTempo());
+            engine.setTempo (60.0);
+            expectWithinAbsoluteError (stretched->getPosition().getLength().inSeconds(), 4.0, 1.0e-2);
+            expectWithinAbsoluteError (unstretched->getPosition().getLength().inSeconds(), 2.0, 1.0e-2);
+
+            // Real-time SoundTouch render through the hosted audio interface: the 2.0 s source
+            // produces stretched audio well past 2.5 s (into [2.5 s .. 3.5 s]).
+            stretched->setUsesProxy (false);
+            auto& edit = engine.getEdit();
+            auto& dm = edit.engine.getDeviceManager();
+            auto& hosted = dm.getHostedAudioDeviceInterface();
+            tracktion::HostedAudioDeviceInterface::Parameters params;
+            params.sampleRate = 44100.0;
+            params.blockSize = 256;
+            params.inputChannels = 0;
+            params.outputChannels = 2;
+            params.useMidiDevices = false;
+            hosted.initialise (params);
+            hosted.prepareToPlay (44100.0, 256);
+            dm.dispatchPendingUpdates();
+
+            auto& transport = edit.getTransport();
+            transport.ensureContextAllocated (true);
+            transport.setPosition (tracktion::TimePosition::fromSeconds (2.6));
+            transport.play (false);
+
+            juce::AudioBuffer<float> block (2, 256);
+            juce::MidiBuffer midi;
+            float maxAbsSample = 0.0f;
+            for (int b = 0; b < 80; ++b)
+            {
+                block.clear();
+                midi.clear();
+                hosted.processBlock (block, midi);
+                maxAbsSample = juce::jmax (maxAbsSample, block.getMagnitude (0, 256));
+                // The stretched (SoundTouch) reader is fed by Tracktion's background file
+                // cache. An optimised build renders these blocks far faster than real time
+                // and outruns it, reading silence, so pace the loop like a real device would.
+                juce::Thread::sleep (6);
+            }
+            expect (maxAbsSample > 0.02f, "Stretched 2 s clip was silent at 2.6..3.1 s after 120->60 BPM change");
+
+            transport.stop (false, true);
+            transport.freePlaybackContext();
+            dm.removeHostedAudioDeviceInterface();
+
+            // Save and reload preserves Follow Tempo and pitch shift.
+            const auto tempProj = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                      .getChildFile ("aerion_timestretch_roundtrip.aerion");
+            tempProj.deleteFile();
+            engine.saveProject (tempProj);
+            {
+                AudioEngineManager reloaded;
+                reloaded.loadProject (tempProj);
+                expect (! reloaded.getAudioTracks().isEmpty());
+                if (! reloaded.getAudioTracks().isEmpty() && ! reloaded.getAudioTracks()[0]->getClips().isEmpty())
+                {
+                    auto* rw = dynamic_cast<tracktion::WaveAudioClip*> (reloaded.getAudioTracks()[0]->getClips()[0]);
+                    expect (rw != nullptr);
+                    if (rw != nullptr)
+                    {
+                        expect (rw->getAutoTempo());
+                        expectWithinAbsoluteError (rw->getPitchChange(), 7.0f, 1.0e-3f);
+                    }
+                }
+            }
+
+            tempProj.deleteFile();
+            wav.deleteFile();
+        }
+
+        beginTest ("Clip gain envelope attenuates and boosts audio in real time, moves with clip, and round-trips");
+        {
+            AudioEngineManager engine;
+            const auto wav = writeTestWav ("aerion_clip_gain_env.wav", 2.0, 0.25f);
+
+            auto* track = engine.addAudioTrack();
+            expect (track != nullptr);
+
+            auto* clip = engine.insertAudioClipOnTrack (track, wav, 0.0);
+            expect (clip != nullptr);
+            clip->setUsesProxy (false);
+
+            ClipGainEnvelope::setShown (*clip, true);
+            expect (ClipGainEnvelope::isShown (*clip));
+            expect (! ClipGainEnvelope::hasPoints (*clip));
+
+            auto* um = &engine.getUndoManager();
+            um->beginNewTransaction ("Add Clip Gain Points");
+            ClipGainEnvelope::addPoint (*clip, 0.0,  -60.0f,   um);
+            ClipGainEnvelope::addPoint (*clip, 0.8,  -60.0f,   um);
+            ClipGainEnvelope::addPoint (*clip, 0.85,  6.0206f, um);
+            ClipGainEnvelope::addPoint (*clip, 2.0,   6.0206f, um);
+
+            expect (ClipGainEnvelope::hasPoints (*clip));
+            expectEquals ((int) ClipGainEnvelope::getPoints (*clip).size(), 4);
+            expectWithinAbsoluteError (ClipGainEnvelope::evaluateDb (*clip, 0.4), -60.0f,   1.0e-3f);
+            expectWithinAbsoluteError (ClipGainEnvelope::evaluateDb (*clip, 1.4),  6.0206f, 1.0e-3f);
+
+            auto& edit = engine.getEdit();
+            auto& dm   = edit.engine.getDeviceManager();
+            auto& hosted = dm.getHostedAudioDeviceInterface();
+            tracktion::HostedAudioDeviceInterface::Parameters params;
+            params.sampleRate     = 44100.0;
+            params.blockSize      = 256;
+            params.inputChannels  = 0;
+            params.outputChannels = 2;
+            params.useMidiDevices = false;
+            hosted.initialise (params);
+            hosted.prepareToPlay (44100.0, 256);
+            dm.dispatchPendingUpdates();
+
+            auto measurePeakAt = [&] (double startSecs, int numBlocks = 30) -> float
+            {
+                auto& transport = edit.getTransport();
+                transport.stop (false, true);
+                transport.freePlaybackContext();
+                transport.setPosition (tracktion::TimePosition::fromSeconds (startSecs));
+                transport.ensureContextAllocated (true);
+                transport.play (false);
+
+                juce::AudioBuffer<float> block (2, 256);
+                juce::MidiBuffer midi;
+                float peak = 0.0f;
+                for (int b = 0; b < numBlocks; ++b)
+                {
+                    block.clear();
+                    midi.clear();
+                    hosted.processBlock (block, midi);
+                    if (b >= 4) // skip initial graph fade-in block
+                        peak = juce::jmax (peak, block.getMagnitude (0, 256));
+                }
+                transport.stop (false, true);
+                return peak;
+            };
+
+            // [0.0 .. 0.8 s] is muted (-60 dB -> 0 gain); [0.85 .. 2.0 s] is boosted +6.02 dB (0.25 -> ~0.50).
+            expect (measurePeakAt (0.15) < 1.0e-4f, "Muted clip gain envelope region should be silent");
+            expectWithinAbsoluteError (measurePeakAt (1.10), 0.50f, 0.05f);
+
+            // Moving the clip to 3.0 s shifts the clip-relative envelope along with it.
+            clip->setStart (tracktion::TimePosition::fromSeconds (3.0), false, true);
+            expect (measurePeakAt (3.15) < 1.0e-4f, "Moved clip muted region should stay silent at 3.15 s");
+            expectWithinAbsoluteError (measurePeakAt (4.10), 0.50f, 0.05f);
+
+            // Copy & paste to 6.0 s carries both the envelope points and the clip plugin.
+            expect (engine.copyClips ({ clip }));
+            auto pasted = engine.pasteClips (track, 6.0);
+            expectEquals (pasted.size(), 1);
+            if (auto* pw = dynamic_cast<tracktion::WaveAudioClip*> (pasted[0]))
+            {
+                pw->setUsesProxy (false);
+                expectEquals ((int) ClipGainEnvelope::getPoints (*pw).size(), 4);
+                expect (measurePeakAt (6.15) < 1.0e-4f);
+                expectWithinAbsoluteError (measurePeakAt (7.10), 0.50f, 0.05f);
+            }
+
+            edit.getTransport().freePlaybackContext();
+            dm.removeHostedAudioDeviceInterface();
+
+            // Undo / Redo of clearing the envelope.
+            um->beginNewTransaction ("Clear Clip Gain Points");
+            ClipGainEnvelope::clearPoints (*clip, um);
+            expect (! ClipGainEnvelope::hasPoints (*clip));
+            engine.undo();
+            expectEquals ((int) ClipGainEnvelope::getPoints (*clip).size(), 4);
+            engine.redo();
+            expect (! ClipGainEnvelope::hasPoints (*clip));
+            engine.undo();
+            expectEquals ((int) ClipGainEnvelope::getPoints (*clip).size(), 4);
+
+            // Save and reload preserves shown flag, points and clip plugin.
+            const auto tempProj = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                      .getChildFile ("aerion_clip_gain_env_roundtrip.aerion");
+            tempProj.deleteFile();
+            engine.saveProject (tempProj);
+            {
+                AudioEngineManager reloaded;
+                reloaded.loadProject (tempProj);
+                expect (! reloaded.getAudioTracks().isEmpty());
+                if (! reloaded.getAudioTracks().isEmpty() && ! reloaded.getAudioTracks()[0]->getClips().isEmpty())
+                {
+                    auto* rw = dynamic_cast<tracktion::WaveAudioClip*> (reloaded.getAudioTracks()[0]->getClips()[0]);
+                    expect (rw != nullptr);
+                    if (rw != nullptr)
+                    {
+                        expect (ClipGainEnvelope::isShown (*rw));
+                        expectEquals ((int) ClipGainEnvelope::getPoints (*rw).size(), 4);
+                        expectWithinAbsoluteError (ClipGainEnvelope::evaluateDb (*rw, 1.4), 6.0206f, 1.0e-3f);
+                    }
+                }
+            }
+
+            tempProj.deleteFile();
+            wav.deleteFile();
+        }
+
+        beginTest ("Audio clip warp markers remap source-to-warp timing, undo and survive save and reload");
+        {
+            AudioEngineManager engine;
+            const auto wav = writeTestWav ("aerion_warp_markers.wav", 2.0, 0.35f);
+
+            auto* track = engine.addAudioTrack();
+            expect (track != nullptr);
+
+            auto* clip = engine.insertAudioClipOnTrack (track, wav, 0.0);
+            expect (clip != nullptr);
+            expect (! clip->getWarpTime());
+
+            engine.setClipWarpEnabled (*clip, true);
+            expect (clip->getWarpTime());
+            expect (clip->getTimeStretchMode() == tracktion::TimeStretcher::soundtouchBetter);
+
+            auto& wtm = clip->getWarpTimeManager();
+            expectEquals (wtm.getMarkers().size(), 2);
+
+            // Insert an interior marker at 1.0 s source / 1.0 s warp, then drag it to 1.5 s warp:
+            // [0..1.0 s] source now stretches over [0..1.5 s] warp, and [1.0..2.0 s] compresses into [1.5..2.0 s].
+            const int idx = engine.insertClipWarpMarker (*clip, 1.0, 1.0);
+            expectEquals (idx, 1);
+            expectEquals (wtm.getMarkers().size(), 3);
+
+            const double movedWarp = engine.moveClipWarpMarker (*clip, 1, 1.5, true);
+            expectWithinAbsoluteError (movedWarp, 1.5, 1.0e-4);
+            expectWithinAbsoluteError (wtm.warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (0.75)).inSeconds(), 0.50, 1.0e-3);
+            expectWithinAbsoluteError (wtm.warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (1.75)).inSeconds(), 1.50, 1.0e-3);
+            expectWithinAbsoluteError (wtm.sourceTimeToWarpTime (tracktion::TimePosition::fromSeconds (0.50)).inSeconds(), 0.75, 1.0e-3);
+            expectWithinAbsoluteError (wtm.sourceTimeToWarpTime (tracktion::TimePosition::fromSeconds (1.50)).inSeconds(), 1.75, 1.0e-3);
+
+            // Tracktion's WarpTimeRenderJob renders warped clips asynchronously on the message loop
+            // from AudioSegmentList::create(clip, wtm, sourceFile); verify the generated segments directly.
+            {
+                const tracktion::AudioFile srcFile (engine.getEngine(), clip->getOriginalFile());
+                auto segList = tracktion::AudioSegmentList::create (*clip, wtm, srcFile);
+                expect (segList != nullptr);
+                if (segList != nullptr)
+                {
+                    const auto& segs = segList->getSegments();
+                    expectEquals (segs.size(), 2);
+                    if (segs.size() == 2)
+                    {
+                        expectWithinAbsoluteError (segs[0].getRange().getStart().inSeconds(),  0.0, 0.02);
+                        expectWithinAbsoluteError (segs[0].getRange().getEnd().inSeconds(),    1.5, 0.02);
+                        expectWithinAbsoluteError (segs[1].getRange().getStart().inSeconds(),  1.5, 0.02);
+                        expectWithinAbsoluteError (segs[1].getRange().getEnd().inSeconds(),    2.0, 0.02);
+                        expect (segs[0].getStretchRatio() < 1.0f && segs[1].getStretchRatio() > 1.0f);
+                    }
+                }
+            }
+
+            // Undo / Redo of moving and removing the interior warp marker.
+            engine.undo();
+            expectWithinAbsoluteError (wtm.getMarkers()[1]->warpTime.inSeconds(), 1.0, 1.0e-4);
+            engine.redo();
+            expectWithinAbsoluteError (wtm.getMarkers()[1]->warpTime.inSeconds(), 1.5, 1.0e-4);
+
+            engine.removeClipWarpMarker (*clip, 1);
+            expectEquals (wtm.getMarkers().size(), 2);
+            engine.undo();
+            expectEquals (wtm.getMarkers().size(), 3);
+            expectWithinAbsoluteError (wtm.getMarkers()[1]->warpTime.inSeconds(), 1.5, 1.0e-4);
+
+            // Save and reload round-trips warpTime and all warp markers.
+            const auto tempProj = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                      .getChildFile ("aerion_warp_markers_roundtrip.aerion");
+            tempProj.deleteFile();
+            engine.saveProject (tempProj);
+            {
+                AudioEngineManager reloaded;
+                reloaded.loadProject (tempProj);
+                expect (! reloaded.getAudioTracks().isEmpty());
+                if (! reloaded.getAudioTracks().isEmpty() && ! reloaded.getAudioTracks()[0]->getClips().isEmpty())
+                {
+                    auto* rw = dynamic_cast<tracktion::WaveAudioClip*> (reloaded.getAudioTracks()[0]->getClips()[0]);
+                    expect (rw != nullptr);
+                    if (rw != nullptr)
+                    {
+                        expect (rw->getWarpTime());
+                        auto& rwtm = rw->getWarpTimeManager();
+                        expectEquals (rwtm.getMarkers().size(), 3);
+                        if (rwtm.getMarkers().size() == 3)
+                        {
+                            expectWithinAbsoluteError (rwtm.getMarkers()[1]->sourceTime.inSeconds(), 1.0, 1.0e-4);
+                            expectWithinAbsoluteError (rwtm.getMarkers()[1]->warpTime.inSeconds(),   1.5, 1.0e-4);
+                            expectWithinAbsoluteError (rwtm.warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (0.75)).inSeconds(),
+                                                       0.50, 1.0e-3);
+                        }
+                    }
+                }
+            }
+
+            tempProj.deleteFile();
+            wav.deleteFile();
         }
 
         // Unsaved-changes tracking (hasUnsavedEdits / markEditSaved) is checked by

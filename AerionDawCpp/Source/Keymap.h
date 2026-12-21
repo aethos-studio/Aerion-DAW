@@ -71,6 +71,10 @@ struct AerionActionCatalog
         add ("tool.razor",             "Tools",      "Razor Tool",           "2");
         add ("tool.comp",              "Tools",      "Comp Tool",            "3");
 
+        add ("clip.copy",              "Clip",       "Copy Clip",            "command + C");
+        add ("clip.cut",               "Clip",       "Cut Clip",             "command + X");
+        add ("clip.paste",             "Clip",       "Paste Clip",           "command + V");
+        add ("clip.duplicate",         "Clip",       "Duplicate Clip",       "command + D");
         add ("clip.split",             "Clip",       "Split Clip at Playhead", "command + E");
         add ("clip.nudgeLeft",         "Clip",       "Nudge Clip Left",      "cursor left");
         add ("clip.nudgeRight",        "Clip",       "Nudge Clip Right",     "cursor right");
@@ -145,6 +149,7 @@ struct AerionKeymapPreset
             { "cubase", "Cubase", {
                 { "transport.record",    "numpad *" },
                 { "transport.loop",      "numpad /" },
+                { "clip.duplicate",      "D" },
                 { "clip.split",          "alt + X" },
                 { "clip.nudgeLeft",      "command + cursor left" },
                 { "clip.nudgeRight",     "command + cursor right" },
@@ -177,6 +182,7 @@ struct AerionKeymapPreset
                 { "transport.goToStart", "return" },
                 { "transport.loop",      "C" },
                 { "transport.metronome", "K" },
+                { "clip.duplicate",      "command + R" },
                 { "clip.split",          "command + T" },
                 { "view.zoomIn",         "command + cursor right" },
                 { "view.zoomOut",        "command + cursor left" },
@@ -208,6 +214,7 @@ struct AerionKeymapPreset
             { "studioone", "Studio One", {
                 { "transport.record",    "numpad *" },
                 { "transport.loop",      "numpad /" },
+                { "clip.duplicate",      "D" },
                 { "clip.split",          "alt + X" },
                 { "view.zoomIn",         "E" },
                 { "view.zoomOut",        "W" },

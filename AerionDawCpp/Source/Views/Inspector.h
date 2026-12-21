@@ -4,6 +4,7 @@
 
 #include "ViewShared.h"
 #include "DAWPanel.h"
+#include "../Audio/ClipGainEnvelope.h"
 
 //==============================================================================
 class Inspector : public DAWPanel,
@@ -220,12 +221,14 @@ public:
         // Selected audio clip
         if (auto* wave = getSelectedWaveClip())
         {
-            drawClipSection (g, b.removeFromTop (76), *wave);
+            drawClipSection (g, b.removeFromTop (148), *wave);
             b.removeFromTop (10);
         }
         else
         {
-            clipGainBounds = clipReverseBounds = clipNormaliseBounds = {};
+            clipGainBounds = clipPitchBounds = clipSpeedBounds
+                           = clipReverseBounds = clipNormaliseBounds = clipFollowBounds
+                           = clipGainEnvBounds = clipWarpBounds = {};
         }
 
         // Inserts
@@ -275,16 +278,34 @@ public:
         if (auto* wave = getSelectedWaveClip())
         {
             const auto pos = e.getPosition();
-            const bool onClipControl = clipGainBounds.contains (pos) || clipReverseBounds.contains (pos)
-                                    || clipNormaliseBounds.contains (pos);
+            const bool onClipControl = clipGainBounds.contains (pos) || clipPitchBounds.contains (pos)
+                                    || clipSpeedBounds.contains (pos) || clipReverseBounds.contains (pos)
+                                    || clipNormaliseBounds.contains (pos) || clipFollowBounds.contains (pos)
+                                    || clipGainEnvBounds.contains (pos) || clipWarpBounds.contains (pos);
 
             if (onClipControl && isClipTrackFrozenOrFreezing (audioEngine, wave))
             {
                 showFrozenTrackInsertAlert();
                 return;
             }
-            if (clipGainBounds.contains (pos))      { setClipGainFromX (e.x); return; }
-            if (clipReverseBounds.contains (pos))   { wave->setIsReversed (! wave->getIsReversed()); return; }
+            if (clipGainBounds.contains (pos))    { setClipGainFromX (e.x); return; }
+            if (clipPitchBounds.contains (pos))   { setClipPitchFromX (e.x, e.mods.isShiftDown()); return; }
+            if (clipSpeedBounds.contains (pos))   { if (! wave->getAutoTempo()) setClipSpeedFromX (e.x); return; }
+            if (clipReverseBounds.contains (pos))
+            {
+                if (! wave->getIsReversed() && wave->getWarpTime())
+                    audioEngine.setClipWarpEnabled (*wave, false);
+                wave->setIsReversed (! wave->getIsReversed());
+                return;
+            }
+            if (clipFollowBounds.contains (pos))  { audioEngine.setClipAutoTempo (*wave, ! wave->getAutoTempo()); return; }
+            if (clipWarpBounds.contains (pos))    { audioEngine.setClipWarpEnabled (*wave, ! wave->getWarpTime()); return; }
+            if (clipGainEnvBounds.contains (pos))
+            {
+                ClipGainEnvelope::setShown (*wave, ! ClipGainEnvelope::isShown (*wave));
+                repaint();
+                return;
+            }
             if (clipNormaliseBounds.contains (pos))
             {
                 if (! audioEngine.normaliseClip (*wave))
@@ -483,6 +504,20 @@ public:
                     wave->setGainDB (0.0f);
             return;
         }
+        if (clipPitchBounds.contains (e.getPosition()))
+        {
+            if (auto* wave = getSelectedWaveClip())
+                if (! isClipTrackFrozenOrFreezing (audioEngine, wave))
+                    audioEngine.setClipPitchSemitones (*wave, 0.0f);
+            return;
+        }
+        if (clipSpeedBounds.contains (e.getPosition()))
+        {
+            if (auto* wave = getSelectedWaveClip())
+                if (! isClipTrackFrozenOrFreezing (audioEngine, wave) && ! wave->getAutoTempo())
+                    audioEngine.setClipSpeedRatio (*wave, 1.0);
+            return;
+        }
 
         if (faderArea.contains (e.getPosition()))
         {
@@ -508,6 +543,20 @@ public:
             if (auto* wave = getSelectedWaveClip())
                 if (! isClipTrackFrozenOrFreezing (audioEngine, wave))
                     setClipGainFromX (e.x);
+            return;
+        }
+        if (clipPitchBounds.contains (e.getMouseDownPosition()))
+        {
+            if (auto* wave = getSelectedWaveClip())
+                if (! isClipTrackFrozenOrFreezing (audioEngine, wave))
+                    setClipPitchFromX (e.x, e.mods.isShiftDown());
+            return;
+        }
+        if (clipSpeedBounds.contains (e.getMouseDownPosition()))
+        {
+            if (auto* wave = getSelectedWaveClip())
+                if (! isClipTrackFrozenOrFreezing (audioEngine, wave) && ! wave->getAutoTempo())
+                    setClipSpeedFromX (e.x);
             return;
         }
 
@@ -567,7 +616,8 @@ private:
 
     tracktion::EditItemID selectedClipID;
     juce::ValueTree clipState;
-    juce::Rectangle<int> clipGainBounds, clipReverseBounds, clipNormaliseBounds;
+    juce::Rectangle<int> clipGainBounds, clipPitchBounds, clipSpeedBounds;
+    juce::Rectangle<int> clipReverseBounds, clipNormaliseBounds, clipFollowBounds, clipGainEnvBounds, clipWarpBounds;
     static constexpr float kClipGainMinDb = -24.0f, kClipGainMaxDb = 24.0f;
 
     tracktion::WaveAudioClip* getSelectedWaveClip() const
@@ -586,6 +636,43 @@ private:
         }
     }
 
+    void setClipPitchFromX (int x, bool fine)
+    {
+        if (auto* wave = getSelectedWaveClip())
+        {
+            const float norm = juce::jlimit (0.0f, 1.0f, (float) (x - clipPitchBounds.getX()) / (float) juce::jmax (1, clipPitchBounds.getWidth()));
+            float st = juce::jmap (norm, AudioEngineManager::kMinClipPitchSemitones, AudioEngineManager::kMaxClipPitchSemitones);
+            if (! fine)
+                st = std::round (st);
+            audioEngine.setClipPitchSemitones (*wave, st);
+        }
+    }
+
+    void setClipSpeedFromX (int x)
+    {
+        if (auto* wave = getSelectedWaveClip())
+        {
+            // Log2 mapping over [0.25x .. 4.0x] so 1.00x sits at the midpoint.
+            const double norm = juce::jlimit (0.0, 1.0, (double) (x - clipSpeedBounds.getX()) / (double) juce::jmax (1, clipSpeedBounds.getWidth()));
+            const double speed = std::pow (2.0, norm * 4.0 - 2.0);
+            audioEngine.setClipSpeedRatio (*wave, speed);
+        }
+    }
+
+    static void drawBipolarClipBar (juce::Graphics& g, juce::Rectangle<int> bar,
+                                    float norm, float alpha = 1.0f)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.3f * alpha));
+        g.fillRoundedRectangle (bar.toFloat(), 2.0f);
+        g.setColour (Theme::border.withMultipliedAlpha (alpha));
+        g.drawRoundedRectangle (bar.toFloat(), 2.0f, 1.0f);
+        const float clamped = juce::jlimit (0.0f, 1.0f, norm);
+        const float zeroX   = (float) bar.getX() + 0.5f * (float) bar.getWidth();
+        const float valX    = (float) bar.getX() + clamped * (float) bar.getWidth();
+        g.setColour (Theme::active.withAlpha (0.5f * alpha));
+        g.fillRect (juce::jmin (zeroX, valX), (float) bar.getY(), std::abs (valX - zeroX), (float) bar.getHeight());
+    }
+
     void drawClipSection (juce::Graphics& g, juce::Rectangle<int> b, tracktion::WaveAudioClip& wave)
     {
         g.setColour (Theme::textMuted);
@@ -600,30 +687,60 @@ private:
         auto gainRow = b.removeFromTop (18);
         g.setColour (Theme::textMuted);
         g.setFont (Theme::uiSize (10.0f));
-        g.drawText ("Gain", gainRow.removeFromLeft (30), juce::Justification::centredLeft);
-        auto valueArea = gainRow.removeFromRight (56);
+        g.drawText ("Gain", gainRow.removeFromLeft (36), juce::Justification::centredLeft);
+        auto gainValueArea = gainRow.removeFromRight (56);
         clipGainBounds = gainRow.reduced (0, 3);
-
         const float gainDb = wave.getGainDB();
-        g.setColour (juce::Colours::black.withAlpha (0.3f));
-        g.fillRoundedRectangle (clipGainBounds.toFloat(), 2.0f);
-        g.setColour (Theme::border);
-        g.drawRoundedRectangle (clipGainBounds.toFloat(), 2.0f, 1.0f);
-        const float norm = juce::jlimit (0.0f, 1.0f, juce::jmap (gainDb, kClipGainMinDb, kClipGainMaxDb, 0.0f, 1.0f));
-        const float zeroX = (float) clipGainBounds.getX() + 0.5f * (float) clipGainBounds.getWidth();
-        const float valX  = (float) clipGainBounds.getX() + norm * (float) clipGainBounds.getWidth();
-        g.setColour (Theme::active.withAlpha (0.5f));
-        g.fillRect (juce::jmin (zeroX, valX), (float) clipGainBounds.getY(), std::abs (valX - zeroX), (float) clipGainBounds.getHeight());
+        drawBipolarClipBar (g, clipGainBounds, juce::jmap (gainDb, kClipGainMinDb, kClipGainMaxDb, 0.0f, 1.0f));
         g.setColour (Theme::textMain);
-        g.drawText (juce::String (gainDb, 1) + " dB", valueArea, juce::Justification::centredRight);
+        g.drawText (juce::String (gainDb, 1) + " dB", gainValueArea, juce::Justification::centredRight);
+
+        b.removeFromTop (4);
+        auto pitchRow = b.removeFromTop (18);
+        g.setColour (Theme::textMuted);
+        g.drawText ("Pitch", pitchRow.removeFromLeft (36), juce::Justification::centredLeft);
+        auto pitchValueArea = pitchRow.removeFromRight (56);
+        clipPitchBounds = pitchRow.reduced (0, 3);
+        const float pitchSt = wave.getPitchChange();
+        drawBipolarClipBar (g, clipPitchBounds,
+                            juce::jmap (pitchSt, AudioEngineManager::kMinClipPitchSemitones, AudioEngineManager::kMaxClipPitchSemitones, 0.0f, 1.0f));
+        g.setColour (Theme::textMain);
+        g.drawText ((pitchSt > 0.0f ? "+" : "") + juce::String (pitchSt, 1) + " st", pitchValueArea, juce::Justification::centredRight);
+
+        b.removeFromTop (4);
+        auto speedRow = b.removeFromTop (18);
+        const bool followTempo = wave.getAutoTempo();
+        const float speedAlpha = followTempo ? 0.45f : 1.0f;
+        g.setColour (Theme::textMuted.withMultipliedAlpha (speedAlpha));
+        g.drawText ("Speed", speedRow.removeFromLeft (36), juce::Justification::centredLeft);
+        auto speedValueArea = speedRow.removeFromRight (56);
+        clipSpeedBounds = speedRow.reduced (0, 3);
+        const double speed = juce::jlimit (AudioEngineManager::kMinClipSpeedRatio, AudioEngineManager::kMaxClipSpeedRatio, wave.getSpeedRatio());
+        const float speedNorm = followTempo ? 0.5f : (float) ((std::log2 (speed) + 2.0) / 4.0);
+        drawBipolarClipBar (g, clipSpeedBounds, speedNorm, speedAlpha);
+        g.setColour (Theme::textMain.withMultipliedAlpha (speedAlpha));
+        g.drawText (followTempo ? juce::String ("Tempo") : juce::String (speed, 2) + "x",
+                    speedValueArea, juce::Justification::centredRight);
 
         b.removeFromTop (6);
         auto buttons = b.removeFromTop (20);
-        clipReverseBounds = buttons.removeFromLeft (64);
+        clipReverseBounds = buttons.removeFromLeft (56);
         drawPill (g, clipReverseBounds, "REVERSE", wave.getIsReversed(), Theme::active);
-        buttons.removeFromLeft (6);
-        clipNormaliseBounds = buttons.removeFromLeft (72);
+        buttons.removeFromLeft (4);
+        clipNormaliseBounds = buttons.removeFromLeft (64);
         drawPill (g, clipNormaliseBounds, "NORMALISE", false, Theme::active);
+        buttons.removeFromLeft (4);
+        clipFollowBounds = buttons.removeFromLeft (54);
+        drawPill (g, clipFollowBounds, "FOLLOW", followTempo, Theme::accent);
+
+        b.removeFromTop (4);
+        auto buttons2 = b.removeFromTop (20);
+        clipGainEnvBounds = buttons2.removeFromLeft (68);
+        drawPill (g, clipGainEnvBounds, "GAIN ENV", ClipGainEnvelope::isShown (wave),
+                  ClipGainEnvelope::hasPoints (wave) ? Theme::accent : Theme::active);
+        buttons2.removeFromLeft (4);
+        clipWarpBounds = buttons2.removeFromLeft (52);
+        drawPill (g, clipWarpBounds, "WARP", wave.getWarpTime(), Theme::meterYellow);
     }
 
     // Screen-reader / keyboard controls over the painted ones, rebuilt after a
@@ -638,7 +755,9 @@ private:
 
         for (auto r : { faderArea, muteBounds, soloBounds, armBounds, phaseBounds, monoBounds,
                         monBounds, freezeBounds, inputRoutingBounds, hpfBounds, lpfBounds,
-                        clipGainBounds, clipReverseBounds, clipNormaliseBounds })
+                        clipGainBounds, clipPitchBounds, clipSpeedBounds,
+                        clipReverseBounds, clipNormaliseBounds, clipFollowBounds,
+                        clipGainEnvBounds, clipWarpBounds })
             h = ((((h * 1000003 + r.getX()) * 1000003 + r.getY()) * 1000003 + r.getWidth()) * 1000003) + r.getHeight();
 
         return h;
@@ -720,8 +839,33 @@ private:
             gain.valueText = [] (double v) { return juce::String (v, 1) + " dB"; };
             controls.push_back (gain);
 
+            Accessibility::Control pitch;
+            pitch.id = "clipPitch";
+            pitch.title = "Clip pitch";
+            pitch.role = Accessibility::Role::slider;
+            pitch.bounds = clipPitchBounds;
+            pitch.range = { AudioEngineManager::kMinClipPitchSemitones, AudioEngineManager::kMaxClipPitchSemitones };
+            pitch.step = 1.0; pitch.fineStep = 0.1; pitch.bigStep = 12.0; pitch.resetValue = 0.0;
+            pitch.getValue = [this] { auto* w = getSelectedWaveClip(); return w != nullptr ? (double) w->getPitchChange() : 0.0; };
+            pitch.setValue = [this] (double v) { if (auto* w = getSelectedWaveClip()) audioEngine.setClipPitchSemitones (*w, (float) v); };
+            pitch.valueText = [] (double v) { return (v > 0.0 ? "+" : "") + juce::String (v, 1) + " st"; };
+            controls.push_back (pitch);
+
+            Accessibility::Control speed;
+            speed.id = "clipSpeed";
+            speed.title = "Clip speed";
+            speed.role = Accessibility::Role::slider;
+            speed.bounds = clipSpeedBounds;
+            speed.range = { AudioEngineManager::kMinClipSpeedRatio, AudioEngineManager::kMaxClipSpeedRatio };
+            speed.step = 0.05; speed.fineStep = 0.01; speed.bigStep = 0.25; speed.resetValue = 1.0;
+            speed.getValue = [this] { auto* w = getSelectedWaveClip(); return w != nullptr ? w->getSpeedRatio() : 1.0; };
+            speed.setValue = [this] (double v) { if (auto* w = getSelectedWaveClip(); w != nullptr && ! w->getAutoTempo()) audioEngine.setClipSpeedRatio (*w, v); };
+            speed.valueText = [] (double v) { return juce::String (v, 2) + "x"; };
+            controls.push_back (speed);
+
             for (auto [id, title, r] : { std::tuple { "clipReverse", "Reverse clip", clipReverseBounds },
-                                         std::tuple { "clipNormalise", "Normalise clip", clipNormaliseBounds } })
+                                         std::tuple { "clipNormalise", "Normalise clip", clipNormaliseBounds },
+                                         std::tuple { "clipFollowTempo", "Follow tempo", clipFollowBounds } })
             {
                 Accessibility::Control c;
                 c.id = id;
@@ -730,6 +874,26 @@ private:
                 c.bounds = r;
                 c.press = [this, centre = r.getCentre()] { Accessibility::clickAt (*this, centre); };
                 controls.push_back (c);
+            }
+
+            {
+                Accessibility::Control gainEnv;
+                gainEnv.id = "clipGainEnvelope";
+                gainEnv.title = "Clip gain envelope";
+                gainEnv.role = Accessibility::Role::toggle;
+                gainEnv.bounds = clipGainEnvBounds;
+                gainEnv.isOn = [this] { auto* w = getSelectedWaveClip(); return w != nullptr && ClipGainEnvelope::isShown (*w); };
+                gainEnv.press = [this, centre = clipGainEnvBounds.getCentre()] { Accessibility::clickAt (*this, centre); };
+                controls.push_back (gainEnv);
+
+                Accessibility::Control warp;
+                warp.id = "clipWarp";
+                warp.title = "Warp audio";
+                warp.role = Accessibility::Role::toggle;
+                warp.bounds = clipWarpBounds;
+                warp.isOn = [this] { auto* w = getSelectedWaveClip(); return w != nullptr && w->getWarpTime(); };
+                warp.press = [this, centre = clipWarpBounds.getCentre()] { Accessibility::clickAt (*this, centre); };
+                controls.push_back (warp);
             }
         }
 

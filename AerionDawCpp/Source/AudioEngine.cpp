@@ -4,6 +4,7 @@
 #include "ProjectData.h"
 #include "Export/MixdownExportJob.h"
 #include "Audio/OutputTap.h"
+#include "Audio/ClipGainEnvelope.h"
 
 namespace te = tracktion;
 
@@ -164,6 +165,20 @@ namespace
         // (read / touch / latch / write) and writes into the curve while
         // playing; see Patches/tracktion/0003-automation-write-mode.patch.
         bool enableExperimentalAutomation() override { return true; }
+
+        ControlSurfaces getDesiredControlSurfaces() override
+        {
+            ControlSurfaces cs;
+            cs.mackieMCU       = true;
+            cs.mackieC4        = false;
+            cs.iconProG2       = false;
+            cs.tranzport       = false;
+            cs.alphaTrack      = false;
+            cs.remoteSL        = false;
+            cs.remoteSLCompact = false;
+            cs.automap         = false;
+            return cs;
+        }
 
         // Tracktion asks for high priority while an Edit plays (2, realtime,
         // only when its useRealtime setting is on), so other programs cannot
@@ -426,6 +441,15 @@ AudioEngineManager::AudioEngineManager()
 
     keymap.loadFrom (appProperties.getUserSettings());
     midiLearnWatcher = std::make_unique<MidiLearnWatcher> (*this);
+    engine.getPluginManager().createBuiltInType<ClipGainEnvelope::Plugin>();
+
+    {
+        auto& ecm = engine.getExternalControllerManager();
+        ecm.isVisibleOnControlSurface = [] (const te::Track& t)
+        {
+            return t.isAudioTrack() || t.isFolderTrack();
+        };
+    }
 
     // Session/edit first (cheap vs driver init). Opening devices is deferred to the next
     // message so the main window can show and pump events while the OS loads ASIO/WASAPI.
@@ -470,6 +494,7 @@ AudioEngineManager::AudioEngineManager()
         engine.getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<Aerion::OutputTap> (loudnessAnalyser, spectrumAnalyser, correlationMeter));
         engine.getDeviceManager().deviceManager.addChangeListener (this);
         audioDevicesConnected = true;
+        syncControlSurfaceBindings();
 
         if (editWasClean)
             markEditSaved();
@@ -540,6 +565,7 @@ void AudioEngineManager::releaseEditResources()
     // Meters hold a reference to each track's LevelMeterPlugin. If that is the
     // last reference, the plugin's destructor calls back into its Edit, so
     // these must go while the Edit is still alive, never after it is replaced.
+    engine.getExternalControllerManager().setCurrentEdit (nullptr, nullptr);
     trackMeters.clear();
     thumbnails.clear();
     paramsInGesture.clear();   // parameters of this Edit
@@ -818,6 +844,205 @@ void AudioEngineManager::attachEditListenerToCurrentEdit()
     // nothing), so Tracktion's global write switch stays on.
     edit->getAutomationRecordManager().setReadingAutomation (true);
     edit->getAutomationRecordManager().setWritingAutomation (true);
+    syncControlSurfaceBindings();
+}
+
+namespace
+{
+    constexpr const char* kMackieEnabledKey  = "controlSurfaces.mackieEnabled";
+    constexpr const char* kMackieXtCountKey  = "controlSurfaces.mackieXtCount";
+
+    juce::String mackieUnitInKey (int unitIndex)  { return "controlSurfaces.mackieUnit." + juce::String (unitIndex) + ".in"; }
+    juce::String mackieUnitOutKey (int unitIndex) { return "controlSurfaces.mackieUnit." + juce::String (unitIndex) + ".out"; }
+
+    juce::Array<te::ExternalController*> collectMackieControllers (te::ExternalControllerManager& ecm)
+    {
+        juce::Array<te::ExternalController*> out;
+        for (auto* c : ecm.getControllers())
+        {
+            if (c == nullptr)
+                continue;
+            const auto name = c->getName();
+            if (name == AudioEngineManager::kMackieMcuName
+                || name.startsWith (juce::String (AudioEngineManager::kMackieMcuName) + " XT #"))
+                out.add (c);
+        }
+        return out;
+    }
+}
+
+void AudioEngineManager::syncControlSurfaceBindings()
+{
+    auto& ecm = engine.getExternalControllerManager();
+    auto* settings = appProperties.getUserSettings();
+    const bool enabled = settings != nullptr && settings->getBoolValue (kMackieEnabledKey, false);
+    const int xtCount  = settings != nullptr ? juce::jlimit (0, kMaxMackieExtenders, settings->getIntValue (kMackieXtCountKey, 0)) : 0;
+
+    if (ecm.getXTCount (kMackieMcuName) != xtCount)
+        ecm.setXTCount (kMackieMcuName, xtCount);
+
+    const auto units = collectMackieControllers (ecm);
+    for (int i = 0; i < units.size(); ++i)
+    {
+        auto* ctrl = units[i];
+        const juce::String inPort  = (enabled && settings != nullptr) ? settings->getValue (mackieUnitInKey (i))  : juce::String();
+        const juce::String outPort = (enabled && settings != nullptr) ? settings->getValue (mackieUnitOutKey (i)) : juce::String();
+
+        if (ctrl->getInputDeviceName (0) != inPort)
+            ctrl->setMidiInputDevice (0, inPort);
+        if (ctrl->getOutputDeviceName (0) != outPort)
+            ctrl->setBackChannelDevice (0, outPort);
+    }
+
+    ecm.midiInOutDevicesChanged();
+
+    if (enabled && edit != nullptr)
+    {
+        ecm.setCurrentEdit (edit.get(), &selectionManager);
+        for (auto* ctrl : units)
+        {
+            ctrl->currentEditChanged (edit.get());
+            ctrl->currentSelectionManagerChanged (&selectionManager);
+        }
+    }
+    else
+    {
+        ecm.setCurrentEdit (nullptr, nullptr);
+        for (auto* ctrl : units)
+        {
+            ctrl->currentEditChanged (nullptr);
+            ctrl->currentSelectionManagerChanged (nullptr);
+        }
+    }
+
+    engine.getPropertyStorage().flushSettingsToDisk();
+}
+
+bool AudioEngineManager::isMackieControlEnabled() const
+{
+    if (auto* s = appProperties.getUserSettings())
+        return s->getBoolValue (kMackieEnabledKey, false);
+    return false;
+}
+
+void AudioEngineManager::setMackieControlEnabled (bool enabled)
+{
+    if (auto* s = appProperties.getUserSettings())
+    {
+        s->setValue (kMackieEnabledKey, enabled);
+        s->saveIfNeeded();
+    }
+    syncControlSurfaceBindings();
+    broadcastStatusChange();
+}
+
+int AudioEngineManager::getMackieExtenderCount() const
+{
+    if (auto* s = appProperties.getUserSettings())
+        return juce::jlimit (0, kMaxMackieExtenders, s->getIntValue (kMackieXtCountKey, 0));
+    return 0;
+}
+
+void AudioEngineManager::setMackieExtenderCount (int numExtenders)
+{
+    numExtenders = juce::jlimit (0, kMaxMackieExtenders, numExtenders);
+    if (auto* s = appProperties.getUserSettings())
+    {
+        s->setValue (kMackieXtCountKey, numExtenders);
+        s->saveIfNeeded();
+    }
+    syncControlSurfaceBindings();
+    broadcastStatusChange();
+}
+
+juce::Array<AudioEngineManager::ControlSurfaceUnit> AudioEngineManager::getMackieControlUnits() const
+{
+    juce::Array<ControlSurfaceUnit> result;
+    auto& ecm = const_cast<AudioEngineManager*> (this)->engine.getExternalControllerManager();
+    auto* settings = const_cast<AudioEngineManager*> (this)->appProperties.getUserSettings();
+    const auto units = collectMackieControllers (ecm);
+    const auto inPorts  = getControlSurfaceMidiInputs();
+    const auto outPorts = getControlSurfaceMidiOutputs();
+
+    for (int i = 0; i < units.size(); ++i)
+    {
+        ControlSurfaceUnit u;
+        u.name       = units[i]->getName();
+        u.midiInput  = settings != nullptr ? settings->getValue (mackieUnitInKey (i))  : units[i]->getInputDeviceName (0);
+        u.midiOutput = settings != nullptr ? settings->getValue (mackieUnitOutKey (i)) : units[i]->getOutputDeviceName (0);
+        u.inputConnected  = u.midiInput.isNotEmpty()  && inPorts.contains (u.midiInput);
+        u.outputConnected = u.midiOutput.isNotEmpty() && outPorts.contains (u.midiOutput);
+        result.add (std::move (u));
+    }
+
+    return result;
+}
+
+void AudioEngineManager::setMackieUnitMidiInput (int unitIndex, const juce::String& portName)
+{
+    if (unitIndex < 0 || unitIndex > kMaxMackieExtenders)
+        return;
+
+    if (auto* s = appProperties.getUserSettings())
+    {
+        s->setValue (mackieUnitInKey (unitIndex), portName);
+        s->saveIfNeeded();
+    }
+    syncControlSurfaceBindings();
+    broadcastStatusChange();
+}
+
+void AudioEngineManager::setMackieUnitMidiOutput (int unitIndex, const juce::String& portName)
+{
+    if (unitIndex < 0 || unitIndex > kMaxMackieExtenders)
+        return;
+
+    if (auto* s = appProperties.getUserSettings())
+    {
+        s->setValue (mackieUnitOutKey (unitIndex), portName);
+        s->saveIfNeeded();
+    }
+    syncControlSurfaceBindings();
+    broadcastStatusChange();
+}
+
+juce::StringArray AudioEngineManager::getControlSurfaceMidiInputs() const
+{
+    if (auto* ctrl = getMackieController (0))
+    {
+        auto ports = ctrl->getMidiInputPorts();
+        if (! ports.isEmpty())
+            return ports;
+    }
+
+    juce::StringArray names;
+    for (const auto& info : juce::MidiInput::getAvailableDevices())
+        if (info.name.isNotEmpty())
+            names.addIfNotAlreadyThere (info.name);
+    return names;
+}
+
+juce::StringArray AudioEngineManager::getControlSurfaceMidiOutputs() const
+{
+    if (auto* ctrl = getMackieController (0))
+    {
+        auto ports = ctrl->getMidiOutputPorts();
+        if (! ports.isEmpty())
+            return ports;
+    }
+
+    juce::StringArray names;
+    for (const auto& info : juce::MidiOutput::getAvailableDevices())
+        if (info.name.isNotEmpty())
+            names.addIfNotAlreadyThere (info.name);
+    return names;
+}
+
+te::ExternalController* AudioEngineManager::getMackieController (int unitIndex) const
+{
+    auto& ecm = const_cast<AudioEngineManager*> (this)->engine.getExternalControllerManager();
+    const auto units = collectMackieControllers (ecm);
+    return juce::isPositiveAndBelow (unitIndex, units.size()) ? units[unitIndex] : nullptr;
 }
 
 te::Track* AudioEngineManager::findTrackById (const juce::String& id) const
@@ -2262,7 +2487,10 @@ void AudioEngineManager::insertTempoAtBeat (double beat, double bpm)
 
     auto& ts = edit->tempoSequence;
     bpm = juce::jlimit (te::TempoSetting::minBPM, te::TempoSetting::maxBPM, bpm);
+    te::EditTimecodeRemapperSnapshot snap;
+    snap.savePreChangeState (*edit);
     ts.insertTempo (te::BeatPosition::fromBeats (juce::jmax (0.0, beat)), bpm, 0.0f);
+    snap.remapEdit (*edit);
     broadcastChange();
 }
 
@@ -2935,6 +3163,661 @@ bool AudioEngineManager::normaliseClip (te::WaveAudioClip& clip)
 
     clip.setGainDB (kNormaliseTargetDb - juce::Decibels::gainToDecibels (peak));
     return true;
+}
+
+void AudioEngineManager::syncClipTimeStretchMode (te::AudioClipBase& clip)
+{
+    const bool needsStretch = clip.getAutoTempo()
+                           || clip.getAutoPitch()
+                           || clip.getWarpTime()
+                           || std::abs (clip.getPitchChange()) > 1.0e-4f
+                           || std::abs (clip.getSpeedRatio() - 1.0) > 1.0e-4;
+
+    if (needsStretch)
+    {
+        const auto cur = clip.getTimeStretchMode();
+        if (cur != te::TimeStretcher::soundtouchNormal && cur != te::TimeStretcher::soundtouchBetter)
+            clip.setTimeStretchMode (te::TimeStretcher::soundtouchBetter);
+    }
+    else if (clip.getTimeStretchMode() != te::TimeStretcher::disabled)
+    {
+        clip.setTimeStretchMode (te::TimeStretcher::disabled);
+    }
+}
+
+void AudioEngineManager::setClipAutoTempo (te::WaveAudioClip& clip, bool followTempo)
+{
+    if (clip.getAutoTempo() == followTempo)
+        return;
+
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction (followTempo ? "Enable Follow Tempo" : "Disable Follow Tempo");
+
+    if (followTempo)
+    {
+        const double srcSecs = clip.getSourceLength().inSeconds();
+        const double bpmNow  = clip.edit.tempoSequence.getTempoAt (clip.getPosition().getStart()).getBpm();
+        const double curSpeed = juce::jmax (0.01, clip.getSpeedRatio());
+        if (srcSecs > 0.0 && bpmNow > 0.0)
+        {
+            auto li = clip.getLoopInfo();
+            if (li.getNumerator() <= 0 || li.getDenominator() <= 0)
+            {
+                const auto& sig = clip.edit.tempoSequence.getTimeSigAt (clip.getPosition().getStart());
+                li.setNumerator (sig.numerator);
+                li.setDenominator (sig.denominator);
+            }
+            li.setNumBeats ((srcSecs / curSpeed) * (bpmNow / 60.0));
+            clip.setLoopInfo (li);
+        }
+        if (std::abs (curSpeed - 1.0) > 1.0e-5)
+            clip.setSpeedRatio (1.0);
+    }
+
+    clip.setAutoTempo (followTempo);
+    syncClipTimeStretchMode (clip);
+    broadcastChange();
+}
+
+void AudioEngineManager::setClipSpeedRatio (te::WaveAudioClip& clip, double speedRatio)
+{
+    speedRatio = juce::jlimit (kMinClipSpeedRatio, kMaxClipSpeedRatio, speedRatio);
+    if (clip.getAutoTempo() || std::abs (clip.getSpeedRatio() - speedRatio) < 1.0e-5)
+        return;
+
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction ("Change Clip Speed");
+
+    const double oldSpeed = juce::jmax (0.01, clip.getSpeedRatio());
+    const double factor   = oldSpeed / speedRatio;
+    const auto pos        = clip.getPosition();
+
+    clip.setPosition (pos.rescaled (pos.getStart(), factor));
+    clip.setSpeedRatio (speedRatio);
+    syncClipTimeStretchMode (clip);
+    broadcastChange();
+}
+
+void AudioEngineManager::setClipPitchSemitones (te::WaveAudioClip& clip, float semitones)
+{
+    semitones = juce::jlimit (kMinClipPitchSemitones, kMaxClipPitchSemitones, semitones);
+    if (std::abs (clip.getPitchChange() - semitones) < 1.0e-4f)
+        return;
+
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction ("Change Clip Pitch");
+
+    if (clip.getAutoPitch())
+        clip.setAutoPitch (false);
+
+    clip.setPitchChange (semitones);
+    syncClipTimeStretchMode (clip);
+    broadcastChange();
+}
+
+void AudioEngineManager::setClipWarpEnabled (te::WaveAudioClip& clip, bool enabled)
+{
+    if (clip.getWarpTime() == enabled)
+        return;
+
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction (enabled ? "Enable Audio Warp" : "Disable Audio Warp");
+
+    if (enabled && clip.getIsReversed())
+        clip.setIsReversed (false);
+
+    clip.setWarpTime (enabled);
+    if (enabled)
+        (void) clip.getWarpTimeManager();
+
+    syncClipTimeStretchMode (clip);
+    broadcastChange();
+}
+
+int AudioEngineManager::insertClipWarpMarker (te::WaveAudioClip& clip, double sourceTimeSecs, double warpTimeSecs)
+{
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction ("Add Warp Marker");
+
+    if (! clip.getWarpTime())
+    {
+        if (clip.getIsReversed())
+            clip.setIsReversed (false);
+        clip.setWarpTime (true);
+        syncClipTimeStretchMode (clip);
+    }
+
+    const int index = clip.getWarpTimeManager().insertMarker (
+        te::WarpMarker (te::TimePosition::fromSeconds (juce::jmax (0.0, sourceTimeSecs)),
+                        te::TimePosition::fromSeconds (juce::jmax (0.0, warpTimeSecs))));
+    broadcastChange();
+    return index;
+}
+
+double AudioEngineManager::moveClipWarpMarker (te::WaveAudioClip& clip, int markerIndex,
+                                               double newWarpTimeSecs, bool startTransaction)
+{
+    if (startTransaction && edit != nullptr)
+        edit->getUndoManager().beginNewTransaction ("Move Warp Marker");
+
+    const auto moved = clip.getWarpTimeManager().moveMarker (
+        markerIndex, te::TimePosition::fromSeconds (juce::jmax (0.0, newWarpTimeSecs)));
+
+    if (startTransaction)
+        broadcastChange();
+
+    return moved.inSeconds();
+}
+
+void AudioEngineManager::removeClipWarpMarker (te::WaveAudioClip& clip, int markerIndex)
+{
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction ("Remove Warp Marker");
+
+    clip.getWarpTimeManager().removeMarker (markerIndex);
+    broadcastChange();
+}
+
+void AudioEngineManager::resetClipWarpMarkers (te::WaveAudioClip& clip)
+{
+    if (edit != nullptr)
+        edit->getUndoManager().beginNewTransaction ("Reset Warp Markers");
+
+    clip.getWarpTimeManager().removeAllMarkers();
+    broadcastChange();
+}
+
+namespace
+{
+    bool isClipOnFrozenOrFreezingTrack (const AudioEngineManager& engine, const te::Clip* clip)
+    {
+        if (clip == nullptr)
+            return true;
+
+        auto* track = clip->getTrack();
+        if (track == nullptr || engine.isTrackFreezing (track))
+            return true;
+
+        if (auto* at = dynamic_cast<te::AudioTrack*> (track))
+            if (engine.isTrackFrozen (at))
+                return true;
+
+        return false;
+    }
+
+    te::AutomatableParameter* findMatchingDestParam (te::Track& dstTrack,
+                                                     const juce::String& pluginName,
+                                                     int pluginOccurrence,
+                                                     const juce::String& paramID,
+                                                     int paramIndex)
+    {
+        te::AutomatableParameter* firstMatch = nullptr;
+        int occ = 0;
+
+        for (auto* plugin : dstTrack.getAllPlugins())
+        {
+            if (plugin == nullptr || plugin->getName() != pluginName)
+                continue;
+
+            te::AutomatableParameter::Ptr param;
+            if (paramID.isNotEmpty())
+                param = plugin->getAutomatableParameterByID (paramID);
+            if (param == nullptr && paramIndex >= 0 && paramIndex < plugin->getNumAutomatableParameters())
+                param = plugin->getAutomatableParameter (paramIndex);
+
+            if (param != nullptr)
+            {
+                if (occ == pluginOccurrence)
+                    return param.get();
+                if (firstMatch == nullptr)
+                    firstMatch = param.get();
+            }
+            ++occ;
+        }
+
+        return firstMatch;
+    }
+
+    void clearAutomationRegionOnTrack (te::Track& track, te::TimeRange sectionTime)
+    {
+        constexpr auto tolerance = te::TimeDuration::fromSeconds (0.0001);
+
+        for (auto* element : track.getAllAutomatableEditItems())
+        {
+            if (element == nullptr)
+                continue;
+
+            for (int k = 0; k < element->getNumAutomatableParameters(); ++k)
+            {
+                auto param = element->getAutomatableParameter (k);
+                if (param == nullptr || param->getCurve().getNumPoints() == 0)
+                    continue;
+
+                auto& curve = param->getCurve();
+                const float startValue = curve.getValueAt (sectionTime.getStart() - tolerance);
+                const float endValue   = curve.getValueAt (sectionTime.getEnd()   + tolerance);
+                const int idx = curve.indexBefore (sectionTime.getEnd() + tolerance);
+                const float endCurve = idx < 0 ? 0.0f : curve.getPointCurve (idx);
+
+                curve.removePointsInRegion (sectionTime.expanded (tolerance));
+
+                if (std::abs (startValue - endValue) < 0.0001f)
+                {
+                    curve.addPoint (sectionTime.getStart(), startValue, 0.0f);
+                    curve.addPoint (sectionTime.getEnd(),   endValue,   endCurve);
+                }
+                else if (startValue > endValue)
+                {
+                    curve.addPoint (sectionTime.getStart(), startValue, 0.0f);
+                    curve.addPoint (sectionTime.getStart(), endValue,   0.0f);
+                    curve.addPoint (sectionTime.getEnd(),   endValue,   endCurve);
+                }
+                else
+                {
+                    curve.addPoint (sectionTime.getStart(), startValue, 0.0f);
+                    curve.addPoint (sectionTime.getEnd(),   startValue, 0.0f);
+                    curve.addPoint (sectionTime.getEnd(),   endValue,   endCurve);
+                }
+
+                curve.removeRedundantPoints (sectionTime.expanded (tolerance));
+            }
+        }
+    }
+}
+
+bool AudioEngineManager::copyClips (const juce::Array<te::Clip*>& clips)
+{
+    if (edit == nullptr)
+        return false;
+
+    const auto clipTracks = te::getClipTracks (*edit);
+    juce::Array<te::Clip*> valid;
+    for (auto* c : clips)
+        if (c != nullptr && c->getClipTrack() != nullptr && clipTracks.contains (c->getClipTrack()) && ! valid.contains (c))
+            valid.add (c);
+
+    if (valid.isEmpty())
+        return false;
+
+    std::sort (valid.begin(), valid.end(), [&clipTracks] (te::Clip* a, te::Clip* b)
+    {
+        const int ta = clipTracks.indexOf (a->getClipTrack());
+        const int tb = clipTracks.indexOf (b->getClipTrack());
+        if (ta != tb)
+            return ta < tb;
+        const auto sa = a->getPosition().getStart();
+        const auto sb = b->getPosition().getStart();
+        if (sa != sb)
+            return sa < sb;
+        return a->itemID.getRawID() < b->itemID.getRawID();
+    });
+
+    int firstTrackIndex = clipTracks.size();
+    double earliestStart = std::numeric_limits<double>::max();
+    for (auto* c : valid)
+    {
+        firstTrackIndex = juce::jmin (firstTrackIndex, clipTracks.indexOf (c->getClipTrack()));
+        earliestStart   = juce::jmin (earliestStart,   c->getPosition().getStart().inSeconds());
+    }
+
+    std::vector<CopiedClipEntry> entries;
+    entries.reserve ((size_t) valid.size());
+
+    constexpr auto margin = te::TimeDuration::fromSeconds (0.0001);
+
+    for (auto* c : valid)
+    {
+        c->flushStateToValueTree();
+
+        CopiedClipEntry entry;
+        entry.state             = c->state.createCopy();
+        entry.trackOffset       = clipTracks.indexOf (c->getClipTrack()) - firstTrackIndex;
+        const auto pos          = c->getPosition();
+        entry.relativeStartSecs = juce::jmax (0.0, pos.getStart().inSeconds() - earliestStart);
+        entry.lengthSecs        = pos.getLength().inSeconds();
+        entry.offsetSecs        = pos.getOffset().inSeconds();
+
+        if (auto* track = c->getTrack())
+        {
+            std::map<juce::String, int> occurrences;
+            const auto start = pos.getStart();
+            const auto end   = pos.getEnd();
+
+            for (auto* plugin : track->getAllPlugins())
+            {
+                if (plugin == nullptr)
+                    continue;
+
+                const int occ = occurrences[plugin->getName()]++;
+                for (int k = 0; k < plugin->getNumAutomatableParameters(); ++k)
+                {
+                    auto param = plugin->getAutomatableParameter (k);
+                    if (param == nullptr || param->getCurve().getNumPoints() == 0)
+                        continue;
+
+                    const auto& srcCurve = param->getCurve();
+                    CopiedAutomationCurve ac;
+                    ac.pluginName       = plugin->getName();
+                    ac.pluginOccurrence = occ;
+                    ac.paramID          = param->paramID;
+                    ac.paramIndex       = k;
+                    ac.valueRange       = srcCurve.getValueLimits();
+
+                    const int idxStart = srcCurve.indexBefore (start - margin);
+                    const int idxEnd   = srcCurve.indexBefore (end   + margin);
+                    ac.startCurve = idxStart < 0 ? 0.0f : srcCurve.getPointCurve (idxStart);
+                    ac.endCurve   = idxEnd   < 0 ? 0.0f : srcCurve.getPointCurve (idxEnd);
+                    ac.startValue = srcCurve.getValueAt (start - margin);
+                    ac.endValue   = srcCurve.getValueAt (end   + margin);
+
+                    for (int i = 0; i < srcCurve.getNumPoints(); ++i)
+                    {
+                        const auto pt = srcCurve.getPoint (i);
+                        if (pt.time >= start - margin && pt.time <= end + margin)
+                        {
+                            const double relSecs = juce::jlimit (0.0, entry.lengthSecs, (pt.time - start).inSeconds());
+                            ac.points.push_back ({ te::TimePosition::fromSeconds (relSecs), pt.value, pt.curve });
+                        }
+                    }
+
+                    entry.automation.push_back (std::move (ac));
+                }
+            }
+        }
+
+        entries.push_back (std::move (entry));
+    }
+
+    clipClipboard = std::move (entries);
+    return true;
+}
+
+bool AudioEngineManager::cutClips (const juce::Array<te::Clip*>& clips)
+{
+    if (edit == nullptr)
+        return false;
+
+    juce::Array<te::Clip*> editable;
+    for (auto* c : clips)
+        if (c != nullptr && ! isClipOnFrozenOrFreezingTrack (*this, c) && ! editable.contains (c))
+            editable.add (c);
+
+    if (! copyClips (editable))
+        return false;
+
+    edit->getUndoManager().beginNewTransaction ("Cut Clips");
+
+    if (isAutomationFollowingClips())
+        for (auto* c : editable)
+            if (auto* t = c->getTrack())
+                clearAutomationRegionOnTrack (*t, c->getPosition().time);
+
+    for (auto* c : editable)
+        c->removeFromParent();
+
+    broadcastChange();
+    return true;
+}
+
+juce::Array<te::Clip*> AudioEngineManager::pasteClips (te::Track* startTrack, double startTimeSecs)
+{
+    juce::Array<te::Clip*> pasted;
+    if (edit == nullptr || clipClipboard.empty())
+        return pasted;
+
+    startTimeSecs = juce::jmax (0.0, startTimeSecs);
+
+    auto resolveStartClipTrackIndex = [&] () -> int
+    {
+        const auto clipTracks = te::getClipTracks (*edit);
+        if (clipTracks.isEmpty())
+            return -1;
+
+        if (auto* ct = dynamic_cast<te::ClipTrack*> (startTrack))
+        {
+            const int idx = clipTracks.indexOf (ct);
+            if (idx >= 0)
+                return idx;
+        }
+
+        if (startTrack != nullptr)
+        {
+            const auto all = te::getAllTracks (*edit);
+            const int pos = all.indexOf (startTrack);
+            for (int i = juce::jmax (0, pos); i < all.size(); ++i)
+                if (auto* ct = dynamic_cast<te::ClipTrack*> (all[i]))
+                {
+                    const int idx = clipTracks.indexOf (ct);
+                    if (idx >= 0)
+                        return idx;
+                }
+        }
+
+        return 0;
+    };
+
+    // Refuse to paste onto a frozen/freezing single target track before starting a transaction.
+    {
+        const auto existingTracks = te::getClipTracks (*edit);
+        const int baseIdx = resolveStartClipTrackIndex();
+        bool anyEditableDest = existingTracks.isEmpty();
+
+        for (const auto& entry : clipClipboard)
+        {
+            const int dstIdx = juce::jmax (0, baseIdx) + entry.trackOffset;
+            if (dstIdx >= existingTracks.size())
+            {
+                anyEditableDest = true;
+                break;
+            }
+
+            auto* dst = existingTracks[dstIdx];
+            auto* at  = dynamic_cast<te::AudioTrack*> (dst);
+            if ((at == nullptr || ! isTrackFrozen (at)) && ! isTrackFreezing (dst))
+            {
+                anyEditableDest = true;
+                break;
+            }
+        }
+
+        if (! anyEditableDest)
+            return pasted;
+    }
+
+    edit->getUndoManager().beginNewTransaction ("Paste Clips");
+
+    auto clipTracks = te::getClipTracks (*edit);
+    if (clipTracks.isEmpty())
+    {
+        edit->ensureNumberOfAudioTracks (1);
+        clipTracks = te::getClipTracks (*edit);
+    }
+
+    const int startTrackIndex = juce::jmax (0, resolveStartClipTrackIndex());
+    int maxRequiredIndex = startTrackIndex;
+    for (const auto& entry : clipClipboard)
+        maxRequiredIndex = juce::jmax (maxRequiredIndex, startTrackIndex + entry.trackOffset);
+
+    while (clipTracks.size() <= maxRequiredIndex)
+    {
+        const int before = clipTracks.size();
+        edit->ensureNumberOfAudioTracks (clipTracks.size() + 1);
+        clipTracks = te::getClipTracks (*edit);
+        if (clipTracks.size() <= before)
+            break;
+    }
+
+    std::map<te::EditItemID, te::EditItemID> remappedIDs;
+    std::map<te::EditItemID, te::EditItemID> remappedGroups;
+    const bool followAutomation = isAutomationFollowingClips();
+    constexpr auto margin = te::TimeDuration::fromSeconds (0.0001);
+
+    for (const auto& entry : clipClipboard)
+    {
+        const int dstIdx = startTrackIndex + entry.trackOffset;
+        if (dstIdx < 0 || dstIdx >= clipTracks.size())
+            continue;
+
+        auto* dstTrack = clipTracks[dstIdx];
+        if (dstTrack == nullptr || isTrackFreezing (dstTrack))
+            continue;
+        if (auto* at = dynamic_cast<te::AudioTrack*> (dstTrack); at != nullptr && isTrackFrozen (at))
+            continue;
+
+        auto newState = entry.state.createCopy();
+        te::EditItemID::remapIDs (newState, nullptr, *edit, &remappedIDs);
+
+        const double clipStartSecs = startTimeSecs + entry.relativeStartSecs;
+        newState.setProperty (te::IDs::start,  clipStartSecs,    nullptr);
+        newState.setProperty (te::IDs::length, entry.lengthSecs, nullptr);
+        newState.setProperty (te::IDs::offset, entry.offsetSecs, nullptr);
+        newState.removeProperty (te::IDs::bpm, nullptr);
+        newState.removeProperty (te::IDs::key, nullptr);
+
+        auto* newClip = dstTrack->insertClipWithState (newState);
+        if (newClip == nullptr)
+            continue;
+
+        if (newClip->isGrouped())
+        {
+            const auto oldGroup = newClip->getGroupID();
+            auto [it, inserted] = remappedGroups.try_emplace (oldGroup, te::EditItemID());
+            if (inserted)
+                it->second = edit->createNewItemID();
+            newClip->setGroup (it->second);
+        }
+
+        pasted.add (newClip);
+
+        if (followAutomation && ! entry.automation.empty() && entry.lengthSecs > 0.0)
+        {
+            const auto newStart = te::TimePosition::fromSeconds (clipStartSecs);
+            const auto newEnd   = te::TimePosition::fromSeconds (clipStartSecs + entry.lengthSecs);
+            const te::TimeRange totalWithMargin (newStart - margin, newEnd + margin);
+            const te::TimeRange startWithMargin (newStart - margin, newStart + margin);
+            const te::TimeRange endWithMargin   (newEnd   - margin, newEnd + margin);
+
+            for (const auto& ac : entry.automation)
+            {
+                auto* dstParam = findMatchingDestParam (*dstTrack, ac.pluginName, ac.pluginOccurrence,
+                                                        ac.paramID, ac.paramIndex);
+                if (dstParam == nullptr)
+                    continue;
+
+                auto& dstCurve = dstParam->getCurve();
+                const auto dstRange = dstCurve.getValueLimits();
+                const auto mapVal = [&] (float v) -> float
+                {
+                    if (dstRange != ac.valueRange && ! ac.valueRange.isEmpty() && ! dstRange.isEmpty())
+                    {
+                        const float norm = (v - ac.valueRange.getStart()) / ac.valueRange.getLength();
+                        return dstRange.getStart() + dstRange.getLength() * juce::jlimit (0.0f, 1.0f, norm);
+                    }
+                    return v;
+                };
+
+                const float dstStartVal = dstCurve.getValueAt (newStart - margin);
+                const float dstEndVal   = dstCurve.getValueAt (newEnd   + margin);
+
+                dstCurve.removePointsInRegion (totalWithMargin);
+
+                for (const auto& pt : ac.points)
+                    dstCurve.addPoint (newStart + te::TimeDuration::fromSeconds (pt.time.inSeconds()),
+                                       mapVal (pt.value), pt.curve);
+
+                const auto startPoints = dstCurve.getPointsInRegion (startWithMargin);
+                const auto endPoints   = dstCurve.getPointsInRegion (endWithMargin);
+
+                dstCurve.removePointsInRegion (startWithMargin);
+                dstCurve.removePointsInRegion (endWithMargin);
+
+                dstCurve.addPoint (newStart, dstStartVal, ac.startCurve);
+                dstCurve.addPoint (newStart, mapVal (ac.startValue), ac.startCurve);
+                for (const auto& pt : startPoints)
+                    dstCurve.addPoint (newStart, pt.value, pt.curve);
+
+                for (const auto& pt : endPoints)
+                    dstCurve.addPoint (newEnd, pt.value, pt.curve);
+                dstCurve.addPoint (newEnd, mapVal (ac.endValue), ac.endCurve);
+                dstCurve.addPoint (newEnd, dstEndVal, ac.endCurve);
+
+                dstCurve.removeRedundantPoints (totalWithMargin);
+            }
+        }
+    }
+
+    if (! pasted.isEmpty())
+        broadcastChange();
+
+    return pasted;
+}
+
+juce::Array<te::Clip*> AudioEngineManager::duplicateClips (const juce::Array<te::Clip*>& clips)
+{
+    juce::Array<te::Clip*> created;
+    if (edit == nullptr)
+        return created;
+
+    const auto clipTracks = te::getClipTracks (*edit);
+    juce::Array<te::Clip*> valid;
+    for (auto* c : clips)
+        if (c != nullptr && ! isClipOnFrozenOrFreezingTrack (*this, c) && ! valid.contains (c))
+            valid.add (c);
+
+    if (valid.isEmpty())
+        return created;
+
+    std::sort (valid.begin(), valid.end(), [&clipTracks] (te::Clip* a, te::Clip* b)
+    {
+        const int ta = clipTracks.indexOf (a->getClipTrack());
+        const int tb = clipTracks.indexOf (b->getClipTrack());
+        if (ta != tb)
+            return ta < tb;
+        return a->getPosition().getStart() < b->getPosition().getStart();
+    });
+
+    auto minStart = valid.getFirst()->getPosition().getStart();
+    auto maxEnd   = valid.getFirst()->getPosition().getEnd();
+    for (auto* c : valid)
+    {
+        minStart = std::min (minStart, c->getPosition().getStart());
+        maxEnd   = std::max (maxEnd,   c->getPosition().getEnd());
+    }
+
+    const auto span = maxEnd - minStart;
+    if (span <= te::TimeDuration())
+        return created;
+
+    edit->getUndoManager().beginNewTransaction ("Duplicate Clips");
+
+    juce::Array<te::TrackAutomationSection> autoSections;
+    if (isAutomationFollowingClips())
+    {
+        for (auto* c : valid)
+        {
+            te::TrackAutomationSection s (*c);
+            s.dst = c->getTrack();
+            autoSections.add (s);
+        }
+    }
+
+    for (auto* c : valid)
+    {
+        c->flushStateToValueTree();
+        if (auto dup = te::duplicateClip (*c))
+        {
+            dup->setStart (c->getPosition().getStart() + span, false, true);
+            created.add (dup.get());
+        }
+    }
+
+    if (! autoSections.isEmpty() && ! created.isEmpty())
+        te::moveAutomation (autoSections, span, true);
+
+    if (! created.isEmpty())
+        broadcastChange();
+
+    return created;
 }
 
 te::SmartThumbnail& AudioEngineManager::getThumbnailForClip (te::WaveAudioClip& clip, juce::Component& comp)

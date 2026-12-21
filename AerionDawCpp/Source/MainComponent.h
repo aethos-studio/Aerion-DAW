@@ -103,6 +103,10 @@ private:
     /** Splits the selected clip at the playhead, or with no clip selected,
         every clip under the playhead on the selected tracks. */
     void splitClipsAtPlayhead();
+    void copySelectedClips();
+    void cutSelectedClips();
+    void pasteClipsAtPlayhead();
+    void duplicateSelectedClips();
     void syncMenuBarState();
     void attachToCurrentEditState();
     void detachFromObservedEditState();
@@ -249,6 +253,8 @@ private:
     std::unique_ptr<MixerWindow> mixerWindow;
     std::unique_ptr<MidiMappingsWindow> midiMappingsWindow;
     void showMidiMappings();
+    std::unique_ptr<ControlSurfacesWindow> controlSurfacesWindow;
+    void showControlSurfaces();
     std::unique_ptr<LoudnessWindow> loudnessWindow;
     void showLoudnessMeter();
 

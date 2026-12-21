@@ -34,7 +34,7 @@ Aerion-DAW/                    ← open this folder in your editor
     Documentation/             ← this file, ROADMAP, STATUS, PERFORMANCE
       releases/                ← release notes per version (v0.5.2.md, ...)
     Source/                    ← application C++
-      Audio/                   ← DSP outside Tracktion: loudness, spectrum and correlation meters, and the output tap that feeds them
+      Audio/                   ← DSP outside Tracktion: loudness, spectrum and correlation meters, output tap, and the real-time per-clip gain envelope plugin
       Updates/                 ← update check, download and install
       Export/                  ← mixdown, stems and freeze rendering
       Views/                   ← one header per UI view (UIComponents.h includes them all)
@@ -287,13 +287,13 @@ Local Debug presets are fine for day-to-day work; run Release + tests before ope
 
 Installed copies find new releases through **Help → Check for Updates** (and a quiet check after startup), so tag names matter: the update check reads each release's tag as a semantic version (`v0.5.1`, `v0.6.0-alpha.1`; three numbers, an optional `-` suffix) and ignores tags it cannot read (the log says so from 0.5.2 on), drafts, and releases without a `.exe` (Windows) or `.dmg` (macOS) asset. Builds with a release stage, or of a pre-release tag, are also offered pre-releases; final builds only final releases. A build knows its own version from `AERION_PACKAGE_VERSION` (`AERION_BUILD_VERSION` in the code), so a new release must have a higher tag than the one before. The download is checked against the size and SHA-256 digest GitHub lists for the asset. Logic and tests: `Source/Updates/UpdateChecker.cpp`, `Source/Tests/UpdateTests.cpp`.
 
-**How an update installs (from 0.5.5).** `Updates::chooseInstallMethod` decides per copy:
+**How an update installs (from 0.5.0).** `Updates::chooseInstallMethod` decides per copy:
 
 - **Windows, installed by the installer** (an `Uninstall.exe` next to the exe): the installer runs silently, `<installer> /S [/RELAUNCH] [/DESKTOP] /D=<install folder>`. `/RELAUNCH` (Restart Now) and `/DESKTOP` (a desktop shortcut existed, which the old version's uninstaller removes) are read by `Packaging/Windows/AerionUpdate.nsh`, which CPack puts into the script through `CPACK_NSIS_DEFINES`, `CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS` and `CPACK_NSIS_EXTRA_INSTALL_COMMANDS`. The installer runs as administrator, so it opens Aerion again through `explorer.exe`, which starts it as the signed-in user. Windows still asks for elevation once (UAC).
 - **macOS, a bundle the user may replace** (`Updates::canReplaceAppBundle`: not on a disk image, not translocated, not a build folder, writable) **and a release with a `-macOS.zip`**: at quit Aerion writes `apply-update.sh` next to the download and starts it in its own session. It waits for Aerion to exit, unpacks the zip with `ditto` next to the installed app, swaps the bundles (the old one is put back if the swap fails), and opens the new app if asked. It logs to `update.log` in the download folder.
-- **Anything else** (a local build, a Mac app in a folder the user can't write to, releases without the zip): the installer runs with its pages, or the DMG opens, as before 0.5.5.
+- **Anything else** (a local build, a Mac app in a folder the user can't write to, releases without the zip): the installer runs with its pages, or the DMG opens, as before.
 
-Quiet installs download in the background after the startup check and show **UPDATE READY** in the toolbar; they install at any quit. The version handed over is noted in the user settings (`updates.installing`), and the next start reports **UPDATED TO …** or that the update did not install (`Updates::takeLastUpdate`). Builds up to 0.5.4 still install 0.5.5 their old way, with the installer's pages or the DMG.
+Quiet installs download in the background after the startup check and show **UPDATE READY** in the toolbar; they install at any quit. The version handed over is noted in the user settings (`updates.installing`), and the next start reports **UPDATED TO …** or that the update did not install (`Updates::takeLastUpdate`). Earlier alpha test builds still install their next update with the installer's pages or the DMG once.
 
 - **Draft releases are invisible.** The workflow's `draft` input defaults to on; nobody gets the update until the release is published on GitHub.
 - **macOS releases need the zip.** `release-package` attaches `AerionDAW-<version>-macOS.zip` next to the DMG; without it, Mac copies fall back to opening the DMG.

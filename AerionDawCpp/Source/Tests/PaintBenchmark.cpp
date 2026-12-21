@@ -1515,6 +1515,70 @@ int main (int argc, char* argv[])
             check ("mac application menu: Settings key", settingsOk, settingsOk ? "shown" : "missing");
         }
 
+            // Timeline multi-clip selection: selecting two clips and toggling the primary promotes the second.
+        if (audioEngine.getAudioTracks().size() >= 2
+            && ! audioEngine.getAudioTracks()[0]->getClips().isEmpty()
+            && ! audioEngine.getAudioTracks()[1]->getClips().isEmpty())
+        {
+            auto* c0 = audioEngine.getAudioTracks()[0]->getClips()[0];
+            auto* c1 = audioEngine.getAudioTracks()[1]->getClips()[0];
+            timeline.setSelectedClips ({ c0, c1 });
+            const bool bothSelected = timeline.isClipSelected (c0) && timeline.isClipSelected (c1)
+                                   && timeline.getSelectedClips().size() == 2;
+            timeline.toggleClipInSelection (c0);
+            const bool promoted = ! timeline.isClipSelected (c0) && timeline.isClipSelected (c1)
+                               && timeline.selectedClip == c1 && timeline.getSelectedClips().size() == 1;
+            timeline.clearSelectedClip();
+            const bool ok = bothSelected && promoted && ! timeline.hasSelectedClips();
+            std::cout << "  " << juce::String ("timeline clip multi-select").paddedRight (' ', 32)
+                      << (ok ? "ok (select 2, promote, clear)" : "FAILED") << std::endl;
+            failures += ok ? 0 : 1;
+
+            // Clip gain envelope + warp markers: Inspector accessibility proxies and Timeline partial repaint.
+            if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (c0))
+            {
+                Inspector inspector (audioEngine, projectData);
+                inspector.selectedTrack = audioEngine.getAudioTracks()[0];
+                inspector.trackIndex    = 0;
+                inspector.trackName     = inspector.selectedTrack->getName();
+                inspector.setSelectedClip (wave);
+                inspector.setSize (280, 760);
+                {
+                    juce::Image img (juce::Image::ARGB, 280, 760, true);
+                    juce::Graphics g (img);
+                    inspector.paintEntireComponent (g, false);
+                }
+                inspector.syncAccessibleControlsNow();
+                const auto& ic = inspector.getAccessibleControls();
+                const bool inspectorOk = ic.find ("clipPitch") != nullptr
+                                      && ic.find ("clipSpeed") != nullptr
+                                      && ic.find ("clipFollowTempo") != nullptr
+                                      && ic.find ("clipGainEnvelope") != nullptr
+                                      && ic.find ("clipWarp") != nullptr;
+                std::cout << "  " << juce::String ("inspector clip controls").paddedRight (' ', 32)
+                          << (inspectorOk ? "ok (pitch, speed, follow, gain env, warp)" : "FAILED") << std::endl;
+                failures += inspectorOk ? 0 : 1;
+
+                ClipGainEnvelope::setShown (*wave, true);
+                ClipGainEnvelope::addPoint (*wave, 0.25, -6.0f, nullptr);
+                ClipGainEnvelope::addPoint (*wave, 1.25,  4.0f, nullptr);
+                audioEngine.setClipWarpEnabled (*wave, true);
+                audioEngine.insertClipWarpMarker (*wave, 1.0, 1.0);
+                audioEngine.moveClipWarpMarker (*wave, 1, 1.25, false);
+
+                const auto clipBounds = timeline.getClipPaintBounds (*wave);
+                const auto warpRepaint = checkPartialRepaint (timeline, width, height, clipBounds);
+                std::cout << "  " << juce::String ("warped + gain-env clip paint").paddedRight (' ', 32)
+                          << warpRepaint.describe() << std::endl;
+                failures += warpRepaint.visible > 0 ? 1 : 0;
+
+                ClipGainEnvelope::clearPoints (*wave, nullptr);
+                ClipGainEnvelope::setShown (*wave, false);
+                audioEngine.resetClipWarpMarkers (*wave);
+                audioEngine.setClipWarpEnabled (*wave, false);
+            }
+        }
+
         // A hidden window must follow the graphics engine choice both ways.
         {
             juce::Component probe;

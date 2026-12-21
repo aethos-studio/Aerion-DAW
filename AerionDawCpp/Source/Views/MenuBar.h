@@ -43,6 +43,7 @@ public:
     bool         autoUpdateCheck      = true;
     bool   hasSelectedTrack = false;
     bool   hasSelectedClip  = false;
+    bool   hasClipClipboard = false;
     bool   trackArmed       = false;
     bool   trackMuted       = false;
     bool   trackSolo        = false;
@@ -54,6 +55,7 @@ public:
     // === Callbacks ===
     std::function<void()> onNew, onOpen, onSave, onSaveAs, onImport, onExportMixdown, onSettings;
     std::function<void()> onUndo, onRedo;
+    std::function<void()> onCopyClips, onCutClips, onPasteClips, onDuplicateClips;
     std::function<void()> onToggleMetronome, onShowMetronomeSettings;
     std::function<void()> onToggleSnap;
     std::function<void(double)> onSnapIntervalChanged;
@@ -63,7 +65,7 @@ public:
     std::function<void()> onToggleTrackArm, onToggleTrackMute, onToggleTrackSolo;
     std::function<void()> onNudgeLeft, onNudgeRight, onTrimLeft, onTrimRight, onDeleteEvent;
     std::function<void()> onRescanPlugins, onTogglePdc;
-    std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowLoudnessMeter;
+    std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowControlSurfaces, onShowLoudnessMeter;
     std::function<void()> onToggleAutoCrossfade;
     std::function<void()> onToggleAutomationFollowsClips;
     std::function<void(int)> onAutoCrossfadeMaxChanged;
@@ -494,13 +496,22 @@ private:
         juce::PopupMenu m;
         m.addItem (1, "Undo" + hint ("edit.undo"));
         m.addItem (2, "Redo" + hint ("edit.redo"));
+        m.addSeparator();
+        m.addItem (3, "Cut" + hint ("clip.cut"),             hasSelectedClip,  false);
+        m.addItem (4, "Copy" + hint ("clip.copy"),           hasSelectedClip,  false);
+        m.addItem (5, "Paste" + hint ("clip.paste"),         hasClipClipboard, false);
+        m.addItem (6, "Duplicate" + hint ("clip.duplicate"), hasSelectedClip,  false);
         return m;
     }
 
     void editMenuResult (int r)
     {
-        if (r == 1 && onUndo) onUndo();
-        if (r == 2 && onRedo) onRedo();
+        if (r == 1 && onUndo)           onUndo();
+        if (r == 2 && onRedo)           onRedo();
+        if (r == 3 && onCutClips)       onCutClips();
+        if (r == 4 && onCopyClips)      onCopyClips();
+        if (r == 5 && onPasteClips)     onPasteClips();
+        if (r == 6 && onDuplicateClips) onDuplicateClips();
     }
 
     juce::PopupMenu songMenu()
@@ -621,6 +632,7 @@ private:
         m.addSeparator();
         m.addItem (5, "MIDI Learn", true, midiLearnOn);
         m.addItem (6, "MIDI Mappings...");
+        m.addItem (8, "Control Surfaces...");
         return m;
     }
 
@@ -632,6 +644,7 @@ private:
         if (r == 4 && onToggleAutoCrossfade) onToggleAutoCrossfade();
         if (r == 5 && onToggleMidiLearn)     onToggleMidiLearn();
         if (r == 6 && onShowMidiMappings)    onShowMidiMappings();
+        if (r == 8 && onShowControlSurfaces) onShowControlSurfaces();
         if (r == 7 && onToggleAutomationFollowsClips) onToggleAutomationFollowsClips();
         if (r >= 1000 && onAutoCrossfadeMaxChanged) onAutoCrossfadeMaxChanged (r - 1000);
     }

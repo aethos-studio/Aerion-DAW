@@ -147,9 +147,10 @@ MainComponent::MainComponent()
         folder.createDirectory();
         folder.revealToUser();
     };
-    menuBar.onToggleMidiLearn  = [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); };
-    menuBar.onShowMidiMappings = [this] { showMidiMappings(); };
-    menuBar.onShowLoudnessMeter = [this] { showLoudnessMeter(); };
+    menuBar.onToggleMidiLearn     = [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); };
+    menuBar.onShowMidiMappings    = [this] { showMidiMappings(); };
+    menuBar.onShowControlSurfaces = [this] { showControlSurfaces(); };
+    menuBar.onShowLoudnessMeter   = [this] { showLoudnessMeter(); };
     toolbar.onStopMidiLearn    = [this] { audioEngine.setMidiLearnActive (false); };
     audioEngine.onMidiLearnChanged = [this]
     {
@@ -260,6 +261,10 @@ MainComponent::MainComponent()
 
     menuBar.onUndo = [this] { audioEngine.undo(); };
     menuBar.onRedo = [this] { audioEngine.redo(); };
+    menuBar.onCopyClips      = [this] { copySelectedClips(); };
+    menuBar.onCutClips       = [this] { cutSelectedClips(); };
+    menuBar.onPasteClips     = [this] { pasteClipsAtPlayhead(); };
+    menuBar.onDuplicateClips = [this] { duplicateSelectedClips(); };
 
     menuBar.onToggleMetronome       = [this] { audioEngine.toggleMetronome(); syncToolbarFromEngine(); transport.repaint(); };
     menuBar.onShowMetronomeSettings = [this] {
@@ -367,15 +372,8 @@ MainComponent::MainComponent()
         }
     };
     menuBar.onDeleteEvent = [this] {
-        if (timeline.selectedClip != nullptr)
-        {
-            if (isClipTrackFrozenOrFreezing (audioEngine, timeline.selectedClip))
-                return;
-
-            timeline.selectedClip->removeFromParent();
-            timeline.clearSelectedClip();
-            timeline.repaint();
-        }
+        timeline.deleteSelectedClips();
+        syncMenuBarState();
     };
 
     menuBar.onRescanPlugins = [this] { audioEngine.scanPlugins(); browser.repaint(); };
@@ -838,6 +836,7 @@ MainComponent::~MainComponent()
     stopTimer();
     audioEngine.onMidiLearnChanged = nullptr;
     midiMappingsWindow = nullptr;
+    controlSurfacesWindow = nullptr;
     loudnessWindow = nullptr;
     closeEmbeddedPianoRoll();
     detachFromObservedEditState();
@@ -944,7 +943,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     if (km.matches ("transport.loop", key))      { audioEngine.toggleLoop(); transport.repaint(); syncMenuBarState(); return true; }
     if (km.matches ("transport.metronome", key)) { audioEngine.toggleMetronome(); syncToolbarFromEngine(); syncMenuBarState(); transport.repaint(); return true; }
     if (km.matches ("edit.snap", key))           { if (menuBar.onToggleSnap) menuBar.onToggleSnap(); syncMenuBarState(); return true; }
-    if (km.matches ("clip.split", key))          { splitClipsAtPlayhead(); return true; }
+    if (km.matches ("clip.copy", key))           { copySelectedClips();      return true; }
+    if (km.matches ("clip.cut", key))            { cutSelectedClips();       return true; }
+    if (km.matches ("clip.paste", key))          { pasteClipsAtPlayhead();   return true; }
+    if (km.matches ("clip.duplicate", key))      { duplicateSelectedClips(); return true; }
+    if (km.matches ("clip.split", key))          { splitClipsAtPlayhead();   return true; }
 
     if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
     if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
@@ -971,14 +974,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
 
     if (km.matches ("clip.delete", key))
     {
-        if (timeline.selectedClip != nullptr)
+        if (timeline.hasSelectedClips())
         {
-            if (isClipTrackFrozenOrFreezing (audioEngine, timeline.selectedClip))
-                return true;
-
-            timeline.selectedClip->removeFromParent();
-            timeline.clearSelectedClip();
-            timeline.repaint();
+            timeline.deleteSelectedClips();
+            syncMenuBarState();
             return true;
         }
     }
@@ -1106,6 +1105,22 @@ void MainComponent::showMidiMappings()
         });
 
     midiMappingsWindow->toFront (true);
+}
+
+void MainComponent::showControlSurfaces()
+{
+    if (controlSurfacesWindow == nullptr)
+        controlSurfacesWindow = std::make_unique<ControlSurfacesWindow> (audioEngine, [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (safe != nullptr)
+                    safe->controlSurfacesWindow = nullptr;
+            });
+        });
+
+    controlSurfacesWindow->refresh();
+    controlSurfacesWindow->toFront (true);
 }
 
 void MainComponent::showLoudnessMeter()
@@ -1295,11 +1310,9 @@ void MainComponent::splitClipsAtPlayhead()
 {
     const auto at = tracktion::TimePosition::fromSeconds (audioEngine.getTransportPosition());
 
-    // The selected clip; otherwise every clip under the playhead on the selected tracks.
-    juce::Array<tracktion::Clip*> clips;
-    if (auto* clip = timeline.selectedClip)
-        clips.add (clip);
-    else
+    // The selected clips; otherwise every clip under the playhead on the selected tracks.
+    juce::Array<tracktion::Clip*> clips = timeline.getSelectedClips();
+    if (clips.isEmpty())
         for (auto* t : timeline.getSelectedTracks())
             if (auto* ct = dynamic_cast<tracktion::ClipTrack*> (t))
                 for (auto* c : ct->getClips())
@@ -1313,7 +1326,7 @@ void MainComponent::splitClipsAtPlayhead()
             continue;
         if (auto* ct = clip->getClipTrack())
         {
-            if (clip == timeline.selectedClip)
+            if (timeline.isClipSelected (clip))
                 timeline.clearSelectedClip();
             ct->splitClip (*clip, at);
             split = true;
@@ -1322,6 +1335,55 @@ void MainComponent::splitClipsAtPlayhead()
 
     if (split)
         timeline.repaint();
+}
+
+void MainComponent::copySelectedClips()
+{
+    if (audioEngine.copyClips (timeline.getSelectedClips()))
+        syncMenuBarState();
+}
+
+void MainComponent::cutSelectedClips()
+{
+    if (audioEngine.cutClips (timeline.getSelectedClips()))
+    {
+        timeline.clearSelectedClip();
+        timeline.repaint();
+        syncMenuBarState();
+    }
+}
+
+void MainComponent::pasteClipsAtPlayhead()
+{
+    if (! audioEngine.hasCopiedClips())
+        return;
+
+    tracktion::Track* targetTrack = nullptr;
+    const auto selectedTracks = timeline.getSelectedTracks();
+    if (! selectedTracks.isEmpty())
+        targetTrack = selectedTracks[0];
+    else if (timeline.selectedClip != nullptr)
+        targetTrack = timeline.selectedClip->getTrack();
+
+    const auto pasted = audioEngine.pasteClips (targetTrack, audioEngine.getTransportPosition());
+    if (! pasted.isEmpty())
+    {
+        timeline.setSelectedClips (pasted);
+        timeline.repaint();
+        mixer.repaint();
+        syncMenuBarState();
+    }
+}
+
+void MainComponent::duplicateSelectedClips()
+{
+    const auto created = audioEngine.duplicateClips (timeline.getSelectedClips());
+    if (! created.isEmpty())
+    {
+        timeline.setSelectedClips (created);
+        timeline.repaint();
+        syncMenuBarState();
+    }
 }
 
 void MainComponent::syncMenuBarState()
@@ -1360,7 +1422,8 @@ void MainComponent::syncMenuBarState()
 
     auto sel = timeline.getSelectedTracks();
     menuBar.hasSelectedTrack = ! sel.isEmpty();
-    menuBar.hasSelectedClip  = (timeline.selectedClip != nullptr);
+    menuBar.hasSelectedClip  = timeline.hasSelectedClips();
+    menuBar.hasClipClipboard = audioEngine.hasCopiedClips();
     if (! sel.isEmpty())
     {
         auto* t = sel[0];

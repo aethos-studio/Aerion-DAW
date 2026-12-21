@@ -15,28 +15,28 @@ A milestone is done when its items are verified: benchmark targets for performan
 
 ## Where Aerion is now
 
-**v0.5.0 Alpha** (October 2026) is the first public release, with the in-app update check, Follow Playback and a Mac-native menu bar, shortcuts and trackpad gestures. Milestones 1–5 (editing, mixing, recording and monitoring, project workflow, polish and stability) are complete; what they delivered is summarised in the [README](../../README.md#shipped-milestones). **v0.5.1** adds the first Milestone 6 items: sidechain routing, clip gain / normalise / reverse, and project templates; **v0.5.2** adds track templates, MIDI learn and a loudness meter; **v0.5.3** the spectrum and phase correlation meters and default MIDI mappings; **v0.5.4** full parameter automation (built, being tested before it is published). Next come clip copy, paste and duplicate (v0.5.5), then time-stretch and control surfaces, which complete Milestone 6 (v0.6.0). This roadmap covers what comes next.
+Milestones 1–5 (editing, mixing, recording and monitoring, project workflow, polish and stability; through **v0.4.0**) are complete; what they delivered is summarised in the [README](../../README.md#shipped-milestones). **Milestone 6 (v0.5.0)** completes the core DAW baseline: the in-app update mechanism (including quiet background updates on quit / Restart Now), sidechain routing, clip gain / normalise / reverse, project and track templates, MIDI learn and default controller mappings, loudness / spectrum / phase correlation meters, full parameter automation, Timeline clip copy / cut / paste / duplicate, Mackie Control surface support, SoundTouch time-stretch, clip gain envelopes, and warp markers. Pre-release test builds use SemVer pre-release tags (`vX.Y.0-alpha.N`) leading up to each milestone release (`v0.5.0`, `v0.6.0`, …).
 
 ---
 
-## Milestone 6 — DAW Essentials: Complete Core (v0.6.0)
+## Milestone 6 — DAW Essentials: Complete Core (v0.5.0)
 *Close the gaps every mainstream DAW already covers, so Aerion is complete before it adds differentiators. Several items build on capabilities Tracktion Engine already ships, so they are exposure and UI work rather than new DSP. Built-in (stock) instruments and effects are not part of Aerion: they will come as a separate product (decided October 7, 2026). Aerion hosts the user's plugins; new MIDI tracks start without an instrument.*
 
-- [ ] **Update Mechanism (first; ships in v0.5.0, done once a real update from 0.5.0 to a later release has gone through):** Aerion checks the GitHub releases for a newer version at startup (and on demand from Help → Check for Updates), shows what changed, downloads the installer for the platform, checks it, and runs it after Aerion closes. Alpha builds also see pre-releases; a setting turns the automatic check off. Comes first because it gets every later fix to alpha testers.
-- [x] **Full Parameter Automation (v0.5.4):** Automate any plugin or mixer parameter, not just volume and pan. Per-track lane chooser, multiple visible lanes, automation modes (Read / Write / Touch / Latch) that record from UI and controller moves, point thinning, and copy/paste of automation with clips. *Shipped in v0.5.4; automation follows clips when they are moved, and will follow pasted and duplicated clips in v0.5.5.*
-- [ ] **Clip Copy, Paste & Duplicate (v0.5.5):** Copy, cut, paste and duplicate clips in the Timeline, several at a time and across tracks, with the automation under them when Automation Follows Clips is on. *Added December 19, 2026: the Timeline could split, nudge, trim and delete clips, but not copy them.*
-- [ ] **Audio Warping & Time-Stretch:** Audio clips follow tempo changes (auto-tempo), warp markers for manual timing correction, per-clip pitch and speed controls. SoundTouch is already compiled in (`TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH`); evaluate higher-quality stretchers (Rubber Band, élastique) and their licences. *Licences checked (v0.5.4): SoundTouch first, Rubber Band under the GPL as the quality option, élastique ruled out; see [`TIMESTRETCH.md`](./TIMESTRETCH.md).*
-- [x] **Sidechain Routing (v0.5.1):** Sidechain inputs for hosted plugins that support them, set up from the insert slot's context menu in the Inspector and the Mixer (for ducking, sidechain compression and gating).
-- [x] **MIDI Learn & Controller Mapping (v0.5.2, v0.5.3):** Map hardware knobs, faders and buttons to any parameter by moving the control; mappings saved per project, with user-level defaults. *MIDI learn shipped in v0.5.2; default mappings (master and track faders and pan, added to new projects and tracks) in v0.5.3.*
-- [ ] **Control Surface Support:** Mackie Control (MCU) and HUI transport and mixer control, building on Tracktion's control surface support.
-- [ ] **Audio Clip Processing:** Reverse, normalise, clip gain envelope, and pitch/speed per clip; non-destructive where possible, with rendered results kept in the project folder. *Clip gain, normalise and reverse shipped in v0.5.1; the gain envelope and pitch/speed come with time-stretch.*
-- [x] **Project & Track Templates (v0.5.1, v0.5.2):** Save and start from project templates (tracks, routing, devices, layout) and insert track templates (a track or folder with its devices and sends). *Project templates shipped in v0.5.1, track templates in v0.5.2.*
-- [x] **Analysis Metering (v0.5.2, v0.5.3):** Loudness meter on the master (integrated / short-term / momentary LUFS and true peak), spectrum analyser, and phase correlation meter; loudness targets for common delivery platforms. *The loudness meter shipped in v0.5.2; the spectrum analyser and phase correlation meter in v0.5.3 (View > Meters).*
-- [x] **CLAP Plugin Hosting — Feasibility Spike (v0.5.3):** Check how JUCE 8 and Tracktion Engine support CLAP hosting today, then implement it if the support is solid enough. *Done: neither JUCE (8 or 9) nor Tracktion hosts CLAP, and the one JUCE host format is unfinished, so CLAP hosting is not implemented in M6; see [`CLAP_SPIKE.md`](./CLAP_SPIKE.md). Revisit after out-of-process plugin hosting.*
+- [ ] **Update Mechanism (first; ships in v0.5.0, done once a real update from 0.5.0 to a later release has gone through):** Aerion checks the GitHub releases for a newer version at startup (and on demand from Help → Check for Updates), downloads updates in the background, verifies size and SHA-256, shows **UPDATE READY** in the toolbar, and installs quietly when Aerion closes (or immediately with **Restart Now**). Alpha builds also see pre-releases; a setting turns automatic updates off.
+- [x] **Full Parameter Automation:** Automate any plugin or mixer parameter, not just volume and pan. Per-track lane chooser, multiple visible lanes, automation modes (Read / Write / Touch / Latch) that record from UI and controller moves, point thinning, and copy/paste of automation with clips. *Shipped in v0.5.0; automation follows clips when they are moved, copied, cut, pasted and duplicated.*
+- [x] **Clip Copy, Paste & Duplicate (v0.5.0):** Multi-select, copy, cut, paste and duplicate clips in the Timeline across tracks, with keyboard shortcuts in every DAW keymap preset and automation following under copied/cut/pasted/duplicated clips when Automation Follows Clips is on.
+- [x] **Audio Warping & Time-Stretch (v0.5.0):** Audio clips follow tempo changes (Follow Tempo / auto-tempo), draggable warp markers with detected transient snap ticks for manual timing correction, and per-clip pitch (±48 semitones) and speed (0.25×–4.0×) controls powered by SoundTouch (`TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1`). *Higher-quality Rubber Band stretching under GPL remains an option to evaluate later; élastique is ruled out; see [`TIMESTRETCH.md`](./TIMESTRETCH.md).*
+- [x] **Sidechain Routing:** Sidechain inputs for hosted plugins that support them, set up from the insert slot's context menu in the Inspector and the Mixer (for ducking, sidechain compression and gating).
+- [x] **MIDI Learn & Controller Mapping:** Map hardware knobs, faders and buttons to any parameter by moving the control; mappings saved per project, with user-level defaults for master and track faders and pan.
+- [x] **Control Surface Support (v0.5.0):** Mackie Control Universal (MCU, plus up to 3 XT extenders) transport, bank, fader, pan, mute, solo and arm control, configured under **Audio › Control Surfaces…**. *HUI is deferred because Tracktion Engine has no HUI implementation.*
+- [x] **Audio Clip Processing (v0.5.0):** Non-destructive clip gain, normalise, reverse, real-time per-clip gain envelope (custom clip plugin that works on normal, reversed and warped clips alike), and per-clip pitch and speed.
+- [x] **Project & Track Templates:** Save and start from project templates (tracks, routing, devices, layout) and insert track templates (a track or folder with its devices and sends).
+- [x] **Analysis Metering:** Loudness meter on the master (integrated / short-term / momentary LUFS and true peak), spectrum analyser, and phase correlation meter (View › Meters), with loudness targets for common delivery platforms.
+- [x] **CLAP Plugin Hosting — Feasibility Spike:** Check how JUCE 8 and Tracktion Engine support CLAP hosting today, then implement it if the support is solid enough. *Done: neither JUCE (8 or 9) nor Tracktion hosts CLAP, and the one JUCE host format is unfinished, so CLAP hosting is not implemented in M6; see [`CLAP_SPIKE.md`](./CLAP_SPIKE.md). Revisit after out-of-process plugin hosting.*
 
 ---
 
-## Milestone 7 — Pro Composition & Audio Editing (v0.7.0)
+## Milestone 7 — Pro Composition & Audio Editing (v0.6.0)
 *Close pro-composition DAW gaps for songwriters, composers, and vocal producers.*
 
 *Custom keyboard shortcuts shipped in Milestone 4, and presets with other DAWs' keys (Cubase, Pro Tools, Logic Pro, Ableton Live, Studio One, REAPER) in v0.5.3 — see `AerionKeymap` / `AerionKeymapPreset` / `KeyboardShortcutsPanel`.*
@@ -55,7 +55,7 @@ A milestone is done when its items are verified: benchmark targets for performan
 
 ---
 
-## Milestone 8 — Creative Production & Performance (v0.8.0)
+## Milestone 8 — Creative Production & Performance (v0.7.0)
 *Close the Ableton / Bitwig / FL Studio gaps for loop-based writing, modulation, and beat production.*
 
 - [ ] **Clip Launcher:** Add a non-linear scene/clip grid beside the Arranger. Clips should launch in sync, support follow actions later, and record performances back into the Timeline.
@@ -71,7 +71,7 @@ A milestone is done when its items are verified: benchmark targets for performan
 
 ---
 
-## Milestone 9 — AI, Cloud & Collaboration Differentiators (v0.9.0+)
+## Milestone 9 — AI, Cloud & Collaboration Differentiators (v0.8.0+)
 *Make Aerion feel distinct instead of just feature-complete.*
 
 *If AI becomes Aerion's headline feature, ONNX Runtime Integration and Real Audio-to-MIDI can be pulled forward to start right after Milestone 6; today the only AI piece is the `AIManager` mock.*
