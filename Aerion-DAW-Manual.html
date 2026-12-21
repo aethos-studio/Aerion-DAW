@@ -622,7 +622,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 <section class="chapter" id="transport">
   <div class="eyebrow">Chapter 07</div>
   <h2>Transport &amp; navigation</h2>
-  <p class="intro">The transport bar at the bottom of the window plays, stops and records, and shows the tempo and time signature.</p>
+  <p class="intro">The transport bar at the bottom of the window plays, stops and records, shows where the playhead is, and holds the song's key, tempo, time signature and master level.</p>
 
   <div class="table-wrap"><table>
     <thead><tr><th>Button</th><th>Shortcut</th><th>What it does</th></tr></thead>
@@ -636,6 +636,17 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     </tbody>
   </table></div>
   <p>Click the <span class="ui">TEMPO</span> or <span class="ui">TIME SIG</span> value on the right of the transport bar to type a new one. A new time signature applies from the playhead's position. For tempo changes within the song, use the tempo lane (see <a href="#tempo">Tempo &amp; time signature</a>).</p>
+
+  <h3>What the transport bar shows</h3>
+  <div class="anat">
+    <div><dl><dt>SR, BUF and CPU</dt><dd>The audio device's sample rate, its buffer size and latency, and how busy the audio engine is.</dd></dl></div>
+    <div><dl><dt>RECORD LEFT</dt><dd>How long you can still record on the drive recordings go to, for the tracks that are armed (each counted as stereo, 24-bit). It turns red when less than 10 minutes are left.</dd></dl></div>
+    <div><dl><dt>Main time display</dt><dd>The playhead's position, in large type. Click it to choose <span class="ui">Bars and Beats</span> (bar.beat.sixteenth.tick, 960 ticks to a beat), <span class="ui">Minutes and Seconds</span> or <span class="ui">Samples</span>.</dd></dl></div>
+    <div><dl><dt>Second time display</dt><dd>The same position in a second format, for example seconds next to bars. Click it to choose its format.</dd></dl></div>
+    <div><dl><dt>KEY</dt><dd>The song's key. Click it and pick one from the <span class="ui">Major</span> or <span class="ui">Minor</span> list. The key is saved with the project and can be undone.</dd></dl></div>
+    <div><dl><dt>MASTER</dt><dd>The master level and a small master fader. Drag sideways to set the master volume, double-click to reset it to 0 dB. It moves the same fader as the master strip in the Mixer.</dd></dl></div>
+  </div>
+  <p>Aerion remembers both time formats. In a narrow window the bar leaves out the second time display first, then <span class="ui">RECORD LEFT</span>, <span class="ui">KEY</span> and <span class="ui">MASTER</span>, so the buttons and the main display always fit.</p>
 
   <h3>The ruler</h3>
   <ul>
@@ -912,6 +923,18 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <div><dl><dt>FX</dt><dd>Adds a plugin to this track.</dd></dl></div>
     <div><dl><dt>i and the peak readout</dt><dd>The number under the fader is the loudest peak so far. Click it or the <span class="btnface">i</span> button to reset it.</dd></dl></div>
   </div>
+
+  <h3>The insert rack</h3>
+  <p>Click <span class="ui">INSERTS</span> at the top of the Mixer to open the insert rack below the strips. It shows the selected track's plugins side by side, in the order they process the sound, so you can adjust them without opening each plugin's window. Select another track, in the Mixer or the arrangement, and the rack follows it. The bottom panel grows to make room for the rack and shrinks back when you close it.</p>
+  <div class="anat">
+    <div><dl><dt>Power button</dt><dd>Turns the plugin on or off (bypass).</dd></dl></div>
+    <div><dl><dt>Name and EDIT</dt><dd>Click either to open the plugin's own window. Right-click the card for the same menu as an insert slot: bypass, sidechain source, move up or down, remove.</dd></dl></div>
+    <div><dl><dt>Preset</dt><dd>The plugin's current program. Click it to choose another, if the plugin has more than one.</dd></dl></div>
+    <div><dl><dt>Knobs</dt><dd>Up to eight of the plugin's parameters. Drag up or down to turn a knob (hold <kbd>Shift</kbd> for fine steps), use the mouse wheel over it, or double-click to reset it. Knobs move with automation and with the plugin's own window.</dd></dl></div>
+    <div><dl><dt>+</dt><dd>Adds a plugin at the end of the chain.</dd></dl></div>
+  </div>
+  <p>The knobs start with the plugin's first eight parameters. To show a different one, right-click a knob and choose it under <span class="ui">Show Parameter</span>; the other knobs stay where they are. <span class="ui">Show Default Parameter</span> puts one knob back, <span class="ui">Reset All Knobs</span> puts them all back. The same menu has <span class="ui">MIDI Learn</span> for the knob's parameter. Your choices are saved with the project, and copied along with the plugin.</p>
+  <p>The rack stays open or closed as you left it, and the <span class="ui">Mixing</span> workspace layout opens it. With the wheel away from the knobs, scroll sideways to see more plugins.</p>
 
   <h3>The strip's right-click menu</h3>
   <ul>

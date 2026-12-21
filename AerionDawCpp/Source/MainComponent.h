@@ -86,6 +86,7 @@ private:
         bool mixerDetached      = false;
         int  bottomPanel        = 0;   // 0 = Mixer, 1 = Piano Roll
         int  mixerHeight        = 320;
+        bool insertRackShown    = false;
     };
 
     static std::vector<WorkspaceLayout> builtInLayouts();

@@ -280,6 +280,25 @@ public:
     juce::String getTimeSigAtPosition (double seconds);
     juce::String getBarsBeatsString (double seconds);
 
+    // Transport bar readouts
+    /** Where new recordings are written (Tracktion's default filename mask
+        resolves to the working folder when there is no Tracktion project). */
+    juce::File getRecordingFolder() const;
+    /** Seconds of recording left on that drive for the armed tracks (counted as
+        stereo 24-bit at the current sample rate, at least one track), or -1. */
+    double getRecordTimeRemainingSeconds();
+
+    /** The project's key, Tracktion's Edit::pitchSequence (its first setting). */
+    struct ProjectKey
+    {
+        int  root  = 0;       // 0 = C .. 11 = B
+        bool minor = false;
+        bool operator== (const ProjectKey& o) const noexcept { return root == o.root && minor == o.minor; }
+    };
+    ProjectKey getProjectKey() const;
+    void setProjectKey (ProjectKey key);   // undoable
+    static juce::String getKeyName (ProjectKey key);   // "C", "F#m", ...
+
     // Metronome
     bool isMetronomeEnabled() const;
     void setMetronomeEnabled (bool);
@@ -375,6 +394,19 @@ public:
     juce::Array<AutomationParamGroup> getAutomationParamGroups (tracktion::Track* track);
     /** Keys of the track's parameters that have automation points, in group order. */
     juce::StringArray getAutomatedParamKeys (tracktion::Track* track);
+
+    // Insert rack (under the Mixer): each plugin card shows up to
+    // kRackKnobCount of the plugin's parameters as knobs.
+    static constexpr int kRackKnobCount = 8;
+    /** The parameters the plugin's card shows, in knob order: the ones chosen
+        for each knob (saved with the project), the rest filled with the
+        plugin's first parameters. Fewer when the plugin has fewer. */
+    juce::Array<tracktion::AutomatableParameter*> getRackParameters (tracktion::Plugin& plugin);
+    /** Shows `param` on knob `slot`; nullptr gives the knob back to the default fill. */
+    void setRackParameter (tracktion::Plugin& plugin, int slot, tracktion::AutomatableParameter* param);
+    void resetRackParameters (tracktion::Plugin& plugin);
+    /** The parameters a knob can be set to: all of the plugin's, minus MIDI CC stand-ins. */
+    static juce::Array<tracktion::AutomatableParameter*> getRackCandidateParameters (tracktion::Plugin& plugin);
 
     // Automation modes, per track (Tracktion's Track::automationMode, saved
     // with the project). Read plays the curves back. While playing, Touch

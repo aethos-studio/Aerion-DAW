@@ -3,6 +3,7 @@
 // Mixer console.
 
 #include "ViewShared.h"
+#include "InsertRack.h"
 
 //==============================================================================
 // Reaper-style mixer: each strip has a clickable inserts list, a functional pan
@@ -49,6 +50,8 @@ public:
     static constexpr int kMasterGap     = 18;
     // How far a strip's drawing reaches past its bounds (submix outline).
     static constexpr int kStripPaintMargin = 2;
+    // The strips keep at least this much height when the insert rack is shown.
+    static constexpr int kMinStripsH = 150;
 
     std::function<void()> onDetachRequested;
     std::function<void(tracktion::Track*, const juce::PluginDescription&)> onPluginDroppedOnStrip;
@@ -69,6 +72,49 @@ public:
         setTitle ("Mixer");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
         setWantsKeyboardFocus (true);
+
+        addChildComponent (rack);
+    }
+
+    //==========================================================================
+    // Insert rack under the console: the selected track's plugins as cards.
+    std::function<void (bool)> onRackShownChanged;
+
+    bool isRackShown() const noexcept   { return rackShown; }
+    InsertRack& getRack() noexcept      { return rack; }
+
+    void setRackShown (bool shown)
+    {
+        if (shown == rackShown)
+            return;
+
+        rackShown = shown;
+        resized();
+        repaint();
+
+        if (onRackShownChanged)
+            onRackShownChanged (shown);
+    }
+
+    /** Height the rack takes: its preferred height, less when the console is
+        short, none when hidden or too short to be useful. */
+    int rackHeight() const
+    {
+        if (! rackShown)
+            return 0;
+
+        const int h = juce::jmin (InsertRack::kPreferredH, getHeight() - kHeaderH - kMinStripsH);
+        return h >= InsertRack::kHeaderH + 60 ? h : 0;
+    }
+
+    /** Bottom of the strip area, above the rack. */
+    int stripsBottom() const   { return getHeight() - rackHeight(); }
+
+    void resized() override
+    {
+        const int h = rackHeight();
+        rack.setBounds (getLocalBounds().removeFromBottom (h));
+        rack.setVisible (h > 0);
     }
 
     ~Mixer() override
@@ -114,6 +160,10 @@ public:
         const bool right = key.isKeyCode (juce::KeyPress::rightKey);
 
         if (! (left || right) || stripHits.isEmpty())
+            return false;
+
+        // Keys from the insert rack's controls are the rack's business.
+        if (rack.isParentOf (juce::Component::getCurrentlyFocusedComponent()))
             return false;
 
         auto* focused = proxies.getFocused();
@@ -165,7 +215,7 @@ public:
         there is no up-to-date layout to go on. */
     juce::RectangleList<int> getPlaybackRepaintRegion()
     {
-        const auto body = getLocalBounds().withTrimmedTop (kHeaderH + 8);
+        const auto body = getLocalBounds().withTrimmedTop (kHeaderH + 8).withBottom (stripsBottom());
 
         if (stripHits.isEmpty())
             return body;
@@ -219,6 +269,7 @@ public:
         // even when the header is outside the repainted area.
         const auto header = getLocalBounds().removeFromTop (kHeaderH);
         detachBtn = header.withLeft (header.getRight() - 72).reduced (4, 4);
+        rackBtn   = detachBtn.withX (detachBtn.getX() - 72);
 
         if (g.clipRegionIntersects (header.withHeight (kHeaderH + 1)))
         {
@@ -237,6 +288,9 @@ public:
             g.setColour(Theme::active);
             g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
             g.drawText(detached ? juce::String("DOCK") : juce::String("POP OUT"), detachBtn, juce::Justification::centred);
+
+            // Insert rack toggle.
+            drawPill (g, rackBtn, "INSERTS", rackShown, Theme::active);
         }
 
         auto tracks = audioEngine.getMixerTracks();
@@ -245,7 +299,7 @@ public:
             g.setColour(Theme::textMuted);
             g.setFont (Theme::uiSize (12.0f));
             g.drawText("Add a track to see the console.",
-                       0, kHeaderH, getWidth(), getHeight() - kHeaderH, juce::Justification::centred);
+                       0, kHeaderH, getWidth(), stripsBottom() - kHeaderH, juce::Justification::centred);
             stripHits.clearQuick();
             scheduleProxySyncIfLayoutChanged();
             return;
@@ -258,7 +312,7 @@ public:
 
         int x = 12;
         int y = kHeaderH + 8;
-        int h = getHeight() - y - 12;
+        int h = stripsBottom() - y - 12;
 
         for (int i = 0; i <= tracks.size(); ++i)
         {
@@ -720,6 +774,11 @@ public:
                 return;
             }
 
+            if (rackBtn.contains (e.getPosition())) {
+                setRackShown (! rackShown);
+                return;
+            }
+
             if (e.mods.isPopupMenu())
             {
                 for (auto& hit : stripHits)
@@ -891,7 +950,9 @@ private:
     AudioEngineManager& audioEngine;
     ProjectData& projectData;
 
-    juce::Rectangle<int>     detachBtn;
+    juce::Rectangle<int>     detachBtn, rackBtn;
+    bool                     rackShown = false;
+    InsertRack               rack { audioEngine };
     juce::Array<StripHit>    stripHits;
 
     // Screen-reader / keyboard controls over the painted ones, rebuilt after a
@@ -923,7 +984,7 @@ private:
             return mix (mix (mix (mix (h, r.getX()), r.getY()), r.getWidth()), r.getHeight());
         };
 
-        juce::int64 h = mix (mixRect (17, detachBtn), detached ? 1 : 0);
+        juce::int64 h = mix (mixRect (mixRect (17, detachBtn), rackBtn), detached ? 1 : 0);
 
         for (auto& hit : stripHits)
         {
@@ -954,6 +1015,15 @@ private:
         detach.bounds = detachBtn;
         detach.press = [this] { if (onDetachRequested) onDetachRequested(); };
         controls.push_back (detach);
+
+        Accessibility::Control rackToggle;
+        rackToggle.id = "rack";
+        rackToggle.title = "Insert rack";
+        rackToggle.role = Accessibility::Role::toggle;
+        rackToggle.bounds = rackBtn;
+        rackToggle.isOn = [this] { return rackShown; };
+        rackToggle.press = [this] { setRackShown (! rackShown); };
+        controls.push_back (rackToggle);
 
         for (auto& hit : stripHits)
         {
@@ -1068,7 +1138,7 @@ private:
         auto tracks = audioEngine.getMixerTracks();
         int x = 12;
         int y = kHeaderH + 8;
-        int h = getHeight() - y - 12;
+        int h = stripsBottom() - y - 12;
         for (int i = 0; i <= tracks.size(); ++i)
         {
             const bool isMaster = (i == tracks.size());

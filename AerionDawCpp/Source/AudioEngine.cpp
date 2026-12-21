@@ -1785,6 +1785,110 @@ juce::Array<AudioEngineManager::AutomationParamGroup> AudioEngineManager::getAut
     return groups;
 }
 
+//==============================================================================
+// Insert rack knobs. The chosen parameter IDs live on the plugin's own state,
+// one per knob ("" = default fill), so they are saved and copied with it.
+namespace
+{
+    const juce::Identifier kRackParamsId ("aerionRackParams");
+
+    juce::StringArray rackSlotIds (const te::Plugin& plugin)
+    {
+        juce::StringArray ids;
+        ids.addTokens (plugin.state[kRackParamsId].toString(), "\n", {});
+        ids.removeRange (AudioEngineManager::kRackKnobCount, ids.size());
+        while (ids.size() < AudioEngineManager::kRackKnobCount)
+            ids.add ({});
+        return ids;
+    }
+}
+
+juce::Array<te::AutomatableParameter*> AudioEngineManager::getRackCandidateParameters (te::Plugin& plugin)
+{
+    juce::Array<te::AutomatableParameter*> params;
+    for (auto* p : plugin.getAutomatableParameters())
+        if (p != nullptr && ! p->getParameterName().startsWithIgnoreCase ("MIDI CC"))
+            params.add (p);
+    return params;
+}
+
+juce::Array<te::AutomatableParameter*> AudioEngineManager::getRackParameters (te::Plugin& plugin)
+{
+    const auto candidates = getRackCandidateParameters (plugin);
+    const auto ids = rackSlotIds (plugin);
+
+    auto findById = [&candidates] (const juce::String& id) -> te::AutomatableParameter*
+    {
+        for (auto* p : candidates)
+            if (p->paramID == id)
+                return p;
+        return nullptr;
+    };
+
+    std::array<te::AutomatableParameter*, kRackKnobCount> slots {};
+    for (int i = 0; i < kRackKnobCount; ++i)
+        if (ids[i].isNotEmpty())
+            slots[(size_t) i] = findById (ids[i]);
+
+    // Knobs with no choice (or whose parameter is gone) take the plugin's
+    // first parameters not already shown, in order.
+    int next = 0;
+    for (auto& slot : slots)
+    {
+        if (slot != nullptr)
+            continue;
+
+        while (next < candidates.size() && std::find (slots.begin(), slots.end(), candidates[next]) != slots.end())
+            ++next;
+
+        if (next < candidates.size())
+            slot = candidates[next++];
+    }
+
+    juce::Array<te::AutomatableParameter*> result;
+    for (auto* p : slots)
+        if (p != nullptr)
+            result.add (p);
+    return result;
+}
+
+void AudioEngineManager::setRackParameter (te::Plugin& plugin, int slot, te::AutomatableParameter* param)
+{
+    if (! juce::isPositiveAndBelow (slot, kRackKnobCount))
+        return;
+
+    auto ids = rackSlotIds (plugin);
+
+    // A parameter shows on one knob only: picking it here clears it elsewhere.
+    if (param != nullptr)
+        for (auto& id : ids)
+            if (id == param->paramID)
+                id = {};
+
+    // Pin the other knobs to what they show now, so the default fill does not
+    // shift them around when this knob changes.
+    const auto shown = getRackParameters (plugin);
+    for (int i = 0; i < shown.size(); ++i)
+        if (ids[i].isEmpty() && (param == nullptr || shown[i] != param))
+            ids.set (i, shown[i]->paramID);
+
+    ids.set (slot, param != nullptr ? param->paramID : juce::String());
+
+    bool any = false;
+    for (auto& id : ids)
+        any = any || id.isNotEmpty();
+
+    if (any)
+        plugin.state.setProperty (kRackParamsId, ids.joinIntoString ("\n"), nullptr);
+    else
+        plugin.state.removeProperty (kRackParamsId, nullptr);
+}
+
+void AudioEngineManager::resetRackParameters (te::Plugin& plugin)
+{
+    plugin.state.removeProperty (kRackParamsId, nullptr);
+}
+
 void AudioEngineManager::setTrackAutomationMode (te::Track* track, te::AutomationMode mode)
 {
     if (track == nullptr || track->automationMode.get() == mode)
@@ -2580,6 +2684,62 @@ juce::String AudioEngineManager::getBarsBeatsString (double seconds)
     int tick = (int)(std::fmod (fractionalBeats * 4.0, 1.0) * 120.0); // 120 ticks per 16th
 
     return juce::String::formatted ("%04d.%02d.%02d.%02d", bar, beat, sub, tick);
+}
+
+juce::File AudioEngineManager::getRecordingFolder() const
+{
+    return juce::File::getCurrentWorkingDirectory();
+}
+
+double AudioEngineManager::getRecordTimeRemainingSeconds()
+{
+    const auto bytesFree = getRecordingFolder().getBytesFreeOnVolume();
+    const double sampleRate = getBufferInfo().sampleRate;
+    if (bytesFree <= 0 || sampleRate <= 0.0)
+        return -1.0;
+
+    int armed = 0;
+    for (juce::HashMap<juce::String, bool>::Iterator it (armedTracks); it.next();)
+        armed += it.getValue() ? 1 : 0;
+
+    constexpr double bytesPerFrame = 2 /* channels */ * 3.0 /* 24-bit */;
+    return (double) bytesFree / (sampleRate * bytesPerFrame * juce::jmax (1, armed));
+}
+
+AudioEngineManager::ProjectKey AudioEngineManager::getProjectKey() const
+{
+    ProjectKey key;
+    if (edit != nullptr && edit->pitchSequence.getNumPitches() > 0)
+        if (auto* p = edit->pitchSequence.getPitch (0))
+        {
+            key.root  = ((p->getPitch() % 12) + 12) % 12;
+            key.minor = p->getScale() == te::Scale::minor;
+        }
+    return key;
+}
+
+void AudioEngineManager::setProjectKey (ProjectKey key)
+{
+    if (edit == nullptr || getProjectKey() == key)
+        return;
+
+    if (edit->pitchSequence.getNumPitches() == 0)
+        edit->pitchSequence.insertPitch (te::TimePosition());
+
+    if (auto* p = edit->pitchSequence.getPitch (0))
+    {
+        edit->getUndoManager().beginNewTransaction ("Set Key");
+        p->setPitch (60 + juce::jlimit (0, 11, key.root));
+        p->setScaleID (key.minor ? te::Scale::minor : te::Scale::major);
+    }
+
+    broadcastChange();
+}
+
+juce::String AudioEngineManager::getKeyName (ProjectKey key)
+{
+    static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+    return juce::String (names[juce::jlimit (0, 11, key.root)]) + (key.minor ? "m" : "");
 }
 
 void AudioEngineManager::importAudioFile (const juce::File& file)

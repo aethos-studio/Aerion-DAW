@@ -1160,6 +1160,45 @@ int main (int argc, char* argv[])
             writeSnapshot (mixer,     scale, dir.getChildFile ("mixer"     + suffix));
         }
 
+        // A wide transport bar shows every readout.
+        transport.setBounds (0, 0, 1700, 60);
+        for (float scale : { 1.0f, 1.5f })
+            writeSnapshot (transport, scale, dir.getChildFile (scale > 1.0f ? "transport_wide_150.png" : "transport_wide_100.png"));
+        transport.setBounds (0, 0, 1400, 60);
+
+        // The insert rack under the console, showing the first track's built-in
+        // EQ (the app shows third-party inserts; none are installed here).
+        if (! tracks.isEmpty())
+        {
+            tracktion::Plugin::Ptr eq = audioEngine.getEdit().getPluginCache()
+                                            .createNewPlugin (tracktion::EqualiserPlugin::xmlTypeName, {});
+            tracks[0]->pluginList.insertPlugin (eq, -1, nullptr);
+
+            auto& rack = mixer.getRack();
+            const auto appPlugins = rack.getPlugins;
+            rack.getPlugins = [eqPtr = eq.get()] (tracktion::Track* track)
+            {
+                juce::Array<tracktion::Plugin*> shown;
+                for (auto* p : track->pluginList)
+                    if (p == eqPtr)
+                        shown.add (p);
+                return shown;
+            };
+
+            mixer.setBounds (0, 0, 1100, 320 + InsertRack::kPreferredH);
+            mixer.setRackShown (true);
+            rack.setTrack (tracks[0]);
+            for (float scale : { 1.0f, 1.5f })
+                writeSnapshot (mixer, scale, dir.getChildFile (scale > 1.0f ? "mixer_rack_150.png" : "mixer_rack_100.png"));
+
+            mixer.setRackShown (false);
+            rack.setTrack (nullptr);
+            rack.getPlugins = appPlugins;
+            mixer.setBounds (0, 0, 1100, 320);
+            eq->deleteFromParent();
+            eq = nullptr;
+        }
+
         // Zoomed out vertically: compact one-line headers.
         timeline.setVerticalZoom (Timeline::kMinVerticalZoom);
         for (float scale : { 1.0f, 1.5f })
@@ -1577,6 +1616,116 @@ int main (int argc, char* argv[])
                 audioEngine.resetClipWarpMarkers (*wave);
                 audioEngine.setClipWarpEnabled (*wave, false);
             }
+        }
+
+        // Transport bar: the optional readouts drop out on narrow windows, the
+        // time formats read as documented, and the new controls are accessible.
+        {
+            auto check = [&] (const juce::String& name, bool ok, const juce::String& detail)
+            {
+                std::cout << "  " << name.paddedRight (' ', 32) << (ok ? "ok" : "FAILED") << " (" << detail << ")" << std::endl;
+                failures += ok ? 0 : 1;
+            };
+
+            Transport bar (audioEngine, projectData);
+            bar.setSize (1600, 60);
+            const auto& bc = bar.getAccessibleControls();
+            const bool wide = bar.isShowingSecondaryTime() && bar.isShowingRecordTime() && bar.isShowingKey() && bar.isShowingMaster()
+                           && bc.find ("primaryTime") != nullptr && bc.find ("secondaryTime") != nullptr
+                           && bc.find ("key") != nullptr && bc.find ("masterVolume") != nullptr;
+            check ("transport: 1600 px shows all", wide, juce::String (bc.size()) + " controls");
+
+            const auto masterRepaint = checkPartialRepaint (bar, 1600, 60, bar.getMasterBounds());
+            check ("transport: master meter repaint", masterRepaint.visible == 0, masterRepaint.describe());
+
+            bar.setSize (900, 60);
+            const bool narrow = ! bar.isShowingSecondaryTime() && ! bar.isShowingRecordTime()
+                             && bc.find ("primaryTime") != nullptr && bc.find ("secondaryTime") == nullptr;
+            check ("transport: 900 px drops extras", narrow,
+                   juce::String ("key ") + (bar.isShowingKey() ? "shown" : "hidden") + ", master " + (bar.isShowingMaster() ? "shown" : "hidden"));
+
+            const auto t0 = bar.formatTime (Transport::TimeFormat::bars, 0.0);
+            const auto t1 = bar.formatTime (Transport::TimeFormat::seconds, 65.25);
+            const auto t2 = bar.formatTime (Transport::TimeFormat::seconds, 3725.5);
+            check ("transport time formats", t0 == "1.1.1.000" && t1 == "1:05.250" && t2 == "1:02:05.500",
+                   t0 + ", " + t1 + ", " + t2);
+        }
+
+        // Insert rack under the console: one card per plugin with its knobs,
+        // reachable by keyboard, and partial repaints that match a full one.
+        if (auto tracks = audioEngine.getAudioTracks(); ! tracks.isEmpty())
+        {
+            auto check = [&] (const juce::String& name, bool ok, const juce::String& detail)
+            {
+                std::cout << "  " << name.paddedRight (' ', 32) << (ok ? "ok" : "FAILED") << " (" << detail << ")" << std::endl;
+                failures += ok ? 0 : 1;
+            };
+
+            auto* t = tracks.getFirst();
+            tracktion::Plugin::Ptr eq = audioEngine.getEdit().getPluginCache()
+                                            .createNewPlugin (tracktion::EqualiserPlugin::xmlTypeName, {});
+            t->pluginList.insertPlugin (eq, -1, nullptr);
+
+            auto& rack = mixer.getRack();
+            const auto appPlugins = rack.getPlugins;
+            rack.getPlugins = [] (tracktion::Track* track)
+            {
+                juce::Array<tracktion::Plugin*> shown;
+                for (auto* p : track->pluginList)
+                    if (dynamic_cast<tracktion::EqualiserPlugin*> (p) != nullptr)
+                        shown.add (p);
+                return shown;
+            };
+
+            const int rackMixerH = mixerHeight + InsertRack::kPreferredH;
+            mixer.setBounds (0, 0, width, rackMixerH);
+            mixer.setRackShown (true);
+            rack.setTrack (t);
+            {
+                juce::Image img (juce::Image::ARGB, width, rackMixerH, true);
+                juce::Graphics g (img);
+                mixer.paintEntireComponent (g, false);
+            }
+            rack.syncAccessibleControlsNow();
+
+            const auto prefix = "rack:" + juce::String (eq->itemID.getRawID()) + ":";
+            const auto& rc = rack.getAccessibleControls();
+            int eqCount = 0, fullCards = 0;
+            for (auto* p : t->pluginList)
+                if (dynamic_cast<tracktion::EqualiserPlugin*> (p) != nullptr)
+                {
+                    ++eqCount;
+                    fullCards += rack.getAccessibleControls().find ("rack:" + juce::String (p->itemID.getRawID()) + ":knob7") != nullptr ? 1 : 0;
+                }
+
+            const bool cardsOk = rack.isVisible() && rack.getHeight() == InsertRack::kPreferredH && rack.getNumCards() == eqCount
+                              && fullCards == eqCount && rc.find (prefix + "power") != nullptr
+                              && rc.find ("rack:add") != nullptr;
+            check ("insert rack: card and 8 knobs", cardsOk, juce::String (rack.getNumCards()) + " cards, "
+                                                             + juce::String (rc.size()) + " controls");
+
+            auto params = audioEngine.getRackParameters (*eq);
+            bool keyOk = false;
+            if (auto* knob = rc.find (prefix + "knob0"); knob != nullptr && ! params.isEmpty())
+            {
+                params[0]->setNormalisedParameter (0.5f, juce::sendNotification);
+                knob->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+                keyOk = std::abs (params[0]->getCurrentNormalisedValue() - 0.51f) < 0.002f;
+            }
+            check ("insert rack: Up turns a knob", keyOk,
+                   params.isEmpty() ? juce::String ("no parameters") : juce::String (params[0]->getCurrentNormalisedValue(), 3));
+
+            const auto rackArea = mixer.getLocalArea (&rack, rack.getLocalBounds());
+            const auto rackRepaint = checkPartialRepaint (mixer, width, rackMixerH,
+                                                          juce::Rectangle<int> (60, rackArea.getY() + 30, 260, 70));
+            check ("insert rack: partial repaint", rackRepaint.visible == 0, rackRepaint.describe());
+
+            mixer.setRackShown (false);
+            rack.setTrack (nullptr);
+            rack.getPlugins = appPlugins;
+            mixer.setBounds (0, 0, width, mixerHeight);
+            eq->deleteFromParent();
+            eq = nullptr;
         }
 
         // A hidden window must follow the graphics engine choice both ways.

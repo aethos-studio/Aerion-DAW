@@ -65,6 +65,22 @@ MainComponent::MainComponent()
 
     browser.onRescanRequested = [this] { audioEngine.scanPlugins(); browser.repaint(); };
 
+    // The insert rack stays as the user left it, across sessions.
+    if (auto* s = audioEngine.getUserSettings())
+        mixer.setRackShown (s->getBoolValue ("insertRackShown", false));
+
+    mixer.onRackShownChanged = [this] (bool shown)
+    {
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("insertRackShown", shown);
+
+        // The rack takes its room from below the strips, so the bottom panel
+        // grows by its height (resized() keeps it within the window).
+        if (mixerHeightChosen)
+            mixerHeight = juce::jmax (100, mixerHeight + (shown ? 1 : -1) * InsertRack::kPreferredH);
+        resized();
+    };
+
     mixer.onDetachRequested = [this] {
         if (mixer.detached) reattachMixer();
         else                detachMixer();
@@ -1286,6 +1302,9 @@ void MainComponent::syncInspectorToTrack (tracktion::Track* track)
         inspector.selectedTrack  = nullptr;
     }
 
+    // The insert rack under the console follows the selected track.
+    mixer.getRack().setTrack (track);
+
     inspector.repaint();
 }
 
@@ -1878,6 +1897,7 @@ void MainComponent::onDisplayFrame (double nowSec)
         // Only the meters, fader caps and readouts; see Mixer::getPlaybackRepaintRegion.
         mixer.repaintStripMetersArea();
         inspector.repaintMeters();
+        transport.repaintMasterMeter();
     }
 
     // Recording changes waveform data continuously; keep invalidation to live rows.
@@ -1954,7 +1974,8 @@ void MainComponent::resized()
     // Until the divider is dragged or a workspace sets it, the bottom panel
     // takes the same share of the window on every screen.
     if (! mixerHeightChosen)
-        mixerHeight = juce::roundToInt ((float) getHeight() * kDefaultMixerShare);
+        mixerHeight = juce::roundToInt ((float) getHeight() * kDefaultMixerShare)
+                        + (mixer.isRackShown() ? InsertRack::kPreferredH : 0);
     // Clamped here, not where it is set, so a window that is briefly small
     // (while it opens) does not shrink the height the user chose.
     const int bottomH = juce::jlimit (100, juce::jmax (140, getHeight() - 400), mixerHeight);
@@ -2084,7 +2105,7 @@ std::vector<MainComponent::WorkspaceLayout> MainComponent::builtInLayouts()
     // Editing — everything visible, compact console under the arrangement.
     v.push_back ({ "Editing",   false, false, false, 0, 240 });
     // Mixing — hide the browser, give the console more room.
-    v.push_back ({ "Mixing",    false, true,  false, 0, 480 });
+    v.push_back ({ "Mixing",    false, true,  false, 0, 480, true });
     // Recording — inspector for input/monitor, browser hidden, small console.
     v.push_back ({ "Recording", false, true,  false, 0, 220 });
 
@@ -2100,6 +2121,7 @@ MainComponent::WorkspaceLayout MainComponent::captureCurrentLayout (juce::String
     l.mixerDetached      = mixer.detached;
     l.bottomPanel        = (bottomPanel == BottomPanel::Console) ? 2 : ((bottomPanel == BottomPanel::PianoRoll) ? 1 : 0);
     l.mixerHeight        = mixerHeight;
+    l.insertRackShown    = mixer.isRackShown();
     return l;
 }
 
@@ -2116,6 +2138,10 @@ void MainComponent::applyWorkspaceLayout (const WorkspaceLayout& layout)
         bottomPanel = BottomPanel::PianoRoll;
     else
         bottomPanel = BottomPanel::Mixer;
+
+    // A layout's height already includes the insert rack, so show or hide the
+    // rack first (which resizes the panel), then set the height.
+    mixer.setRackShown (layout.insertRackShown);
 
     // resized() fits it to the window.
     mixerHeight = layout.mixerHeight;
@@ -2217,6 +2243,7 @@ void MainComponent::persistWorkspaceLayouts()
         e->setAttribute ("mixerDetached",      l.mixerDetached      ? 1 : 0);
         e->setAttribute ("bottomPanel",        l.bottomPanel);
         e->setAttribute ("mixerHeight",        l.mixerHeight);
+        e->setAttribute ("insertRackShown",    l.insertRackShown ? 1 : 0);
     }
 
     s->setValue ("workspaceLayouts", root.toString());
@@ -2247,6 +2274,7 @@ void MainComponent::loadWorkspaceLayouts()
                 l.mixerDetached      = e->getIntAttribute ("mixerDetached",       0) != 0;
                 l.bottomPanel        = e->getIntAttribute ("bottomPanel", 0);
                 l.mixerHeight        = e->getIntAttribute ("mixerHeight", 320);
+                l.insertRackShown    = e->getIntAttribute ("insertRackShown", 0) != 0;
 
                 if (l.name.isNotEmpty())
                     customLayouts.push_back (l);

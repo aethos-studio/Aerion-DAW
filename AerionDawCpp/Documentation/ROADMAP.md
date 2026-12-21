@@ -29,6 +29,8 @@ Milestones 1–5 (editing, mixing, recording and monitoring, project workflow, p
 - [x] **Sidechain Routing:** Sidechain inputs for hosted plugins that support them, set up from the insert slot's context menu in the Inspector and the Mixer (for ducking, sidechain compression and gating).
 - [x] **MIDI Learn & Controller Mapping:** Map hardware knobs, faders and buttons to any parameter by moving the control; mappings saved per project, with user-level defaults for master and track faders and pan.
 - [x] **Control Surface Support (v0.5.0):** Mackie Control Universal (MCU, plus up to 3 XT extenders) transport, bank, fader, pan, mute, solo and arm control, configured under **Audio › Control Surfaces…**. *HUI is deferred because Tracktion Engine has no HUI implementation.*
+- [x] **Insert Rack (v0.5.0):** The selected track's plugins as cards under the Mixer, each with bypass, editor, preset and eight assignable knobs saved with the project.
+- [x] **Transport Bar Readouts (v0.5.0):** Main and second time displays in bars, time or samples, recording time left, song key, and a master level meter with a small fader.
 - [x] **Audio Clip Processing (v0.5.0):** Non-destructive clip gain, normalise, reverse, real-time per-clip gain envelope (custom clip plugin that works on normal, reversed and warped clips alike), and per-clip pitch and speed.
 - [x] **Project & Track Templates:** Save and start from project templates (tracks, routing, devices, layout) and insert track templates (a track or folder with its devices and sends).
 - [x] **Analysis Metering:** Loudness meter on the master (integrated / short-term / momentary LUFS and true peak), spectrum analyser, and phase correlation meter (View › Meters), with loudness targets for common delivery platforms.

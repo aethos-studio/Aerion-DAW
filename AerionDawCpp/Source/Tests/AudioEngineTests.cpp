@@ -1684,6 +1684,93 @@ public:
             wav.deleteFile();
         }
 
+        beginTest ("Insert rack knobs, project key and recording time survive save and reload");
+        {
+            AudioEngineManager engine;
+            auto* track = engine.addAudioTrack();
+            expect (track != nullptr);
+
+            // Tracktion's four-band EQ has 12 parameters: enough to fill the 8 knobs.
+            auto eq = engine.getEdit().getPluginCache().createNewPlugin (tracktion::EqualiserPlugin::xmlTypeName, {});
+            expect (eq != nullptr);
+            track->pluginList.insertPlugin (eq, -1, nullptr);
+
+            const auto candidates = AudioEngineManager::getRackCandidateParameters (*eq);
+            expect (candidates.size() > AudioEngineManager::kRackKnobCount);
+
+            // By default the knobs show the first parameters, in order.
+            auto shown = engine.getRackParameters (*eq);
+            expectEquals (shown.size(), AudioEngineManager::kRackKnobCount);
+            for (int i = 0; i < shown.size(); ++i)
+                expect (shown[i] == candidates[i]);
+
+            // Choosing a later parameter for knob 2 leaves the others where they were.
+            auto* chosen = candidates[candidates.size() - 1];
+            engine.setRackParameter (*eq, 2, chosen);
+            shown = engine.getRackParameters (*eq);
+            expect (shown[2] == chosen);
+            expect (shown[0] == candidates[0] && shown[1] == candidates[1] && shown[3] == candidates[3]);
+
+            // A parameter shows on one knob only: choosing it for knob 5 moves it there.
+            engine.setRackParameter (*eq, 5, chosen);
+            shown = engine.getRackParameters (*eq);
+            expect (shown[5] == chosen);
+            int count = 0;
+            for (auto* p : shown)
+                count += p == chosen ? 1 : 0;
+            expectEquals (count, 1);
+            expectEquals (shown.size(), AudioEngineManager::kRackKnobCount);
+
+            // The project key is the Edit's pitch sequence, and undoable.
+            expect (engine.getProjectKey() == AudioEngineManager::ProjectKey { 0, false });
+            engine.setProjectKey ({ 6, true });
+            expect (engine.getProjectKey() == AudioEngineManager::ProjectKey { 6, true });
+            expectEquals (AudioEngineManager::getKeyName (engine.getProjectKey()), juce::String ("F#m"));
+            engine.undo();
+            expect (engine.getProjectKey() == AudioEngineManager::ProjectKey { 0, false });
+            engine.redo();
+            expect (engine.getProjectKey() == AudioEngineManager::ProjectKey { 6, true });
+
+            // Recording time is free space over 2 channels x 24 bits at the sample rate.
+            const double recordSecs = engine.getRecordTimeRemainingSeconds();
+            if (engine.getBufferInfo().sampleRate > 0.0)
+                expect (recordSecs > 0.0, "a drive with free space should give some recording time");
+            else
+                expectEquals (recordSecs, -1.0);
+
+            // Knob choices and the key are saved with the project.
+            const auto chosenId = chosen->paramID;
+            const auto tempProj = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                      .getChildFile ("aerion_rack_roundtrip.aerion");
+            tempProj.deleteFile();
+            eq = nullptr; // must not outlive its Edit
+            engine.saveProject (tempProj);
+            {
+                AudioEngineManager reloaded;
+                reloaded.loadProject (tempProj);
+                expect (reloaded.getProjectKey() == AudioEngineManager::ProjectKey { 6, true });
+
+                tracktion::Plugin* reloadedEq = nullptr;
+                if (auto tracks = reloaded.getAudioTracks(); ! tracks.isEmpty())
+                    for (auto* p : tracks.getFirst()->pluginList)
+                        if (dynamic_cast<tracktion::EqualiserPlugin*> (p) != nullptr)
+                            reloadedEq = p;
+
+                expect (reloadedEq != nullptr);
+                if (reloadedEq != nullptr)
+                {
+                    const auto again = reloaded.getRackParameters (*reloadedEq);
+                    expect (again.size() > 5 && again[5]->paramID == chosenId);
+
+                    reloaded.resetRackParameters (*reloadedEq);
+                    const auto defaults = reloaded.getRackParameters (*reloadedEq);
+                    const auto reloadedCandidates = AudioEngineManager::getRackCandidateParameters (*reloadedEq);
+                    expect (defaults.size() > 2 && defaults[2] == reloadedCandidates[2]);
+                }
+            }
+            tempProj.deleteFile();
+        }
+
         // Unsaved-changes tracking (hasUnsavedEdits / markEditSaved) is checked by
         // `AerionBench --verify` instead: Tracktion attaches its change listener
         // on the message loop after an Edit is created, and running the loop here
