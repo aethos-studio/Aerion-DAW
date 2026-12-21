@@ -1,9 +1,9 @@
-# Aerion DAW Project Status — December 21, 2026 (v0.5.0 Alpha — Milestone 6 Complete Core)
+# Aerion DAW Project Status — December 21, 2026 (v0.5.5 Alpha — Milestone 6 Complete Core)
 
 ## Overview
-**v0.5.0 Alpha** (notes: `Documentation/releases/v0.5.0.md`) completes **Milestone 6: DAW Essentials — Complete Core** in its entirety. Earlier alpha builds during M6 development had used bare `v0.5.0`–`v0.5.4` pre-release tags and shifted milestone numbers up by `+0.1`; on December 20, 2026 the owner reclaimed **`v0.5.0`** as the complete Milestone 6 release and realigned the roadmap to **M6 = `v0.5.0`**, **M7 = `v0.6.0`**, **M8 = `v0.7.0`**, **M9 = `v0.8.0+`** (future pre-release test builds use `vX.Y.0-alpha.N`).
+**v0.5.5 Alpha** (notes: `Documentation/releases/v0.5.5.md`) completes **Milestone 6: DAW Essentials — Complete Core** in its entirety. Earlier alpha builds during M6 development had used bare `v0.5.0`–`v0.5.4` pre-release tags and shifted milestone numbers up by `+0.1`; on December 20, 2026 the owner realigned the roadmap to **M6 = `v0.5`**, **M7 = `v0.6.0`**, **M8 = `v0.7.0`**, **M9 = `v0.8.0+`** (future pre-release test builds use `vX.Y.0-alpha.N`). Because `v0.5.0` was already taken by the October release, the complete Milestone 6 release ships as **`v0.5.5`** (decided December 21, 2026), the next number after `v0.5.4`, so installed copies see it as an update.
 
-**Completed in December 2026 to close Milestone 6 (`v0.5.0`):**
+**Completed in December 2026 to close Milestone 6 (`v0.5.5`):**
 - **Quiet background updates (`f71de10`):** installed copies download updates in the background, show **UPDATE READY** in the toolbar, and install quietly on quit (or immediately with **Restart Now**) via silent NSIS (`/S [/RELAUNCH] [/DESKTOP] /D=...`, `Packaging/Windows/AerionUpdate.nsh`) on Windows and in-place `-macOS.zip` bundle swap on macOS, reporting **UPDATED TO …** on the next launch.
 - **Timeline multi-clip selection & copy, cut, paste and duplicate:** Ctrl/Cmd-click multi-selection (`Timeline::extraSelectedClipIDs`), `clip.copy` / `clip.cut` / `clip.paste` / `clip.duplicate` in `Keymap.h` (including DAW preset overrides), Edit and clip/empty-lane context menus, and `AudioEngineManager::copyClips` / `cutClips` / `pasteClips` / `duplicateClips` preserving relative track/time offsets across tracks (including folder sub-tracks) and carrying parameter automation when **Automation Follows Clips** is on.
 - **Mackie Control surface support:** `TRACKTION_ENABLE_CONTROL_SURFACES=1`, `MackieMCU` + up to 3 `MackieXT` extenders (up to 32 channels), settings persisted in user preferences, and **Audio › Control Surfaces…** (`ControlSurfacesWindow.h`). HUI is deferred (Tracktion Engine has no HUI implementation).
@@ -43,7 +43,7 @@ Earlier Milestone 6 incremental alpha history (`v0.5.0`–`v0.5.4` pre-releases 
 | M3: DAW Essentials — Recording & Monitoring (v0.2.0) | **Complete** — Metronome, Count-In, Punch In/Out, PDC, multi-channel input routing, buffer safety readout, live recording waveform, full driver pack (ASIO/WASAPI/DirectSound/CoreAudio/ALSA/JACK/WinRT MIDI), Reset Audio Settings, per-track monitor modes, per-track MIDI controller selector |
 | M4: DAW Essentials — Project & Workflow (v0.3.0) | **Complete** — Save/Load (`.aerion`), Collect & Save, Bounce/Freeze, Mixdown + Stems export, Tempo Map, Time Signature changes, per-track input/monitor persistence, customisable keyboard shortcuts (`AerionKeymap`), Recent Projects, Auto-save / Crash Recovery, icon system |
 | M5: DAW Essentials — Polish & Stability (v0.4.0) | **Complete** (October 6, 2026) — performance (UI and audio), plugin crash protection (Windows), accessibility, error reporting, UI scaling, packaging; paid signing and out-of-process hosting deferred |
-| M6: DAW Essentials — Complete Core (v0.5.0) | **Code complete** (December 21, 2026) — quiet background updates (pending live installed-copy update confirmation), sidechain routing, project & track templates, MIDI learn + default mappings, Mackie Control (MCU + XT extenders; HUI deferred), loudness / spectrum / phase correlation meters, CLAP spike (deferred), full parameter automation, Timeline multi-clip copy / cut / paste / duplicate, SoundTouch time-stretch (Follow Tempo, speed, ±48 st pitch), real-time clip gain envelope, audio warp markers + transient ticks, Mixer insert rack, and the fuller transport bar |
+| M6: DAW Essentials — Complete Core (v0.5.5) | **Code complete** (December 21, 2026) — quiet background updates (pending live installed-copy update confirmation), sidechain routing, project & track templates, MIDI learn + default mappings, Mackie Control (MCU + XT extenders; HUI deferred), loudness / spectrum / phase correlation meters, CLAP spike (deferred), full parameter automation, Timeline multi-clip copy / cut / paste / duplicate, SoundTouch time-stretch (Follow Tempo, speed, ±48 st pitch), real-time clip gain envelope, audio warp markers + transient ticks, Mixer insert rack, and the fuller transport bar |
 | M7–M9 + Future USPs (`v0.6.0+`) | Not started — `AIManager` is still a 2-second mock; ONNX Runtime declared in CMake but intentionally not linked |
 
 ---
@@ -207,11 +207,11 @@ What already exists versus what remains, verified against the source tree:
 
 Mirrors [`ROADMAP.md`](./ROADMAP.md) so the two documents agree. Updated December 21, 2026.
 
-**M6 — Complete Core (`v0.5.0`)** is code-complete and verified across unit tests (`AerionTests`) and headless paint/audio benchmarks (`AerionBench --verify` / `--snapshots` / `--audio`).
+**M6 — Complete Core (`v0.5.5`)** is code-complete and verified across unit tests (`AerionTests`) and headless paint/audio benchmarks (`AerionBench --verify` / `--snapshots` / `--audio`).
 
-**1. Package and publish the reclaimed `v0.5.0` release (needs the owner):**
-1. Decide how to handle the earlier October/November pre-release tags (`v0.5.0`–`v0.5.4` and withdrawn `v0.5.1.1`) on GitHub before running `release-package` for `v0.5.0` (note: installed `0.5.4` pre-release copies compare versions numerically, so they install the reclaimed `0.5.0` once manually, after which quiet updates handle `0.5.1` / `0.6.0-alpha.1`+).
-2. Run `build-test` on CI (Windows + macOS), then `release-package` for `v0.5.0` with `releases/v0.5.0.md`.
+**1. Package and publish the `v0.5.5` release (needs the owner):**
+1. The earlier October/November tags (`v0.5.0`–`v0.5.4` and withdrawn `v0.5.1.1`) stay on GitHub; `v0.5.5` is newer than all of them, so installed copies offer it as an update. The tag `v0.5.5` must not exist before the `release-package` run that builds it.
+2. Run `build-test` on CI (Windows + macOS), then `release-package` for `v0.5.5` with `releases/v0.5.5.md`.
 3. Confirm a real silent Windows update (`/S /RELAUNCH /DESKTOP /D=...`) and macOS `-macOS.zip` bundle swap on hardware, plus physical Mackie Control surface testing if hardware is available.
 
 **2. Start Milestone 7 — Pro Composition & Audio Editing (`v0.6.0`, pre-releases `v0.6.0-alpha.N`):**
