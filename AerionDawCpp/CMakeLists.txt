@@ -40,14 +40,6 @@ FetchContent_Declare(
     GIT_SHALLOW    TRUE
 )
 
-# Fetch ONNX Runtime (C API)
-FetchContent_Declare(
-    onnxruntime
-    GIT_REPOSITORY https://github.com/microsoft/onnxruntime.git
-    GIT_TAG        v1.19.0
-    GIT_SHALLOW    TRUE
-)
-
 FetchContent_MakeAvailable(tracktion_engine)
 target_compile_definitions(tracktion_engine INTERFACE
     TRACKTION_ENABLE_CONTROL_SURFACES=1
@@ -65,9 +57,80 @@ aerion_apply_patches("${tracktion_engine_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DI
 if (MSVC)
     string(REPLACE "/EHsc" "/EHa" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
 endif()
-# Note: We won't FetchContent_MakeAvailable(onnxruntime) because it's massive to build from source.
-# In a real environment, we'd use prebuilt binaries. For this prototype, 
-# we'll stub the AI logic if the build takes too long, but we'll try to set up the structure.
+
+# ---- Local AI: ONNX Runtime (MIT), prebuilt -------------------------------------
+# Milestone 7 (Documentation/MILESTONE_7.md). Aerion does not link ONNX Runtime:
+# Source/AI/OnnxRuntime.cpp loads the library by its full path the first time an
+# AI feature runs, so nothing of it is loaded while AI is unused, a missing or
+# unloadable library only switches Local AI off, and the universal macOS build
+# links although Microsoft ships ONNX Runtime for Apple Silicon only (an Intel
+# Mac reports Local AI as unavailable). Only the headers are needed to compile;
+# the library is copied next to the app (Windows) or into Contents/Frameworks.
+set(AERION_ORT_VERSION "1.32.0")
+if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(_aerion_ort_url  "https://github.com/microsoft/onnxruntime/releases/download/v${AERION_ORT_VERSION}/onnxruntime-win-x64-${AERION_ORT_VERSION}.zip")
+    set(_aerion_ort_hash "SHA256=aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127")
+elseif (APPLE)
+    set(_aerion_ort_url  "https://github.com/microsoft/onnxruntime/releases/download/v${AERION_ORT_VERSION}/onnxruntime-osx-arm64-${AERION_ORT_VERSION}.tgz")
+    set(_aerion_ort_hash "SHA256=8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043")
+endif()
+
+if (_aerion_ort_url)
+    option(AERION_ENABLE_LOCAL_AI "Build the local AI features (ONNX Runtime, loaded at run time)" ON)
+else()
+    set(AERION_ENABLE_LOCAL_AI OFF CACHE BOOL "No prebuilt ONNX Runtime for this platform" FORCE)
+endif()
+
+if (AERION_ENABLE_LOCAL_AI)
+    FetchContent_Declare(onnxruntime_prebuilt
+        URL      "${_aerion_ort_url}"
+        URL_HASH "${_aerion_ort_hash}"
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(onnxruntime_prebuilt)
+    set(AERION_ORT_INCLUDE_DIR "${onnxruntime_prebuilt_SOURCE_DIR}/include")
+    if (WIN32)
+        set(AERION_ORT_RUNTIME_FILES
+            "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.dll"
+            "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime_providers_shared.dll")
+    else()
+        set(AERION_ORT_RUNTIME_FILES
+            "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.${AERION_ORT_VERSION}.dylib")
+    endif()
+    message(STATUS "Aerion DAW: Local AI on (ONNX Runtime ${AERION_ORT_VERSION}, loaded at run time)")
+else()
+    message(STATUS "Aerion DAW: Local AI off")
+endif()
+
+# aerion_use_local_ai(<target> <copy runtime>): ONNX Runtime headers and the
+# AERION_LOCAL_AI define for a target; with <copy runtime> TRUE the library is
+# copied next to its executable after each build (on macOS into the bundle's
+# Frameworks folder, before the ad-hoc signing step below).
+function(aerion_use_local_ai target copy_runtime)
+    if (NOT AERION_ENABLE_LOCAL_AI)
+        target_compile_definitions(${target} PRIVATE AERION_LOCAL_AI=0)
+        return()
+    endif()
+    target_compile_definitions(${target} PRIVATE AERION_LOCAL_AI=1 ORT_API_MANUAL_INIT AERION_ORT_VERSION="${AERION_ORT_VERSION}")
+    target_include_directories(${target} PRIVATE "${AERION_ORT_INCLUDE_DIR}")
+    if (NOT copy_runtime)
+        return()
+    endif()
+    if (APPLE AND TARGET ${target} AND "${target}" STREQUAL "AerionDaw")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_ORT_RUNTIME_FILES}
+                    "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks/libonnxruntime.dylib"
+            COMMENT "Copying ONNX Runtime into the app bundle")
+    elseif (APPLE)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_ORT_RUNTIME_FILES} "$<TARGET_FILE_DIR:${target}>/libonnxruntime.dylib"
+            COMMENT "Copying ONNX Runtime next to ${target}")
+    else()
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_ORT_RUNTIME_FILES} "$<TARGET_FILE_DIR:${target}>"
+            COMMENT "Copying ONNX Runtime next to ${target}")
+    endif()
+endfunction()
 
 # Setup executable
 juce_add_gui_app(AerionDaw
@@ -80,6 +143,10 @@ juce_add_gui_app(AerionDaw
     ICON_BIG "Resources/aerion_logo.svg"
     ICON_SMALL "Resources/aerion_logo.svg"
 )
+
+# ONNX Runtime headers, and its library copied into the build output. Must come
+# before the macOS ad-hoc signing step, which signs what is in the bundle.
+aerion_use_local_ai(AerionDaw TRUE)
 
 # macOS-specific bundle and signing configuration
 if (APPLE)
@@ -160,8 +227,11 @@ target_sources(AerionDaw PRIVATE
     Source/LogoComponent.h
     Source/GoogleDriveClient.h
     Source/GoogleDriveClient.cpp
-    Source/AIManager.h
-    Source/AIManager.cpp
+    Source/AI/Job.h
+    Source/AI/OnnxRuntime.h
+    Source/AI/OnnxRuntime.cpp
+    Source/AI/InferenceService.h
+    Source/AI/InferenceService.cpp
     Source/Export/MixdownExportDialog.h
     Source/Export/MixdownExportDialog.cpp
     Source/Export/MixdownExportJob.h
@@ -392,7 +462,14 @@ if (AERION_BUILD_TESTS)
         Source/Export/MixdownExportJob.h
         Source/Export/MixdownExportJob.cpp
         Source/Keymap.h
+        Source/AI/Job.h
+        Source/AI/OnnxRuntime.h
+        Source/AI/OnnxRuntime.cpp
+        Source/AI/InferenceService.h
+        Source/AI/InferenceService.cpp
+        Source/Tests/LocalAITests.cpp
     )
+    aerion_use_local_ai(AerionTests TRUE)
 
     # AudioEngine.cpp hosts VST3 the same way the app does; without this the
     # format manager is empty and engine construction differs from the real app.
@@ -535,6 +612,9 @@ if (WIN32)
     # install(TARGETS) warns that RESOURCE files have no RESOURCE DESTINATION.
     set_target_properties(AerionDaw PROPERTIES RESOURCE "")
     install(TARGETS AerionDaw RUNTIME DESTINATION .)
+    if (AERION_ENABLE_LOCAL_AI)
+        install(FILES ${AERION_ORT_RUNTIME_FILES} DESTINATION .)
+    endif()
 
     # Bundle only the small VC++ runtime DLLs (msvcp140.dll, vcruntime140.dll
     # etc.) that ship with the VC++ redistributable - users without it will

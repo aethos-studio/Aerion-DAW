@@ -3,7 +3,7 @@
 #include "ProjectData.h"
 #include "AudioEngine.h"
 #include "GoogleDriveClient.h"
-#include "AIManager.h"
+#include "AI/InferenceService.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
 #include "Export/MixdownExportDialog.h"
@@ -243,7 +243,7 @@ private:
 
     AudioEngineManager audioEngine;
     GoogleDriveClient driveClient;
-    AIManager aiManager { audioEngine.getEdit() };
+    Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     ProjectData projectData;
 
     DAWMenuBar menuBar;

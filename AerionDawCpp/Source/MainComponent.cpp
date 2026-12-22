@@ -241,7 +241,7 @@ MainComponent::MainComponent()
             detachFromObservedEditState();
             audioEngine.loadProject (f, &projectData);
             attachToCurrentEditState();
-            aiManager.setEdit (audioEngine.getEdit());
+            localAI.projectChanged();
             currentProjectFile = f;
             markProjectClean();
             audioEngine.getRecentProjects().addFile (f);
@@ -734,7 +734,7 @@ MainComponent::MainComponent()
                     detachFromObservedEditState();
                     audioEngine.loadProject(audioEngine.getRecoveryFile(), &projectData);
                     attachToCurrentEditState();
-                    aiManager.setEdit (audioEngine.getEdit());
+                    localAI.projectChanged();
                     currentProjectFile = juce::File();
                     hasUnsavedChanges = true;
                     updateTitleBar();
@@ -1090,7 +1090,7 @@ void MainComponent::doCreateNewProject()
     detachFromObservedEditState();
     audioEngine.createNewProject();
     attachToCurrentEditState();
-    aiManager.setEdit (audioEngine.getEdit());
+    localAI.projectChanged();
     currentProjectFile = juce::File();
     markProjectClean();
     syncInspectorToTrack (nullptr);
@@ -1139,7 +1139,7 @@ void MainComponent::openTemplate (const juce::File& templateFile)
     detachFromObservedEditState();
     audioEngine.loadProject (templateFile, &projectData);
     attachToCurrentEditState();
-    aiManager.setEdit (audioEngine.getEdit());
+    localAI.projectChanged();
     currentProjectFile = juce::File();   // untitled, so Save asks where to put it
     markProjectClean();
     updateTitleBar();
@@ -1688,7 +1688,7 @@ void MainComponent::doOpenProjectChooser()
                                   detachFromObservedEditState();
                                   audioEngine.loadProject (file, &projectData);
                                   attachToCurrentEditState();
-                                  aiManager.setEdit (audioEngine.getEdit());
+                                  localAI.projectChanged();
                                   currentProjectFile = file;
                                   markProjectClean();
                                   audioEngine.getRecentProjects().addFile (file);
