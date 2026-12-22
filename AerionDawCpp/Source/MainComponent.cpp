@@ -69,7 +69,7 @@ MainComponent::MainComponent()
     // left it. The Mixer's INSERTS button and the INSERTS tab both toggle it.
     addChildComponent (insertBar);
     addChildComponent (insertBarResizer);
-    insertBar.onOpenOverviewWindow = [this] { showChannelOverview(); };
+    insertBar.onOpenOverviewWindow = [this] { showPluginOverview(); };
     if (auto* s = audioEngine.getUserSettings())
     {
         insertBarHeight = juce::jmax (InsertRack::kPreferredH, s->getIntValue (kInsertBarHeightKey, insertBarHeight));
@@ -79,21 +79,21 @@ MainComponent::MainComponent()
     mixer.onRackShownChanged = [this] (bool shown) { setInsertBarShown (shown); };
 
     // Double-click an empty part of a track header, or the transport's channel
-    // button: the Channel Overview window for that track.
+    // button: the Plugin Overview window for that track.
     timeline.onTrackHeaderDoubleClicked = [this] (tracktion::Track* track)
     {
         if (track != nullptr && track != inspector.selectedTrack)
             syncInspectorToTrack (track);
-        showChannelOverview();
+        showPluginOverview();
     };
-    transport.onShowChannelOverview = [this] { showChannelOverview(); };
+    transport.onShowPluginOverview = [this] { showPluginOverview(); };
     transport.getChannelName = [this]
     {
         auto* t = inspector.selectedTrack;
         return t == nullptr ? juce::String()
              : t == audioEngine.getMasterTrack() ? juce::String ("Master") : t->getName();
     };
-    menuBar.onShowChannelOverview = [this] { showChannelOverview(); };
+    menuBar.onShowPluginOverview = [this] { showPluginOverview(); };
 
     mixer.onDetachRequested = [this] {
         if (mixer.detached) reattachMixer();
@@ -892,7 +892,7 @@ MainComponent::~MainComponent()
     midiMappingsWindow = nullptr;
     controlSurfacesWindow = nullptr;
     loudnessWindow = nullptr;
-    channelOverviewWindow = nullptr;
+    pluginOverviewWindow = nullptr;
     closeEmbeddedPianoRoll();
     detachFromObservedEditState();
     projectData.getProjectTree().removeListener (this);
@@ -1197,22 +1197,22 @@ void MainComponent::saveInsertBarHeight()
         s->setValue (kInsertBarHeightKey, insertBarHeight);
 }
 
-void MainComponent::showChannelOverview()
+void MainComponent::showPluginOverview()
 {
-    if (channelOverviewWindow == nullptr)
+    if (pluginOverviewWindow == nullptr)
     {
-        channelOverviewWindow = std::make_unique<ChannelOverviewWindow> (audioEngine, [this]
+        pluginOverviewWindow = std::make_unique<PluginOverviewWindow> (audioEngine, [this]
         {
             juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
             {
                 if (safe != nullptr)
-                    safe->channelOverviewWindow = nullptr;
+                    safe->pluginOverviewWindow = nullptr;
             });
         });
     }
 
-    channelOverviewWindow->getRack().setTrack (inspector.selectedTrack);
-    channelOverviewWindow->toFront (true);
+    pluginOverviewWindow->getRack().setTrack (inspector.selectedTrack);
+    pluginOverviewWindow->toFront (true);
 }
 
 void MainComponent::showLoudnessMeter()
@@ -1378,10 +1378,10 @@ void MainComponent::syncInspectorToTrack (tracktion::Track* track)
         inspector.selectedTrack  = nullptr;
     }
 
-    // The insert bar and the Channel Overview window follow the selected track.
+    // The insert bar and the Plugin Overview window follow the selected track.
     insertBar.setTrack (track);
-    if (channelOverviewWindow != nullptr)
-        channelOverviewWindow->getRack().setTrack (track);
+    if (pluginOverviewWindow != nullptr)
+        pluginOverviewWindow->getRack().setTrack (track);
     transport.repaint();
 
     inspector.repaint();

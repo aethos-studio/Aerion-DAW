@@ -1,6 +1,6 @@
 #pragma once
 
-// Insert bar (channel overview): one track's plugin chain side by side, in
+// Insert bar (plugin overview): one track's plugin chain side by side, in
 // signal order, each plugin working in its own slot: a slim header (power,
 // number, name, preset with previous and next, pop out, menu) over the
 // plugin's own window, or for Aerion's built-in plugins a card of knobs.
@@ -11,7 +11,7 @@
 // its own size; the row scrolls sideways a plugin at a time, and one taller
 // than the bar offers its own window. The bar sits at the bottom of the main
 // window (with the Mixer, the Piano Roll, or on its own) and also opens in a
-// window of its own (ChannelOverviewWindow).
+// window of its own (PluginOverviewWindow).
 //
 // A plugin has one editor at a time. The view that shows it claims it through
 // AudioEngineManager; the others say where it is, with a button to show it
@@ -57,13 +57,13 @@ public:
     std::function<juce::Array<tracktion::Plugin*> (tracktion::Track*)> getPlugins =
         [] (tracktion::Track* t) { return AudioEngineManager::getInsertDevices (t); };
 
-    /** In the main window: opens the Channel Overview window (unset: no button). */
+    /** In the main window: opens the Plugin Overview window (unset: no button). */
     std::function<void()> onOpenOverviewWindow;
 
     explicit InsertRack (AudioEngineManager& ae, bool inOwnWindow = false)
         : audioEngine (ae), ownWindow (inOwnWindow)
     {
-        setTitle (ownWindow ? "Channel overview" : "Insert bar");
+        setTitle (ownWindow ? "Plugin overview" : "Insert bar");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
         setOpaque (true);
 
@@ -1312,7 +1312,7 @@ private:
                 break;
 
             case SlotKind::elsewhere:
-                message (ownWindow ? "Shown in the insert bar." : "Shown in the Channel Overview window.", "SHOW HERE");
+                message (ownWindow ? "Shown in the insert bar." : "Shown in the Plugin Overview window.", "SHOW HERE");
                 break;
 
             case SlotKind::knobs:
@@ -1669,7 +1669,7 @@ private:
             {
                 Accessibility::Control c;
                 c.id = "rack:window";
-                c.title = "Open the Channel Overview window";
+                c.title = "Open the Plugin Overview window";
                 c.role = Accessibility::Role::button;
                 c.bounds = overviewBtn;
                 c.press = [this, at = overviewBtn.getCentre()] { Accessibility::clickAt (*this, at); };
@@ -1752,15 +1752,15 @@ private:
 };
 
 //==============================================================================
-/** The channel overview on its own: the chosen track's inserts in a window
+/** The plugin overview on its own: the chosen track's inserts in a window
     the user sizes; resizable plugins follow the window's size. */
-class ChannelOverviewWindow : public juce::DocumentWindow
+class PluginOverviewWindow : public juce::DocumentWindow
 {
 public:
-    static constexpr const char* kBoundsSettingKey = "channelOverview.bounds";
+    static constexpr const char* kBoundsSettingKey = "pluginOverview.bounds";
 
-    ChannelOverviewWindow (AudioEngineManager& ae, std::function<void()> onClosed)
-        : DocumentWindow ("Channel Overview", Theme::bgBase, DocumentWindow::closeButton),
+    PluginOverviewWindow (AudioEngineManager& ae, std::function<void()> onClosed)
+        : DocumentWindow ("Plugin Overview", Theme::bgBase, DocumentWindow::closeButton),
           audioEngine (ae),
           closed (std::move (onClosed)),
           rack (std::make_unique<InsertRack> (ae, true))
@@ -1784,7 +1784,7 @@ public:
         setVisible (true);
     }
 
-    ~ChannelOverviewWindow() override
+    ~PluginOverviewWindow() override
     {
         if (auto* s = audioEngine.getUserSettings())
             s->setValue (kBoundsSettingKey, getBounds().toString());
@@ -1803,5 +1803,5 @@ private:
     std::function<void()> closed;
     std::unique_ptr<InsertRack> rack;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelOverviewWindow)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginOverviewWindow)
 };

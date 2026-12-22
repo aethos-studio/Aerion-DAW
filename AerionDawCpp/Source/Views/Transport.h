@@ -15,8 +15,8 @@ class Transport : public juce::Component,
 public:
     enum class TimeFormat { bars = 0, seconds, samples };
 
-    /** The CHANNEL panel: opens the Channel Overview for the selected track. */
-    std::function<void()> onShowChannelOverview;
+    /** The CHANNEL panel: opens the Plugin Overview for the selected track. */
+    std::function<void()> onShowPluginOverview;
     /** The selected track's name for the CHANNEL panel (empty: none selected). */
     std::function<juce::String()> getChannelName;
 
@@ -259,7 +259,7 @@ public:
         if (showKey)
             controls.push_back (button ("key", "Project key", keyBounds));
         if (showChannel)
-            controls.push_back (button ("channel", "Channel Overview of the selected track", channelBounds));
+            controls.push_back (button ("channel", "Plugin Overview of the selected track", channelBounds));
 
         if (showMaster)
         {
@@ -391,7 +391,7 @@ public:
         if (showMaster)
             drawMaster (g);
 
-        // -- Channel: the selected track; opens its Channel Overview ----------
+        // -- Channel: the selected track; opens its Plugin Overview ----------
         if (showChannel)
         {
             drawDisplayPanel (g, channelBounds, hovered == &channelBounds);
@@ -583,7 +583,7 @@ public:
             showKeyMenu();
         else if (showChannel && channelBounds.contains (p))
         {
-            if (onShowChannelOverview) onShowChannelOverview();
+            if (onShowPluginOverview) onShowPluginOverview();
             return;
         }
         else if (showMaster && masterBounds.contains (p))

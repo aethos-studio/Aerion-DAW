@@ -284,7 +284,7 @@ private:
     // Clicking the shown tab again folds the panel away (the insert bar can stay).
     bool bottomPanelCollapsed = false;
 
-    // The insert bar (channel overview): the selected track's plugins, under the
+    // The insert bar (plugin overview): the selected track's plugins, under the
     // Mixer or Piano Roll or on its own; as tall as the user drags it.
     static constexpr const char* kInsertBarShownKey  = "insertRackShown";
     static constexpr const char* kInsertBarHeightKey = "insertBar.height";
@@ -296,8 +296,8 @@ private:
     void setInsertBarShown (bool shown);
     void saveInsertBarHeight();
 
-    std::unique_ptr<ChannelOverviewWindow> channelOverviewWindow;
-    void showChannelOverview();
+    std::unique_ptr<PluginOverviewWindow> pluginOverviewWindow;
+    void showPluginOverview();
     ConsolePanel consolePanel;
 
     static constexpr int kInspectorW = 260;
