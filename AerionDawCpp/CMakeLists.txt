@@ -529,6 +529,11 @@ if (WIN32)
     # <build>/AerionDaw_artefacts/<CFG>/Aerion DAW.exe via OUTPUT_NAME, so a
     # vanilla install(TARGETS) rule lands the .exe at the install root. CPack
     # then picks it up for the NSIS payload.
+    #
+    # JUCE marks the generated icon.ico as a RESOURCE of the target. On Windows
+    # it is already compiled into the .exe, so clear the property: otherwise
+    # install(TARGETS) warns that RESOURCE files have no RESOURCE DESTINATION.
+    set_target_properties(AerionDaw PROPERTIES RESOURCE "")
     install(TARGETS AerionDaw RUNTIME DESTINATION .)
 
     # Bundle only the small VC++ runtime DLLs (msvcp140.dll, vcruntime140.dll
