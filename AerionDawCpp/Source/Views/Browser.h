@@ -266,20 +266,30 @@ public:
         const float scale = display != nullptr ? juce::jmax (1.0f, (float) display->scale) : 1.0f;
         const auto font = Theme::uiSize (11.0f).withStyle (juce::Font::bold);
         const int textW = (int) font.getStringWidth (label);
-        const int w = juce::jlimit (90, 260, textW + 28), h = 26;
+        const int w = juce::jlimit (110, 280, textW + 44), h = 30;
 
+        // The same chip as a plugin dragged in the insert bar: shadow, face, grip, name.
         juce::Image img (juce::Image::ARGB, juce::roundToInt (w * scale), juce::roundToInt (h * scale), true);
         {
             juce::Graphics g (img);
             g.addTransform (juce::AffineTransform::scale (scale));
-            auto r = juce::Rectangle<float> (0.5f, 0.5f, (float) w - 1.0f, (float) h - 1.0f);
-            g.setColour (Theme::surface.withAlpha (0.92f));
-            g.fillRoundedRectangle (r, 6.0f);
-            g.setColour (Theme::active);
-            g.drawRoundedRectangle (r, 6.0f, 1.0f);
+            const auto r = juce::Rectangle<float> (2.0f, 1.0f, (float) w - 4.0f, (float) h - 5.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillRoundedRectangle (r.translated (0.0f, 2.5f), 8.0f);
+            g.setGradientFill (juce::ColourGradient (Theme::surface.brighter (0.12f), 0.0f, r.getY(),
+                                                     Theme::surface.darker (0.1f), 0.0f, r.getBottom(), false));
+            g.fillRoundedRectangle (r, 8.0f);
+            g.setColour (Theme::accent);
+            g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.2f);
+
+            const auto c = juce::Point<float> (r.getX() + 13.0f, r.getCentreY());
+            g.setColour (Theme::accent.withAlpha (0.9f));
+            for (int row = -1; row <= 1; ++row)
+                for (int col = 0; col < 2; ++col)
+                    g.fillEllipse (juce::Rectangle<float> (2.2f, 2.2f).withCentre (c.translated ((float) col * 4.0f, (float) row * 4.0f)));
             g.setColour (Theme::textMain);
             g.setFont (font);
-            g.drawText (label, r.toNearestInt().reduced (10, 0), juce::Justification::centredLeft, true);
+            g.drawText (label, r.withTrimmedLeft (26.0f).withTrimmedRight (10.0f), juce::Justification::centredLeft, true);
         }
         return juce::ScaledImage (img, (double) scale);
     }

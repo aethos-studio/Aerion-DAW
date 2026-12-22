@@ -60,6 +60,8 @@ public:
     std::function<void()> onAddMidiTrack;
     std::function<void()> onAddFolder;
     std::function<void(tracktion::Track*)> onSaveTrackAsTemplate;
+    /** A double-click on a track header away from its name (the name renames). */
+    std::function<void(tracktion::Track*)> onTrackHeaderDoubleClicked;
     std::function<void(const juce::File&)> onImportFile; // legacy single-file path (menu import)
     // Position-aware drop: files + target track (nullptr = create new) + time position
     std::function<void(const juce::Array<juce::File>&,
@@ -1813,14 +1815,25 @@ public:
                 {
                     auto& row = rows.getReference (pluginDragTargetRow);
                     int ry = kRulerH + row.y - scrollY;
+                    // The whole lane takes the drop, header and clips alike.
+                    const auto lane = juce::Rectangle<int> (0, ry, getWidth() - kVScrollW, row.height).toFloat().reduced (1.5f);
+                    g.setColour (Theme::accent.withAlpha (0.07f));
+                    g.fillRoundedRectangle (lane, 5.0f);
+                    g.setColour (Theme::accent.withAlpha (0.16f));
+                    g.fillRoundedRectangle (lane.withWidth ((float) kHeaderWidth - 2.0f), 5.0f);
                     g.setColour (Theme::accent.withAlpha (0.22f));
-                    g.fillRect (0, ry, kHeaderWidth, row.height);
-                    g.setColour (Theme::accent.withAlpha (0.90f));
-                    g.drawRect (0, ry, kHeaderWidth, row.height, 2);
-                    g.setColour (Theme::textMain);
-                    g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-                    g.drawText ("DROP PLUGIN", 0, ry + row.height / 2 - 7,
-                                kHeaderWidth, 14, juce::Justification::centred);
+                    g.drawRoundedRectangle (lane, 5.0f, 4.0f);
+                    g.setColour (Theme::accent.withAlpha (0.95f));
+                    g.drawRoundedRectangle (lane, 5.0f, 1.5f);
+
+                    // A badge in the header: what the drop does.
+                    const auto badge = juce::Rectangle<float> (juce::jmin ((float) kHeaderWidth - 16.0f, 110.0f), 18.0f)
+                                           .withCentre ({ (float) kHeaderWidth * 0.5f, (float) ry + (float) row.height * 0.5f });
+                    g.setColour (Theme::accent);
+                    g.fillRoundedRectangle (badge, 9.0f);
+                    g.setColour (Theme::bgBase);
+                    g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+                    g.drawText ("+ ADD INSERT", badge, juce::Justification::centred, false);
                 }
             }
         }
@@ -5476,6 +5489,19 @@ public:
             {
                 if (targetY >= row.y && targetY < row.y + row.height)
                 {
+                    const int top = kRulerH + row.y - scrollY;
+                    const auto hl = getHeaderLayout (top, getLaneHeight (row.track), row.indent);
+                    const auto p = e.getPosition();
+                    for (auto b : { hl.chevron, hl.submixBadge, hl.m, hl.s, hl.r, hl.a, hl.fx, hl.mode })
+                        if (b.contains (p))
+                            return;   // a button: no rename, no overview
+
+                    if (! hl.name.expanded (2, 4).contains (p) && onTrackHeaderDoubleClicked != nullptr)
+                    {
+                        onTrackHeaderDoubleClicked (row.track);
+                        return;
+                    }
+
                     trackBeingRenamed = row.track;
                     trackNameEditor.setText (trackBeingRenamed->getName(), false);
                     const int rowTop = kRulerH + row.y - scrollY;
@@ -6017,7 +6043,8 @@ private:
 
     void updatePluginDragTarget (int x, int y)
     {
-        if (x >= kHeaderWidth || y < kRulerH || y >= laneBottom())
+        // Anywhere on a track's row: its header or its clips.
+        if (x < 0 || y < kRulerH || y >= laneBottom())
         {
             pluginDragTargetRow = -1;
             return;

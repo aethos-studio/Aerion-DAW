@@ -66,6 +66,7 @@ public:
     std::function<void()> onNudgeLeft, onNudgeRight, onTrimLeft, onTrimRight, onDeleteEvent;
     std::function<void()> onRescanPlugins, onTogglePdc;
     std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowControlSurfaces, onShowLoudnessMeter;
+    std::function<void()> onShowChannelOverview;
     std::function<void()> onToggleAutoCrossfade;
     std::function<void()> onToggleAutomationFollowsClips;
     std::function<void(int)> onAutoCrossfadeMaxChanged;
@@ -694,6 +695,7 @@ private:
         m.addSeparator();
         m.addItem (3, mixerDetached ? "Dock Mixer" : "Detach Mixer");
         m.addItem (4, "Meters");
+        m.addItem (5, "Channel Overview");
         m.addSeparator();
 
         // Ids 800 + index into kZoomActions; the footer sliders do the same.
@@ -784,6 +786,7 @@ private:
         if (r >= 600 && r <= 602 && onLightweightUiChanged)
             onLightweightUiChanged (r - 600);
         if (r == 4 && onShowLoudnessMeter) onShowLoudnessMeter();
+        if (r == 5 && onShowChannelOverview) onShowChannelOverview();
         if (r == 1 && onToggleInspector)   onToggleInspector();
         if (r == 2 && onToggleBrowser)     onToggleBrowser();
         if (r == 3 && onToggleMixerDetach) onToggleMixerDetach();

@@ -54,6 +54,11 @@ namespace Accessibility
         owner.mouseUp (event ({}));
     }
 
+    /** How far the focus ring reaches outside a proxy's bounds. JUCE repaints
+        only a child's own rectangle when it moves or goes away, so anything
+        that moves or removes a focused proxy repaints this margin as well. */
+    inline constexpr int kFocusRingMargin = 4;
+
     class Proxy : public juce::Component
     {
     public:
@@ -68,7 +73,15 @@ namespace Accessibility
             const bool titleChanged = c.title != control.title;
             control = std::move (c);
             setTitle (control.title);
+
+            const auto oldBounds = getBounds();
             setBounds (control.bounds);
+
+            if (oldBounds != getBounds() && hasKeyboardFocus (false))
+            {
+                repaintFocusRingAt (oldBounds);
+                repaintFocusRing();
+            }
 
             if (titleChanged)
                 if (auto* h = getAccessibilityHandler())
@@ -96,8 +109,19 @@ namespace Accessibility
 
         double getValue() const    { return control.getValue != nullptr ? control.getValue() : 0.0; }
 
+        /** False while focus came from a mouse click: clicking a view that does
+            not take focus itself hands it to its first proxy, and a ring there
+            would mark a control nobody chose. Any key shows it again. */
+        bool isFocusRingVisible() const noexcept   { return ringVisible && hasKeyboardFocus (false); }
+
         bool keyPressed (const juce::KeyPress& key) override
         {
+            if (! ringVisible)
+            {
+                ringVisible = true;
+                repaintFocusRing();
+            }
+
             if (control.role != Role::slider)
             {
                 if (key.isKeyCode (juce::KeyPress::spaceKey) || key.isKeyCode (juce::KeyPress::returnKey))
@@ -121,8 +145,15 @@ namespace Accessibility
             return false;
         }
 
-        void focusGained (FocusChangeType) override { repaintFocusRing(); }
+        void focusGained (FocusChangeType cause) override
+        {
+            ringVisible = cause != focusChangedByMouseClick;
+            repaintFocusRing();
+        }
+
         void focusLost (FocusChangeType) override   { repaintFocusRing(); }
+
+        void repaintFocusRing()                     { repaintFocusRingAt (getBounds()); }
 
         std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
         {
@@ -202,13 +233,14 @@ namespace Accessibility
                 h->notifyAccessibilityEvent (juce::AccessibilityEvent::valueChanged);
         }
 
-        void repaintFocusRing()
+        void repaintFocusRingAt (juce::Rectangle<int> area)
         {
             if (auto* parent = getParentComponent())
-                parent->repaint (getBounds().expanded (3));
+                parent->repaint (area.expanded (kFocusRingMargin));
         }
 
         Control control;
+        bool ringVisible = false;
     };
 
     /** The proxies of one view, kept in step with its painted layout. */
@@ -252,7 +284,11 @@ namespace Accessibility
             }
 
             for (auto& [id, stale] : proxies)
+            {
+                if (stale->hasKeyboardFocus (false))
+                    stale->repaintFocusRing();
                 owner.removeChildComponent (stale.get());
+            }
 
             proxies = std::move (next);
         }
@@ -284,10 +320,14 @@ namespace Accessibility
         /** Call from the owner's paintOverChildren(). */
         void paintFocusRing (juce::Graphics& g) const
         {
-            if (auto* p = getFocused())
+            if (auto* p = getFocused(); p != nullptr && p->isFocusRingVisible())
             {
+                // Stays inside kFocusRingMargin, so moving the proxy clears it.
+                const auto r = p->getBounds().toFloat();
+                g.setColour (Theme::accent.withAlpha (0.22f));
+                g.drawRoundedRectangle (r.expanded (2.5f), 5.0f, 2.0f);
                 g.setColour (Theme::accent);
-                g.drawRoundedRectangle (p->getBounds().toFloat().expanded (1.5f), 3.0f, 1.5f);
+                g.drawRoundedRectangle (r.expanded (1.0f), 4.0f, 1.25f);
             }
         }
 

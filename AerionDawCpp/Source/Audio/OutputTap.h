@@ -16,8 +16,8 @@ namespace Aerion
 class OutputTap : public juce::AudioProcessor
 {
 public:
-    OutputTap (LoudnessAnalyser& l, SpectrumAnalyser& s, CorrelationMeter& c)
-        : loudness (l), spectrum (s), correlation (c) {}
+    OutputTap (LoudnessAnalyser& l, SpectrumAnalyser& s, CorrelationMeter& c, OutputPeak* p = nullptr)
+        : loudness (l), spectrum (s), correlation (c), peak (p) {}
 
     const juce::String getName() const override                     { return "Aerion Output Tap"; }
 
@@ -40,6 +40,8 @@ public:
         loudness.process (channels, numChannels, numSamples);
         spectrum.process (channels, numChannels, numSamples);
         correlation.process (channels, numChannels, numSamples);
+        if (peak != nullptr)
+            peak->process (channels, numChannels, numSamples);
     }
 
     double getTailLengthSeconds() const override                    { return 0.0; }
@@ -59,6 +61,7 @@ private:
     LoudnessAnalyser& loudness;
     SpectrumAnalyser& spectrum;
     CorrelationMeter& correlation;
+    OutputPeak* peak = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OutputTap)
 };

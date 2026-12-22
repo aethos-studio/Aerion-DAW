@@ -15,6 +15,53 @@ inline void setFaderFromY (AudioEngineManager& audioEngine, tracktion::Track* t,
     audioEngine.setTrackVolumeDb (t, AudioEngineManager::getDbFromFaderPos (sPos));
 }
 
+/** Where paintFader draws the cap (13.5 x 36 px) for `db`, a little larger
+    so it is easy to grab. Must match paintFader's layout. */
+inline juce::Rectangle<int> faderCapBounds (juce::Rectangle<int> area, float db)
+{
+    const int faderTop = area.getY() + 4;
+    const int faderH   = area.getHeight() - 24;
+    const int capY = faderTop + (int) std::lround ((float) faderH * (1.0f - AudioEngineManager::getFaderPosFromDb (db)));
+    return { area.getCentreX() - 10, capY - 20, 20, 40 };
+}
+
+/** A fader moved by its cap: only a press on the cap starts it, and the cap
+    then follows the mouse by how far it moves, so it never jumps to the
+    click. A press beside the cap, or a drag from another control passing
+    over the fader, leaves the volume alone. */
+struct FaderDrag
+{
+    tracktion::Track* track = nullptr;
+    float startPos = 0.0f;
+    int startY = 0;
+
+    /** Starts a drag if `pos` is on `t`'s cap. */
+    bool begin (AudioEngineManager& audioEngine, tracktion::Track* t, juce::Rectangle<int> area, juce::Point<int> pos)
+    {
+        track = nullptr;
+        if (t == nullptr || area.getHeight() < 30)
+            return false;
+
+        const float db = audioEngine.getTrackVolumeDb (t);
+        if (! faderCapBounds (area, db).contains (pos))
+            return false;
+
+        track = t;
+        startPos = AudioEngineManager::getFaderPosFromDb (db);
+        startY = pos.y;
+        return true;
+    }
+
+    void drag (AudioEngineManager& audioEngine, juce::Rectangle<int> area, int y) const
+    {
+        if (track == nullptr)
+            return;
+        const float travel = (float) juce::jmax (1, area.getHeight() - 24);
+        const float pos = juce::jlimit (0.0f, 1.0f, startPos - (float) (y - startY) / travel);
+        audioEngine.setTrackVolumeDb (track, AudioEngineManager::getDbFromFaderPos (pos));
+    }
+};
+
 /** A track toggle (M / S / R / A, MONO, FX) drawn as a letter button, the same
     in the Timeline, Mixer and Inspector. Longer labels are condensed to fit
     rather than cut off. */

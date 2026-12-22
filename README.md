@@ -132,7 +132,7 @@ What comes next is in the [roadmap](AerionDawCpp/Documentation/ROADMAP.md).
 | Area | State |
 |---|---|
 | Performance | UI and audio targets met; numbers in [`PERFORMANCE.md`](AerionDawCpp/Documentation/PERFORMANCE.md) |
-| Plugin crash protection | Windows catches crashes while processing, loading, saving, restoring and opening editors. Crashes inside an open editor, and all plugin crashes on macOS, need out-of-process plugin hosting (planned for Milestone 8) |
+| Plugin crash protection | Windows catches crashes while processing, loading, saving, restoring and opening editors. Crashes inside an open editor, and all plugin crashes on macOS, need out-of-process plugin hosting (planned for Milestone 9) |
 | Error reporting | Done: the app log shows in a **Console** bottom-panel tab; a crash writes a local report (stack, log, Windows minidump) that the next launch points to |
 | High-DPI / UI scaling | Done: **View → UI Size** (Auto / 100–200 %) scales the whole interface; the Timeline stays fast and sharp on scaled displays |
 | Track heights | Done: drag a track's bottom edge (or use Track Height in its context menu); saved per track |

@@ -839,8 +839,9 @@ int main (int argc, char* argv[])
             faderTracks.add (tracks.getFirst());
         faderTracks.add (audioEngine.getMasterTrack());
 
-        // A press jumps the fader to the pointer, so drag to the middle first,
-        // then 40 px up, which must be louder. Each value is read after the
+        // Only the cap moves a fader, by as much as the mouse: a click on it
+        // changes nothing, 40 px up must be louder, and a drag that starts
+        // beside the cap does nothing. Each value is read after the
         // message loop has run for a while, so anything that writes the volume
         // back has had its chance.
         auto runLoopFor = [] (int ms)
@@ -857,8 +858,10 @@ int main (int argc, char* argv[])
             {
                 const auto area = mixer.getFaderArea (t);
                 const float originalDb = audioEngine.getTrackVolumeDb (t);
-                const auto mid = area.getCentre().toFloat();
+                const auto cap = mixer.getFaderCapArea (t);
+                const auto mid = cap.getCentre().toFloat();
 
+                // A click on the cap leaves it where it is; a drag moves it by as much.
                 dragMouse (mixer, mid, mid);
                 runLoopFor (500);
                 const float midDb = audioEngine.getTrackVolumeDb (t);
@@ -866,7 +869,14 @@ int main (int argc, char* argv[])
                 runLoopFor (500);
                 const float upDb = audioEngine.getTrackVolumeDb (t);
 
-                const bool ok = ! area.isEmpty() && upDb > midDb + 1.0f;
+                // A drag that starts beside the cap does nothing.
+                const auto beside = juce::Point<float> (mid.x, (float) (cap.getY() > area.getY() + 50 ? cap.getY() - 30 : cap.getBottom() + 30));
+                dragMouse (mixer, beside, beside.translated (0.0f, 40.0f));
+                runLoopFor (200);
+                const float besideDb = audioEngine.getTrackVolumeDb (t);
+
+                const bool ok = ! area.isEmpty() && std::abs (midDb - originalDb) < 0.01f && upDb > midDb + 1.0f
+                             && std::abs (besideDb - upDb) < 0.01f;
                 const juce::String name = juce::String (t->isMasterTrack() ? "master fader" : "track fader")
                                         + (playing ? ", playing" : ", stopped");
                 std::cout << "  " << name.paddedRight (' ', 28) << (ok ? "ok" : "FAILED")
@@ -893,8 +903,7 @@ int main (int argc, char* argv[])
             audioEngine.play();
             runLoopFor (300);
 
-            const auto area = mixer.getFaderArea (t);
-            const auto mid = area.getCentre().toFloat();
+            const auto mid = mixer.getFaderCapArea (t).getCentre().toFloat();
             dragMouse (mixer, mid, mid.translated (0.0f, -40.0f));
             runLoopFor (500);
             const float draggedDb = audioEngine.getTrackVolumeDb (t);
@@ -1174,27 +1183,23 @@ int main (int argc, char* argv[])
                                             .createNewPlugin (tracktion::EqualiserPlugin::xmlTypeName, {});
             tracks[0]->pluginList.insertPlugin (eq, -1, nullptr);
 
-            auto& rack = mixer.getRack();
-            const auto appPlugins = rack.getPlugins;
-            rack.getPlugins = [eqPtr = eq.get()] (tracktion::Track* track)
             {
-                juce::Array<tracktion::Plugin*> shown;
-                for (auto* p : track->pluginList)
-                    if (p == eqPtr)
-                        shown.add (p);
-                return shown;
-            };
-
-            mixer.setBounds (0, 0, 1100, 320 + InsertRack::kPreferredH);
-            mixer.setRackShown (true);
-            rack.setTrack (tracks[0]);
-            for (float scale : { 1.0f, 1.5f })
-                writeSnapshot (mixer, scale, dir.getChildFile (scale > 1.0f ? "mixer_rack_150.png" : "mixer_rack_100.png"));
-
-            mixer.setRackShown (false);
-            rack.setTrack (nullptr);
-            rack.getPlugins = appPlugins;
-            mixer.setBounds (0, 0, 1100, 320);
+                InsertRack rack (audioEngine);
+                rack.getPlugins = [eqPtr = eq.get()] (tracktion::Track* track)
+                {
+                    juce::Array<tracktion::Plugin*> shown;
+                    for (auto* p : track->pluginList)
+                        if (p == eqPtr)
+                            shown.add (p);
+                    return shown;
+                };
+                rack.onOpenOverviewWindow = [] {};
+                rack.setBounds (0, 0, 1100, InsertRack::kPreferredH + 40);
+                rack.setTrack (tracks[0]);
+                for (float scale : { 1.0f, 1.5f })
+                    writeSnapshot (rack, scale, dir.getChildFile (scale > 1.0f ? "insert_bar_150.png" : "insert_bar_100.png"));
+                rack.setTrack (nullptr);
+            }
             eq->deleteFromParent();
             eq = nullptr;
         }
@@ -1666,8 +1671,7 @@ int main (int argc, char* argv[])
                                             .createNewPlugin (tracktion::EqualiserPlugin::xmlTypeName, {});
             t->pluginList.insertPlugin (eq, -1, nullptr);
 
-            auto& rack = mixer.getRack();
-            const auto appPlugins = rack.getPlugins;
+            InsertRack rack (audioEngine);
             rack.getPlugins = [] (tracktion::Track* track)
             {
                 juce::Array<tracktion::Plugin*> shown;
@@ -1677,32 +1681,28 @@ int main (int argc, char* argv[])
                 return shown;
             };
 
-            const int rackMixerH = mixerHeight + InsertRack::kPreferredH;
-            mixer.setBounds (0, 0, width, rackMixerH);
-            mixer.setRackShown (true);
+            const int rackH = InsertRack::kPreferredH + 20;
+            rack.setBounds (0, 0, width, rackH);
             rack.setTrack (t);
             {
-                juce::Image img (juce::Image::ARGB, width, rackMixerH, true);
+                juce::Image img (juce::Image::ARGB, width, rackH, true);
                 juce::Graphics g (img);
-                mixer.paintEntireComponent (g, false);
+                rack.paintEntireComponent (g, false);
             }
             rack.syncAccessibleControlsNow();
 
             const auto prefix = "rack:" + juce::String (eq->itemID.getRawID()) + ":";
             const auto& rc = rack.getAccessibleControls();
-            int eqCount = 0, fullCards = 0;
+            int eqCount = 0;
             for (auto* p : t->pluginList)
-                if (dynamic_cast<tracktion::EqualiserPlugin*> (p) != nullptr)
-                {
-                    ++eqCount;
-                    fullCards += rack.getAccessibleControls().find ("rack:" + juce::String (p->itemID.getRawID()) + ":knob7") != nullptr ? 1 : 0;
-                }
+                eqCount += dynamic_cast<tracktion::EqualiserPlugin*> (p) != nullptr ? 1 : 0;
 
-            const bool cardsOk = rack.isVisible() && rack.getHeight() == InsertRack::kPreferredH && rack.getNumCards() == eqCount
-                              && fullCards == eqCount && rc.find (prefix + "power") != nullptr
-                              && rc.find ("rack:add") != nullptr;
-            check ("insert rack: card and 8 knobs", cardsOk, juce::String (rack.getNumCards()) + " cards, "
-                                                             + juce::String (rc.size()) + " controls");
+            const bool cardsOk = rack.getNumCards() == eqCount
+                              && rc.find (prefix + "knob7") != nullptr && rc.find (prefix + "power") != nullptr
+                              && rc.find (prefix + "menu") != nullptr && rc.find ("rack:add") != nullptr
+                              && rc.find (prefix + "preset") != nullptr;
+            check ("insert bar: slots and 8 knobs", cardsOk, juce::String (rack.getNumCards()) + " slots, "
+                                                            + juce::String (rc.size()) + " controls");
 
             auto params = audioEngine.getRackParameters (*eq);
             bool keyOk = false;
@@ -1712,18 +1712,14 @@ int main (int argc, char* argv[])
                 knob->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
                 keyOk = std::abs (params[0]->getCurrentNormalisedValue() - 0.51f) < 0.002f;
             }
-            check ("insert rack: Up turns a knob", keyOk,
+            check ("insert bar: Up turns a knob", keyOk,
                    params.isEmpty() ? juce::String ("no parameters") : juce::String (params[0]->getCurrentNormalisedValue(), 3));
 
-            const auto rackArea = mixer.getLocalArea (&rack, rack.getLocalBounds());
-            const auto rackRepaint = checkPartialRepaint (mixer, width, rackMixerH,
-                                                          juce::Rectangle<int> (60, rackArea.getY() + 30, 260, 70));
-            check ("insert rack: partial repaint", rackRepaint.visible == 0, rackRepaint.describe());
+            const auto rackRepaint = checkPartialRepaint (rack, width, rackH,
+                                                          juce::Rectangle<int> (60, InsertRack::kChromeH, 260, 70));
+            check ("insert bar: partial repaint", rackRepaint.visible == 0, rackRepaint.describe());
 
-            mixer.setRackShown (false);
             rack.setTrack (nullptr);
-            rack.getPlugins = appPlugins;
-            mixer.setBounds (0, 0, width, mixerHeight);
             eq->deleteFromParent();
             eq = nullptr;
         }
@@ -1756,6 +1752,22 @@ int main (int argc, char* argv[])
             const auto result = checkPartialRepaint (*check.component, width, check.height, check.region);
             std::cout << "  " << name.paddedRight (' ', 28) << result.describe() << std::endl;
             failures += result.visible > 0 ? 1 : 0;
+        }
+
+        // Cutting the clip that is open in the Piano Roll: Tracktion lets go of
+        // the clip as it leaves its track, and the editor must still close on it
+        // safely afterwards (this crashed with Ctrl+X in the app).
+        {
+            PianoRollScene scene (audioEngine, projectData, 16, 0, width, pianoRollH);
+            bool ok = false;
+            if (scene.isReady())
+            {
+                ok = audioEngine.cutClips ({ scene.clip });
+                scene.editor.reset();
+            }
+            std::cout << "  " << juce::String ("piano roll: cut its own clip").paddedRight (' ', 32)
+                      << (ok ? "ok" : "FAILED") << std::endl;
+            failures += ok ? 0 : 1;
         }
 
         // The Piano Roll repaints in full itself, but a window uncovering part

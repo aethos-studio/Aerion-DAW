@@ -403,11 +403,14 @@ public:
         {
             if (dynamic_cast<tracktion::AudioTrack*> (selectedTrack) != nullptr || isMasterSelected())
             {
-                faderGestureTrack = selectedTrack;
-                audioEngine.beginTrackParamGesture (selectedTrack, AudioEngineManager::AutomationParamKind::Volume);
-                ::setFaderFromY (audioEngine, selectedTrack, faderArea, e.y);
-                return;
+                // Only the cap moves the fader; a press beside it does nothing.
+                if (faderDrag.begin (audioEngine, selectedTrack, faderArea, e.getPosition()))
+                {
+                    faderGestureTrack = selectedTrack;
+                    audioEngine.beginTrackParamGesture (selectedTrack, AudioEngineManager::AutomationParamKind::Volume);
+                }
             }
+            return;
         }
 
         // Phase and Mono (Phase 1)
@@ -538,6 +541,14 @@ public:
         if (handleInsertRowMouseDrag (e, insertRowHits, insertDragState, [this] { repaint(); }))
             return;
 
+        // A fader drag started on its cap; nothing else moves the fader.
+        if (faderDrag.track != nullptr)
+        {
+            if (faderDrag.track == selectedTrack)
+                faderDrag.drag (audioEngine, faderArea, e.y);
+            return;
+        }
+
         if (clipGainBounds.contains (e.getMouseDownPosition()))
         {
             if (auto* wave = getSelectedWaveClip())
@@ -560,11 +571,6 @@ public:
             return;
         }
 
-        if (faderArea.contains (e.getPosition()) || (e.getMouseDownX() >= faderArea.getX() && e.getMouseDownX() < faderArea.getRight()))
-        {
-            ::setFaderFromY (audioEngine, selectedTrack, faderArea, e.y);
-            return;
-        }
         
         if (selectedTrack != nullptr)
         {
@@ -593,12 +599,14 @@ public:
             audioEngine.endTrackParamGesture (faderGestureTrack, AudioEngineManager::AutomationParamKind::Volume);
             faderGestureTrack = nullptr;
         }
+        faderDrag = {};
         handleInsertRowMouseUp (audioEngine, selectedTrack, insertRowHits, insertDragState, [this] { repaint(); });
     }
 
 private:
     AudioEngineManager& audioEngine;
-    tracktion::Track* faderGestureTrack = nullptr;   // a fader drag in progress (Touch automation)
+    tracktion::Track* faderGestureTrack = nullptr;
+    FaderDrag faderDrag;   // a drag that started on the fader's cap   // a fader drag in progress (Touch automation)
     ProjectData& projectData;
     juce::Array<InsertRowHitAreas> insertRowHits;
     InsertRowDragState insertDragState;

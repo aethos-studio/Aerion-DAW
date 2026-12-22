@@ -308,6 +308,22 @@ public:
     void setMetronomeAccentEnabled (bool on);
     bool isMetronomeAccentEnabled() const;
 
+    /** Click only while recording, not during plain playback (saved with the project). */
+    void setMetronomeRecordingOnly (bool on);
+    bool isMetronomeRecordingOnly() const;
+
+    /** Where the click plays. Empty: with the playback on the main output.
+        Otherwise the name of another output pair (e.g. a headphone mix on
+        outputs 3+4), so playback and click get separate levels and the click
+        stays out of the main mix. A user setting, not saved with the project:
+        it belongs to the audio interface. Falls back to the main output while
+        the chosen pair is turned off or missing. */
+    juce::String getClickOutput() const;
+    void setClickOutput (const juce::String& outputName);
+
+    /** Enabled output pairs other than the main one, for the click output menu. */
+    juce::StringArray getClickOutputChoices() const;
+
     // Count-in / Pre-roll
     void setCountInMode (int bars);   // 0=off, 1=1bar, 2=2bars
     int  getCountInBars() const;
@@ -407,6 +423,39 @@ public:
     void resetRackParameters (tracktion::Plugin& plugin);
     /** The parameters a knob can be set to: all of the plugin's, minus MIDI CC stand-ins. */
     static juce::Array<tracktion::AutomatableParameter*> getRackCandidateParameters (tracktion::Plugin& plugin);
+
+    /** True if the plugin has a window of its own (a VST3 or AU); false for built-in ones. */
+    static bool hasOwnEditor (tracktion::Plugin& plugin);
+    /** The plugin's own editor, to work with inside the rack. Null if it has
+        none, or it failed to open. A plugin has one editor at a time: just
+        before its own window opens, PluginWindowListeners must drop theirs. */
+    std::unique_ptr<juce::Component> createEmbeddedEditor (tracktion::Plugin& plugin);
+    /** Fits an editor from createEmbeddedEditor() to `maxHeight`: resized if the
+        plugin allows it, else scaled (VST3 plugins that support scaling);
+        a plugin that supports neither keeps its own size. */
+    static void fitEmbeddedEditor (juce::Component& embedded, int maxHeight);
+
+    struct PluginWindowListener
+    {
+        virtual ~PluginWindowListener() = default;
+        /** The plugin's own window is about to open: delete any editor of it now. */
+        virtual void pluginWindowOpening (tracktion::Plugin&) = 0;
+        /** Another view (`by`) is about to show the plugin's editor: delete yours now. */
+        virtual void embeddedEditorClaimed (tracktion::EditItemID, PluginWindowListener* /*by*/) {}
+        /** `by` no longer shows the plugin's editor: it is free to show again. */
+        virtual void embeddedEditorReleased (tracktion::EditItemID, PluginWindowListener* /*by*/) {}
+    };
+    void addPluginWindowListener (PluginWindowListener* l)      { pluginWindowListeners.add (l); }
+    void removePluginWindowListener (PluginWindowListener* l)   { pluginWindowListeners.remove (l); }
+    void notifyPluginWindowOpening (tracktion::Plugin& p)       { pluginWindowListeners.call ([&p] (PluginWindowListener& l) { l.pluginWindowOpening (p); }); }
+    void notifyEmbeddedEditorClaimed (tracktion::EditItemID id, PluginWindowListener* by)
+    {
+        pluginWindowListeners.call ([id, by] (PluginWindowListener& l) { if (&l != by) l.embeddedEditorClaimed (id, by); });
+    }
+    void notifyEmbeddedEditorReleased (tracktion::EditItemID id, PluginWindowListener* by)
+    {
+        pluginWindowListeners.call ([id, by] (PluginWindowListener& l) { if (&l != by) l.embeddedEditorReleased (id, by); });
+    }
 
     // Automation modes, per track (Tracktion's Track::automationMode, saved
     // with the project). Read plays the curves back. While playing, Touch
@@ -600,6 +649,7 @@ private:
 
     tracktion::Engine engine { ProjectInfo::projectName, makeUIBehaviour (*this), makeEngineBehaviour() };
     tracktion::SelectionManager selectionManager { engine };
+    juce::ListenerList<PluginWindowListener> pluginWindowListeners;
     PluginFaultMonitor* pluginFaults = nullptr; // owned by the engine's behaviour
     bool handlePluginFault (const void* key, PluginFaultMonitor::Stage, const juce::String& reason);
     std::unique_ptr<tracktion::Edit> edit;
@@ -660,6 +710,7 @@ private:
     Aerion::LoudnessMeter    loudnessMeter;
     Aerion::SpectrumAnalyser spectrumAnalyser;
     Aerion::CorrelationMeter correlationMeter;
+    Aerion::OutputPeak       outputPeak;   // the master meter: the device output
 
     /** "master:volume", "track:3:pan" (1-based among audio tracks), or empty. */
     juce::String defaultMappingTargetFor (tracktion::AutomatableParameter*);
@@ -683,6 +734,9 @@ private:
     void restoreRuntimeStateFromXml (const juce::XmlElement& runtimeXml);
     void applyRestoredRuntimeStateToEdit();
     void attachEditListenerToCurrentEdit();
+    void applyClickOutputToEdit();
+    juce::String clickOutputName;      // user setting; empty = main output
+    bool clickOutputLoaded = false;
     void syncControlSurfaceBindings();
     tracktion::Track* findTrackById (const juce::String& id) const;
     void cancelActiveFreezeJobs();

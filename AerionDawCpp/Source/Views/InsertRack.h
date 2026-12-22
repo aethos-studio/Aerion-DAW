@@ -1,46 +1,95 @@
 #pragma once
 
-// Insert rack: the selected track's plugins as a row of cards under the Mixer
-// console. Each card has the plugin's bypass, name (opens its editor), preset
-// and up to eight knobs for the parameters the user chose for it.
+// Insert bar (channel overview): one track's plugin chain side by side, in
+// signal order, each plugin working in its own slot: a slim header (power,
+// number, name, preset with previous and next, pop out, menu) over the
+// plugin's own window, or for Aerion's built-in plugins a card of knobs.
+//
+// The bar is as tall as the user makes it, and every plugin is fitted to that
+// height: resized if the plugin allows it, else scaled if it supports scaling
+// (AudioEngineManager::fitEmbeddedEditor). A plugin that does neither keeps
+// its own size; the row scrolls sideways a plugin at a time, and one taller
+// than the bar offers its own window. The bar sits at the bottom of the main
+// window (with the Mixer, the Piano Roll, or on its own) and also opens in a
+// window of its own (ChannelOverviewWindow).
+//
+// A plugin has one editor at a time. The view that shows it claims it through
+// AudioEngineManager; the others say where it is, with a button to show it
+// there instead. A plugin window is a native window that cannot be partly
+// shown, so a slot is either shown whole or not at all.
 
 #include "ViewShared.h"
+#include <map>
+#include <set>
 
 class InsertRack : public juce::Component,
+                   public AudioEngineManager::PluginWindowListener,
                    private juce::Timer,
-                   private juce::AsyncUpdater
+                   private juce::AsyncUpdater,
+                   public juce::DragAndDropTarget,
+                   private juce::ScrollBar::Listener
 {
 public:
-    static constexpr int kHeaderH   = 22;
-    static constexpr int kCardW     = 212;
-    static constexpr int kCardGap   = 6;
-    static constexpr int kPad       = 6;
-    static constexpr int kTitleH    = 22;
-    static constexpr int kPresetH   = 16;
-    static constexpr int kKnobCols  = 4;
-    static constexpr int kKnobCellH = 50;
-    static constexpr int kKnobSize  = 28;
-    static constexpr int kCardInsetY = 4;    // card border to its contents, top and bottom
-    static constexpr int kKnobsGap   = 4;    // preset line to the knobs
-    static constexpr int kPreferredH = kHeaderH + 2 * kPad + 2 * kCardInsetY
-                                     + kTitleH + kPresetH + kKnobsGap + 2 * kKnobCellH + 2;
+    static constexpr int kHeaderH     = 24;
+    static constexpr int kPad         = 8;
+    static constexpr int kSlotGap     = 8;
+    static constexpr int kSlotHeaderH = 28;
+    static constexpr int kEditorInset = 3;
+    static constexpr int kMinSlotW    = 220;
+    static constexpr int kAddSlotW    = 44;
+    static constexpr int kKnobCols    = 4;
+    static constexpr int kKnobCellH   = 56;
+    static constexpr int kKnobSize    = 30;
+    static constexpr int kKnobCellW   = 68;
+    static constexpr int kCardInsetX  = 10;
+    static constexpr int kCardInsetY  = 8;
+    static constexpr int kCardW       = kKnobCols * kKnobCellW + 2 * kCardInsetX;
+    static constexpr int kScrollH     = 12;   // the scroll bar under the row
+
+    /** Everything above the plugin windows. */
+    static constexpr int kChromeH    = kHeaderH + 2 * kPad + kSlotHeaderH;
+    /** The least height that is useful: two rows of knobs. */
+    static constexpr int kPreferredH = kChromeH + 2 * kCardInsetY + 2 * kKnobCellH + kScrollH;
+    static constexpr int kMinW       = 560;
 
     /** The plugins shown for a track. The app shows its third-party inserts;
         tests can show built-in plugins. */
     std::function<juce::Array<tracktion::Plugin*> (tracktion::Track*)> getPlugins =
         [] (tracktion::Track* t) { return AudioEngineManager::getInsertDevices (t); };
 
-    explicit InsertRack (AudioEngineManager& ae) : audioEngine (ae)
+    /** In the main window: opens the Channel Overview window (unset: no button). */
+    std::function<void()> onOpenOverviewWindow;
+
+    explicit InsertRack (AudioEngineManager& ae, bool inOwnWindow = false)
+        : audioEngine (ae), ownWindow (inOwnWindow)
     {
-        setTitle ("Insert rack");
+        setTitle (ownWindow ? "Channel overview" : "Insert bar");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
         setOpaque (true);
+
+        clip.addAndMakeVisible (row);
+        addAndMakeVisible (clip);
+
+        scrollBar.setAutoHide (true);
+        scrollBar.setColour (juce::ScrollBar::thumbColourId, Theme::textMuted.withAlpha (0.55f));
+        scrollBar.setColour (juce::ScrollBar::trackColourId, Theme::bgPanel);
+        scrollBar.addListener (this);
+        addAndMakeVisible (scrollBar);
+
+        audioEngine.addPluginWindowListener (this);
+        watcher = std::make_unique<PlacementWatcher> (*this);
     }
 
     ~InsertRack() override
     {
+        watcher.reset();
         stopTimer();
         cancelPendingUpdate();
+        dropAllEditors();
+        if (clip.isOnDesktop())
+            clip.removeFromDesktop();
+        scrollBar.removeListener (this);
+        audioEngine.removePluginWindowListener (this);
     }
 
     /** Shows `track`'s inserts (nullptr: none). Safe to call with the same track. */
@@ -52,7 +101,8 @@ public:
 
         trackID = id;
         scrollX = 0;
-        repaint();
+        dropAllEditors();
+        layoutView();
     }
 
     tracktion::Track* getTrack() const
@@ -67,21 +117,79 @@ public:
         return tracktion::findTrackForID (edit, trackID);
     }
 
+    /** Scrolls the row so that `plugin` starts at its left edge. */
+    void selectPlugin (tracktion::Plugin* plugin)
+    {
+        layoutView();
+        for (auto& sl : slots)
+            if (sl.plugin == plugin)
+                setScrollX (sl.bounds.getX() - kPad);
+    }
+
+    /** How far the row is scrolled, in pixels. */
+    int getScrollX() const noexcept   { return scrollX; }
+
+    /** The least height that is useful. */
+    static constexpr int getPreferredHeight() noexcept   { return kPreferredH; }
+
     const Accessibility::ProxyPool& getAccessibleControls() const noexcept { return proxies; }
 
     /** Brings the accessible controls up to date with the last paint (for tests). */
     void syncAccessibleControlsNow() { cancelPendingUpdate(); handleAsyncUpdate(); }
 
-    /** Number of plugin cards drawn by the last paint. */
-    int getNumCards() const noexcept { return cards.size(); }
+    /** Number of plugin slots drawn by the last paint. */
+    int getNumCards() const noexcept { return (int) slots.size(); }
+
+    /** Number of plugin windows working inside the view (for tests). */
+    int getNumEmbeddedEditors() const
+    {
+        int n = 0;
+        for (auto& [id, e] : editors)
+            n += e != nullptr && e->isVisible() ? 1 : 0;
+        return n;
+    }
 
     void visibilityChanged() override
     {
-        if (isShowing()) startTimerHz (20);
-        else             stopTimer();
+        if (isShowing())
+        {
+            startTimerHz (20);
+            needsLayout = true;
+        }
+        else
+        {
+            // Hidden plugin windows still cost CPU: they go, and come back on show.
+            stopTimer();
+            dropAllEditors();
+        }
+        placeClip();
     }
 
     void parentHierarchyChanged() override { visibilityChanged(); }
+    void resized() override                 { layoutView(); }
+
+    // A plugin's own window is about to open: it takes the plugin's editor.
+    void pluginWindowOpening (tracktion::Plugin& plugin) override
+    {
+        if (editors.count (plugin.itemID) > 0)
+        {
+            dropEditor (plugin.itemID, false);
+            needsLayout = true;
+        }
+    }
+
+    void embeddedEditorClaimed (tracktion::EditItemID id, PluginWindowListener*) override
+    {
+        lentAway.insert (id);
+        dropEditor (id, false);
+        needsLayout = true;
+    }
+
+    void embeddedEditorReleased (tracktion::EditItemID id, PluginWindowListener*) override
+    {
+        if (lentAway.erase (id) > 0)
+            needsLayout = true;
+    }
 
     //==========================================================================
     void paint (juce::Graphics& g) override
@@ -93,60 +201,140 @@ public:
         g.drawLine (0.0f, 0.5f, (float) getWidth(), 0.5f);
 
         auto* track = getTrack();
-        auto plugins = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
+        const auto plugins = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
+        overviewBtn = {};
+        updateTrackColour (track);
+        paintHeader (g, track, plugins);
+        scheduleProxySync();
+    }
 
-        // Header: what the rack is showing.
-        auto header = getLocalBounds().removeFromTop (kHeaderH).reduced (kPad + 4, 0);
-        g.setColour (Theme::active);
-        g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-        g.drawText ("INSERTS", header.removeFromLeft (64), juce::Justification::centredLeft, false);
-        g.setColour (Theme::textMuted);
-        g.setFont (Theme::uiSize (10.5f));
-        const juce::String trackName = track == nullptr ? juce::String ("No track selected")
-                                     : track == audioEngine.getMasterTrack() ? juce::String ("Master")
-                                                                             : track->getName();
-        g.drawText (trackName, header, juce::Justification::centredLeft, true);
+    /** The row of plugins, in the row's own (scrolling) coordinates. */
+    void paintRow (juce::Graphics& g)
+    {
+        AERION_PROFILE_SCOPE ("InsertRack::paintRow");
 
-        if (frozen (track))
-        {
-            g.setColour (Theme::meterYellow);
-            g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-            g.drawText ("FROZEN", header, juce::Justification::centredRight, false);
-        }
+        g.fillAll (Theme::bgBase);
 
-        cards.clearQuick();
-        addCardBounds = {};
+        auto* track = getTrack();
+        const auto plugins = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
         paintedSignature = signatureFor (track, plugins);
+        hits.clearQuick();
+        updateTrackColour (track);
 
-        auto body = getLocalBounds().withTrimmedTop (kHeaderH);
         if (track == nullptr)
         {
             g.setColour (Theme::textMuted.withAlpha (0.7f));
             g.setFont (Theme::uiSize (11.0f));
-            g.drawText ("Select a track to see its inserts here.", body, juce::Justification::centred, false);
+            g.drawText ("Select a track to see its inserts here.",
+                        juce::Rectangle<int> (scrollX, 0, juce::jmax (1, clip.getWidth()), row.getHeight()),
+                        juce::Justification::centred, false);
             scheduleProxySync();
             return;
         }
 
-        const int cardH = juce::jmax (0, body.getHeight() - 2 * kPad);
-        int x = kPad - scrollX;
-
-        for (auto* plugin : plugins)
+        // While something is dragged over the bar, the visible part of the row is a drop zone.
+        if (dropIndex >= 0)
         {
-            const juce::Rectangle<int> r (x, body.getY() + kPad, kCardW, cardH);
-            cards.add (paintCard (g, r, *plugin));
-            x += kCardW + kCardGap;
+            const auto zone = juce::Rectangle<int> (scrollX, 0, juce::jmax (1, clip.getWidth()), row.getHeight())
+                                  .toFloat().reduced (3.0f);
+            g.setColour (Theme::accent.withAlpha (0.05f));
+            g.fillRoundedRectangle (zone, 8.0f);
+            juce::Path outline, dashed;
+            outline.addRoundedRectangle (zone, 8.0f);
+            const float dashes[] = { 6.0f, 4.0f };
+            juce::PathStrokeType (1.2f).createDashedStroke (dashed, outline, dashes, 2);
+            g.setColour (Theme::accent.withAlpha (0.45f));
+            g.fillPath (dashed);
         }
 
-        addCardBounds = { x, body.getY() + kPad, plugins.isEmpty() ? 180 : 72, cardH };
-        paintAddCard (g, addCardBounds, plugins.isEmpty());
+        for (int i = 0; i < (int) slots.size(); ++i)
+        {
+            const auto& s = slots[(size_t) i];
 
-        maxScroll = juce::jmax (0, x + addCardBounds.getWidth() + kPad + scrollX - getWidth());
+            // The chain may have changed since the last layout: wait for the next one.
+            if (! plugins.contains (s.plugin))
+            {
+                needsLayout = true;
+                continue;
+            }
+
+            hits.add (paintSlot (g, s, plugins.indexOf (s.plugin)));
+        }
+
+        if (! addSlotBounds.isEmpty())
+            paintAddSlot (g, addSlotBounds, plugins.isEmpty());
+
+        // The plugin being moved stays in place, dimmed, until it is dropped.
+        if (reorder.started && reorder.plugin != nullptr)
+            for (auto& sl : slots)
+                if (sl.plugin == reorder.plugin)
+                {
+                    g.setColour (Theme::bgBase.withAlpha (0.6f));
+                    g.fillRoundedRectangle (sl.bounds.withHeight (kSlotHeaderH).toFloat(), 7.0f);
+                    g.setColour (Theme::accent.withAlpha (0.8f));
+                    g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+                    g.drawText ("MOVING", sl.bounds.withHeight (kSlotHeaderH), juce::Justification::centred, false);
+                }
+
+        // Where a dragged plugin would land: a glowing line with round caps.
+        if (dropIndex >= 0)
+        {
+            const int x = dropIndex < (int) slots.size() ? slots[(size_t) dropIndex].bounds.getX() - kSlotGap / 2
+                                                         : addSlotBounds.getX() - kSlotGap / 2;
+            const float top = (float) kPad + 2.0f, bottom = (float) (row.getHeight() - kPad) - 2.0f;
+            const auto bar = juce::Rectangle<float> ((float) x - 1.5f, top, 3.0f, juce::jmax (0.0f, bottom - top));
+            g.setColour (Theme::accent.withAlpha (0.12f));
+            g.fillRoundedRectangle (bar.expanded (7.0f, 0.0f), 7.0f);
+            g.setColour (Theme::accent.withAlpha (0.28f));
+            g.fillRoundedRectangle (bar.expanded (3.0f, 0.0f), 4.0f);
+            g.setColour (Theme::accent);
+            g.fillRoundedRectangle (bar, 1.5f);
+            for (float y : { top, bottom })
+            {
+                g.setColour (Theme::accent);
+                g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre ({ (float) x, y }));
+                g.setColour (Theme::bgBase);
+                g.fillEllipse (juce::Rectangle<float> (3.5f, 3.5f).withCentre ({ (float) x, y }));
+            }
+        }
+
+        // A plugin that just landed glows for a moment.
+        if (const float t = landedGlow(); t > 0.0f)
+            for (auto& sl : slots)
+                if (sl.plugin->itemID == landedID)
+                {
+                    g.setColour (Theme::accent.withAlpha (0.25f * t));
+                    g.drawRoundedRectangle (sl.bounds.toFloat().expanded (2.5f), 9.0f, 4.0f);
+                    g.setColour (Theme::accent.withAlpha (0.9f * t));
+                    g.drawRoundedRectangle (sl.bounds.toFloat().expanded (0.5f), 7.5f, 1.5f);
+                }
+
         scheduleProxySync();
     }
 
     //==========================================================================
     void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (getTrack() != nullptr && overviewBtn.contains (e.getPosition()) && onOpenOverviewWindow)
+            onOpenOverviewWindow();
+    }
+
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        scrollByWheel (w);
+    }
+
+    // Drops reach the bar itself as well as its row: while the row is a
+    // separate window, JUCE may find the main window first at the same spot.
+    // The row starts at the bar's left edge, scrolled by scrollX.
+    bool isInterestedInDragSource (const SourceDetails& d) override  { return isInterestedInDrop (d.description.toString()); }
+    void itemDragEnter (const SourceDetails& d) override             { dragOver (d.localPosition.x + scrollX); }
+    void itemDragMove (const SourceDetails& d) override              { dragOver (d.localPosition.x + scrollX); }
+    void itemDragExit (const SourceDetails&) override                { dragEnded(); }
+    void itemDropped (const SourceDetails& d) override               { dropped (d.description.toString(), d.localPosition.x + scrollX); }
+
+    // The row's mouse, in the row's coordinates.
+    void rowMouseDown (const juce::MouseEvent& e)
     {
         auto* track = getTrack();
         if (track == nullptr)
@@ -154,22 +342,22 @@ public:
 
         const auto pos = e.getPosition();
 
-        if (addCardBounds.contains (pos))
+        if (addSlotBounds.contains (pos))
         {
-            showAddPlugin (track);
+            showAddPlugin (track, addSlotBounds);
             return;
         }
 
-        for (auto& card : cards)
+        for (auto& hit : hits)
         {
-            if (! card.bounds.contains (pos) || ! isLivePlugin (track, card.plugin))
+            if (! hit.bounds.contains (pos) || ! isLivePlugin (track, hit.plugin))
                 continue;
 
-            auto* plugin = card.plugin;
+            auto* plugin = hit.plugin;
 
-            for (int i = 0; i < card.knobs.size(); ++i)
+            for (int i = 0; i < hit.knobs.size(); ++i)
             {
-                auto& knob = card.knobs.getReference (i);
+                auto& knob = hit.knobs.getReference (i);
                 if (! knob.bounds.contains (pos))
                     continue;
 
@@ -189,109 +377,277 @@ public:
                 return;
             }
 
-            if (e.mods.isPopupMenu())
+            if (e.mods.isPopupMenu() || hit.menuBtn.contains (pos))
             {
-                showInsertContextMenu (audioEngine, track, plugin, e.getScreenPosition(), [this] { repaint(); });
+                showInsertContextMenu (audioEngine, track, plugin, e.getScreenPosition(), [this] { layoutView(); });
                 return;
             }
 
-            if (card.bypassBtn.contains (pos))
+            if (hit.powerBtn.contains (pos))
             {
                 if (frozen (track)) { showFrozenTrackInsertAlert(); return; }
                 audioEngine.setPluginBypassed (plugin, plugin->isEnabled());
-                repaint();
+                repaintAll();
                 return;
             }
 
-            if (card.editBtn.contains (pos) || card.nameArea.contains (pos))
+            if (hit.prevBtn.contains (pos))   { stepPreset (*plugin, -1); return; }
+            if (hit.nextBtn.contains (pos))   { stepPreset (*plugin, 1); return; }
+            if (hit.presetArea.contains (pos)) { showPresetMenu (*plugin, row.localAreaToGlobal (hit.presetArea)); return; }
+
+            if (hit.popOutBtn.contains (pos))
             {
-                plugin->showWindowExplicitly();
+                if (isWindowOpen (*plugin))
+                {
+                    plugin->windowState->closeWindowExplicitly();   // back into the bar
+                    needsLayout = true;
+                }
+                else
+                {
+                    plugin->showWindowExplicitly();                 // its own window takes the editor
+                }
                 return;
             }
 
-            if (card.presetArea.contains (pos))
+            if (hit.actionBtn.contains (pos))
             {
-                showPresetMenu (*plugin, localAreaToGlobal (card.presetArea));
+                switch (hit.kind)
+                {
+                    case SlotKind::poppedOut:
+                        if (plugin->windowState != nullptr)
+                            plugin->windowState->closeWindowExplicitly();
+                        needsLayout = true;
+                        break;
+                    case SlotKind::elsewhere:
+                        lentAway.erase (plugin->itemID);   // show it here: the other view lets go
+                        layoutView();
+                        break;
+                    case SlotKind::tooBig:
+                        plugin->showWindowExplicitly();
+                        break;
+                    case SlotKind::knobs:
+                    case SlotKind::editor:
+                        break;
+                }
                 return;
             }
 
+            // The rest of the header: drag it to move the plugin in the chain.
+            if (hit.bounds.withHeight (kSlotHeaderH).contains (pos))
+            {
+                reorder.plugin = plugin;
+                reorder.header = hit.bounds.withHeight (kSlotHeaderH);
+                reorder.openOnClick = hit.kind == SlotKind::knobs && hit.nameArea.contains (pos);
+            }
             return;
         }
     }
 
-    void mouseDrag (const juce::MouseEvent& e) override
+    void rowMouseDrag (const juce::MouseEvent& e)
     {
+        if (reorder.plugin != nullptr && ! reorder.started && e.getDistanceFromDragStart() > 5
+             && isLivePlugin (getTrack(), reorder.plugin) && ! frozen (getTrack()))
+        {
+            if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+            {
+                reorder.started = true;
+                container->startDragging ("INSERT:" + juce::String (reorder.plugin->itemID.getRawID()), &row,
+                                          makeDragChip (reorder.plugin->getName()), true);
+                row.repaint();
+            }
+            return;
+        }
+
         if (drag.param == nullptr || ! isLivePlugin (getTrack(), drag.plugin))
             return;
 
         const float pixelsForFullRange = e.mods.isShiftDown() ? 800.0f : 180.0f;
         const float v = juce::jlimit (0.0f, 1.0f, drag.startValue + (float) (drag.startY - e.y) / pixelsForFullRange);
         drag.param->setNormalisedParameter (v, juce::sendNotification);
-        repaint();
+        repaintAll();
     }
 
-    void mouseUp (const juce::MouseEvent&) override
+    void rowMouseUp (const juce::MouseEvent&)
     {
         if (drag.param != nullptr && isLivePlugin (getTrack(), drag.plugin))
             drag.param->parameterChangeGestureEnd();
 
+        if (reorder.plugin != nullptr && ! reorder.started && reorder.openOnClick && isLivePlugin (getTrack(), reorder.plugin))
+            reorder.plugin->showWindowExplicitly();
+
         drag = {};
+        reorder = {};
+        repaintAll();
     }
 
-    void mouseDoubleClick (const juce::MouseEvent& e) override
+    //==========================================================================
+    // Drops: a plugin from the Browser goes in where it is dropped; a plugin
+    // dragged by its header moves there.
+    bool isInterestedInDrop (const juce::String& description) const
+    {
+        auto* track = getTrack();
+        return track != nullptr && ! frozen (track)
+            && (description.startsWith ("PLUGIN:") || description.startsWith ("INSERT:"));
+    }
+
+    /** Where a drop at `x` (row coordinates) goes in the chain. */
+    int dropIndexAt (int x) const
+    {
+        for (int i = 0; i < (int) slots.size(); ++i)
+            if (x < slots[(size_t) i].bounds.getCentreX())
+                return i;
+        return (int) slots.size();
+    }
+
+    void dragOver (int x)
+    {
+        const int index = dropIndexAt (x);
+        if (index != dropIndex)
+        {
+            dropIndex = index;
+            row.repaint();
+        }
+
+        // Near an edge the row scrolls, so any place in a long chain is reachable.
+        const int viewX = x - scrollX;
+        if (viewX < 40)                       setScrollX (scrollX - 12);
+        else if (viewX > clip.getWidth() - 40) setScrollX (scrollX + 12);
+    }
+
+    void dragEnded()
+    {
+        dropIndex = -1;
+        row.repaint();
+    }
+
+    void dropped (const juce::String& description, int x)
+    {
+        const int index = dropIndexAt (x);
+        dragEnded();
+
+        auto* track = getTrack();
+        if (track == nullptr || frozen (track))
+            return;
+
+        if (description.startsWith ("PLUGIN:"))
+        {
+            if (auto desc = audioEngine.findDevice (description.fromFirstOccurrenceOf ("PLUGIN:", false, false)))
+                if (auto p = audioEngine.addPluginToTrack (track, *desc))
+                {
+                    if (getPlugins (track).contains (p.get()))
+                    {
+                        audioEngine.moveInsertDevice (track, p.get(), index);
+                        markLanded (p->itemID);
+                    }
+                    else
+                    {
+                        p->showWindowExplicitly();   // not shown in the bar
+                    }
+                }
+        }
+        else if (description.startsWith ("INSERT:"))
+        {
+            const auto raw = description.fromFirstOccurrenceOf ("INSERT:", false, false).getLargeIntValue();
+            const auto plugins = getPlugins (track);
+            for (int i = 0; i < plugins.size(); ++i)
+                if ((juce::int64) plugins[i]->itemID.getRawID() == raw)
+                {
+                    // Its own place is taken out first: later places move one to the left.
+                    audioEngine.moveInsertDevice (track, plugins[i], index > i ? index - 1 : index);
+                    markLanded (plugins[i]->itemID);
+                    break;
+                }
+        }
+
+        layoutView();
+    }
+
+    void rowMouseDoubleClick (const juce::MouseEvent& e)
     {
         auto* track = getTrack();
         if (track == nullptr || frozen (track))
             return;
 
-        for (auto& card : cards)
-            for (auto& knob : card.knobs)
-                if (knob.bounds.contains (e.getPosition()) && isLivePlugin (track, card.plugin))
+        for (auto& hit : hits)
+            for (auto& knob : hit.knobs)
+                if (knob.bounds.contains (e.getPosition()) && isLivePlugin (track, hit.plugin))
                 {
                     resetToDefault (*knob.param);
                     return;
                 }
     }
 
-    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    void rowMouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
     {
         auto* track = getTrack();
+        if (track == nullptr)
+            return;
 
-        // Over a knob the wheel turns it; anywhere else it scrolls the cards.
-        if (track != nullptr && ! frozen (track))
-            for (auto& card : cards)
-                for (auto& knob : card.knobs)
-                    if (knob.bounds.contains (e.getPosition()) && isLivePlugin (track, card.plugin))
+        // Over a knob the wheel turns it; anywhere else it scrolls the row.
+        if (! frozen (track))
+            for (auto& hit : hits)
+                for (auto& knob : hit.knobs)
+                    if (knob.bounds.contains (e.getPosition()) && isLivePlugin (track, hit.plugin))
                     {
                         const float step = (w.deltaY != 0.0f ? w.deltaY : w.deltaX) * (e.mods.isShiftDown() ? 0.05f : 0.2f);
                         knob.param->parameterChangeGestureBegin();
                         knob.param->setNormalisedParameter (juce::jlimit (0.0f, 1.0f, knob.param->getCurrentNormalisedValue() + step),
                                                             juce::sendNotification);
                         knob.param->parameterChangeGestureEnd();
-                        repaint();
+                        repaintAll();
                         return;
                     }
 
+        scrollByWheel (w);
+    }
+
+    void scrollByWheel (const juce::MouseWheelDetails& w)
+    {
         const float delta = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
-        const int newScroll = juce::jlimit (0, maxScroll, scrollX - juce::roundToInt (delta * 240.0f));
-        if (newScroll != scrollX)
-        {
-            scrollX = newScroll;
-            repaint();
-        }
+        setScrollX (scrollX - juce::roundToInt (delta * 600.0f));
+    }
+
+    void setScrollX (int x)
+    {
+        x = juce::jlimit (0, juce::jmax (0, contentW - clip.getWidth()), x);
+        if (x == scrollX)
+            return;
+
+        scrollX = x;
+        row.setTopLeftPosition (-scrollX, 0);
+        scrollBar.setCurrentRangeStart (scrollX, juce::dontSendNotification);
     }
 
 private:
+    /** What a slot shows under its header. */
+    enum class SlotKind
+    {
+        knobs,       // a built-in plugin, or one whose window cannot be shown here
+        editor,      // the plugin's own window, working
+        tooBig,      // its window cannot get small enough for the bar: open it on its own
+        poppedOut,   // its window is open on its own
+        elsewhere    // another view shows it
+    };
+
+    struct Slot
+    {
+        tracktion::Plugin* plugin = nullptr;
+        SlotKind kind = SlotKind::knobs;
+        juce::Rectangle<int> bounds;
+    };
+
     struct KnobHit
     {
         juce::Rectangle<int> bounds;
         tracktion::AutomatableParameter* param = nullptr;
     };
 
-    struct CardHit
+    /** Where the last paint put a slot's controls. */
+    struct SlotHit
     {
         tracktion::Plugin* plugin = nullptr;
-        juce::Rectangle<int> bounds, bypassBtn, nameArea, editBtn, presetArea;
+        SlotKind kind = SlotKind::knobs;
+        juce::Rectangle<int> bounds, powerBtn, nameArea, presetArea, prevBtn, nextBtn, popOutBtn, menuBtn, actionBtn;
         juce::Array<KnobHit> knobs;
     };
 
@@ -303,15 +659,234 @@ private:
         float startValue = 0.0f;
     };
 
+    /** The row of plugins, as wide as the whole chain; it scrolls inside the clip. */
+    struct Row : public juce::Component,
+                 public juce::DragAndDropTarget
+    {
+        explicit Row (InsertRack& r) : rack (r)
+        {
+            setOpaque (true);
+            setMouseClickGrabsKeyboardFocus (false);
+        }
+
+        void paint (juce::Graphics& g) override                 { rack.paintRow (g); }
+        void paintOverChildren (juce::Graphics& g) override     { rack.proxies.paintFocusRing (g); }
+        void mouseDown (const juce::MouseEvent& e) override     { rack.rowMouseDown (e); }
+        void mouseDrag (const juce::MouseEvent& e) override     { rack.rowMouseDrag (e); }
+        void mouseUp (const juce::MouseEvent& e) override       { rack.rowMouseUp (e); }
+        void mouseDoubleClick (const juce::MouseEvent& e) override { rack.rowMouseDoubleClick (e); }
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            rack.rowMouseWheelMove (e, w);
+        }
+        // A plugin window changed its own size: lay out again.
+        void childBoundsChanged (juce::Component*) override     { rack.needsLayout = true; }
+
+        bool isInterestedInDragSource (const SourceDetails& d) override { return rack.isInterestedInDrop (d.description.toString()); }
+        void itemDragEnter (const SourceDetails& d) override            { rack.dragOver (d.localPosition.x); }
+        void itemDragMove (const SourceDetails& d) override             { rack.dragOver (d.localPosition.x); }
+        void itemDragExit (const SourceDetails&) override               { rack.dragEnded(); }
+        void itemDropped (const SourceDetails& d) override              { rack.dropped (d.description.toString(), d.localPosition.x); }
+
+        InsertRack& rack;
+    };
+
+    /** The visible part of the row. On Windows, while the bar shows, it is a
+        native child window of the main window: plugin windows are native too,
+        and only a native parent clips them at the bar's edges as they scroll. */
+    struct Clip : public juce::Component
+    {
+        explicit Clip (InsertRack& r) : rack (r)
+        {
+            setOpaque (true);
+            setMouseClickGrabsKeyboardFocus (false);
+        }
+
+        void paint (juce::Graphics& g) override   { g.fillAll (Theme::bgBase); }
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+        {
+            rack.scrollByWheel (w);
+        }
+
+        InsertRack& rack;
+    };
+
+    /** Keeps the clip over the bar when anything above the bar moves, shows or hides. */
+    struct PlacementWatcher : public juce::ComponentMovementWatcher
+    {
+        explicit PlacementWatcher (InsertRack& r) : juce::ComponentMovementWatcher (&r), rack (r) {}
+
+        using juce::ComponentMovementWatcher::componentMovedOrResized;
+        using juce::ComponentMovementWatcher::componentVisibilityChanged;
+
+        void componentMovedOrResized (bool, bool) override   { rack.placeClip(); }
+        void componentPeerChanged() override                 { rack.placeClip(); }
+        void componentVisibilityChanged() override           { rack.visibilityChanged(); }
+
+        InsertRack& rack;
+    };
+
     AudioEngineManager& audioEngine;
+    const bool ownWindow;
     tracktion::EditItemID trackID;
-    juce::Array<CardHit> cards;
-    juce::Rectangle<int> addCardBounds;
-    int scrollX = 0, maxScroll = 0;
+    std::vector<Slot> slots;
+    juce::Array<SlotHit> hits;
+    juce::Rectangle<int> addSlotBounds, overviewBtn;
+    int scrollX = 0;    // how far the row is scrolled
+    int dropIndex = -1; // where a dragged plugin would land, or -1
+    tracktion::EditItemID landedID;      // the plugin last dropped, glowing for a moment
+    juce::uint32 landedAt = 0;
+    static constexpr juce::uint32 kLandedGlowMs = 700;
+
+    struct Reorder
+    {
+        tracktion::Plugin* plugin = nullptr;
+        juce::Rectangle<int> header;
+        bool openOnClick = false;   // a knob card's name: a click opens its window
+        bool started = false;
+    };
+    Reorder reorder;
+    int contentW = 0;   // the whole chain's width
     Drag drag;
     juce::int64 paintedSignature = 0;
+    juce::int64 laidOutStructure = 0;
     juce::int64 syncedLayout = -1;
-    Accessibility::ProxyPool proxies { *this };
+    bool needsLayout = false;
+    juce::Colour trackColour { Theme::active };
+
+    std::map<tracktion::EditItemID, std::unique_ptr<juce::Component>> editors;   // plugin windows in the bar
+    std::map<tracktion::EditItemID, juce::int64> fitRequests;   // what each was last fitted for
+    std::set<tracktion::EditItemID> failedEditors;              // no window to show: knobs
+    std::set<tracktion::EditItemID> lentAway;                   // shown by another view
+
+    Row row { *this };
+    Clip clip { *this };
+    juce::ScrollBar scrollBar { false };
+    void* clipParent = nullptr;   // the native window the clip is a child of
+    std::unique_ptr<PlacementWatcher> watcher;
+
+    Accessibility::ProxyPool proxies { row };            // the row's controls
+    Accessibility::ProxyPool headerProxies { *this };    // the header's
+
+    //==========================================================================
+    void markLanded (tracktion::EditItemID id)
+    {
+        landedID = id;
+        landedAt = juce::Time::getMillisecondCounter();
+    }
+
+    /** 1 just after a drop, fading to 0. */
+    float landedGlow() const
+    {
+        if (! landedID.isValid())
+            return 0.0f;
+        const auto elapsed = juce::Time::getMillisecondCounter() - landedAt;
+        return elapsed >= kLandedGlowMs ? 0.0f : 1.0f - (float) elapsed / (float) kLandedGlowMs;
+    }
+
+    /** What follows the mouse while a plugin is dragged: its name on a chip. */
+    juce::ScaledImage makeDragChip (const juce::String& label) const
+    {
+        const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForPoint (getScreenBounds().getCentre());
+        const float scale = display != nullptr ? juce::jmax (1.0f, (float) display->scale) : 1.0f;
+        const auto font = Theme::uiSize (11.0f).withStyle (juce::Font::bold);
+        const int textW = juce::roundToInt (juce::GlyphArrangement::getStringWidth (font, label));
+        const int w = juce::jlimit (110, 280, textW + 44), h = 30;
+
+        juce::Image img (juce::Image::ARGB, juce::roundToInt ((float) w * scale), juce::roundToInt ((float) h * scale), true);
+        {
+            juce::Graphics g (img);
+            g.addTransform (juce::AffineTransform::scale (scale));
+            const auto r = juce::Rectangle<float> (2.0f, 1.0f, (float) w - 4.0f, (float) h - 5.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillRoundedRectangle (r.translated (0.0f, 2.5f), 8.0f);
+            g.setGradientFill (juce::ColourGradient (Theme::surface.brighter (0.12f), 0.0f, r.getY(),
+                                                     Theme::surface.darker (0.1f), 0.0f, r.getBottom(), false));
+            g.fillRoundedRectangle (r, 8.0f);
+            g.setColour (Theme::accent);
+            g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.2f);
+
+            // A grip, then the name.
+            const auto c = juce::Point<float> (r.getX() + 13.0f, r.getCentreY());
+            g.setColour (Theme::accent.withAlpha (0.9f));
+            for (int row = -1; row <= 1; ++row)
+                for (int col = 0; col < 2; ++col)
+                    g.fillEllipse (juce::Rectangle<float> (2.2f, 2.2f).withCentre (c.translated ((float) col * 4.0f, (float) row * 4.0f)));
+            g.setColour (Theme::textMain);
+            g.setFont (font);
+            g.drawText (label, r.withTrimmedLeft (26.0f).withTrimmedRight (10.0f), juce::Justification::centredLeft, true);
+        }
+        return juce::ScaledImage (img, (double) scale);
+    }
+
+    void repaintAll()
+    {
+        Component::repaint();
+        row.repaint();
+    }
+
+    void updateTrackColour (tracktion::Track* track)
+    {
+        if (track != nullptr)
+            trackColour = track == audioEngine.getMasterTrack()
+                            ? Theme::meterRed
+                            : Theme::colourForTrack (juce::jmax (0, audioEngine.getMixerTracks().indexOf (track)));
+    }
+
+    void scrollBarMoved (juce::ScrollBar*, double start) override
+    {
+        setScrollX (juce::roundToInt (start));
+    }
+
+    juce::Rectangle<int> clipArea() const
+    {
+        return { 0, kHeaderH, getWidth(), juce::jmax (0, getHeight() - kHeaderH - kScrollH) };
+    }
+
+    /** Puts the clip over the bar: a native child window while it shows
+        (Windows), a plain child otherwise. Plugin windows belong to the
+        clip's window, so they go before it changes windows. */
+    void placeClip()
+    {
+        auto* top = getTopLevelComponent();
+        auto* topPeer = top != nullptr && top != this ? top->getPeer() : nullptr;
+       #if JUCE_WINDOWS
+        const bool native = topPeer != nullptr && isShowing();
+       #else
+        const bool native = false;
+       #endif
+
+        if (native)
+        {
+            auto* handle = topPeer->getNativeHandle();
+            if (! clip.isOnDesktop() || clipParent != handle)
+            {
+                dropAllEditors();
+                if (clip.isOnDesktop())
+                    clip.removeFromDesktop();
+                if (clip.getParentComponent() != nullptr)
+                    clip.getParentComponent()->removeChildComponent (&clip);
+
+                clip.addToDesktop (0, handle);
+                clipParent = handle;
+                needsLayout = true;
+            }
+            clip.setBounds (top->getLocalArea (this, clipArea()));
+            clip.setVisible (true);
+        }
+        else
+        {
+            if (clip.isOnDesktop())
+            {
+                dropAllEditors();
+                clip.removeFromDesktop();
+                clipParent = nullptr;
+            }
+            if (clip.getParentComponent() != this)
+                addAndMakeVisible (clip, 0);
+            clip.setBounds (clipArea());
+        }
+    }
 
     bool frozen (tracktion::Track* track) const
     {
@@ -321,6 +896,23 @@ private:
     bool isLivePlugin (tracktion::Track* track, tracktion::Plugin* plugin) const
     {
         return track != nullptr && plugin != nullptr && getPlugins (track).contains (plugin);
+    }
+
+    static bool isWindowOpen (tracktion::Plugin& p)
+    {
+        return p.windowState != nullptr && p.windowState->isWindowShowing();
+    }
+
+    void stepPreset (tracktion::Plugin& plugin, int delta)
+    {
+        const int count = audioEngine.getPluginNumPrograms (&plugin);
+        auto* ext = dynamic_cast<tracktion::ExternalPlugin*> (&plugin);
+        if (count <= 1 || ext == nullptr)
+            return;
+
+        const int next = ((ext->getCurrentProgram() + delta) % count + count) % count;
+        audioEngine.setPluginProgram (&plugin, next);
+        repaintAll();
     }
 
     static juce::String presetText (tracktion::Plugin& plugin)
@@ -345,95 +937,451 @@ private:
         return text;
     }
 
-    //==========================================================================
-    CardHit paintCard (juce::Graphics& g, juce::Rectangle<int> r, tracktion::Plugin& plugin)
+    /** A knob's name without the group a plugin puts in front ("GAIN: Input" -> "Input"). */
+    static juce::String shortName (tracktion::AutomatableParameter& p)
     {
-        CardHit hit;
-        hit.plugin = &plugin;
-        hit.bounds = r;
+        auto name = p.getParameterName().trim();
+        if (name.containsChar (':'))
+            if (auto rest = name.fromLastOccurrenceOf (":", false, false).trim(); rest.isNotEmpty())
+                return rest;
+        return name;
+    }
 
-        if (r.getRight() < 0 || r.getX() > getWidth())
-            return hit;
+    //==========================================================================
+    void dropEditor (tracktion::EditItemID id, bool tellOthers = true)
+    {
+        auto it = editors.find (id);
+        if (it == editors.end())
+            return;
 
+        editors.erase (it);
+        fitRequests.erase (id);
+
+        if (tellOthers)
+            audioEngine.notifyEmbeddedEditorReleased (id, this);
+    }
+
+    void dropAllEditors()
+    {
+        std::vector<tracktion::EditItemID> ids;
+        for (auto& [id, e] : editors)
+            ids.push_back (id);
+        for (auto id : ids)
+            dropEditor (id);
+    }
+
+    juce::Component* getOrCreateEditor (tracktion::Plugin& p)
+    {
+        if (auto it = editors.find (p.itemID); it != editors.end())
+            return it->second.get();
+
+        // Others let go first: a plugin hands out one editor at a time.
+        audioEngine.notifyEmbeddedEditorClaimed (p.itemID, this);
+        auto e = audioEngine.createEmbeddedEditor (p);
+
+        if (e == nullptr)
+        {
+            failedEditors.insert (p.itemID);   // shows knobs from now on
+            audioEngine.notifyEmbeddedEditorReleased (p.itemID, this);
+            return nullptr;
+        }
+
+        row.addChildComponent (*e);
+        return (editors[p.itemID] = std::move (e)).get();
+    }
+
+    //==========================================================================
+    // Layout: which plugins show, how, and where their windows go. Runs on
+    // resize, scroll, and when the chain or a window changes (see timerCallback).
+    void layoutView()
+    {
+        needsLayout = false;
+        auto* track = getTrack();
+        const auto plugins = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
+        laidOutStructure = structureSignature (track, plugins);
+
+        slots.clear();
+        addSlotBounds = {};
+
+        // Windows of plugins that left the chain go with them.
+        {
+            std::vector<tracktion::EditItemID> gone;
+            for (auto& [id, e] : editors)
+                if (std::none_of (plugins.begin(), plugins.end(), [id = id] (auto* p) { return p->itemID == id; }))
+                    gone.push_back (id);
+            for (auto id : gone)
+                dropEditor (id);
+        }
+
+        placeClip();
+
+        const int clipW = getWidth();
+        const int clipH = juce::jmax (0, getHeight() - kHeaderH - kScrollH);
+        const int slotH = juce::jmax (0, clipH - 2 * kPad);
+        const int editorRoomH = juce::jmax (0, slotH - kSlotHeaderH - 2 * kEditorInset);
+        const bool live = isShowing();       // no plugin windows while hidden, or in tests
+        const bool isFrozen = frozen (track);
+        const int addW = plugins.isEmpty() ? 200 : kAddSlotW;
+
+        // Every plugin, side by side; the row scrolls when the chain is wider than the bar.
+        int x = kPad;
+
+        for (int i = 0; i < plugins.size(); ++i)
+        {
+            auto* p = plugins[i];
+            const auto id = p->itemID;
+
+            if (track == nullptr)
+            {
+                dropEditor (id);
+                continue;
+            }
+
+            Slot s;
+            s.plugin = p;
+            int w = kCardW;
+
+            if (live && ! isFrozen && AudioEngineManager::hasOwnEditor (*p) && failedEditors.count (id) == 0)
+            {
+                w = kMinSlotW;
+
+                if (isWindowOpen (*p))
+                {
+                    dropEditor (id);
+                    s.kind = SlotKind::poppedOut;
+                }
+                else if (lentAway.count (id) > 0)
+                {
+                    dropEditor (id, false);
+                    s.kind = SlotKind::elsewhere;
+                }
+                else if (auto* e = getOrCreateEditor (*p))
+                {
+                    // Fitted to the bar's height again whenever the bar or the
+                    // window changes size, until the two settle.
+                    const auto request = (juce::int64) editorRoomH * 100000 + e->getHeight();
+                    if (fitRequests[id] != request)
+                    {
+                        AudioEngineManager::fitEmbeddedEditor (*e, editorRoomH);
+                        fitRequests[id] = (juce::int64) editorRoomH * 100000 + e->getHeight();
+                    }
+
+                    const int editorW = e->getWidth() + 2 * kEditorInset;
+                    if (e->getHeight() > editorRoomH)
+                        s.kind = SlotKind::tooBig;
+                    else
+                    {
+                        s.kind = SlotKind::editor;
+                        w = juce::jmax (kMinSlotW, editorW);
+                    }
+                }
+            }
+
+            s.bounds = { x, kPad, w, slotH };
+            slots.push_back (s);
+            x += w + kSlotGap;
+        }
+
+        if (track != nullptr)
+        {
+            addSlotBounds = { x, kPad, addW, slotH };
+            x += addW;
+        }
+
+        contentW = x + kPad;
+        scrollX = juce::jlimit (0, juce::jmax (0, contentW - clipW), scrollX);
+        row.setBounds (-scrollX, 0, juce::jmax (contentW, clipW), clipH);
+
+        scrollBar.setBounds (kPad, getHeight() - kScrollH + 1, juce::jmax (0, getWidth() - 2 * kPad), kScrollH - 3);
+        scrollBar.setRangeLimits (0.0, (double) juce::jmax (contentW, clipW), juce::dontSendNotification);
+        scrollBar.setCurrentRange ((double) scrollX, (double) clipW, juce::dontSendNotification);
+
+        // Windows go where their slots are; the others hide until they fit again.
+        for (auto& [id, e] : editors)
+        {
+            const auto it = std::find_if (slots.begin(), slots.end(),
+                                          [id = id] (const Slot& s) { return s.plugin->itemID == id && s.kind == SlotKind::editor; });
+            if (it != slots.end())
+            {
+                const auto area = it->bounds.withTrimmedTop (kSlotHeaderH).reduced (kEditorInset);
+                e->setTopLeftPosition (area.getX() + (area.getWidth() - e->getWidth()) / 2, area.getY());
+                e->setVisible (true);
+            }
+            else
+            {
+                e->setVisible (false);
+            }
+        }
+
+        repaintAll();
+        scheduleProxySync();
+    }
+
+    /** What decides the layout: the chain and how each plugin shows. */
+    juce::int64 structureSignature (tracktion::Track* track, const juce::Array<tracktion::Plugin*>& plugins) const
+    {
+        juce::int64 h = (juce::int64) trackID.getRawID() * 31;
+        auto mix = [&h] (juce::int64 v) { h = h * 1000003 + v; };
+        mix (frozen (track) ? 1 : 0);
+        mix (isShowing() ? 1 : 0);
+
+        for (auto* p : plugins)
+        {
+            mix ((juce::int64) (juce::pointer_sized_int) p);
+            mix (isWindowOpen (*p) ? 1 : 0);
+            mix (audioEngine.hasPluginFaulted (p) ? 1 : 0);
+        }
+        return h;
+    }
+
+    //==========================================================================
+    void paintHeader (juce::Graphics& g, tracktion::Track* track, const juce::Array<tracktion::Plugin*>& plugins)
+    {
+        auto header = getLocalBounds().removeFromTop (kHeaderH).reduced (kPad + 4, 0);
+        g.setColour (Theme::active);
+        g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
+        g.drawText (ownWindow ? "CHANNEL" : "INSERTS", header.removeFromLeft (ownWindow ? 70 : 60),
+                    juce::Justification::centredLeft, false);
+
+        if (! ownWindow && onOpenOverviewWindow && track != nullptr)
+        {
+            overviewBtn = header.removeFromRight (90).withSizeKeepingCentre (90, 17);
+            drawPill (g, overviewBtn, "OPEN WINDOW", false, Theme::active);
+            header.removeFromRight (8);
+        }
+
+        if (frozen (track))
+        {
+            g.setColour (Theme::meterYellow);
+            g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+            g.drawText ("FROZEN", header.removeFromRight (60), juce::Justification::centredRight, false);
+        }
+
+        if (track != nullptr && ! plugins.isEmpty())
+        {
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (9.0f));
+            g.drawText (juce::String (plugins.size()) + (plugins.size() == 1 ? " plugin" : " plugins"),
+                        header.removeFromRight (120), juce::Justification::centredRight, false);
+        }
+
+        if (track != nullptr)
+        {
+            auto dot = header.removeFromLeft (14).withSizeKeepingCentre (8, 8).toFloat();
+            g.setColour (trackColour);
+            g.fillEllipse (dot);
+        }
+
+        g.setColour (track != nullptr ? Theme::textMain : Theme::textMuted);
+        g.setFont (Theme::uiSize (10.5f).withStyle (track != nullptr ? juce::Font::bold : juce::Font::plain));
+        const juce::String trackName = track == nullptr ? juce::String ("No track selected")
+                                     : track == audioEngine.getMasterTrack() ? juce::String ("Master")
+                                                                             : track->getName();
+        g.drawText (trackName, header, juce::Justification::centredLeft, true);
+    }
+
+    /** A slot's shadow, face, track-colour stripe and border. */
+    void paintSlotFace (juce::Graphics& g, juce::Rectangle<int> r, tracktion::Plugin& plugin)
+    {
         const bool bypassed = ! plugin.isEnabled();
         const bool faulted  = audioEngine.hasPluginFaulted (&plugin);
-        const float alpha   = bypassed ? 0.5f : 1.0f;
+        const auto rf = r.toFloat();
+        constexpr float radius = 7.0f;
 
-        g.setColour (Theme::bgPanel);
-        g.fillRoundedRectangle (r.toFloat(), 5.0f);
-        g.setColour (faulted ? Theme::meterRed.withAlpha (0.8f) : Theme::border);
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 5.0f, 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.fillRoundedRectangle (rf.translated (0.0f, 2.0f), radius);
+        g.setGradientFill (juce::ColourGradient (bypassed ? Theme::bgPanel : Theme::surface, rf.getX(), rf.getY(),
+                                                 Theme::bgPanel.darker (0.15f), rf.getX(), rf.getY() + (float) kSlotHeaderH * 2.0f, false));
+        g.fillRoundedRectangle (rf, radius);
 
-        auto inner = r.reduced (6, kCardInsetY);
-
-        // Title: power (bypass), name, EDIT.
-        auto title = inner.removeFromTop (kTitleH);
-        hit.bypassBtn = title.removeFromLeft (18).withSizeKeepingCentre (14, 14);
         {
-            auto b = hit.bypassBtn.toFloat();
-            g.setColour (bypassed ? Theme::surface : Theme::active.withAlpha (0.25f));
-            g.fillEllipse (b);
-            g.setColour (bypassed ? Theme::textMuted : Theme::active);
-            g.drawEllipse (b.reduced (0.5f), 1.0f);
-            juce::Path power;
-            const auto c = b.getCentre();
-            power.addCentredArc (c.x, c.y, 3.5f, 3.5f, 0.0f, 0.7f, juce::MathConstants<float>::twoPi - 0.7f, true);
-            power.startNewSubPath (c.x, c.y - 4.5f);
-            power.lineTo (c.x, c.y - 0.5f);
-            g.strokePath (power, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            juce::Path face;
+            face.addRoundedRectangle (rf, radius);
+            juce::Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (face);
+            g.setColour (trackColour.withAlpha (bypassed ? 0.35f : 0.9f));
+            g.fillRect (rf.withHeight (2.5f));
         }
 
-        hit.editBtn = title.removeFromRight (34).withSizeKeepingCentre (34, 15);
-        drawPill (g, hit.editBtn, "EDIT", false, Theme::active);
+        g.setColour (faulted ? Theme::meterRed.withAlpha (0.8f) : Theme::border.withAlpha (0.85f));
+        g.drawRoundedRectangle (rf.reduced (0.5f), radius, 1.0f);
+    }
 
-        title.removeFromLeft (4);
-        hit.nameArea = title;
-        g.setColour (Theme::textMain.withMultipliedAlpha (alpha));
-        g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
-        g.drawText (plugin.getName(), title, juce::Justification::centredLeft, true);
+    SlotHit paintSlot (juce::Graphics& g, const Slot& s, int index)
+    {
+        auto& plugin = *s.plugin;
+        SlotHit hit;
+        hit.plugin = &plugin;
+        hit.kind = s.kind;
+        hit.bounds = s.bounds;
 
-        // Preset line, or why the plugin is not running.
-        hit.presetArea = inner.removeFromTop (kPresetH);
+        paintSlotFace (g, s.bounds, plugin);
+
+        const bool bypassed = ! plugin.isEnabled();
+        const bool faulted = audioEngine.hasPluginFaulted (&plugin);
+
+        // Header: power, number and name, preset with previous and next, pop out, menu.
+        auto head = s.bounds.withHeight (kSlotHeaderH).reduced (8, 0).withTrimmedTop (2);
+        hit.powerBtn = head.removeFromLeft (16).withSizeKeepingCentre (14, 14);
+        paintPower (g, hit.powerBtn, bypassed);
+        head.removeFromLeft (6);
+
+        hit.menuBtn = head.removeFromRight (16).withSizeKeepingCentre (16, 16);
+        {
+            const auto c = hit.menuBtn.toFloat().getCentre();
+            juce::Path chevron;
+            chevron.startNewSubPath (c.x - 3.5f, c.y - 1.5f);
+            chevron.lineTo (c.x, c.y + 2.0f);
+            chevron.lineTo (c.x + 3.5f, c.y - 1.5f);
+            g.setColour (Theme::textMuted);
+            g.strokePath (chevron, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        if (s.kind == SlotKind::editor || s.kind == SlotKind::tooBig || s.kind == SlotKind::poppedOut)
+        {
+            head.removeFromRight (4);
+            const bool open = s.kind == SlotKind::poppedOut;
+            hit.popOutBtn = head.removeFromRight (open ? 74 : 58).withSizeKeepingCentre (open ? 74 : 58, 16);
+            drawPill (g, hit.popOutBtn, open ? "BRING BACK" : "POP OUT", open, Theme::active);
+        }
+
+        const bool canStep = audioEngine.getPluginNumPrograms (&plugin) > 1;
+        if (canStep && head.getWidth() > 150)
+        {
+            head.removeFromRight (6);
+            hit.nextBtn = head.removeFromRight (16).withSizeKeepingCentre (16, 16);
+            hit.prevBtn = head.removeFromRight (16).withSizeKeepingCentre (16, 16);
+            auto arrow = [&g] (juce::Rectangle<int> r, bool left)
+            {
+                const auto c = r.toFloat().getCentre();
+                const float d = left ? 1.0f : -1.0f;
+                juce::Path a;
+                a.startNewSubPath (c.x + 2.0f * d, c.y - 3.5f);
+                a.lineTo (c.x - 2.0f * d, c.y);
+                a.lineTo (c.x + 2.0f * d, c.y + 3.5f);
+                g.setColour (Theme::textMain.withAlpha (0.8f));
+                g.strokePath (a, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+            arrow (hit.prevBtn, true);
+            arrow (hit.nextBtn, false);
+        }
+
+        head.removeFromRight (6);
+        const auto nameFont = Theme::uiSize (10.5f).withStyle (juce::Font::bold);
+        const auto name = juce::String (index + 1) + "  " + plugin.getName();
+        const int nameW = juce::jmin (head.getWidth() * 3 / 5,
+                                      juce::roundToInt (juce::GlyphArrangement::getStringWidth (nameFont, name)) + 2);
+        hit.nameArea = head.removeFromLeft (nameW);
+        g.setColour (Theme::textMain.withMultipliedAlpha (bypassed ? 0.5f : 1.0f));
+        g.setFont (nameFont);
+        g.drawText (name, hit.nameArea, juce::Justification::centredLeft, true);
+
+        head.removeFromLeft (8);
+        hit.presetArea = head;
         g.setFont (Theme::uiSize (9.5f));
-        if (faulted)
+        g.setColour (faulted ? Theme::meterRed : Theme::textMuted);
+        g.drawText (faulted ? juce::String ("Stopped after a crash") : presetText (plugin),
+                    hit.presetArea, juce::Justification::centredLeft, true);
+
+        // Body.
+        const auto body = s.bounds.withTrimmedTop (kSlotHeaderH).reduced (kEditorInset);
+        auto message = [&] (const juce::String& text, const juce::String& button)
         {
-            g.setColour (Theme::meterRed);
-            g.drawText ("Stopped after a crash", hit.presetArea, juce::Justification::centredLeft, true);
-        }
-        else
+            auto area = body.reduced (10, 0).withSizeKeepingCentre (body.getWidth() - 20, juce::jmin (body.getHeight(), 70));
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (10.0f));
+            g.drawFittedText (text, area.removeFromTop (40), juce::Justification::centred, 3);
+            hit.actionBtn = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 116), 20);
+            drawPill (g, hit.actionBtn, button, false, Theme::active);
+        };
+
+        switch (s.kind)
         {
-            g.setColour (Theme::textMuted.withMultipliedAlpha (alpha));
-            g.drawText (presetText (plugin), hit.presetArea, juce::Justification::centredLeft, true);
+            case SlotKind::editor:
+                // Behind the window, seen only while it opens.
+                g.setColour (juce::Colours::black);
+                g.fillRect (body);
+                break;
+
+            case SlotKind::tooBig:
+                message ("Too big for the bar at this height, and it cannot shrink further.", "OPEN ITS WINDOW");
+                break;
+
+            case SlotKind::poppedOut:
+                message ("Open in its own window.", "BRING BACK");
+                break;
+
+            case SlotKind::elsewhere:
+                message (ownWindow ? "Shown in the insert bar." : "Shown in the Channel Overview window.", "SHOW HERE");
+                break;
+
+            case SlotKind::knobs:
+                paintKnobs (g, body.reduced (kCardInsetX - kEditorInset, kCardInsetY - kEditorInset), plugin, hit);
+                break;
         }
 
-        inner.removeFromTop (kKnobsGap);
+        return hit;
+    }
 
-        // Knobs, two rows of four.
+    void paintKnobs (juce::Graphics& g, juce::Rectangle<int> inner, tracktion::Plugin& plugin, SlotHit& hit)
+    {
+        const float alpha = plugin.isEnabled() ? 1.0f : 0.5f;
         const auto params = audioEngine.getRackParameters (plugin);
         if (params.isEmpty())
         {
             g.setColour (Theme::textMuted.withAlpha (0.6f));
             g.setFont (Theme::uiSize (10.0f));
             g.drawText ("No parameters", inner, juce::Justification::centred, false);
-            return hit;
+            return;
         }
 
-        const int cellW = inner.getWidth() / kKnobCols;
         for (int i = 0; i < params.size(); ++i)
         {
-            const juce::Rectangle<int> cell (inner.getX() + (i % kKnobCols) * cellW,
+            const juce::Rectangle<int> cell (inner.getX() + (i % kKnobCols) * kKnobCellW,
                                              inner.getY() + (i / kKnobCols) * kKnobCellH,
-                                             cellW, kKnobCellH);
-            if (cell.getBottom() > r.getBottom())
+                                             kKnobCellW, kKnobCellH);
+            if (cell.getBottom() > inner.getBottom() + kCardInsetY)
                 break;
 
             auto* param = params[i];
-            const bool dragging = drag.param == param;
-            paintKnob (g, cell, *param, alpha, dragging);
+            paintKnob (g, cell, *param, alpha, drag.param == param);
             hit.knobs.add ({ cell, param });
         }
+    }
 
-        return hit;
+    static void paintAddSlot (juce::Graphics& g, juce::Rectangle<int> r, bool empty)
+    {
+        juce::Path outline;
+        outline.addRoundedRectangle (r.toFloat().reduced (0.5f), 7.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.015f));
+        g.fillPath (outline);
+        juce::Path dashed;
+        const float dashes[] = { 4.0f, 3.0f };
+        juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
+        g.setColour (Theme::border.brighter (0.2f));
+        g.fillPath (dashed);
+
+        g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
+        const juce::String label ("Add a plugin");
+        const float textW = empty ? juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), label) + 8.0f : 0.0f;
+        const float d = 22.0f;
+        const auto centre = r.toFloat().getCentre();
+        const auto circle = juce::Rectangle<float> (centre.x - (d + textW) * 0.5f, centre.y - d * 0.5f, d, d);
+
+        g.setColour (Theme::active.withAlpha (0.18f));
+        g.fillEllipse (circle);
+        g.setColour (Theme::accent.withAlpha (0.7f));
+        g.drawEllipse (circle.reduced (0.5f), 1.0f);
+        const auto cc = circle.getCentre();
+        g.drawLine (cc.x - 5.0f, cc.y, cc.x + 5.0f, cc.y, 1.6f);
+        g.drawLine (cc.x, cc.y - 5.0f, cc.x, cc.y + 5.0f, 1.6f);
+
+        if (empty)
+        {
+            g.setColour (Theme::textMuted);
+            g.drawText (label, juce::Rectangle<float> (circle.getRight() + 8.0f, circle.getY(), textW, d),
+                        juce::Justification::centredLeft, false);
+        }
     }
 
     void paintKnob (juce::Graphics& g, juce::Rectangle<int> cell, tracktion::AutomatableParameter& param,
@@ -449,67 +1397,88 @@ private:
         const auto c = knob.getCentre();
         const float r = knob.getWidth() * 0.5f - 2.0f;
 
+        const juce::PathStrokeType arcStroke (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
         juce::Path groove;
         groove.addCentredArc (c.x, c.y, r, r, 0.0f, start, end, true);
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
-        g.strokePath (groove, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.strokePath (groove, arcStroke);
 
         if (v > 0.001f)
         {
             juce::Path value;
             value.addCentredArc (c.x, c.y, r, r, 0.0f, start, angle, true);
-            g.setColour (Theme::active.withMultipliedAlpha (alpha));
-            g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            // A soft glow under the arc, then the arc from deep to light blue.
+            g.setColour (Theme::accent.withAlpha ((dragging ? 0.30f : 0.16f) * alpha));
+            g.strokePath (value, juce::PathStrokeType (6.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setGradientFill (juce::ColourGradient (Theme::active.withMultipliedAlpha (alpha), c.x - r, c.y + r,
+                                                     Theme::accent.withMultipliedAlpha (alpha), c.x + r, c.y - r, false));
+            g.strokePath (value, arcStroke);
         }
 
-        const float br = r - 4.0f;
-        g.setColour (Theme::surface.brighter (dragging ? 0.3f : 0.15f));
-        g.fillEllipse (c.x - br, c.y - br, br * 2.0f, br * 2.0f);
-        g.setColour (Theme::border);
-        g.drawEllipse (c.x - br, c.y - br, br * 2.0f, br * 2.0f, 1.0f);
-        g.setColour (Theme::textMain.withMultipliedAlpha (0.9f * alpha));
-        g.drawLine (c.x, c.y, c.x + (br - 1.5f) * std::sin (angle), c.y - (br - 1.5f) * std::cos (angle), 1.5f);
+        // Body: a small shadow, then a dome lit from above.
+        const float br = r - 4.5f;
+        const auto body = juce::Rectangle<float> (c.x - br, c.y - br, br * 2.0f, br * 2.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillEllipse (body.translated (0.0f, 1.0f));
+        g.setGradientFill (juce::ColourGradient (Theme::surface.brighter (dragging ? 0.55f : 0.38f), c.x, body.getY(),
+                                                 Theme::surface.darker (0.25f), c.x, body.getBottom(), false));
+        g.fillEllipse (body);
+        g.setColour (juce::Colours::white.withAlpha (0.07f));
+        g.drawEllipse (body.reduced (0.5f), 1.0f);
+
+        // Pointer: from part-way out to the rim.
+        const float sx = std::sin (angle), sy = -std::cos (angle);
+        g.setColour (Theme::textMain.withMultipliedAlpha (0.95f * alpha));
+        g.drawLine ({ c.x + br * 0.25f * sx, c.y + br * 0.25f * sy, c.x + (br - 1.5f) * sx, c.y + (br - 1.5f) * sy }, 1.8f);
 
         if (audioEngine.getMidiMappingText (&param).isNotEmpty())
             paintMidiMappedBadge (g, juce::Rectangle<float> (knob.getRight() - 8.0f, knob.getY() - 2.0f, 11.0f, 11.0f));
 
+        area = area.reduced (2, 0);
+        area.removeFromTop (2);
         g.setFont (Theme::uiSize (8.5f));
         g.setColour (Theme::textMain.withMultipliedAlpha (alpha));
-        g.drawText (valueText (param, v), area.removeFromTop (11), juce::Justification::centred, true);
+        g.drawFittedText (valueText (param, v), area.removeFromTop (11), juce::Justification::centred, 1, 0.8f);
         g.setColour (Theme::textMuted.withMultipliedAlpha (alpha));
-        g.drawText (param.getParameterName(), area.removeFromTop (11), juce::Justification::centred, true);
+        g.drawFittedText (shortName (param), area.removeFromTop (11), juce::Justification::centred, 1, 0.8f);
     }
 
-    static void paintAddCard (juce::Graphics& g, juce::Rectangle<int> r, bool empty)
+    static void paintPower (juce::Graphics& g, juce::Rectangle<int> r, bool bypassed)
     {
-        juce::Path outline;
-        outline.addRoundedRectangle (r.toFloat().reduced (0.5f), 5.0f);
-        juce::Path dashed;
-        const float dashes[] = { 4.0f, 3.0f };
-        juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
-        g.setColour (Theme::border.brighter (0.2f));
-        g.fillPath (dashed);
-
-        g.setColour (Theme::textMuted);
-        g.setFont (Theme::uiSize (empty ? 11.0f : 16.0f).withStyle (juce::Font::bold));
-        g.drawText (empty ? juce::String ("+  Add a plugin") : juce::String ("+"), r, juce::Justification::centred, false);
+        auto b = r.toFloat();
+        g.setColour (bypassed ? Theme::surface : Theme::active.withAlpha (0.25f));
+        g.fillEllipse (b);
+        g.setColour (bypassed ? Theme::textMuted : Theme::active);
+        g.drawEllipse (b.reduced (0.5f), 1.0f);
+        juce::Path power;
+        const auto c = b.getCentre();
+        power.addCentredArc (c.x, c.y, 3.5f, 3.5f, 0.0f, 0.7f, juce::MathConstants<float>::twoPi - 0.7f, true);
+        power.startNewSubPath (c.x, c.y - 4.5f);
+        power.lineTo (c.x, c.y - 0.5f);
+        g.strokePath (power, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     //==========================================================================
-    void showAddPlugin (tracktion::Track* track)
+    void showAddPlugin (tracktion::Track* track, juce::Rectangle<int> anchor)
     {
         if (frozen (track)) { showFrozenTrackInsertAlert(); return; }
 
         const auto id = trackID;
-        PluginPicker::show (audioEngine, localAreaToGlobal (addCardBounds),
+        PluginPicker::show (audioEngine, row.localAreaToGlobal (anchor),
                             [this, id] (const juce::PluginDescription& d)
                             {
                                 if (id != trackID)
                                     return;
+                                // A plugin not shown in the bar opens its window.
                                 if (auto* t = getTrack())
                                     if (auto p = audioEngine.addPluginToTrack (t, d))
-                                        p->showWindowExplicitly();
-                                repaint();
+                                    {
+                                        if (! getPlugins (t).contains (p.get()))
+                                            p->showWindowExplicitly();
+                                    }
+                                layoutView();
                             });
     }
 
@@ -536,7 +1505,7 @@ private:
                              if (chosen <= 0 || safe == nullptr || ! safe->isLivePlugin (safe->getTrack(), p))
                                  return;
                              safe->audioEngine.setPluginProgram (p, chosen - 1);
-                             safe->repaint();
+                             safe->repaintAll();
                          });
     }
 
@@ -587,7 +1556,7 @@ private:
                              else if (chosen >= kParamBase && chosen - kParamBase < candidates.size())
                                  ae.setRackParameter (*p, slot, candidates[chosen - kParamBase]);
 
-                             safe->repaint();
+                             safe->repaintAll();
                          });
     }
 
@@ -598,16 +1567,16 @@ private:
             param.parameterChangeGestureBegin();
             param.setParameter (*def, juce::sendNotification);
             param.parameterChangeGestureEnd();
-            repaint();
+            repaintAll();
         }
     }
 
     //==========================================================================
     // Live values: plugin editors, automation and MIDI move the parameters, so
-    // the rack repaints when anything it shows has changed.
+    // the bar repaints when anything it shows has changed.
     juce::int64 signatureFor (tracktion::Track* track, const juce::Array<tracktion::Plugin*>& plugins) const
     {
-        juce::int64 h = (juce::int64) trackID.getRawID() * 31 + scrollX;
+        juce::int64 h = (juce::int64) trackID.getRawID() * 31;
         auto mix = [&h] (juce::int64 v) { h = h * 1000003 + v; };
 
         if (track == nullptr)
@@ -635,20 +1604,30 @@ private:
     {
         auto* track = getTrack();
         const auto plugins = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
-        if (signatureFor (track, plugins) != paintedSignature)
-            repaint();
+
+        if (needsLayout || structureSignature (track, plugins) != laidOutStructure)
+            layoutView();
+        else if (signatureFor (track, plugins) != paintedSignature || landedGlow() > 0.0f || landedFading)
+            row.repaint();
+
+        landedFading = landedGlow() > 0.0f;   // one more repaint once it has faded out
     }
+
+    bool landedFading = false;
 
     //==========================================================================
     juce::int64 layoutSignature() const
     {
         juce::int64 h = (juce::int64) trackID.getRawID();
         auto mix = [&h] (juce::Rectangle<int> r) { h = (((h * 1000003 + r.getX()) * 1000003 + r.getY()) * 1000003 + r.getWidth()) * 1000003 + r.getHeight(); };
-        mix (addCardBounds);
-        for (auto& c : cards)
+        mix (addSlotBounds);
+        mix (overviewBtn);
+        for (auto& c : hits)
         {
             h = h * 31 + (juce::int64) (juce::pointer_sized_int) c.plugin;
-            mix (c.bounds);
+            h = h * 31 + (int) c.kind;
+            for (auto r : { c.bounds, c.powerBtn, c.presetArea, c.prevBtn, c.nextBtn, c.popOutBtn, c.menuBtn, c.actionBtn })
+                mix (r);
             for (auto& k : c.knobs)
             {
                 h = h * 31 + (juce::int64) (juce::pointer_sized_int) k.param;
@@ -669,43 +1648,71 @@ private:
         syncedLayout = layoutSignature();
         std::vector<Accessibility::Control> controls;
 
-        auto pressAt = [this] (juce::Rectangle<int> r) { return [this, c = r.getCentre()] { Accessibility::clickAt (*this, c); }; };
-        auto visible = [this] (juce::Rectangle<int> r) { return r.getRight() > 0 && r.getX() < getWidth(); };
+        auto pressAt = [this] (juce::Rectangle<int> r) { return [this, c = r.getCentre()] { Accessibility::clickAt (row, c); }; };
 
-        for (auto& card : cards)
+        auto button = [&] (const juce::String& id, const juce::String& title, juce::Rectangle<int> r)
         {
-            if (! visible (card.bounds))
-                continue;
+            if (r.isEmpty())
+                return;
+            Accessibility::Control c;
+            c.id = id;
+            c.title = title;
+            c.role = Accessibility::Role::button;
+            c.bounds = r;
+            c.press = pressAt (r);
+            controls.push_back (c);
+        };
 
-            auto* plugin = card.plugin;
+        {
+            std::vector<Accessibility::Control> header;
+            if (! overviewBtn.isEmpty())
+            {
+                Accessibility::Control c;
+                c.id = "rack:window";
+                c.title = "Open the Channel Overview window";
+                c.role = Accessibility::Role::button;
+                c.bounds = overviewBtn;
+                c.press = [this, at = overviewBtn.getCentre()] { Accessibility::clickAt (*this, at); };
+                header.push_back (c);
+            }
+            headerProxies.sync (header);
+        }
+
+        for (auto& hit : hits)
+        {
+            auto* plugin = hit.plugin;
             const auto prefix = "rack:" + juce::String (plugin->itemID.getRawID()) + ":";
             const auto name = plugin->getName();
 
-            Accessibility::Control bypass;
-            bypass.id = prefix + "power";
-            bypass.title = name + " on";
-            bypass.role = Accessibility::Role::toggle;
-            bypass.bounds = card.bypassBtn;
-            bypass.isOn = [this, plugin] { return isLivePlugin (getTrack(), plugin) && plugin->isEnabled(); };
-            bypass.press = pressAt (card.bypassBtn);
-            controls.push_back (bypass);
+            Accessibility::Control power;
+            power.id = prefix + "power";
+            power.title = name + " on";
+            power.role = Accessibility::Role::toggle;
+            power.bounds = hit.powerBtn;
+            power.isOn = [this, plugin] { return isLivePlugin (getTrack(), plugin) && plugin->isEnabled(); };
+            power.press = pressAt (hit.powerBtn);
+            controls.push_back (power);
 
-            Accessibility::Control editor;
-            editor.id = prefix + "editor";
-            editor.title = "Open " + name;
-            editor.role = Accessibility::Role::button;
-            editor.bounds = card.editBtn;
-            editor.press = pressAt (card.editBtn);
-            controls.push_back (editor);
+            button (prefix + "preset", name + " presets", hit.presetArea);
+            button (prefix + "previous", name + ": previous preset", hit.prevBtn);
+            button (prefix + "next", name + ": next preset", hit.nextBtn);
+            button (prefix + "popout", hit.kind == SlotKind::poppedOut ? "Bring " + name + " back"
+                                                                       : "Open " + name + " in its own window", hit.popOutBtn);
+            button (prefix + "menu", name + " options", hit.menuBtn);
+            button (prefix + "action", hit.kind == SlotKind::elsewhere ? "Show " + name + " here"
+                                     : hit.kind == SlotKind::poppedOut ? "Bring " + name + " back"
+                                                                       : "Open " + name + " in its own window", hit.actionBtn);
+            if (hit.kind == SlotKind::knobs)
+                button (prefix + "editor", "Open " + name, hit.nameArea);
 
-            for (int i = 0; i < card.knobs.size(); ++i)
+            for (int i = 0; i < hit.knobs.size(); ++i)
             {
-                auto* param = card.knobs[i].param;
+                auto* param = hit.knobs[i].param;
                 Accessibility::Control knob;
                 knob.id = prefix + "knob" + juce::String (i);
                 knob.title = name + ": " + param->getParameterName();
                 knob.role = Accessibility::Role::slider;
-                knob.bounds = card.knobs[i].bounds;
+                knob.bounds = hit.knobs[i].bounds;
                 knob.range = { 0.0, 1.0 };
                 knob.step = 0.01; knob.fineStep = 0.001; knob.bigStep = 0.1;
                 knob.resetValue = param->getDefaultValue().has_value()
@@ -722,7 +1729,7 @@ private:
                     param->parameterChangeGestureBegin();
                     param->setNormalisedParameter ((float) juce::jlimit (0.0, 1.0, v), juce::sendNotification);
                     param->parameterChangeGestureEnd();
-                    repaint();
+                    repaintAll();
                 };
                 knob.valueText = [this, plugin, param] (double v)
                 {
@@ -732,24 +1739,69 @@ private:
             }
         }
 
-        if (! addCardBounds.isEmpty() && visible (addCardBounds))
-        {
-            Accessibility::Control add;
-            add.id = "rack:add";
-            add.title = "Add a plugin";
-            add.role = Accessibility::Role::button;
-            add.bounds = addCardBounds;
-            add.press = pressAt (addCardBounds);
-            controls.push_back (add);
-        }
-
+        button ("rack:add", "Add a plugin", addSlotBounds);
         proxies.sync (controls);
     }
 
     void paintOverChildren (juce::Graphics& g) override
     {
-        proxies.paintFocusRing (g);
+        headerProxies.paintFocusRing (g);
     }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InsertRack)
+};
+
+//==============================================================================
+/** The channel overview on its own: the chosen track's inserts in a window
+    the user sizes; resizable plugins follow the window's size. */
+class ChannelOverviewWindow : public juce::DocumentWindow
+{
+public:
+    static constexpr const char* kBoundsSettingKey = "channelOverview.bounds";
+
+    ChannelOverviewWindow (AudioEngineManager& ae, std::function<void()> onClosed)
+        : DocumentWindow ("Channel Overview", Theme::bgBase, DocumentWindow::closeButton),
+          audioEngine (ae),
+          closed (std::move (onClosed)),
+          rack (std::make_unique<InsertRack> (ae, true))
+    {
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (28);
+        setColour (DocumentWindow::textColourId, Theme::textMain);
+        setContentNonOwned (rack.get(), false);
+        setResizable (true, false);
+        setResizeLimits (InsertRack::kMinW, InsertRack::kPreferredH + 28, 4000, 3000);
+
+        juce::Rectangle<int> saved;
+        if (auto* s = audioEngine.getUserSettings())
+            saved = juce::Rectangle<int>::fromString (s->getValue (kBoundsSettingKey));
+
+        if (saved.getWidth() >= InsertRack::kMinW && juce::Desktop::getInstance().getDisplays().getDisplayForRect (saved) != nullptr)
+            setBounds (saved);
+        else
+            centreWithSize (900, 560);
+
+        setVisible (true);
+    }
+
+    ~ChannelOverviewWindow() override
+    {
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue (kBoundsSettingKey, getBounds().toString());
+        clearContentComponent();
+    }
+
+    InsertRack& getRack() noexcept   { return *rack; }
+
+    void closeButtonPressed() override
+    {
+        if (closed) closed();   // the owner deletes this window
+    }
+
+private:
+    AudioEngineManager& audioEngine;
+    std::function<void()> closed;
+    std::unique_ptr<InsertRack> rack;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelOverviewWindow)
 };

@@ -122,7 +122,7 @@ public:
 
     PianoRollEditor (tracktion::MidiClip& clip, tracktion::Edit& edit,
                      ProjectData& pd, AudioEngineManager& ae)
-        : midiClip (clip), edit (edit), projectData (pd), audioEngine (ae)
+        : keepClipAlive (&clip), midiClip (clip), edit (edit), projectData (pd), audioEngine (ae)
     {
         projectData.getProjectTree().addListener (this);
         midiClip.state.addListener (this);
@@ -982,6 +982,10 @@ private:
     static constexpr int kBottomScrollH = 14;
     static constexpr int kSplitterH = 4;
 
+    // Cutting or deleting the clip removes it from its track, and Tracktion can
+    // free it before the views hear of the removal and close this editor. Holding
+    // a reference keeps the clip (and midiClip below) valid until the editor goes.
+    const tracktion::Clip::Ptr keepClipAlive;
     tracktion::MidiClip& midiClip;
     tracktion::Edit&     edit;
     ProjectData&         projectData;

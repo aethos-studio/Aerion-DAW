@@ -113,19 +113,87 @@ private:
     void detachFromObservedEditState();
     void syncInspectorToTrack (tracktion::Track* track);
 
-    struct MixerResizer : public juce::Component
+    /** A horizontal divider to drag: a line across with a grip in the middle,
+        lit while the mouse is over it or dragging it. */
+    struct DividerGrip : public juce::Component
     {
-        MixerResizer (MainComponent& mc) : owner (mc) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
-        void mouseDown (const juce::MouseEvent&) override { startHeight = owner.shownMixerHeight; }
+        static constexpr int kHeight = 8;
+
+        DividerGrip() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setRepaintsOnMouseActivity (true); }
+
+        void paint (juce::Graphics& g) override
+        {
+            const bool lit = isMouseOverOrDragging();
+            const auto b = getLocalBounds().toFloat();
+            g.setColour (lit ? Theme::active.withAlpha (0.12f) : Theme::bgBase);
+            g.fillRect (b);
+            g.setColour (lit ? Theme::active.withAlpha (0.7f) : Theme::border.brighter (0.15f));
+            g.fillRect (b.withSizeKeepingCentre (b.getWidth(), 1.0f));
+
+            // The grip: a pill with three dots.
+            const auto c = b.getCentre();
+            const auto pill = juce::Rectangle<float> (44.0f, 6.0f).withCentre (c);
+            g.setColour (lit ? Theme::active.withAlpha (0.35f) : Theme::surface);
+            g.fillRoundedRectangle (pill, 3.0f);
+            g.setColour (lit ? Theme::active : Theme::border.brighter (0.3f));
+            g.drawRoundedRectangle (pill.reduced (0.5f), 3.0f, 1.0f);
+            g.setColour (lit ? Theme::textMain : Theme::textMuted);
+            for (int i = -1; i <= 1; ++i)
+                g.fillEllipse (juce::Rectangle<float> (2.5f, 2.5f).withCentre (c.translated ((float) i * 7.0f, 0.0f)));
+        }
+    };
+
+    /** The divider above the Mixer, Piano Roll or Console: drag to resize it. */
+    struct MixerResizer : public DividerGrip
+    {
+        MixerResizer (MainComponent& mc) : owner (mc) {}
+        void mouseDown (const juce::MouseEvent&) override
+        {
+            startHeight = owner.bottomPanelCollapsed ? owner.shownInsertBarHeight : owner.shownMixerHeight;
+        }
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            // With the Mixer (or Piano Roll) folded away, this divider sizes the insert bar.
+            if (owner.bottomPanelCollapsed)
+            {
+                owner.insertBarHeight = juce::jmax (InsertRack::kPreferredH, startHeight - e.getDistanceFromDragStartY());
+                owner.resized();
+                return;
+            }
             owner.mixerHeightChosen = true;
             owner.mixerHeight = juce::jlimit (100, juce::jmax (140, owner.getHeight() - 400),
                                               startHeight - e.getDistanceFromDragStartY());
             owner.resized();
         }
+        void mouseUp (const juce::MouseEvent&) override   { owner.saveInsertBarHeight(); }
         MainComponent& owner;
         int startHeight = 0;
+    };
+
+    /** The divider above the insert bar: drag to make the bar (and every
+        resizable plugin in it) taller or shorter; the panel above gives way. */
+    struct InsertBarResizer : public DividerGrip
+    {
+        InsertBarResizer (MainComponent& mc) : owner (mc) {}
+        void mouseDown (const juce::MouseEvent&) override
+        {
+            startBar = owner.shownInsertBarHeight;
+            startMixer = owner.shownMixerHeight;
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            const int dy = e.getDistanceFromDragStartY();
+            owner.insertBarHeight = juce::jmax (InsertRack::kPreferredH, startBar - dy);
+            if (! owner.bottomPanelCollapsed)
+            {
+                owner.mixerHeightChosen = true;
+                owner.mixerHeight = juce::jmax (100, startMixer + dy);
+            }
+            owner.resized();
+        }
+        void mouseUp (const juce::MouseEvent&) override   { owner.saveInsertBarHeight(); }
+        MainComponent& owner;
+        int startBar = 0, startMixer = 0;
     };
 
     // Thin clickable strip that collapses/expands the adjacent panel
@@ -212,6 +280,24 @@ private:
     juce::TextButton tabMixer     { "MIXER" };
     juce::TextButton tabPianoRoll { "PIANO ROLL" };
     juce::TextButton tabConsole   { "CONSOLE" };
+    juce::TextButton tabInserts   { "INSERTS" };
+    // Clicking the shown tab again folds the panel away (the insert bar can stay).
+    bool bottomPanelCollapsed = false;
+
+    // The insert bar (channel overview): the selected track's plugins, under the
+    // Mixer or Piano Roll or on its own; as tall as the user drags it.
+    static constexpr const char* kInsertBarShownKey  = "insertRackShown";
+    static constexpr const char* kInsertBarHeightKey = "insertBar.height";
+    InsertRack       insertBar { audioEngine };
+    InsertBarResizer insertBarResizer { *this };
+    bool insertBarShown       = false;
+    int  insertBarHeight      = 340;   // asked for; resized() fits it to the window
+    int  shownInsertBarHeight = 340;   // what resized() last laid out
+    void setInsertBarShown (bool shown);
+    void saveInsertBarHeight();
+
+    std::unique_ptr<ChannelOverviewWindow> channelOverviewWindow;
+    void showChannelOverview();
     ConsolePanel consolePanel;
 
     static constexpr int kInspectorW = 260;

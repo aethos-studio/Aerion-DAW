@@ -50,8 +50,6 @@ public:
     static constexpr int kMasterGap     = 18;
     // How far a strip's drawing reaches past its bounds (submix outline).
     static constexpr int kStripPaintMargin = 2;
-    // The strips keep at least this much height when the insert rack is shown.
-    static constexpr int kMinStripsH = 150;
 
     std::function<void()> onDetachRequested;
     std::function<void(tracktion::Track*, const juce::PluginDescription&)> onPluginDroppedOnStrip;
@@ -72,16 +70,13 @@ public:
         setTitle ("Mixer");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
         setWantsKeyboardFocus (true);
-
-        addChildComponent (rack);
     }
 
     //==========================================================================
-    // Insert rack under the console: the selected track's plugins as cards.
+    // The insert bar is MainComponent's; the INSERTS button here shows or hides it.
     std::function<void (bool)> onRackShownChanged;
 
     bool isRackShown() const noexcept   { return rackShown; }
-    InsertRack& getRack() noexcept      { return rack; }
 
     void setRackShown (bool shown)
     {
@@ -89,33 +84,14 @@ public:
             return;
 
         rackShown = shown;
-        resized();
         repaint();
 
         if (onRackShownChanged)
             onRackShownChanged (shown);
     }
 
-    /** Height the rack takes: its preferred height, less when the console is
-        short, none when hidden or too short to be useful. */
-    int rackHeight() const
-    {
-        if (! rackShown)
-            return 0;
-
-        const int h = juce::jmin (InsertRack::kPreferredH, getHeight() - kHeaderH - kMinStripsH);
-        return h >= InsertRack::kHeaderH + 60 ? h : 0;
-    }
-
-    /** Bottom of the strip area, above the rack. */
-    int stripsBottom() const   { return getHeight() - rackHeight(); }
-
-    void resized() override
-    {
-        const int h = rackHeight();
-        rack.setBounds (getLocalBounds().removeFromBottom (h));
-        rack.setVisible (h > 0);
-    }
+    /** Bottom of the strip area. */
+    int stripsBottom() const   { return getHeight(); }
 
     ~Mixer() override
     {
@@ -160,10 +136,6 @@ public:
         const bool right = key.isKeyCode (juce::KeyPress::rightKey);
 
         if (! (left || right) || stripHits.isEmpty())
-            return false;
-
-        // Keys from the insert rack's controls are the rack's business.
-        if (rack.isParentOf (juce::Component::getCurrentlyFocusedComponent()))
             return false;
 
         auto* focused = proxies.getFocused();
@@ -544,10 +516,22 @@ public:
         // Plugin-drag hover highlight
         if (pluginDragHoverTrack == track)
         {
-            g.setColour (Theme::accent.withAlpha (0.18f));
-            g.fillRoundedRectangle (cb.toFloat(), 4.0f);
-            g.setColour (Theme::accent.withAlpha (0.90f));
-            g.drawRoundedRectangle (cb.toFloat(), 4.0f, 2.0f);
+            const auto r = cb.toFloat();
+            g.setColour (Theme::accent.withAlpha (0.08f));
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (Theme::accent.withAlpha (0.22f));
+            g.drawRoundedRectangle (r.reduced (1.0f), 6.0f, 4.0f);
+            g.setColour (Theme::accent.withAlpha (0.95f));
+            g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.5f);
+
+            // A badge at the top: where the plugin goes.
+            const auto badge = juce::Rectangle<float> (juce::jmin (r.getWidth() - 12.0f, 96.0f), 18.0f)
+                                   .withCentre ({ r.getCentreX(), r.getY() + 16.0f });
+            g.setColour (Theme::accent);
+            g.fillRoundedRectangle (badge, 9.0f);
+            g.setColour (Theme::bgBase);
+            g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+            g.drawText ("+ ADD INSERT", badge, juce::Justification::centred, false);
         }
 
         stripHits.add (hit);
@@ -855,8 +839,12 @@ public:
                         showTrackContextMenu (hit.track, e.getScreenPosition());
                         return;
                     }
-                    activeFaderTrack = hit.track;
-                    audioEngine.beginTrackParamGesture (hit.track, AudioEngineManager::AutomationParamKind::Volume);
+                    // Only the cap moves the fader; a press beside it does nothing.
+                    if (faderDrag.begin (audioEngine, hit.track, hit.faderArea, e.getPosition()))
+                    {
+                        activeFaderTrack = hit.track;
+                        audioEngine.beginTrackParamGesture (hit.track, AudioEngineManager::AutomationParamKind::Volume);
+                    }
                     return;
                 }
             }
@@ -887,9 +875,18 @@ public:
         {
             for (auto& hit : stripHits)
                 if (hit.track == activeFaderTrack)
-                { ::setFaderFromY(audioEngine, activeFaderTrack, hit.faderArea, e.y); break; }
+                { faderDrag.drag (audioEngine, hit.faderArea, e.y); break; }
             repaint();
         }
+    }
+
+    /** Where `track`'s fader cap is now, as laid out at the last paint (for tests). */
+    juce::Rectangle<int> getFaderCapArea (tracktion::Track* track) const
+    {
+        for (auto& hit : stripHits)
+            if (hit.track == track)
+                return faderCapBounds (hit.faderArea, audioEngine.getTrackVolumeDb (track));
+        return {};
     }
 
     /** Where `track`'s fader took mouse input at the last paint (for tests). */
@@ -924,6 +921,7 @@ public:
             audioEngine.endTrackParamGesture (activeFaderTrack, AudioEngineManager::AutomationParamKind::Volume);
         activePanTrack   = nullptr;
         activeFaderTrack = nullptr;
+        faderDrag = {};
     }
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
@@ -952,7 +950,6 @@ private:
 
     juce::Rectangle<int>     detachBtn, rackBtn;
     bool                     rackShown = false;
-    InsertRack               rack { audioEngine };
     juce::Array<StripHit>    stripHits;
 
     // Screen-reader / keyboard controls over the painted ones, rebuilt after a
@@ -1089,6 +1086,7 @@ private:
     tracktion::Track*       activePanTrack   = nullptr;
     juce::Rectangle<int>    activePanArea;
     tracktion::Track*       activeFaderTrack = nullptr;
+    FaderDrag               faderDrag;
     float panAtDragStart = 0.0f;
     int   dragStartY     = 0;
 

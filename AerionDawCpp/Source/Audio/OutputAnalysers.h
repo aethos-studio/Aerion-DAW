@@ -12,6 +12,28 @@
 namespace Aerion
 {
 
+/** The output's sample peak since it was last read, as linear gain. Written
+    on the audio thread, read by the master meter on the message thread. */
+class OutputPeak
+{
+public:
+    void process (const float* const* channels, int numChannels, int numSamples) noexcept
+    {
+        float m = 0.0f;
+        for (int c = 0; c < numChannels; ++c)
+            m = juce::jmax (m, juce::FloatVectorOperations::findMaximum (channels[c], numSamples),
+                               -juce::FloatVectorOperations::findMinimum (channels[c], numSamples));
+
+        float prev = peak.load (std::memory_order_relaxed);
+        while (m > prev && ! peak.compare_exchange_weak (prev, m, std::memory_order_relaxed)) {}
+    }
+
+    float getAndReset() noexcept   { return peak.exchange (0.0f, std::memory_order_relaxed); }
+
+private:
+    std::atomic<float> peak { 0.0f };
+};
+
 /** FFT spectrum of the mid signal ((L + R) / 2), 4096 points, Hann window. */
 class SpectrumAnalyser
 {

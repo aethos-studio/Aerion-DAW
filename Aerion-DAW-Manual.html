@@ -485,7 +485,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td>Auto-crossfade</td><td class="wrap">Adds a crossfade automatically where two audio clips overlap.</td></tr>
       <tr><td>Snap</td><td class="wrap">Click to turn snap to grid on or off. Right-click to pick the grid: Bar, 1/2, 1/4, 1/8, 1/16, 1/32 or 1/64. The current grid is shown under the magnet.</td></tr>
       <tr><td>Count-in</td><td class="wrap">Each click cycles Off, 1 bar, 2 bars of metronome before recording starts.</td></tr>
-      <tr><td>Metronome</td><td class="wrap">Click to turn the click on or off. Right-click for its level and the accented downbeat.</td></tr>
+      <tr><td>Metronome</td><td class="wrap">Click to turn the click on or off. Right-click for its level, the accented downbeat, click only while recording, and its own output.</td></tr>
       <tr><td>Browser</td><td class="wrap">Shows or hides the Browser.</td></tr>
     </tbody>
   </table></div>
@@ -805,6 +805,8 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li>Turn the click on with the toolbar's metronome button or <span class="menu">Song › Metronome</span>.</li>
     <li>Right-click the metronome button for <span class="ui">CLICK LEVEL</span> (in dB) and <span class="ui">Accent downbeat</span>, which makes the first beat of each bar stand out.</li>
+    <li><span class="ui">Only while recording</span> keeps the click quiet during plain playback.</li>
+    <li><span class="ui">CLICK OUTPUT</span> chooses where the click plays. <span class="ui">Main output</span> mixes it with the playback. Choose another output pair, such as outputs 3+4 feeding a headphone amp or in-ear mix, to rehearse to playback: the room hears the song without the click, the players hear both, and each has its own level. Only output pairs turned on in <span class="menu">Audio Settings</span> are listed. If the chosen pair is turned off or the interface is unplugged, the click plays on the main output until it is back. The choice belongs to your computer, not the project. The click level is separate from the master fader, and the click is never part of an export.</li>
     <li>The count-in plays 1 or 2 bars of click before recording starts. Set it with the toolbar's count-in button, or under <span class="menu">Song › Count-In</span> or <span class="menu">Transport › Count-In</span>.</li>
   </ul>
 
@@ -918,23 +920,22 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <div><dl><dt>Colour band and name</dt><dd>The track's colour and name. Folder tracks show a folder icon; submix folders have a coloured outline.</dd></dl></div>
     <div><dl><dt>Pan knob</dt><dd>Drag up to pan right, down to pan left. Double-click to centre it. The track's level in dB is shown next to it.</dd></dl></div>
     <div><dl><dt>Insert column</dt><dd>The track's devices as small slots: click to open, dot to bypass, handle to reorder, right-click for the device menu. The master strip has one too, for plugins on the whole mix.</dd></dl></div>
-    <div><dl><dt>Fader and meter</dt><dd>Click or drag on the fader to set the level. Double-click to reset it to 0 dB. The meter shows the level as it plays.</dd></dl></div>
+    <div><dl><dt>Fader and meter</dt><dd>Drag the fader's cap to set the level; it moves by as much as the mouse, and a click beside the cap leaves the level alone. Double-click to reset it to 0 dB. The meter shows the level as it plays.</dd></dl></div>
     <div><dl><dt><span class="btnface m">M</span> <span class="btnface s">S</span> MONO</dt><dd>Mute, solo, and mono, which folds the track to mono.</dd></dl></div>
     <div><dl><dt>FX</dt><dd>Adds a plugin to this track.</dd></dl></div>
     <div><dl><dt>i and the peak readout</dt><dd>The number under the fader is the loudest peak so far. Click it or the <span class="btnface">i</span> button to reset it.</dd></dl></div>
   </div>
 
-  <h3>The insert rack</h3>
-  <p>Click <span class="ui">INSERTS</span> at the top of the Mixer to open the insert rack below the strips. It shows the selected track's plugins side by side, in the order they process the sound, so you can adjust them without opening each plugin's window. Select another track, in the Mixer or the arrangement, and the rack follows it. The bottom panel grows to make room for the rack and shrinks back when you close it.</p>
-  <div class="anat">
-    <div><dl><dt>Power button</dt><dd>Turns the plugin on or off (bypass).</dd></dl></div>
-    <div><dl><dt>Name and EDIT</dt><dd>Click either to open the plugin's own window. Right-click the card for the same menu as an insert slot: bypass, sidechain source, move up or down, remove.</dd></dl></div>
-    <div><dl><dt>Preset</dt><dd>The plugin's current program. Click it to choose another, if the plugin has more than one.</dd></dl></div>
-    <div><dl><dt>Knobs</dt><dd>Up to eight of the plugin's parameters. Drag up or down to turn a knob (hold <kbd>Shift</kbd> for fine steps), use the mouse wheel over it, or double-click to reset it. Knobs move with automation and with the plugin's own window.</dd></dl></div>
-    <div><dl><dt>+</dt><dd>Adds a plugin at the end of the chain.</dd></dl></div>
-  </div>
-  <p>The knobs start with the plugin's first eight parameters. To show a different one, right-click a knob and choose it under <span class="ui">Show Parameter</span>; the other knobs stay where they are. <span class="ui">Show Default Parameter</span> puts one knob back, <span class="ui">Reset All Knobs</span> puts them all back. The same menu has <span class="ui">MIDI Learn</span> for the knob's parameter. Your choices are saved with the project, and copied along with the plugin.</p>
-  <p>The rack stays open or closed as you left it, and the <span class="ui">Mixing</span> workspace layout opens it. With the wheel away from the knobs, scroll sideways to see more plugins.</p>
+  <h3>The insert bar and Channel Overview</h3>
+  <p>The insert bar shows the selected track's plugins side by side, in the order they process the sound, with each plugin's own window working inside the bar. Click the <span class="ui">INSERTS</span> tab next to MIXER, PIANO ROLL and CONSOLE to show or hide it. It works on its own or together with the Mixer, the Piano Roll or the Console. Select another track, in the Mixer or the arrangement, and the bar follows it.</p>
+  <ul>
+    <li><strong>Size:</strong> drag the grip above the bar. Every plugin is fitted to the bar's height: plugins that can be resized or scaled grow and shrink with it; one that can do neither keeps its own size, and if it is taller than the bar it offers <span class="ui">OPEN ITS WINDOW</span>.</li>
+    <li><strong>Scrolling:</strong> when the chain is wider than the bar, use the scroll bar under it or the mouse wheel over a plugin's header or a gap.</li>
+    <li><strong>Each plugin's header:</strong> the power button (bypass), its number and name, the preset (click for the list, or step with the arrows), <span class="ui">POP OUT</span> to move it to its own window (<span class="ui">BRING BACK</span> returns it), and a menu with the same options as an insert slot.</li>
+    <li><strong>Aerion's built-in plugins</strong> show eight knobs instead of a window. Drag a knob up or down (hold <kbd>Shift</kbd> for fine steps), use the mouse wheel, or double-click to reset it. Right-click a knob to choose which parameter it shows, put it back or MIDI-learn it; your choices are saved with the project.</li>
+  </ul>
+  <p><strong>Drag and drop.</strong> Drag a plugin from the Browser into the bar: a line shows where it goes in the chain. Drag a plugin by its header to move it within the chain. You can also drop a plugin from the Browser anywhere on a track in the arrangement, its header or its clips, or on a Mixer strip; with the insert bar open, it then opens in the bar.</p>
+  <p><strong>Channel Overview</strong> is the same view in a window of its own, which you size as you like; plugins follow its size. Open it from the <span class="ui">CHANNEL</span> panel on the transport bar, by double-clicking an empty part of a track's header, with <span class="menu">View › Channel Overview</span>, or with <span class="ui">OPEN WINDOW</span> on the insert bar. A plugin can show its window in one place at a time: when the bar and the window show the same track, one of them offers <span class="ui">SHOW HERE</span>.</p>
 
   <h3>The strip's right-click menu</h3>
   <ul>
@@ -957,10 +958,10 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <div><dl><dt>Mono (M)</dt><dd>Folds the track to mono.</dd></dl></div>
     <div><dl><dt>MON</dt><dd>Monitoring mode: AUTO, ON or OFF.</dd></dl></div>
     <div><dl><dt>FREEZE</dt><dd>Freezes or unfreezes the track.</dd></dl></div>
-    <div><dl><dt>Quick filters</dt><dd>HPF removes low rumble, LPF removes high hiss. Drag the bars to set their frequency (20 Hz to 20 kHz).</dd></dl></div>
+    <div><dl><dt>Quick filters</dt><dd>HPF removes low rumble, LPF removes high hiss (12 dB per octave). Drag the bars to set their frequency; at 20 Hz (HPF) or 20 kHz (LPF) a filter is off.</dd></dl></div>
     <div><dl><dt>Clip</dt><dd>When an audio clip is selected: its gain, pitch, speed, <span class="ui">REVERSE</span>, <span class="ui">NORMALISE</span>, <span class="ui">FOLLOW</span> (Follow Tempo), <span class="ui">GAIN ENV</span> and <span class="ui">WARP</span> (see <a href="#editing">Editing clips</a>).</dd></dl></div>
     <div><dl><dt>Inserts and Sends</dt><dd>The device chain, and the track's sends with their levels.</dd></dl></div>
-    <div><dl><dt>Fader</dt><dd>The track's level, with its meter.</dd></dl></div>
+    <div><dl><dt>Fader</dt><dd>The track's level, with its meter. Drag the cap to change it.</dd></dl></div>
   </div>
   <p>For the master, the Inspector shows its fader, mute, solo, phase, mono and inserts; the master has no input, record arm, monitoring, freeze, quick filters or sends.</p>
 

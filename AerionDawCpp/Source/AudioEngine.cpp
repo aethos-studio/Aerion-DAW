@@ -245,6 +245,7 @@ namespace
 
         te::ExternalPlugin& plugin;
         std::unique_ptr<juce::AudioProcessorEditor> editor;
+        float rackScale = 1.0f;   // the scale the insert bar asked of the editor
     };
 
     class AerionPluginWindow : public juce::DocumentWindow
@@ -325,6 +326,9 @@ namespace
                 if (ext != nullptr && ext->getAudioPluginInstance() == nullptr)
                     return {};
 
+                // The rack hands over its copy of the editor first.
+                manager.notifyPluginWindowOpening (ws->plugin);
+
                 auto w = std::make_unique<AerionPluginWindow> (ws->plugin);
                 if (w->getEditor() == nullptr) return {};
 
@@ -346,6 +350,75 @@ namespace
 std::unique_ptr<te::UIBehaviour> AudioEngineManager::makeUIBehaviour (AudioEngineManager& manager)
 {
     return std::make_unique<AerionUIBehaviour> (manager);
+}
+
+//==============================================================================
+// Plugin editors inside the insert rack.
+bool AudioEngineManager::hasOwnEditor (te::Plugin& plugin)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin);
+    return ext != nullptr && ext->getAudioPluginInstance() != nullptr
+        && ext->getAudioPluginInstance()->hasEditor();
+}
+
+void AudioEngineManager::fitEmbeddedEditor (juce::Component& embedded, int maxHeight)
+{
+    auto* content = dynamic_cast<AerionPluginEditorContent*> (&embedded);
+    if (content == nullptr || content->editor == nullptr || maxHeight <= 0)
+        return;
+
+    auto& ed = *content->editor;
+
+    // A resizable editor takes the bar's height, keeping its shape, within
+    // the limits the plugin sets.
+    if (ed.isResizable() && ed.getHeight() > 0)
+    {
+        int h = maxHeight;
+        int w = juce::roundToInt (ed.getWidth() * (double) h / (double) ed.getHeight());
+
+        if (auto* c = ed.getConstrainer())
+        {
+            if (const auto ratio = c->getFixedAspectRatio(); ratio > 0.0)
+                w = juce::roundToInt (h * ratio);
+            h = juce::jlimit (c->getMinimumHeight(), juce::jmax (c->getMinimumHeight(), c->getMaximumHeight()), h);
+            w = juce::jlimit (c->getMinimumWidth(),  juce::jmax (c->getMinimumWidth(),  c->getMaximumWidth()),  w);
+        }
+
+        if (ed.getWidth() != w || ed.getHeight() != h)
+            ed.setSize (w, h);
+    }
+
+    // Every plugin gets the bar's height: one that is still taller or shorter
+    // (it cannot resize that far, or not at all) is asked to draw itself at
+    // another scale, larger as well as smaller. VST3 plugins support this;
+    // the others keep their own size.
+    if (content->plugin.isVST3() && ed.getHeight() > 0)
+    {
+        const float wanted = juce::jlimit (0.35f, 3.0f, content->rackScale * (float) maxHeight / (float) ed.getHeight());
+        const bool offBy = std::abs (ed.getHeight() - maxHeight) > juce::jmax (4, maxHeight / 50);
+
+        if (offBy && std::abs (wanted - content->rackScale) > 0.01f)
+        {
+            content->rackScale = wanted;
+            ed.setScaleFactor (wanted);
+        }
+    }
+}
+
+std::unique_ptr<juce::Component> AudioEngineManager::createEmbeddedEditor (te::Plugin& plugin)
+{
+    if (! hasOwnEditor (plugin) || hasPluginFaulted (&plugin))
+        return {};
+
+    // A plugin has one editor: not while its own window shows it.
+    if (plugin.windowState != nullptr && plugin.windowState->isWindowShowing())
+        return {};
+
+    auto content = std::make_unique<AerionPluginEditorContent> (static_cast<te::ExternalPlugin&> (plugin));
+    if (content->editor == nullptr || dynamic_cast<juce::GenericAudioProcessorEditor*> (content->editor.get()) != nullptr)
+        return {};
+
+    return content;
 }
 
 void AudioEngineManager::setSelectedTracks (const juce::Array<te::Track*>& tracks)
@@ -491,7 +564,7 @@ AudioEngineManager::AudioEngineManager()
             clampExcessiveAudioBufferSize (engine);
 
         engine.getDeviceManager().enableOutputClipping (true);
-        engine.getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<Aerion::OutputTap> (loudnessAnalyser, spectrumAnalyser, correlationMeter));
+        engine.getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<Aerion::OutputTap> (loudnessAnalyser, spectrumAnalyser, correlationMeter, &outputPeak));
         engine.getDeviceManager().deviceManager.addChangeListener (this);
         audioDevicesConnected = true;
         syncControlSurfaceBindings();
@@ -602,30 +675,97 @@ static te::EqualiserPlugin* getOrCreateUtilityEQ (te::Track* track, te::Edit& ed
     return nullptr;
 }
 
+// The track's high- and low-pass filters: Tracktion's 12 dB/octave filter,
+// one of each, marked so they are told apart from a filter the user adds.
+// At 20 Hz (HPF) or 20 kHz (LPF) a filter is off and costs nothing.
+// (They used to move the EQ's shelves, which do nothing at 0 dB gain.)
+static const juce::Identifier kTrackFilterRole ("aerionTrackFilter");
+static constexpr float kHpfOffHz = 20.5f, kLpfOffHz = 19990.0f;
+
+static te::LowPassPlugin* findTrackFilter (te::Track* track, bool highPass)
+{
+    if (track == nullptr)
+        return nullptr;
+
+    for (auto* p : track->pluginList)
+        if (auto* f = dynamic_cast<te::LowPassPlugin*> (p))
+            if (f->state.getProperty (kTrackFilterRole).toString() == (highPass ? "hpf" : "lpf"))
+                return f;
+    return nullptr;
+}
+
+static te::LowPassPlugin* getOrCreateTrackFilter (te::Track* track, te::Edit& edit, bool highPass)
+{
+    if (auto* f = findTrackFilter (track, highPass))
+        return f;
+
+    if (dynamic_cast<te::AudioTrack*> (track) == nullptr)
+        return nullptr;
+
+    auto p = edit.getPluginCache().createNewPlugin (te::LowPassPlugin::xmlTypeName, {});
+    auto* f = dynamic_cast<te::LowPassPlugin*> (p.get());
+    if (f == nullptr)
+        return nullptr;
+
+    f->state.setProperty (kTrackFilterRole, highPass ? "hpf" : "lpf", nullptr);
+    f->mode = highPass ? "highpass" : "lowpass";
+
+    // At the front, after an instrument; the high-pass before the low-pass.
+    int index = 0;
+    while (index < track->pluginList.size() && track->pluginList[index]->isSynth())
+        ++index;
+    if (! highPass && findTrackFilter (track, true) != nullptr)
+        index = track->pluginList.indexOf (findTrackFilter (track, true)) + 1;
+
+    track->pluginList.insertPlugin (p, index, nullptr);
+    return f;
+}
+
+static float getTrackFilterFreq (te::Track* track, bool highPass)
+{
+    if (auto* f = findTrackFilter (track, highPass); f != nullptr && f->isEnabled())
+        return f->frequencyValue.get();
+    return highPass ? 20.0f : 20000.0f;
+}
+
+static void setTrackFilterFreq (te::Track* track, te::Edit& edit, bool highPass, float freq)
+{
+    const bool off = highPass ? freq <= kHpfOffHz : freq >= kLpfOffHz;
+
+    if (off)
+    {
+        if (auto* f = findTrackFilter (track, highPass))
+            f->setEnabled (false);
+        return;
+    }
+
+    if (auto* f = getOrCreateTrackFilter (track, edit, highPass))
+    {
+        f->frequency->setParameter (freq, juce::sendNotification);
+        f->setEnabled (true);
+    }
+}
+
 float AudioEngineManager::getTrackHPF (te::Track* track)
 {
-    if (auto* eq = getOrCreateUtilityEQ (track, *edit))
-        return eq->loFreqValue.get();
-    return 20.0f;
+    return getTrackFilterFreq (track, true);
 }
 
 void AudioEngineManager::setTrackHPF (te::Track* track, float freq)
 {
-    if (auto* eq = getOrCreateUtilityEQ (track, *edit))
-        eq->setLowFreq (freq);
+    if (edit != nullptr)
+        setTrackFilterFreq (track, *edit, true, freq);
 }
 
 float AudioEngineManager::getTrackLPF (te::Track* track)
 {
-    if (auto* eq = getOrCreateUtilityEQ (track, *edit))
-        return eq->hiFreqValue.get();
-    return 20000.0f;
+    return getTrackFilterFreq (track, false);
 }
 
 void AudioEngineManager::setTrackLPF (te::Track* track, float freq)
 {
-    if (auto* eq = getOrCreateUtilityEQ (track, *edit))
-        eq->setHighFreq (freq);
+    if (edit != nullptr)
+        setTrackFilterFreq (track, *edit, false, freq);
 }
 
 bool AudioEngineManager::getTrackPhase (te::Track* track)
@@ -845,6 +985,7 @@ void AudioEngineManager::attachEditListenerToCurrentEdit()
     edit->getAutomationRecordManager().setReadingAutomation (true);
     edit->getAutomationRecordManager().setWritingAutomation (true);
     syncControlSurfaceBindings();
+    applyClickOutputToEdit();
 }
 
 namespace
@@ -1170,18 +1311,26 @@ float AudioEngineManager::getTrackPeak (te::Track* track)
 {
     if (track == nullptr) return -100.0f;
 
+    // The master has no meter plugin: it reads the device output (after the
+    // master inserts and fader), the same signal the loudness meter measures.
+    float latest = -100.0f;
+    const bool isMaster = edit != nullptr && track == edit->getMasterTrack();
+
     // Find this track's LevelMeterPlugin, lazily creating one if absent.
     // The plugin's getLevelCache() is unused  -  Tracktion never writes to it.
     // Live levels arrive via measurer.processBuffer() into registered clients.
     te::LevelMeterPlugin* meterPlugin = nullptr;
-    for (auto* p : track->pluginList)
-        if (auto* m = dynamic_cast<te::LevelMeterPlugin*> (p))
-        {
-            meterPlugin = m;
-            break;
-        }
+    if (! isMaster)
+    {
+        for (auto* p : track->pluginList)
+            if (auto* m = dynamic_cast<te::LevelMeterPlugin*> (p))
+            {
+                meterPlugin = m;
+                break;
+            }
 
-    if (meterPlugin == nullptr) return -100.0f;
+        if (meterPlugin == nullptr) return -100.0f;
+    }
 
     const auto key = track->itemID;
     auto it = trackMeters.find (key);
@@ -1189,7 +1338,11 @@ float AudioEngineManager::getTrackPeak (te::Track* track)
         it = trackMeters.emplace (key, std::make_unique<TrackMeter>()).first;
 
     auto& tm = *it->second;
-    if (tm.plugin.get() != meterPlugin)
+    if (isMaster)
+    {
+        latest = juce::Decibels::gainToDecibels (outputPeak.getAndReset(), -100.0f);
+    }
+    else if (tm.plugin.get() != meterPlugin)
     {
         // Move the Client onto the new measurer. We deliberately keep the
         // previous plugin alive via the Plugin::Ptr above so that removing
@@ -1202,9 +1355,12 @@ float AudioEngineManager::getTrackPeak (te::Track* track)
         meterPlugin->measurer.addClient (tm.client);
     }
 
-    auto l = tm.client.getAndClearAudioLevel (0).dB;
-    auto r = tm.client.getAndClearAudioLevel (1).dB;
-    float latest = juce::jmax (l, r);
+    if (! isMaster)
+    {
+        auto l = tm.client.getAndClearAudioLevel (0).dB;
+        auto r = tm.client.getAndClearAudioLevel (1).dB;
+        latest = juce::jmax (l, r);
+    }
 
     // Track absolute maximum for peak hold readout
     tm.maxPeakDb = juce::jmax (tm.maxPeakDb, latest);
@@ -4880,6 +5036,84 @@ void AudioEngineManager::setMetronomeAccentEnabled (bool on)
 bool AudioEngineManager::isMetronomeAccentEnabled() const
 {
     return edit->clickTrackEmphasiseBars;
+}
+
+void AudioEngineManager::setMetronomeRecordingOnly (bool on)
+{
+    if (edit == nullptr || (bool) edit->clickTrackRecordingOnly == on) return;
+    edit->clickTrackRecordingOnly = on;
+    broadcastChange();
+}
+
+bool AudioEngineManager::isMetronomeRecordingOnly() const
+{
+    return edit != nullptr && edit->clickTrackRecordingOnly.get();
+}
+
+namespace
+{
+    constexpr const char* kClickOutputKey = "metronome.clickOutput";
+}
+
+juce::StringArray AudioEngineManager::getClickOutputChoices() const
+{
+    juce::StringArray names;
+    auto& dm = engine.getDeviceManager();
+    auto* main = dm.getDefaultWaveOutDevice();
+
+    for (int i = 0; i < dm.getNumWaveOutDevices(); ++i)
+        if (auto* out = dm.getWaveOutDevice (i); out != nullptr && out != main && out->isEnabled())
+            names.addIfNotAlreadyThere (out->getName());
+
+    return names;
+}
+
+juce::String AudioEngineManager::getClickOutput() const
+{
+    return clickOutputName;
+}
+
+void AudioEngineManager::setClickOutput (const juce::String& outputName)
+{
+    clickOutputLoaded = true;
+
+    if (outputName == clickOutputName)
+        return;
+
+    clickOutputName = outputName;
+
+    if (auto* s = getUserSettings())
+        s->setValue (kClickOutputKey, outputName);
+
+    applyClickOutputToEdit();
+    broadcastChange();
+}
+
+void AudioEngineManager::applyClickOutputToEdit()
+{
+    if (! clickOutputLoaded)
+    {
+        if (auto* s = getUserSettings())
+            clickOutputName = s->getValue (kClickOutputKey);
+        clickOutputLoaded = true;
+    }
+
+    if (edit == nullptr)
+        return;
+
+    // A pair that is turned off or gone plays the click on the main output.
+    const auto target = getClickOutputChoices().contains (clickOutputName)
+                          ? clickOutputName
+                          : te::DeviceManager::getDefaultAudioOutDeviceName (false);
+
+    if (edit->getClickTrackDevice() == target)
+        return;
+
+    // A device setting, not an edit of the song: it must not mark the project unsaved.
+    const bool hadChanges = edit->hasChangedSinceSaved();
+    edit->setClickTrackOutput (target);
+    if (! hadChanges)
+        edit->resetChangedStatus();
 }
 
 void AudioEngineManager::setCountInMode (int bars)

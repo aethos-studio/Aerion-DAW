@@ -274,6 +274,32 @@ public:
             expect (engine.isMetronomeAccentEnabled());
             engine.setMetronomeAccentEnabled (false);
             expect (! engine.isMetronomeAccentEnabled());
+
+            engine.setMetronomeRecordingOnly (true);
+            expect (engine.isMetronomeRecordingOnly());
+            expect (engine.getEdit().clickTrackRecordingOnly.get());
+            engine.setMetronomeRecordingOnly (false);
+            expect (! engine.isMetronomeRecordingOnly());
+        }
+
+        beginTest ("click output: a missing pair falls back to the main output without marking the project changed");
+        {
+            const auto previous = engine.getClickOutput();
+            const auto mainOut = tracktion::DeviceManager::getDefaultAudioOutDeviceName (false);
+
+            expect (! engine.getClickOutputChoices().contains ("Aerion Test Output 99+100"));
+
+            engine.markEditSaved();
+            engine.setClickOutput ("Aerion Test Output 99+100");
+            expectEquals (engine.getClickOutput(), juce::String ("Aerion Test Output 99+100"));
+            expectEquals (engine.getEdit().getClickTrackDevice(), mainOut);
+            expect (! engine.getEdit().hasChangedSinceSaved());
+
+            engine.setClickOutput ({});
+            expect (engine.getClickOutput().isEmpty());
+            expectEquals (engine.getEdit().getClickTrackDevice(), mainOut);
+
+            engine.setClickOutput (previous);
         }
 
         beginTest ("unfreeze restores trimmed audio from the clip snapshot");
@@ -1682,6 +1708,42 @@ public:
 
             tempProj.deleteFile();
             wav.deleteFile();
+        }
+
+        beginTest ("track HPF and LPF are real filters, off at 20 Hz and 20 kHz");
+        {
+            AudioEngineManager engine;
+            auto* track = engine.addAudioTrack();
+            expect (track != nullptr);
+
+            auto countFilters = [track]
+            {
+                int n = 0;
+                for (auto* p : track->pluginList)
+                    n += dynamic_cast<tracktion::LowPassPlugin*> (p) != nullptr ? 1 : 0;
+                return n;
+            };
+
+            expectEquals (engine.getTrackHPF (track), 20.0f);
+            expectEquals (engine.getTrackLPF (track), 20000.0f);
+            expectEquals (countFilters(), 0);   // nothing is added until a filter is used
+
+            engine.setTrackHPF (track, 120.0f);
+            engine.setTrackLPF (track, 8000.0f);
+            expectEquals (countFilters(), 2);
+            expectWithinAbsoluteError (engine.getTrackHPF (track), 120.0f, 0.5f);
+            expectWithinAbsoluteError (engine.getTrackLPF (track), 8000.0f, 1.0f);
+
+            for (auto* p : track->pluginList)
+                if (auto* f = dynamic_cast<tracktion::LowPassPlugin*> (p))
+                    expect (f->isEnabled() && f->isLowPass() == (f->frequencyValue.get() > 1000.0f),
+                            "the high-pass is a high-pass and the low-pass a low-pass, both on");
+
+            engine.setTrackHPF (track, 20.0f);
+            engine.setTrackLPF (track, 20000.0f);
+            expectEquals (engine.getTrackHPF (track), 20.0f);
+            expectEquals (engine.getTrackLPF (track), 20000.0f);
+            expectEquals (countFilters(), 2);   // switched off, not removed
         }
 
         beginTest ("Insert rack knobs, project key and recording time survive save and reload");

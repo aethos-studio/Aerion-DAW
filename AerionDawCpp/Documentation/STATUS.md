@@ -1,7 +1,7 @@
 # Aerion DAW Project Status — December 21, 2026 (v0.5.5 Alpha — Milestone 6 Complete Core)
 
 ## Overview
-**v0.5.5 Alpha** (notes: `Documentation/releases/v0.5.5.md`) completes **Milestone 6: DAW Essentials — Complete Core** in its entirety. Earlier alpha builds during M6 development had used bare `v0.5.0`–`v0.5.4` pre-release tags and shifted milestone numbers up by `+0.1`; on December 20, 2026 the owner realigned the roadmap to **M6 = `v0.5`**, **M7 = `v0.6.0`**, **M8 = `v0.7.0`**, **M9 = `v0.8.0+`** (future pre-release test builds use `vX.Y.0-alpha.N`). Because `v0.5.0` was already taken by the October release, the complete Milestone 6 release ships as **`v0.5.5`** (decided December 21, 2026), the next number after `v0.5.4`, so installed copies see it as an update.
+**v0.5.5 Alpha** (notes: `Documentation/releases/v0.5.5.md`) completes **Milestone 6: DAW Essentials — Complete Core** in its entirety. Earlier alpha builds during M6 development had used bare `v0.5.0`–`v0.5.4` pre-release tags and shifted milestone numbers up by `+0.1`; on December 20, 2026 the owner realigned the roadmap to **M6 = `v0.5`**, **M7 = `v0.6.0`**, **M8 = `v0.7.0`**, **M9 = `v0.8.0+`** (future pre-release test builds use `vX.Y.0-alpha.N`). On December 21, 2026 M7 was re-scoped to **Local AI & Audio Analysis** (`v0.6.0`); composition moved to M8 (`v0.7.0`), creative/performance to M9 (`v0.8.0`), and mix assistance, cloud and collaboration to M10 (`v0.9.0+`) — see [`MILESTONE_7.md`](./MILESTONE_7.md). Because `v0.5.0` was already taken by the October release, the complete Milestone 6 release ships as **`v0.5.5`** (decided December 21, 2026), the next number after `v0.5.4`, so installed copies see it as an update.
 
 **Completed in December 2026 to close Milestone 6 (`v0.5.5`):**
 - **Quiet background updates (`f71de10`):** installed copies download updates in the background, show **UPDATE READY** in the toolbar, and install quietly on quit (or immediately with **Restart Now**) via silent NSIS (`/S [/RELAUNCH] [/DESKTOP] /D=...`, `Packaging/Windows/AerionUpdate.nsh`) on Windows and in-place `-macOS.zip` bundle swap on macOS, reporting **UPDATED TO …** on the next launch.
@@ -23,7 +23,7 @@ Earlier Milestone 6 incremental alpha history (`v0.5.0`–`v0.5.4` pre-releases 
 - **Keymap presets:** `AerionKeymapPreset` (Keymap.h) lists Cubase, Pro Tools, Logic Pro, Ableton Live, Studio One and REAPER keys for actions Aerion has; `AerionKeymap::applyPreset` starts from Aerion's defaults, applies the preset and unassigns defaults whose key the preset gave away. The keymap saves `preset="…"`; on load, actions missing from a saved keymap get that preset's key unless a saved binding uses it. Piano Roll actions are a separate scope for conflicts (`AerionKeymap::sameScope`): they may repeat Timeline keys, as the defaults always did. New catalog actions: `edit.snap`, `transport.goToEnd`, `transport.loop`, `transport.metronome`, `clip.split` (selected clip, or clips under the playhead on selected tracks), `tool.select/razor/comp`, and the seven `view.*` zoom actions. Preset keys are each DAW's factory defaults as far as they could be checked; REAPER's Page Up / Page Down vertical zoom is from a forum post, not its documentation.
 - **Fader and meter alignment (tester feedback):** `paintFader` (`UI/Primitives.h`) drew the meters on their own compressed scale (0 dB at 88 % of the height) while the ticks and cap use `getFaderPosFromDb` (0 dB at 85 %), with different rounding. The meters now use the fader's scale and `faderYForLinearPos`, and the cap's indicator is centred on the tick's pixel row (`capY + 0.5`).
 - **Clip frames on the row lines (tester feedback):** row separators were `drawLine` at `y + rowH`, a 1 px line split over two pixel rows, and clips were inset 2 px (`y + 2`, `laneH - 4`). Separators now fill the row's last pixel row, and `Timeline::clipBodyArea` puts a clip's frame on the separator rows above and below (`y - 1`, `laneH + 1`), as the header's edges are. Rows are therefore drawn, culled, clipped and repainted from `y - 1`.
-- **Video:** not built. Timecode & Sync and a Video Track moved from Future into Milestone 7 in the roadmap.
+- **Video:** not built. Timecode & Sync is in Milestone 7; the Video Track is in Milestone 8 (re-scoped December 21, 2026).
 - **Tests:** `KeymapTests` check that no preset or the defaults put two actions on one key (both platforms), preset keys and freed defaults, save and reload of a preset with hand changes, and loading a 0.5.3 keymap. `AerionBench --verify` checks the vertical zoom (lane size, saved height kept, a drag at half zoom, M in a compact header, Fit All Tracks); `--snapshots` adds `timeline_compact_*.png`.
 
 **v0.5.3 Alpha** (notes: `Documentation/releases/v0.5.3.md`) completes three more Milestone 6 items: a spectrum analyser and phase correlation meter (Analysis Metering done), default MIDI mappings (MIDI Learn & Controller Mapping done) and the CLAP spike (done: not now, `CLAP_SPIKE.md`). It also adds separate horizontal and vertical zoom and keyboard shortcut presets for six other DAWs (see above), and fixes stale views after a plugin is added or removed, a focus frame on the Inspector fader after a click, and a freeze in the Export Mixdown preview. M6 still needs full parameter automation, time-stretch and control surfaces (planned for v0.5.4 and v0.6.0), and the first update through the in-app updater to be confirmed.
@@ -44,7 +44,8 @@ Earlier Milestone 6 incremental alpha history (`v0.5.0`–`v0.5.4` pre-releases 
 | M4: DAW Essentials — Project & Workflow (v0.3.0) | **Complete** — Save/Load (`.aerion`), Collect & Save, Bounce/Freeze, Mixdown + Stems export, Tempo Map, Time Signature changes, per-track input/monitor persistence, customisable keyboard shortcuts (`AerionKeymap`), Recent Projects, Auto-save / Crash Recovery, icon system |
 | M5: DAW Essentials — Polish & Stability (v0.4.0) | **Complete** (October 6, 2026) — performance (UI and audio), plugin crash protection (Windows), accessibility, error reporting, UI scaling, packaging; paid signing and out-of-process hosting deferred |
 | M6: DAW Essentials — Complete Core (v0.5.5) | **Code complete** (December 21, 2026) — quiet background updates (pending live installed-copy update confirmation), sidechain routing, project & track templates, MIDI learn + default mappings, Mackie Control (MCU + XT extenders; HUI deferred), loudness / spectrum / phase correlation meters, CLAP spike (deferred), full parameter automation, Timeline multi-clip copy / cut / paste / duplicate, SoundTouch time-stretch (Follow Tempo, speed, ±48 st pitch), real-time clip gain envelope, audio warp markers + transient ticks, Mixer insert rack, and the fuller transport bar |
-| M7–M9 + Future USPs (`v0.6.0+`) | Not started — `AIManager` is still a 2-second mock; ONNX Runtime declared in CMake but intentionally not linked |
+| M7 — Local AI & Audio Analysis (`v0.6.0`) | Planned in [`MILESTONE_7.md`](./MILESTONE_7.md); not started — `AIManager` is still a 2-second mock; ONNX Runtime declared in CMake but not linked |
+| M8–M10 + Future USPs (`v0.7.0+`) | Not started |
 
 ---
 
@@ -188,9 +189,9 @@ What already exists versus what remains, verified against the source tree:
 
 ## Known scaffolding ahead of its milestone
 
-- **Google Drive client (M9 footprint):** `GoogleDriveClient` implements OAuth2 + PKCE, token persistence, and a Browser "Cloud" tab — but **`clientId` / `clientSecret` are still placeholders** (`YOUR_CLIENT_ID`) until a Google Cloud desktop OAuth client is configured. Do not rewrite from scratch for M9; wire credentials and finish sync semantics instead.
-- **ONNX Runtime:** declared via `FetchContent_Declare` in CMake but deliberately not linked (build-size cost); linking is the first M9 task.
-- **`AIManager`:** still the 2-second mock returning a hardcoded MIDI note — replaced as part of M9 Real Audio-to-MIDI.
+- **Google Drive client (M10 footprint):** `GoogleDriveClient` implements OAuth2 + PKCE, token persistence, and a Browser "Cloud" tab — but **`clientId` / `clientSecret` are still placeholders** (`YOUR_CLIENT_ID`) until a Google Cloud desktop OAuth client is configured. Do not rewrite from scratch for M10; wire credentials and finish sync semantics instead.
+- **ONNX Runtime:** declared via `FetchContent_Declare` (source repo, v1.19.0) in CMake but never made available or linked; M7 step 1 replaces it with the prebuilt release archives.
+- **`AIManager`:** still the 2-second mock returning a hardcoded MIDI note — replaced by the `Source/AI/` service in M7 step 1.
 
 ---
 
@@ -214,8 +215,12 @@ Mirrors [`ROADMAP.md`](./ROADMAP.md) so the two documents agree. Updated Decembe
 2. Run `build-test` on CI (Windows + macOS), then `release-package` for `v0.5.5` with `releases/v0.5.5.md`.
 3. Confirm a real silent Windows update (`/S /RELAUNCH /DESKTOP /D=...`) and macOS `-macOS.zip` bundle swap on hardware, plus physical Mackie Control surface testing if hardware is available.
 
-**2. Start Milestone 7 — Pro Composition & Audio Editing (`v0.6.0`, pre-releases `v0.6.0-alpha.N`):**
-- **Timecode & Sync** (SMPTE timecode in transport and ruler, project start offset, MTC in/out — requested by testers for scoring to picture), followed by **Video Track**, **Command Palette + Action Registry**, **Chord Track**, and **Scale-Aware Piano Roll**.
+**2. Start Milestone 7 — Local AI & Audio Analysis (`v0.6.0`, pre-releases `v0.6.0-alpha.N`):**
+Work from [`MILESTONE_7.md`](./MILESTONE_7.md), the single source of truth for M7. In order:
+- **Spike:** HTDemucs through ONNX Runtime from a console tool; time, memory and quality into `LOCAL_AI_SPIKE.md`; go / no-go for stems in M7.
+- **ONNX Runtime + Local AI service** (replaces the `AIManager` mock), then the **Model Manager** (download on demand, SHA-256 checked) and the **analysis cache**.
+- **Tempo & key detection**, **Audio-to-MIDI** (Basic Pitch), **Stem Separation** (HTDemucs), **chord detection**, then **GPU acceleration** (DirectML / CoreML).
+- **Timecode & Sync** in parallel (tester request).
 
 **Deferred from M5:**
 

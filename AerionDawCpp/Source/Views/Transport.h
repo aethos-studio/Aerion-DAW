@@ -15,6 +15,11 @@ class Transport : public juce::Component,
 public:
     enum class TimeFormat { bars = 0, seconds, samples };
 
+    /** The CHANNEL panel: opens the Channel Overview for the selected track. */
+    std::function<void()> onShowChannelOverview;
+    /** The selected track's name for the CHANNEL panel (empty: none selected). */
+    std::function<juce::String()> getChannelName;
+
     Transport(AudioEngineManager& ae, ProjectData& pd) : audioEngine(ae), projectData(pd)
     {
         projectData.getProjectTree().addListener (this);
@@ -29,9 +34,9 @@ public:
 
         auto setupLabel = [this] (juce::Label& l)
         {
-            l.setFont (Theme::uiSize (13.0f).withStyle (juce::Font::bold));
+            l.setFont (lcdFont (12.5f));
             l.setJustificationType (juce::Justification::centred);
-            l.setColour (juce::Label::textColourId, Theme::accent);
+            l.setColour (juce::Label::textColourId, Theme::textMain);
             l.setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
             l.setEditable (true, false, false);
             l.setColour (juce::Label::textWhenEditingColourId, Theme::textMain);
@@ -153,6 +158,7 @@ public:
     bool isShowingRecordTime() const noexcept      { return showRecordTime; }
     bool isShowingKey() const noexcept             { return showKey; }
     bool isShowingMaster() const noexcept          { return showMaster; }
+    bool isShowingChannel() const noexcept         { return showChannel; }
 
     juce::Rectangle<int> getMasterBounds() const noexcept   { return masterBounds; }
 
@@ -166,54 +172,65 @@ public:
     void resized() override
     {
         const int W = getWidth();
-        const int panelH = 36;
-        const int panelY = (getHeight() - panelH) / 2;
+        const int panelY = (getHeight() - kPanelH) / 2;
+        auto panel = [panelY] (int x, int w) { return juce::Rectangle<int> (x, panelY, w, kPanelH); };
 
-        // Optional readouts are dropped, least useful first, until the centre fits.
-        const int buttonsW = 6 * kBtnS + 5 * kBtnGap;
-        auto centreWidth = [&] { return buttonsW + 12 + kPrimaryW + (showSecondary ? 8 + kSecondaryW : 0); };
-        auto leftEdge    = [&] { return showRecordTime ? 298 : 198; };
-        auto rightWidth  = [&] { return 8 + 72 + 8 + 94 + 8 + (showKey ? 64 + 8 : 0) + (showMaster ? kMasterW + 8 : 0); };
+        // Widths of the three groups; optional readouts drop out, least useful
+        // first, until everything fits with at least kGroupGap between groups.
+        auto leftWidth   = [&] { return kSrW + kBufW + kCpuW + (showRecordTime ? kRecW : 0); };
+        auto centreWidth = [&] { return kDockW + kGap + kPrimaryW + (showSecondary ? kSecondaryW : 0); };
+        auto rightWidth  = [&] { return (showChannel ? kChannelW + kGap : 0) + (showKey ? kKeyW : 0) + kTempoW + kSigW
+                                        + (showMaster ? kGap + kMasterW : 0); };
 
-        showSecondary = showRecordTime = showKey = showMaster = true;
-        bool* dropOrder[] = { &showSecondary, &showRecordTime, &showKey, &showMaster };
+        showSecondary = showRecordTime = showKey = showMaster = showChannel = true;
+        bool* dropOrder[] = { &showSecondary, &showRecordTime, &showChannel, &showKey, &showMaster };
         for (auto* flag : dropOrder)
         {
-            if (W - rightWidth() - leftEdge() - 16 >= centreWidth())
+            if (2 * kMargin + leftWidth() + centreWidth() + rightWidth() + 2 * kGroupGap <= W)
                 break;
             *flag = false;
         }
 
-        // Right group, from the right edge.
-        int x = W - 8;
-        auto takeRight = [&] (int w) { x -= w; juce::Rectangle<int> r (x, panelY, w, panelH); x -= 8; return r; };
+        // Left: one status panel.
+        int x = kMargin;
+        srBounds  = panel (x, kSrW);  x += kSrW;
+        bufBounds = panel (x, kBufW); x += kBufW;
+        cpuBounds = panel (x, kCpuW); x += kCpuW;
+        recordTimeBounds = showRecordTime ? panel (x, kRecW) : juce::Rectangle<int>();
+        statusBounds = srBounds.getUnion (cpuBounds).getUnion (recordTimeBounds);
 
-        masterBounds  = showMaster ? takeRight (kMasterW) : juce::Rectangle<int>();
-        timeSigBounds = takeRight (72);
-        timeSigLabel.setBounds (timeSigBounds.reduced (4, 8));
-        tempoBounds   = takeRight (94);
-        tempoLabel.setBounds (tempoBounds.reduced (4, 8));
-        keyBounds     = showKey ? takeRight (64) : juce::Rectangle<int>();
-        rightDividerX = x + 4;
+        // Right: key, tempo and time signature in one panel, then the master.
+        x = W - kMargin;
+        masterBounds = showMaster ? panel (x -= kMasterW, kMasterW) : juce::Rectangle<int>();
+        if (showMaster) x -= kGap;
+        timeSigBounds = panel (x -= kSigW, kSigW);
+        tempoBounds   = panel (x -= kTempoW, kTempoW);
+        keyBounds     = showKey ? panel (x -= kKeyW, kKeyW) : juce::Rectangle<int>();
+        if (showChannel) x -= kGap;
+        channelBounds = showChannel ? panel (x -= kChannelW, kChannelW) : juce::Rectangle<int>();
+        const int rightStart = x;
 
-        recordTimeBounds = showRecordTime ? juce::Rectangle<int> (198, panelY, 84, panelH) : juce::Rectangle<int>();
+        timeSigLabel.setBounds (timeSigBounds.withTrimmedBottom (kCaptionH).reduced (3, 4));
+        tempoLabel.setBounds (tempoBounds.withTrimmedBottom (kCaptionH).reduced (3, 4));
 
-        // Centre group: buttons, then the time displays, centred between the sides.
-        const int left = leftEdge();
-        const int right = rightDividerX - 4;
-        int cx = juce::jmax (left + 8, left + (right - left - centreWidth()) / 2);
-        const int cy = (getHeight() - kBtnS) / 2;
+        // Centre: the dock and the time panel, centred in the bar when there is
+        // room, else centred between the other two groups.
+        const int lo = statusBounds.getRight() + kGroupGap;
+        const int hi = rightStart - kGroupGap - centreWidth();
+        int cx = juce::jlimit (lo, juce::jmax (lo, hi), (W - centreWidth()) / 2);
 
+        dockBounds = panel (cx, kDockW);
+        int bx = cx + kDockPad;
+        const int by = panelY + (kPanelH - kBtnS) / 2;
         for (auto* b : { &rewindBounds, &forwardBounds, &stopBounds, &playBounds, &recBounds, &loopBounds })
         {
-            *b = { cx, cy, kBtnS, kBtnS };
-            cx += kBtnS + kBtnGap;
+            *b = { bx, by, kBtnS, kBtnS };
+            bx += kBtnS + kBtnGap;
         }
 
-        cx += 12 - kBtnGap;
-        primaryBounds = { cx, panelY, kPrimaryW, panelH };
-        cx += kPrimaryW + 8;
-        secondaryBounds = showSecondary ? juce::Rectangle<int> (cx, panelY, kSecondaryW, panelH) : juce::Rectangle<int>();
+        cx += kDockW + kGap;
+        primaryBounds = panel (cx, kPrimaryW);
+        secondaryBounds = showSecondary ? panel (cx + kPrimaryW, kSecondaryW) : juce::Rectangle<int>();
 
         auto button = [this] (const juce::String& id, const juce::String& title, juce::Rectangle<int> r,
                               std::function<bool()> isOn = nullptr)
@@ -241,6 +258,8 @@ public:
             controls.push_back (button ("secondaryTime", "Second time display: change format", secondaryBounds));
         if (showKey)
             controls.push_back (button ("key", "Project key", keyBounds));
+        if (showChannel)
+            controls.push_back (button ("channel", "Channel Overview of the selected track", channelBounds));
 
         if (showMaster)
         {
@@ -275,60 +294,51 @@ public:
         g.setColour (Theme::border.withAlpha (0.6f));
         g.drawLine (0.0f, 0.0f, (float)getWidth(), 0.0f);
 
-        double pos = audioEngine.getTransportPosition();
-        const int H = getHeight();
-        const int panelH = 36;
-        const int panelY = (H - panelH) / 2;
+        const double pos = audioEngine.getTransportPosition();
 
-        // -- Left: SR / Buffer / CPU --------------------------------------------
+        // -- Left: sample rate, buffer, CPU and recording time left -----------
         {
-            auto bi = audioEngine.getBufferInfo();
-            juce::String srStr  = juce::String (bi.sampleRate / 1000.0, 1) + " kHz";
-            juce::String bufStr = juce::String::formatted ("%d@%.1fms", bi.blockSize, bi.oneBlockMs);
-            float cpu = juce::jlimit (0.0f, 1.0f, bi.cpuUsage);
-            juce::Colour cpuCol = cpu > 0.85f ? Theme::meterRed
-                                : cpu > 0.60f ? Theme::meterYellow
-                                              : Theme::accent;
+            drawDisplayPanel (g, statusBounds);
+            const auto bi = audioEngine.getBufferInfo();
+            const float cpu = juce::jlimit (0.0f, 1.0f, bi.cpuUsage);
 
-            g.setColour (Theme::textMuted.withAlpha (0.45f));
-            g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-            g.drawText ("SR",  10, panelY + 2,  26, 12, juce::Justification::right);
-            g.drawText ("BUF", 10, panelY + 18, 26, 12, juce::Justification::right);
-            g.setColour (Theme::accent.withAlpha (0.9f));
-            g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
-            g.drawText (srStr,  40, panelY,      88, 17, juce::Justification::centredLeft);
-            g.drawText (bufStr, 40, panelY + 17, 88, 17, juce::Justification::centredLeft);
-            g.setColour (Theme::surface.withAlpha (0.7f));
-            g.fillRoundedRectangle (130.0f, (float)(panelY + 5), 50.0f, 5.0f, 2.0f);
-            g.setColour (cpuCol.withAlpha (0.85f));
-            g.fillRoundedRectangle (130.0f, (float)(panelY + 5), 50.0f * cpu, 5.0f, 2.0f);
-            g.setColour (Theme::textMuted.withAlpha (0.35f));
-            g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-            g.drawText ("CPU", 130, panelY + 14, 50, 10, juce::Justification::centred);
-        }
+            drawValue (g, srBounds, juce::String (bi.sampleRate / 1000.0, 1) + " kHz", Theme::textMain, 10.5f);
+            drawCaption (g, srBounds, "SAMPLE RATE");
+            drawPanelDivider (g, srBounds.getRight(), statusBounds);
 
-        drawSectionDivider (g, 190, panelY - 4, panelH + 8);
+            drawValue (g, bufBounds, juce::String (bi.blockSize) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "))
+                                       + juce::String (bi.oneBlockMs, 1) + " ms", Theme::textMain, 10.5f);
+            drawCaption (g, bufBounds, "BUFFER");
+            drawPanelDivider (g, bufBounds.getRight(), statusBounds);
 
-        // -- Recording time left ----------------------------------------------
-        if (showRecordTime)
-        {
-            const auto nowMs = juce::Time::getMillisecondCounter();
-            if (lastRecordTimeCheckMs == 0 || nowMs - lastRecordTimeCheckMs > 2000)
+            const auto cpuCol = cpu > 0.85f ? Theme::meterRed : cpu > 0.60f ? Theme::meterYellow : Theme::accent;
+            const auto bar = cpuBounds.withTrimmedBottom (kCaptionH).toFloat().reduced (10.0f, 0.0f)
+                                      .withSizeKeepingCentre ((float) cpuBounds.getWidth() - 20.0f, 4.0f).translated (0.0f, 2.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRoundedRectangle (bar, 2.0f);
+            g.setColour (cpuCol);
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (bar.getHeight(), bar.getWidth() * cpu)), 2.0f);
+            drawCaption (g, cpuBounds, "CPU " + juce::String (juce::roundToInt (cpu * 100.0f)) + "%");
+
+            if (showRecordTime)
             {
-                recordTimeSecs = audioEngine.getRecordTimeRemainingSeconds();
-                lastRecordTimeCheckMs = nowMs;
+                drawPanelDivider (g, cpuBounds.getRight(), statusBounds);
+
+                const auto nowMs = juce::Time::getMillisecondCounter();
+                if (lastRecordTimeCheckMs == 0 || nowMs - lastRecordTimeCheckMs > 2000)
+                {
+                    recordTimeSecs = audioEngine.getRecordTimeRemainingSeconds();
+                    lastRecordTimeCheckMs = nowMs;
+                }
+
+                const bool low = recordTimeSecs >= 0.0 && recordTimeSecs < 600.0;
+                drawValue (g, recordTimeBounds, formatRecordTime (recordTimeSecs), low ? Theme::meterRed : Theme::textMain, 10.5f);
+                drawCaption (g, recordTimeBounds, "RECORD LEFT");
             }
-
-            const bool low = recordTimeSecs >= 0.0 && recordTimeSecs < 600.0;
-            g.setColour (low ? Theme::meterRed : Theme::accent.withAlpha (0.9f));
-            g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
-            g.drawText (formatRecordTime (recordTimeSecs), recordTimeBounds.withHeight (22), juce::Justification::centred);
-            drawCaption (g, recordTimeBounds, "RECORD LEFT");
-
-            drawSectionDivider (g, 290, panelY - 4, panelH + 8);
         }
 
-        // -- Center: Transport buttons (laid out in resized) --------------------
+        // -- Centre: transport buttons in one dock ------------------------------
+        drawDock (g, dockBounds.toFloat());
         drawBtn (g, rewindBounds.toFloat(),  Glyph::rewind);
         drawBtn (g, forwardBounds.toFloat(), Glyph::forward);
         drawBtn (g, stopBounds.toFloat(),    Glyph::stop);
@@ -336,64 +346,135 @@ public:
         drawBtn (g, recBounds.toFloat(),     Glyph::record, audioEngine.isRecording());
         drawBtn (g, loopBounds.toFloat(),    Glyph::loop,   audioEngine.getEdit().getTransport().looping);
 
-        // -- Time displays ------------------------------------------------------
-        drawTimeDisplay (g, primaryBounds, primaryFormat, pos, 17.0f);
-        if (showSecondary)
-            drawTimeDisplay (g, secondaryBounds, secondaryFormat, pos, 12.0f);
-
-        drawSectionDivider (g, rightDividerX, panelY - 4, panelH + 8);
-
-        // -- Key ----------------------------------------------------------------
-        if (showKey)
+        // -- Time displays: one panel, the second display after a hairline ----
         {
-            drawDisplayPanel (g, keyBounds);
-            g.setColour (Theme::accent);
-            g.setFont (Theme::uiSize (13.0f).withStyle (juce::Font::bold));
-            g.drawText (AudioEngineManager::getKeyName (audioEngine.getProjectKey()),
-                        keyBounds.withTrimmedBottom (10), juce::Justification::centred);
-            drawCaption (g, keyBounds, "KEY");
+            const auto timePanel = showSecondary ? primaryBounds.getUnion (secondaryBounds) : primaryBounds;
+            drawDisplayPanel (g, timePanel, hovered == &primaryBounds || hovered == &secondaryBounds);
+            drawTimeDisplay (g, primaryBounds, primaryFormat, pos, 15.0f, Theme::accent);
+            if (showSecondary)
+            {
+                drawPanelDivider (g, primaryBounds.getRight(), timePanel);
+                drawTimeDisplay (g, secondaryBounds, secondaryFormat, pos, 11.0f, Theme::textMain.withAlpha (0.82f));
+            }
         }
 
-        // -- Tempo display ------------------------------------------------------
-        drawDisplayPanel (g, tempoBounds);
-        if (! tempoLabel.isBeingEdited())
-            tempoLabel.setText (juce::String::formatted ("%.2f", audioEngine.getTempoAtPosition (pos)),
-                                juce::dontSendNotification);
-        drawCaption (g, tempoBounds, "TEMPO");
+        // -- Right: key, tempo and time signature in one panel, then master ----
+        {
+            const auto first = showKey ? keyBounds : tempoBounds;
+            const auto rightPanel = first.getUnion (timeSigBounds);
+            drawDisplayPanel (g, rightPanel);
 
-        // -- Time Sig display ---------------------------------------------------
-        drawDisplayPanel (g, timeSigBounds);
-        if (! timeSigLabel.isBeingEdited())
-            timeSigLabel.setText (audioEngine.getTimeSigAtPosition (pos), juce::dontSendNotification);
-        drawCaption (g, timeSigBounds, "TIME SIG");
+            if (showKey)
+            {
+                if (hovered == &keyBounds)
+                {
+                    g.setColour (Theme::accent.withAlpha (0.07f));
+                    g.fillRoundedRectangle (keyBounds.toFloat().reduced (2.0f), 5.0f);
+                }
 
-        // -- Master level and volume -------------------------------------------
+                drawValue (g, keyBounds, AudioEngineManager::getKeyName (audioEngine.getProjectKey()), Theme::textMain, 12.0f);
+                drawCaption (g, keyBounds, "KEY", true);
+                drawPanelDivider (g, keyBounds.getRight(), rightPanel);
+            }
+
+            if (! tempoLabel.isBeingEdited())
+                tempoLabel.setText (juce::String::formatted ("%.2f", audioEngine.getTempoAtPosition (pos)),
+                                    juce::dontSendNotification);
+            drawCaption (g, tempoBounds, "TEMPO");
+            drawPanelDivider (g, tempoBounds.getRight(), rightPanel);
+
+            if (! timeSigLabel.isBeingEdited())
+                timeSigLabel.setText (audioEngine.getTimeSigAtPosition (pos), juce::dontSendNotification);
+            drawCaption (g, timeSigBounds, "TIME SIG");
+        }
+
         if (showMaster)
             drawMaster (g);
+
+        // -- Channel: the selected track; opens its Channel Overview ----------
+        if (showChannel)
+        {
+            drawDisplayPanel (g, channelBounds, hovered == &channelBounds);
+            const auto name = getChannelName ? getChannelName() : juce::String();
+            g.setColour (name.isNotEmpty() ? Theme::textMain : Theme::textMuted);
+            g.setFont (Theme::uiSize (10.5f).withStyle (juce::Font::bold));
+            g.drawFittedText (name.isNotEmpty() ? name : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")),
+                              channelBounds.withTrimmedBottom (kCaptionH).reduced (8, 0).translated (0, 2),
+                              juce::Justification::centred, 1, 0.8f);
+            drawCaption (g, channelBounds, "CHANNEL", true);
+        }
+    }
+
+    /** A value in the upper part of a display cell. */
+    static void drawValue (juce::Graphics& g, juce::Rectangle<int> cell, const juce::String& text,
+                           juce::Colour colour, float pt)
+    {
+        g.setColour (colour);
+        g.setFont (lcdFont (pt));
+        g.drawFittedText (text, cell.withTrimmedBottom (kCaptionH).reduced (6, 0).translated (0, 2),
+                          juce::Justification::centred, 1, 0.75f);
     }
 
     std::unique_ptr<juce::Drawable> icons[6];  // indexed by Glyph enum: play, stop, record, rewind, forward, loop
 
     enum class Glyph { play, stop, record, rewind, forward, loop };
 
+    /** Digits that keep their width while they count: the OS monospace face. */
+    static juce::Font lcdFont (float logicalPt)
+    {
+        return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
+                                              logicalPt * Theme::kUiFontScale, juce::Font::bold));
+    }
+
+    /** The rounded tray the six transport buttons sit in. */
+    static void drawDock (juce::Graphics& g, juce::Rectangle<float> r)
+    {
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0e131b), r.getX(), r.getY(),
+                                                 juce::Colour (0xff090c12), r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 10.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.035f));
+        g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 8.0f, r.getRight() - 8.0f);
+        g.setColour (Theme::border.withAlpha (0.55f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
+    }
+
     void drawBtn (juce::Graphics& g, juce::Rectangle<float> b, Glyph k, bool active = false)
     {
-        auto bc = b.reduced (2.0f);
-        juce::Colour col = (k == Glyph::record) ? Theme::recordRed : Theme::active;
+        auto bc = b.reduced (1.0f);
+        const bool isRecord = k == Glyph::record;
+        const juce::Colour col = isRecord ? Theme::recordRed : Theme::accent;
+        const bool hot = hovered != nullptr && hovered->toFloat() == b;
 
-        g.setColour (active ? col.withAlpha (0.18f) : juce::Colour (0xff0c1018));
-        g.fillRoundedRectangle (bc, 4.0f);
-        g.setColour (active ? col.withAlpha (0.55f) : Theme::border.withAlpha (0.45f));
-        g.drawRoundedRectangle (bc, 4.0f, 1.0f);
+        if (active)
+        {
+            // A soft glow behind, a tinted face and a bright rim.
+            g.setColour (col.withAlpha (0.10f));
+            g.fillRoundedRectangle (bc.expanded (2.0f), 9.0f);
+            g.setGradientFill (juce::ColourGradient (col.withAlpha (0.30f), bc.getX(), bc.getY(),
+                                                     col.withAlpha (0.14f), bc.getX(), bc.getBottom(), false));
+            g.fillRoundedRectangle (bc, 7.0f);
+            g.setColour (col.withAlpha (0.65f));
+            g.drawRoundedRectangle (bc.reduced (0.5f), 7.0f, 1.0f);
+        }
+        else if (hot)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRoundedRectangle (bc, 7.0f);
+        }
+
+        const auto iconCol = active   ? col.brighter (0.25f)
+                           : isRecord ? Theme::recordRed.withAlpha (hot ? 1.0f : 0.8f)
+                           : hot      ? Theme::textMain
+                                      : Theme::textMuted.withAlpha (0.9f);
 
         if (auto* icon = icons[(int) k].get())
         {
-            Icons::draw (g, *icon, bc.reduced (4.0f), active ? col : Theme::textMuted.withAlpha (0.85f));
+            Icons::draw (g, *icon, bc.reduced (6.0f), iconCol);
             return;
         }
 
         float cx = bc.getCentreX(), cy = bc.getCentreY();
-        g.setColour (active ? col : Theme::textMuted.withAlpha (0.75f));
+        g.setColour (iconCol);
 
         switch (k)
         {
@@ -403,15 +484,10 @@ public:
                 g.fillPath (p);
             } break;
             case Glyph::stop:
-                g.fillRoundedRectangle (cx - 6.0f, cy - 6.0f, 12.0f, 12.0f, 1.5f);
+                g.fillRoundedRectangle (cx - 6.0f, cy - 6.0f, 12.0f, 12.0f, 2.0f);
                 break;
             case Glyph::record:
-                g.setColour (active ? Theme::recordRed : Theme::recordRed.withAlpha (0.65f));
-                g.fillEllipse (cx - 6.5f, cy - 6.5f, 13.0f, 13.0f);
-                if (active) {
-                    g.setColour (Theme::recordRed.withAlpha (0.18f));
-                    g.fillEllipse (cx - 9.5f, cy - 9.5f, 19.0f, 19.0f);
-                }
+                g.fillEllipse (cx - 6.0f, cy - 6.0f, 12.0f, 12.0f);
                 break;
             case Glyph::rewind: {
                 juce::Path p;
@@ -434,25 +510,45 @@ public:
         }
     }
 
-    static void drawDisplayPanel (juce::Graphics& g, juce::Rectangle<int> b)
+    /** A recessed display: dark glass with a faint top highlight. */
+    static void drawDisplayPanel (juce::Graphics& g, juce::Rectangle<int> b, bool hot = false)
     {
-        g.setColour (juce::Colour (0xff050709));
-        g.fillRoundedRectangle (b.toFloat(), 3.0f);
-        g.setColour (Theme::border.withAlpha (0.7f));
-        g.drawRoundedRectangle (b.toFloat(), 3.0f, 1.0f);
+        const auto r = b.toFloat();
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff04060a), r.getX(), r.getY(),
+                                                 juce::Colour (0xff0a0e15), r.getX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 6.0f, r.getRight() - 6.0f);
+        g.setColour (hot ? Theme::accent.withAlpha (0.55f) : Theme::border.withAlpha (0.6f));
+        g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, 1.0f);
     }
 
-    static void drawCaption (juce::Graphics& g, juce::Rectangle<int> b, const juce::String& text)
+    static void drawPanelDivider (juce::Graphics& g, int x, juce::Rectangle<int> panel)
     {
-        g.setColour (Theme::textMuted.withAlpha (0.45f));
-        g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-        g.drawText (text, b.getX(), b.getBottom() - 11, b.getWidth(), 11, juce::Justification::centred);
+        g.setColour (Theme::border.withAlpha (0.45f));
+        g.drawVerticalLine (x, (float) panel.getY() + 7.0f, (float) panel.getBottom() - 7.0f);
     }
 
-    static void drawSectionDivider (juce::Graphics& g, int x, int y, int h)
+    /** The caption under a value; `menu` adds a small chevron: click to choose. */
+    static void drawCaption (juce::Graphics& g, juce::Rectangle<int> b, const juce::String& text, bool menu = false)
     {
-        g.setColour (Theme::border.withAlpha (0.4f));
-        g.drawLine ((float)x, (float)(y + 4), (float)x, (float)(y + h - 4), 1.0f);
+        const auto font = Theme::uiSize (7.5f).withStyle (juce::Font::bold).withExtraKerningFactor (0.1f);
+        g.setColour (Theme::textMuted.withAlpha (0.55f));
+        g.setFont (font);
+        const auto row = juce::Rectangle<int> (b.getX(), b.getBottom() - 12, b.getWidth(), 10);
+        g.drawText (text, row, juce::Justification::centred);
+
+        if (menu)
+        {
+            const float textW = juce::GlyphArrangement::getStringWidth (font, text);
+            const float x = (float) row.getCentreX() + textW * 0.5f + 4.0f;
+            const float y = (float) row.getCentreY();
+            juce::Path chevron;
+            chevron.startNewSubPath (x, y - 1.5f);
+            chevron.lineTo (x + 3.0f, y + 1.5f);
+            chevron.lineTo (x + 6.0f, y - 1.5f);
+            g.strokePath (chevron, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -485,6 +581,11 @@ public:
             showFormatMenu (false);
         else if (showKey && keyBounds.contains (p))
             showKeyMenu();
+        else if (showChannel && channelBounds.contains (p))
+        {
+            if (onShowChannelOverview) onShowChannelOverview();
+            return;
+        }
         else if (showMaster && masterBounds.contains (p))
         {
             if (auto* master = audioEngine.getMasterTrack())
@@ -525,17 +626,22 @@ public:
     }
 
 private:
-    static constexpr int kBtnS = 34, kBtnGap = 8;
-    static constexpr int kPrimaryW = 176, kSecondaryW = 128, kMasterW = 96;
+    // Layout: every panel is kPanelH tall; kGap inside a group, kGroupGap between groups.
+    static constexpr int kPanelH = 38, kCaptionH = 12, kMargin = 10, kGap = 8, kGroupGap = 16;
+    static constexpr int kBtnS = 30, kBtnGap = 4, kDockPad = 4;
+    static constexpr int kDockW = 6 * kBtnS + 5 * kBtnGap + 2 * kDockPad;
+    static constexpr int kSrW = 74, kBufW = 92, kCpuW = 60, kRecW = 78;
+    static constexpr int kPrimaryW = 150, kSecondaryW = 112;
+    static constexpr int kKeyW = 52, kTempoW = 76, kSigW = 58, kMasterW = 112, kChannelW = 120;
     static constexpr const char* kPrimaryFormatKey   = "transportPrimaryTimeFormat";
     static constexpr const char* kSecondaryFormatKey = "transportSecondaryTimeFormat";
 
     AudioEngineManager& audioEngine;
     ProjectData& projectData;
     juce::Rectangle<int> playBounds, stopBounds, recBounds, rewindBounds, forwardBounds, loopBounds, tempoBounds, timeSigBounds;
-    juce::Rectangle<int> primaryBounds, secondaryBounds, recordTimeBounds, keyBounds, masterBounds;
-    int rightDividerX = 0;
-    bool showSecondary = true, showRecordTime = true, showKey = true, showMaster = true;
+    juce::Rectangle<int> primaryBounds, secondaryBounds, recordTimeBounds, keyBounds, masterBounds, channelBounds;
+    juce::Rectangle<int> statusBounds, srBounds, bufBounds, cpuBounds, dockBounds;
+    bool showSecondary = true, showRecordTime = true, showKey = true, showMaster = true, showChannel = true;
     bool draggingMaster = false;
     TimeFormat primaryFormat = TimeFormat::bars, secondaryFormat = TimeFormat::seconds;
     double recordTimeSecs = -1.0;
@@ -550,13 +656,11 @@ private:
                                               : TimeFormat::bars;
     }
 
-    void drawTimeDisplay (juce::Graphics& g, juce::Rectangle<int> b, TimeFormat f, double pos, float fontPt)
+    void drawTimeDisplay (juce::Graphics& g, juce::Rectangle<int> b, TimeFormat f, double pos, float fontPt,
+                          juce::Colour colour)
     {
-        drawDisplayPanel (g, b);
-        g.setColour (Theme::accent);
-        g.setFont (Theme::uiSize (fontPt).withStyle (juce::Font::bold));
-        g.drawFittedText (formatTime (f, pos), b.withTrimmedBottom (10).reduced (6, 0), juce::Justification::centred, 1, 0.8f);
-        drawCaption (g, b, formatName (f));
+        drawValue (g, b, formatTime (f, pos), colour, fontPt);
+        drawCaption (g, b, formatName (f), true);
     }
 
     void drawMaster (juce::Graphics& g)
@@ -565,32 +669,79 @@ private:
         if (master == nullptr)
             return;
 
-        drawDisplayPanel (g, masterBounds);
-        auto area = masterBounds.reduced (6, 5).toFloat();
+        drawDisplayPanel (g, masterBounds, hovered == &masterBounds);
+        auto area = masterBounds.reduced (8, 6).toFloat();
 
-        // Level: -60 .. 0 dBFS.
+        // Level: -60 .. 0 dBFS, green to red along the bar.
         const float peakDb = audioEngine.getTrackPeak (master);
         const float level = juce::jlimit (0.0f, 1.0f, (peakDb + 60.0f) / 60.0f);
         auto meter = area.removeFromTop (5.0f);
-        g.setColour (Theme::surface);
-        g.fillRoundedRectangle (meter, 2.0f);
-        g.setColour (peakDb > -0.5f ? Theme::meterRed : peakDb > -6.0f ? Theme::meterYellow : Theme::active);
-        g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * level), 2.0f);
+        g.setColour (juce::Colours::white.withAlpha (0.06f));
+        g.fillRoundedRectangle (meter, 2.5f);
+        if (level > 0.0f)
+        {
+            juce::ColourGradient grad (Theme::meterGreen, meter.getX(), 0.0f, Theme::meterRed, meter.getRight(), 0.0f, false);
+            grad.addColour (0.80, Theme::meterGreen);
+            grad.addColour (0.92, Theme::meterYellow);
+            g.setGradientFill (grad);
+            g.fillRoundedRectangle (meter.withWidth (juce::jmax (5.0f, meter.getWidth() * level)), 2.5f);
+        }
 
         // Volume: a small fader on the Mixer's travel, up to +6 dB.
-        area.removeFromTop (4.0f);
-        auto track = area.removeFromTop (8.0f);
+        area.removeFromTop (3.0f);
+        auto track = area.removeFromTop (9.0f);
         const float db = audioEngine.getTrackVolumeDb (master);
         const float posNorm = AudioEngineManager::getFaderPosFromDb (db) / AudioEngineManager::getFaderPosFromDb (6.0f);
         const auto line = track.withSizeKeepingCentre (track.getWidth(), 2.0f);
+        const float capX = line.getX() + juce::jlimit (0.0f, 1.0f, posNorm) * line.getWidth();
         g.setColour (Theme::border.brighter (0.2f));
         g.fillRoundedRectangle (line, 1.0f);
-        const float capX = line.getX() + juce::jlimit (0.0f, 1.0f, posNorm) * line.getWidth();
+        g.setColour (Theme::accent.withAlpha (0.7f));
+        g.fillRoundedRectangle (line.withRight (capX), 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.fillEllipse (capX - 5.0f, track.getCentreY() - 4.0f, 10.0f, 10.0f);
         g.setColour (Theme::textMain);
-        g.fillEllipse (capX - 4.0f, track.getCentreY() - 4.0f, 8.0f, 8.0f);
+        g.fillEllipse (capX - 4.5f, track.getCentreY() - 4.5f, 9.0f, 9.0f);
 
         drawCaption (g, masterBounds, "MASTER " + juce::String (db, 1));
     }
+
+    //==========================================================================
+    // Hover: which clickable area the pointer is over, for the highlight.
+    const juce::Rectangle<int>* hovered = nullptr;
+
+    const juce::Rectangle<int>* hitArea (juce::Point<int> p) const
+    {
+        for (auto* r : { &rewindBounds, &forwardBounds, &stopBounds, &playBounds, &recBounds, &loopBounds,
+                         &primaryBounds, &secondaryBounds, &keyBounds, &masterBounds, &channelBounds })
+            if (r->contains (p))
+                return r;
+        return nullptr;
+    }
+
+    void setHovered (const juce::Rectangle<int>* r)
+    {
+        if (r == hovered)
+            return;
+
+        // The time and key panels span more than their own area; repaint them whole.
+        auto areaOf = [this] (const juce::Rectangle<int>* a)
+        {
+            if (a == &primaryBounds || a == &secondaryBounds)
+                return primaryBounds.getUnion (secondaryBounds);
+            return *a;
+        };
+
+        if (hovered != nullptr) repaint (areaOf (hovered).expanded (3));
+        hovered = r;
+        if (hovered != nullptr) repaint (areaOf (hovered).expanded (3));
+    }
+
+public:
+    void mouseMove (const juce::MouseEvent& e) override   { setHovered (hitArea (e.getPosition())); }
+    void mouseExit (const juce::MouseEvent&) override     { setHovered (nullptr); }
+
+private:
 
     void setMasterFromX (int x)
     {
@@ -598,7 +749,7 @@ private:
         if (master == nullptr)
             return;
 
-        const auto line = masterBounds.reduced (6, 0);
+        const auto line = masterBounds.reduced (8, 0);
         const float norm = juce::jlimit (0.0f, 1.0f, (float) (x - line.getX()) / (float) juce::jmax (1, line.getWidth()));
         const float db = AudioEngineManager::getDbFromFaderPos (norm * AudioEngineManager::getFaderPosFromDb (6.0f));
         audioEngine.setTrackVolumeDb (master, db);
@@ -655,56 +806,137 @@ private:
 };
 
 //==============================================================================
-// Small popup for metronome volume settings.
+// Metronome settings: click level, accent, when the click plays, and where it
+// plays: with the playback, or on its own output pair (e.g. a headphone mix on
+// outputs 3+4 for rehearsing to playback while only the players hear the click).
 class MetronomeSettingsPopup : public juce::Component
 {
 public:
+    /** Opens Audio Settings, where more output pairs can be turned on. */
+    std::function<void()> onOpenAudioSettings;
+
     MetronomeSettingsPopup (AudioEngineManager& ae) : audioEngine (ae)
     {
+        auto caption = [this] (juce::Label& l, const juce::String& text)
+        {
+            addAndMakeVisible (l);
+            l.setText (text, juce::dontSendNotification);
+            l.setFont (Theme::uiSize (8.5f).withStyle (juce::Font::bold).withExtraKerningFactor (0.08f));
+            l.setColour (juce::Label::textColourId, Theme::textMuted);
+        };
+
+        caption (levelLabel, "CLICK LEVEL");
         addAndMakeVisible (slider);
         slider.setRange (AudioEngineManager::kMinVolumeDb, AudioEngineManager::kMaxVolumeDb, 0.1);
         slider.setValue (audioEngine.getMetronomeVolumeDb());
         slider.setTextValueSuffix (" dB");
         slider.setSliderStyle (juce::Slider::LinearHorizontal);
         slider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 60, 20);
+        slider.setDoubleClickReturnValue (true, 0.0);
+        slider.setTitle ("Click level");
         slider.onValueChange = [this] {
             audioEngine.setMetronomeVolumeDb ((float) slider.getValue());
         };
 
-        addAndMakeVisible (label);
-        label.setText ("CLICK LEVEL", juce::dontSendNotification);
-        label.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-        label.setColour (juce::Label::textColourId, Theme::textMuted);
-
         addAndMakeVisible (accentToggle);
         accentToggle.setButtonText ("Accent downbeat");
         accentToggle.setToggleState (audioEngine.isMetronomeAccentEnabled(), juce::dontSendNotification);
-        accentToggle.setColour (juce::ToggleButton::textColourId, Theme::textMuted);
-        accentToggle.onStateChange = [this] {
+        accentToggle.setColour (juce::ToggleButton::textColourId, Theme::textMain);
+        accentToggle.onClick = [this] {
             audioEngine.setMetronomeAccentEnabled (accentToggle.getToggleState());
         };
 
-        setSize (210, 98);
+        addAndMakeVisible (recordingOnlyToggle);
+        recordingOnlyToggle.setButtonText ("Only while recording");
+        recordingOnlyToggle.setToggleState (audioEngine.isMetronomeRecordingOnly(), juce::dontSendNotification);
+        recordingOnlyToggle.setColour (juce::ToggleButton::textColourId, Theme::textMain);
+        recordingOnlyToggle.onClick = [this] {
+            audioEngine.setMetronomeRecordingOnly (recordingOnlyToggle.getToggleState());
+        };
+
+        caption (outputLabel, "CLICK OUTPUT");
+        addAndMakeVisible (outputBox);
+        outputBox.setTitle ("Click output");
+        outputBox.addItem ("Main output (with playback)", 1);
+        choices = audioEngine.getClickOutputChoices();
+        for (int i = 0; i < choices.size(); ++i)
+            outputBox.addItem (choices[i], i + 2);
+
+        const auto current = audioEngine.getClickOutput();
+        if (current.isNotEmpty() && ! choices.contains (current))
+        {
+            // Chosen before, but turned off now: the click is on the main output until it is back.
+            outputBox.addItem (current + " (turned off)", 1000);
+            outputBox.setItemEnabled (1000, false);
+        }
+        outputBox.setSelectedId (current.isEmpty() ? 1 : choices.contains (current) ? choices.indexOf (current) + 2 : 1,
+                                 juce::dontSendNotification);
+        outputBox.onChange = [this] {
+            const int id = outputBox.getSelectedId();
+            audioEngine.setClickOutput (id >= 2 && id < 1000 ? choices[id - 2] : juce::String());
+        };
+
+        addAndMakeVisible (hint);
+        hint.setFont (Theme::uiSize (8.5f));
+        hint.setColour (juce::Label::textColourId, Theme::textMuted);
+        hint.setJustificationType (juce::Justification::topLeft);
+        hint.setText (choices.isEmpty()
+                        ? "Only the main output is on. To give the click its own outputs (e.g. 3+4 for headphones), turn them on in Audio Settings."
+                        : "Pick another output pair to keep the click out of the main mix.",
+                      juce::dontSendNotification);
+
+        if (choices.isEmpty())
+        {
+            addAndMakeVisible (settingsButton);
+            settingsButton.setButtonText ("Audio Settings...");
+            settingsButton.onClick = [this] {
+                auto open = onOpenAudioSettings;
+                if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
+                    box->dismiss();
+                if (open)
+                    open();
+            };
+        }
+
+        setSize (260, choices.isEmpty() ? 266 : 236);
     }
 
     void paint (juce::Graphics& g) override
     {
         g.fillAll (Theme::bgPanel);
+        g.setColour (Theme::border.withAlpha (0.6f));
+        g.drawHorizontalLine (dividerY, 10.0f, (float) getWidth() - 10.0f);
     }
 
     void resized() override
     {
-        auto b = getLocalBounds().reduced (10);
-        label.setBounds (b.removeFromTop (20));
+        auto b = getLocalBounds().reduced (12, 10);
+        levelLabel.setBounds (b.removeFromTop (16));
+        slider.setBounds (b.removeFromTop (26));
         b.removeFromTop (4);
-        slider.setBounds (b.removeFromTop (28));
-        b.removeFromTop (6);
         accentToggle.setBounds (b.removeFromTop (22));
+        recordingOnlyToggle.setBounds (b.removeFromTop (22));
+
+        b.removeFromTop (6);
+        dividerY = b.getY();
+        b.removeFromTop (8);
+
+        outputLabel.setBounds (b.removeFromTop (16));
+        outputBox.setBounds (b.removeFromTop (24));
+        b.removeFromTop (4);
+        hint.setBounds (b.removeFromTop (choices.isEmpty() ? 44 : 30));
+
+        if (choices.isEmpty())
+            settingsButton.setBounds (b.removeFromTop (24).removeFromLeft (130));
     }
 
 private:
     AudioEngineManager& audioEngine;
+    juce::StringArray  choices;
+    juce::Label        levelLabel, outputLabel, hint;
     juce::Slider       slider;
-    juce::Label        label;
-    juce::ToggleButton accentToggle;
+    juce::ToggleButton accentToggle, recordingOnlyToggle;
+    juce::ComboBox     outputBox;
+    juce::TextButton   settingsButton;
+    int dividerY = 0;
 };
