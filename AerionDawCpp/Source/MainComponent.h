@@ -6,7 +6,6 @@
 #include "AIManager.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
-#include "Views/ConsolePanel.h"
 #include "Export/MixdownExportDialog.h"
 #include "UI/GraphicsEngine.h"
 #include "UI/UiScale.h"
@@ -269,7 +268,7 @@ private:
     PanelCollapseBtn inspectorToggle { true  };
     PanelCollapseBtn browserToggle   { false };
 
-    enum class BottomPanel { Mixer, PianoRoll, Console };
+    enum class BottomPanel { Mixer, PianoRoll };
     BottomPanel bottomPanel = BottomPanel::Mixer;
     std::unique_ptr<PianoRollEditor> embeddedPianoRoll;
     tracktion::MidiClip* embeddedClip = nullptr;
@@ -279,14 +278,12 @@ private:
     void closeEmbeddedPianoRoll();
     juce::TextButton tabMixer     { "MIXER" };
     juce::TextButton tabPianoRoll { "PIANO ROLL" };
-    juce::TextButton tabConsole   { "CONSOLE" };
     juce::TextButton tabInserts   { "INSERTS" };
     // Clicking the shown tab again folds the panel away (the insert bar can stay).
     bool bottomPanelCollapsed = false;
 
     // The insert bar (plugin overview): the selected track's plugins, under the
     // Mixer or Piano Roll or on its own; as tall as the user drags it.
-    static constexpr const char* kInsertBarShownKey  = "insertRackShown";
     static constexpr const char* kInsertBarHeightKey = "insertBar.height";
     InsertRack       insertBar { audioEngine };
     InsertBarResizer insertBarResizer { *this };
@@ -297,8 +294,28 @@ private:
     void saveInsertBarHeight();
 
     std::unique_ptr<PluginOverviewWindow> pluginOverviewWindow;
-    void showPluginOverview();
-    ConsolePanel consolePanel;
+    void showPluginOverview();     // detaches the insert bar into its own window
+    void dockInsertBar (bool show); // closes that window; shows the bar docked if asked
+    bool insertBarDetached          = false;
+    bool insertBarShownBeforeDetach = false;
+
+    // The Piano Roll tab with no clip open: a hint, and a button that makes a
+    // MIDI clip on the selected MIDI track.
+    struct PianoRollEmptyState : public juce::Component
+    {
+        PianoRollEmptyState();
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void update (tracktion::Track* selected);
+        juce::TextButton newClipBtn { "NEW MIDI CLIP" };
+        bool midiTrackSelected = false;
+    };
+    PianoRollEmptyState pianoRollEmpty;
+    /** The PIANO ROLL tab: opens the selected track's MIDI clip (the one under the
+        playhead, else its first), or shows the empty state. */
+    void showPianoRollTab (bool toggleIfShown);
+    tracktion::MidiClip* findMidiClipFor (tracktion::Track*);
+    void createMidiClipOnSelectedTrack();
 
     static constexpr int kInspectorW = 260;
     static constexpr int kBrowserW   = 270;

@@ -100,7 +100,7 @@ public:
         opts.dialogTitle = "Insert Multiple Media Items";
         opts.dialogBackgroundColour = Theme::bgPanel;
         opts.escapeKeyTriggersCloseButton = true;
-        opts.useNativeTitleBar = true;
+        opts.useNativeTitleBar = Theme::nativeTitleBars;
         opts.resizable = false;
         opts.launchAsync();
     }

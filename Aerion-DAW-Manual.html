@@ -450,7 +450,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <div class="r-insp"><span class="tag">3</span>INSPECTOR</div>
       <div class="r-time"><span class="tag">4</span>TIMELINE<div class="ruler"></div><div class="lane"></div><div class="lane b"></div><div class="lane c"></div><div class="lane"></div></div>
       <div class="r-brow"><span class="tag">5</span>BROWSER</div>
-      <div class="r-bott"><span class="tag">6</span>MIXER · PIANO ROLL · CONSOLE<div class="strips"><i style="--h:62%"></i><i style="--h:48%"></i><i style="--h:71%"></i><i style="--h:35%"></i><i style="--h:58%"></i><i style="--h:80%"></i></div></div>
+      <div class="r-bott"><span class="tag">6</span>MIXER · PIANO ROLL · INSERTS<div class="strips"><i style="--h:62%"></i><i style="--h:48%"></i><i style="--h:71%"></i><i style="--h:35%"></i><i style="--h:58%"></i><i style="--h:80%"></i></div></div>
       <div class="r-trans"><span class="tag">7</span>SR · BUF · CPU &nbsp;|&nbsp; ⏮ ⏭ ■ ▶ ● ⟲ &nbsp;|&nbsp; TEMPO · TIME SIG</div>
     </div>
   </figure>
@@ -460,7 +460,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><b>3</b><span><strong>Inspector.</strong> Settings for the selected track: input, monitoring, quick filters, devices, sends and its fader.</span></li>
     <li><b>4</b><span><strong>Timeline.</strong> The arrangement: ruler, tempo and time-signature lanes, track headers on the left and clips on the right.</span></li>
     <li><b>5</b><span><strong>Browser.</strong> Your plugins, your audio files with preview, and the Cloud tab.</span></li>
-    <li><b>6</b><span><strong>Bottom panel.</strong> Tabs for the Mixer, the Piano Roll and the Console. Drag its top edge to make it taller.</span></li>
+    <li><b>6</b><span><strong>Bottom panel.</strong> Tabs for the Mixer and the Piano Roll, and INSERTS for the insert bar. Drag the grip above it to make it taller.</span></li>
     <li><b>7</b><span><strong>Transport bar.</strong> Audio status, playback buttons, tempo and time signature.</span></li>
   </ul>
 
@@ -828,7 +828,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Record</strong> from a MIDI keyboard on an armed MIDI track (see <a href="#recording">Recording</a>).</li>
     <li><strong>Double-click</strong> an empty spot on a MIDI track to create a 2-bar MIDI clip there.</li>
   </ul>
-  <p><strong>Double-click a MIDI clip</strong> to open it in the Piano Roll, in the bottom panel. Its <span class="ui">DETACH</span> button moves the Piano Roll into its own window. A white line shows the playhead, and with Follow Playback on the Piano Roll keeps it in view (see <a href="#transport">Transport &amp; navigation</a>).</p>
+  <p><strong>Double-click a MIDI clip</strong> to open it in the Piano Roll, in the bottom panel, or select a track and click the <span class="ui">PIANO ROLL</span> tab: it opens the clip under the playhead, or the track's first clip. On a MIDI track with no clip yet, <span class="ui">NEW MIDI CLIP</span> makes a one-bar clip at the playhead. The Piano Roll's <span class="ui">DETACH</span> button moves the Piano Roll into its own window. A white line shows the playhead, and with Follow Playback on the Piano Roll keeps it in view (see <a href="#transport">Transport &amp; navigation</a>).</p>
 
   <h3>Notes</h3>
   <div class="table-wrap"><table>
@@ -927,7 +927,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   </div>
 
   <h3>The insert bar and Plugin Overview</h3>
-  <p>The insert bar shows the selected track's plugins side by side, in the order they process the sound, with each plugin's own window working inside the bar. Click the <span class="ui">INSERTS</span> tab next to MIXER, PIANO ROLL and CONSOLE to show or hide it. It works on its own or together with the Mixer, the Piano Roll or the Console. Select another track, in the Mixer or the arrangement, and the bar follows it.</p>
+  <p>The insert bar shows the selected track's plugins side by side, in the order they process the sound, with each plugin's own window working inside the bar. Click the <span class="ui">INSERTS</span> tab next to MIXER and PIANO ROLL to show or hide it. It works on its own or together with the Mixer or the Piano Roll. Select another track, in the Mixer or the arrangement, and the bar follows it.</p>
   <ul>
     <li><strong>Size:</strong> drag the grip above the bar. Every plugin is fitted to the bar's height: plugins that can be resized or scaled grow and shrink with it; one that can do neither keeps its own size, and if it is taller than the bar it offers <span class="ui">OPEN ITS WINDOW</span>.</li>
     <li><strong>Scrolling:</strong> when the chain is wider than the bar, use the scroll bar under it or the mouse wheel over a plugin's header or a gap.</li>
@@ -935,7 +935,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Aerion's built-in plugins</strong> show eight knobs instead of a window. Drag a knob up or down (hold <kbd>Shift</kbd> for fine steps), use the mouse wheel, or double-click to reset it. Right-click a knob to choose which parameter it shows, put it back or MIDI-learn it; your choices are saved with the project.</li>
   </ul>
   <p><strong>Drag and drop.</strong> Drag a plugin from the Browser into the bar: a line shows where it goes in the chain. Drag a plugin by its header to move it within the chain. You can also drop a plugin from the Browser anywhere on a track in the arrangement, its header or its clips, or on a Mixer strip; with the insert bar open, it then opens in the bar.</p>
-  <p><strong>Plugin Overview</strong> is the same view in a window of its own, which you size as you like; plugins follow its size. Open it from the <span class="ui">CHANNEL</span> panel on the transport bar, by double-clicking an empty part of a track's header, with <span class="menu">View › Plugin Overview</span>, or with <span class="ui">OPEN WINDOW</span> on the insert bar. A plugin can show its window in one place at a time: when the bar and the window show the same track, one of them offers <span class="ui">SHOW HERE</span>.</p>
+  <p><strong>Plugin Overview</strong> is the insert bar detached into a window of its own, which you size as you like; plugins follow its size. Click <span class="ui">DETACH</span> on the insert bar, or open it from the <span class="ui">CHANNEL</span> panel on the transport bar, by double-clicking an empty part of a track's header, or with <span class="menu">View › Plugin Overview</span>. <span class="ui">DOCK</span> in the window, or closing it, puts the bar back where it was.</p>
 
   <h3>The strip's right-click menu</h3>
   <ul>
@@ -1188,7 +1188,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li>Click <span class="ui">RESCAN</span> in the Browser's Plugins tab.</li>
     <li>Check it's a format Aerion hosts: VST3, or Audio Unit on macOS. VST2 and CLAP plugins aren't supported.</li>
-    <li>A plugin that crashed during the scan is skipped. The <span class="ui">Console</span> tab lists it.</li>
+    <li>A plugin that crashed during the scan is skipped. Aerion's log lists it (see <em>Aerion's log</em> below).</li>
   </ul>
 
   <h3>An update doesn't work</h3>
@@ -1199,8 +1199,8 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li>On Windows, if the installer says Aerion is still running, close it (and, in Task Manager, any <em>Aerion DAW</em> left without a window, such as a plugin scan), then click <span class="ui">Retry</span>.</li>
   </ul>
 
-  <h3>The Console</h3>
-  <p>The <span class="ui">Console</span> tab in the bottom panel shows Aerion's log as it happens: device changes, plugin scans, warnings and errors. It is the first place to look when something doesn't work.</p>
+  <h3>Aerion's log</h3>
+  <p>Aerion writes a log of device changes, plugin scans, warnings and errors to <code class="path">aerion.log</code>, in <code class="path">%APPDATA%\AerionDAW</code> on Windows and <code class="path">~/Library/AerionDAW</code> on macOS. It is the first place to look when something doesn't work.</p>
 
   <h3>Crash reports</h3>
   <p>If Aerion crashes, it writes a report folder: what went wrong, where, the session's log and, on Windows, a memory dump. The next start tells you and offers to show it.</p>

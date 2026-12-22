@@ -59,6 +59,8 @@ public:
 
     /** In the main window: opens the Plugin Overview window (unset: no button). */
     std::function<void()> onOpenOverviewWindow;
+    /** In its own window: docks the bar back into the main window (unset: no button). */
+    std::function<void()> onDock;
 
     explicit InsertRack (AudioEngineManager& ae, bool inOwnWindow = false)
         : audioEngine (ae), ownWindow (inOwnWindow)
@@ -315,8 +317,16 @@ public:
     //==========================================================================
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (getTrack() != nullptr && overviewBtn.contains (e.getPosition()) && onOpenOverviewWindow)
+        if (! overviewBtn.contains (e.getPosition()))
+            return;
+        if (ownWindow)
+        {
+            if (onDock) onDock();
+        }
+        else if (getTrack() != nullptr && onOpenOverviewWindow)
+        {
             onOpenOverviewWindow();
+        }
     }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
@@ -1143,10 +1153,10 @@ private:
         g.drawText (ownWindow ? "CHANNEL" : "INSERTS", header.removeFromLeft (ownWindow ? 70 : 60),
                     juce::Justification::centredLeft, false);
 
-        if (! ownWindow && onOpenOverviewWindow && track != nullptr)
+        if ((! ownWindow && onOpenOverviewWindow && track != nullptr) || (ownWindow && onDock))
         {
-            overviewBtn = header.removeFromRight (90).withSizeKeepingCentre (90, 17);
-            drawPill (g, overviewBtn, "OPEN WINDOW", false, Theme::active);
+            overviewBtn = header.removeFromRight (70).withSizeKeepingCentre (70, 17);
+            drawPill (g, overviewBtn, ownWindow ? "DOCK" : "DETACH", false, Theme::active);
             header.removeFromRight (8);
         }
 
@@ -1669,7 +1679,8 @@ private:
             {
                 Accessibility::Control c;
                 c.id = "rack:window";
-                c.title = "Open the Plugin Overview window";
+                c.title = ownWindow ? "Dock the insert bar back into the main window"
+                                    : "Detach the insert bar into its own window";
                 c.role = Accessibility::Role::button;
                 c.bounds = overviewBtn;
                 c.press = [this, at = overviewBtn.getCentre()] { Accessibility::clickAt (*this, at); };

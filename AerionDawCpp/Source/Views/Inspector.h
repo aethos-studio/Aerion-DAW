@@ -366,7 +366,9 @@ public:
             m.addSubMenu ("Audio Input",     audioMenu);
             m.addSubMenu ("MIDI Controller", midiMenu);
 
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+            m.showMenuAsync (juce::PopupMenu::Options()
+                                 .withTargetScreenArea (localAreaToGlobal (inputRoutingBounds))
+                                 .withMinimumWidth (inputRoutingBounds.getWidth()),
                 [this](int r) {
                     if (selectedTrack == nullptr) { repaint(); return; }
                     if (r == kAudioAll)

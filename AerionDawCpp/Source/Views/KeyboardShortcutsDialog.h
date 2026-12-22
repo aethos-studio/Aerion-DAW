@@ -364,7 +364,7 @@ public:
         o.dialogTitle                  = "Keyboard Shortcuts";
         o.dialogBackgroundColour       = Theme::bgPanel;
         o.escapeKeyTriggersCloseButton = true;
-        o.useNativeTitleBar            = true;
+        o.useNativeTitleBar            = Theme::nativeTitleBars;
         o.resizable                    = false;
         o.launchAsync();
     }

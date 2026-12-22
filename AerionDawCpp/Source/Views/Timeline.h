@@ -832,7 +832,8 @@ public:
             menu.addItem (1, "Remove time signature change");
         }
 
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+        const auto mouse = juce::Desktop::getMousePosition();
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ mouse.x, mouse.y, 1, 1 }),
             [this, beat, existingIndex](int result)
             {
                 if (result == 1 && existingIndex > 0)

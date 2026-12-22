@@ -132,7 +132,7 @@ public:
         opts.dialogTitle = "About Aerion DAW";
         opts.dialogBackgroundColour = juce::Colour (0xff0c0f14);
         opts.escapeKeyTriggersCloseButton = true;
-        opts.useNativeTitleBar = true;
+        opts.useNativeTitleBar = Theme::nativeTitleBars;
         opts.resizable = false;
         opts.launchAsync();
     }

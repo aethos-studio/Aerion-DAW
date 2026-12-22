@@ -5,6 +5,14 @@
 // This is intentionally lightweight and header-only for now.
 namespace Theme
 {
+    // Window title bars: on Windows and Linux Aerion draws its own, so plugin
+    // windows and dialogs match the main window; macOS keeps the system's.
+   #if JUCE_MAC
+    inline constexpr bool nativeTitleBars = true;
+   #else
+    inline constexpr bool nativeTitleBars = false;
+   #endif
+
     // ---- Color tokens -------------------------------------------------------
     inline const juce::Colour bgBase        = juce::Colour::fromString ("#ff080a0e"); // Deep charcoal
     inline const juce::Colour bgPanel       = juce::Colour::fromString ("#ff11141a"); // Panel base

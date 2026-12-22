@@ -241,7 +241,6 @@ public:
         // even when the header is outside the repainted area.
         const auto header = getLocalBounds().removeFromTop (kHeaderH);
         detachBtn = header.withLeft (header.getRight() - 72).reduced (4, 4);
-        rackBtn   = detachBtn.withX (detachBtn.getX() - 72);
 
         if (g.clipRegionIntersects (header.withHeight (kHeaderH + 1)))
         {
@@ -250,7 +249,7 @@ public:
             g.drawLine(0.0f, (float)kHeaderH, (float)getWidth(), (float)kHeaderH);
             g.setColour(Theme::active);
             g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-            g.drawText("CONSOLE", 16, 0, 100, kHeaderH, juce::Justification::centredLeft);
+            g.drawText("MIXER", 16, 0, 100, kHeaderH, juce::Justification::centredLeft);
 
             // Detach / dock button.
             g.setColour(Theme::surface);
@@ -260,9 +259,6 @@ public:
             g.setColour(Theme::active);
             g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
             g.drawText(detached ? juce::String("DOCK") : juce::String("POP OUT"), detachBtn, juce::Justification::centred);
-
-            // Insert rack toggle.
-            drawPill (g, rackBtn, "INSERTS", rackShown, Theme::active);
         }
 
         auto tracks = audioEngine.getMixerTracks();
@@ -758,11 +754,6 @@ public:
                 return;
             }
 
-            if (rackBtn.contains (e.getPosition())) {
-                setRackShown (! rackShown);
-                return;
-            }
-
             if (e.mods.isPopupMenu())
             {
                 for (auto& hit : stripHits)
@@ -1012,15 +1003,6 @@ private:
         detach.bounds = detachBtn;
         detach.press = [this] { if (onDetachRequested) onDetachRequested(); };
         controls.push_back (detach);
-
-        Accessibility::Control rackToggle;
-        rackToggle.id = "rack";
-        rackToggle.title = "Insert rack";
-        rackToggle.role = Accessibility::Role::toggle;
-        rackToggle.bounds = rackBtn;
-        rackToggle.isOn = [this] { return rackShown; };
-        rackToggle.press = [this] { setRackShown (! rackShown); };
-        controls.push_back (rackToggle);
 
         for (auto& hit : stripHits)
         {

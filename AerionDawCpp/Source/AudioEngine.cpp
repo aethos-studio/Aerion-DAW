@@ -5,6 +5,7 @@
 #include "Export/MixdownExportJob.h"
 #include "Audio/OutputTap.h"
 #include "Audio/ClipGainEnvelope.h"
+#include "UI/ThemeTokens.h"
 
 namespace te = tracktion;
 
@@ -252,10 +253,12 @@ namespace
     {
     public:
         AerionPluginWindow (te::Plugin& p)
-            : DocumentWindow (p.getName(), juce::Colours::black, DocumentWindow::closeButton, true),
+            : DocumentWindow (p.getName(), Theme::bgBase, DocumentWindow::closeButton, true),
               plugin (p)
         {
-            setUsingNativeTitleBar (true);
+            setUsingNativeTitleBar (Theme::nativeTitleBars);
+            setTitleBarHeight (28);
+            setColour (DocumentWindow::textColourId, Theme::textMain);
             getConstrainer()->setMinimumOnscreenAmounts (0x10000, 50, 30, 50);
             setResizeLimits (100, 50, 4000, 4000);
             recreateEditor();
