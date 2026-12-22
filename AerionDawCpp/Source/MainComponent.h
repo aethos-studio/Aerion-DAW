@@ -4,6 +4,7 @@
 #include "AudioEngine.h"
 #include "GoogleDriveClient.h"
 #include "AI/InferenceService.h"
+#include "AI/ModelRegistry.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
 #include "Export/MixdownExportDialog.h"
@@ -244,6 +245,7 @@ private:
     AudioEngineManager audioEngine;
     GoogleDriveClient driveClient;
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
+    Aerion::AI::ModelRegistry localModels;  // downloaded on demand (Audio > Local AI Models...)
     ProjectData projectData;
 
     DAWMenuBar menuBar;
@@ -359,6 +361,8 @@ private:
     void showMidiMappings();
     std::unique_ptr<ControlSurfacesWindow> controlSurfacesWindow;
     void showControlSurfaces();
+    std::unique_ptr<ModelManagerWindow> modelManagerWindow;
+    void showModelManager();
     std::unique_ptr<LoudnessWindow> loudnessWindow;
     void showLoudnessMeter();
 

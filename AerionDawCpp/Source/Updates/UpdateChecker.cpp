@@ -1,4 +1,5 @@
 #include "UpdateChecker.h"
+#include "Downloader.h"
 
 #if JUCE_MAC
  #include <spawn.h>
@@ -286,84 +287,30 @@ juce::File getDownloadFolder()
                .getChildFile ("Updates");
 }
 
+namespace
+{
+    Downloads::Request requestFor (const Asset& asset)
+    {
+        Downloads::Request r;
+        r.url = asset.url;
+        r.size = asset.size;
+        r.sha256 = asset.sha256;
+        r.extraHeaders = requestHeaders();
+        r.what = "update";
+        r.host = "GitHub";
+        return r;
+    }
+}
+
 juce::String download (const Asset& asset, const juce::File& target,
                        const std::function<bool (double)>& onProgress)
 {
-    if (! target.getParentDirectory().createDirectory() || (target.exists() && ! target.deleteFile()))
-        return "Could not write to " + target.getParentDirectory().getFullPathName() + ".";
-
-    int status = 0;
-    const auto options = juce::URL::InputStreamOptions (juce::URL::ParameterHandling::inAddress)
-                             .withExtraHeaders (requestHeaders())
-                             .withConnectionTimeoutMs (15000)
-                             .withStatusCode (&status);
-
-    auto stream = juce::URL (asset.url).createInputStream (options);
-
-    if (stream == nullptr)
-        return "Could not reach GitHub. Check the internet connection and try again.";
-
-    if (status != 200)
-        return "GitHub answered with HTTP " + juce::String (status) + ".";
-
-    bool cancelled = false;
-    {
-        juce::FileOutputStream out (target);
-        if (out.failedToOpen())
-            return "Could not write " + target.getFullPathName() + ".";
-
-        const auto total = asset.size > 0 ? asset.size : stream->getTotalLength();
-        constexpr int chunk = 64 * 1024;
-        juce::HeapBlock<char> buffer (chunk);
-        juce::int64 done = 0;
-
-        for (;;)
-        {
-            const auto n = stream->read (buffer.get(), chunk);
-            if (n <= 0)
-                break;   // finished or dropped; verifyDownload checks the size
-
-            if (! out.write (buffer.get(), (size_t) n))
-                return "Could not write " + target.getFullPathName() + ".";
-
-            done += n;
-            if (onProgress != nullptr && ! onProgress (total > 0 ? (double) done / (double) total : -1.0))
-            {
-                cancelled = true;
-                break;
-            }
-        }
-
-        out.flush();
-        if (out.getStatus().failed())
-            return "Could not write " + target.getFullPathName() + ": " + out.getStatus().getErrorMessage();
-    }
-
-    if (cancelled)
-    {
-        target.deleteFile();
-        return "The download was cancelled.";
-    }
-
-    const auto problem = verifyDownload (target, asset);
-    if (problem.isNotEmpty())
-        target.deleteFile();
-    return problem;
+    return Downloads::download (requestFor (asset), target, onProgress);
 }
 
 juce::String verifyDownload (const juce::File& file, const Asset& asset)
 {
-    if (! file.existsAsFile())
-        return "The update was not saved.";
-
-    if (asset.size > 0 && file.getSize() != asset.size)
-        return "The download is incomplete (" + juce::File::descriptionOfSizeInBytes (file.getSize())
-             + " of " + juce::File::descriptionOfSizeInBytes (asset.size) + "). Try again.";
-
-    if (asset.sha256.isNotEmpty() && juce::SHA256 (file).toHexString() != asset.sha256)
-        return "The update does not match the release's checksum, so it may be damaged. Try again.";
-
-    return {};
+    return Downloads::verify (file, requestFor (asset));
 }
 
 //==============================================================================

@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 1,
+  "comment": "Local AI models (Milestone 7). Each is downloaded on demand and checked against size and sha256. Only models with a clear licence for code and weights belong here; see Documentation/MILESTONE_7.md.",
+  "models": [
+    {
+      "id": "basic-pitch",
+      "name": "Basic Pitch",
+      "feature": "Convert to MIDI",
+      "version": "icassp2022",
+      "file": "nmp.onnx",
+      "url": "https://raw.githubusercontent.com/spotify/basic-pitch/dfb20ef559dff1792e11e022f3f0c7008c1dee6d/basic_pitch/saved_models/icassp_2022/nmp.onnx",
+      "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+      "size": 230444,
+      "source": "Spotify (ICASSP 2022)",
+      "codeLicence": "Apache-2.0",
+      "weightsLicence": "Apache-2.0",
+      "licenceUrl": "https://github.com/spotify/basic-pitch/blob/main/LICENSE"
+    }
+  ]
+}

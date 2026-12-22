@@ -1169,6 +1169,31 @@ int main (int argc, char* argv[])
             writeSnapshot (mixer,     scale, dir.getChildFile ("mixer"     + suffix));
         }
 
+        // Audio > Local AI Models: one model ready, one not downloaded, one with an update.
+        {
+            const juce::TemporaryFile modelsDir;
+            const auto sha = juce::String::repeatedString ("ab", 32);
+            auto entry = [&] (const char* id, const char* name, const char* feature, const char* version, int size, const char* lic)
+            {
+                return juce::String ("{ \"id\": \"") + id + "\", \"name\": \"" + name + "\", \"feature\": \"" + feature
+                     + "\", \"version\": \"" + version + "\", \"file\": \"m.onnx\", \"url\": \"https://example.invalid/m\", \"sha256\": \""
+                     + sha + "\", \"size\": " + juce::String (size) + ", \"source\": \"Test\", \"codeLicence\": \"MIT\", \"weightsLicence\": \"" + lic + "\" }";
+            };
+            const auto manifest = "{ \"models\": [ " + entry ("ready", "Basic Pitch", "Convert to MIDI", "1", 5, "Apache-2.0") + ", "
+                                + entry ("missing", "HTDemucs", "Separate Stems", "1", 84000000, "MIT") + ", "
+                                + entry ("old", "Older Model", "Detect Chords", "2", 1200000, "MIT") + " ] }";
+            Aerion::AI::ModelRegistry registry (manifest, modelsDir.getFile());
+            registry.fileFor ("ready").create();
+            registry.fileFor ("ready").replaceWithText ("12345");
+            modelsDir.getFile().getChildFile ("old/1/m.onnx").create();
+            modelsDir.getFile().getChildFile ("old/1/m.onnx").replaceWithText ("x");
+
+            ModelManagerWindow::Content models (registry);
+            models.setBounds (0, 0, 580, 392);
+            for (float scale : { 1.0f, 1.25f })
+                writeSnapshot (models, scale, dir.getChildFile (scale > 1.0f ? "model_manager_125.png" : "model_manager_100.png"));
+        }
+
         // A wide transport bar shows every readout.
         transport.setBounds (0, 0, 1700, 60);
         for (float scale : { 1.0f, 1.5f })

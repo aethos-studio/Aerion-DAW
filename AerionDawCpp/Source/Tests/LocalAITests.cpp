@@ -238,3 +238,154 @@ public:
 };
 
 static LocalAITests localAITests;
+
+//==============================================================================
+#include "../AI/ModelRegistry.h"
+#include "../AI/OnnxRuntime.h"
+#include "../Updates/Downloader.h"
+
+class ModelRegistryTests final : public juce::UnitTest
+{
+public:
+    ModelRegistryTests() : juce::UnitTest ("Local AI models", "Aerion") {}
+
+    static juce::String manifestFor (const juce::String& sha, juce::int64 size, const juce::String& version = "1",
+                                     const juce::String& file = "m.onnx")
+    {
+        return R"({ "models": [ { "id": "test", "name": "Test", "feature": "Testing", "version": ")" + version
+             + R"(", "file": ")" + file + R"(", "url": "https://example.invalid/m.onnx", "sha256": ")" + sha
+             + R"(", "size": )" + juce::String (size) + R"(, "codeLicence": "MIT", "weightsLicence": "MIT" } ] })";
+    }
+
+    void runTest() override
+    {
+        const auto sha = juce::String::repeatedString ("ab", 32);
+
+        beginTest ("the embedded manifest lists Basic Pitch with a checksum and licence");
+        {
+            juce::String error;
+            auto models = Aerion::AI::ModelRegistry::parseManifest (Aerion::AI::ModelRegistry::embeddedManifest(), &error);
+            expect (error.isEmpty(), error);
+            expect (! models.empty());
+            bool found = false;
+            for (auto& m : models)
+                if (m.id == "basic-pitch")
+                {
+                    found = true;
+                    expectEquals (m.sha256.length(), 64);
+                    expect (m.size > 0 && m.url.startsWith ("https://"));
+                    expectEquals (m.weightsLicence, juce::String ("Apache-2.0"));
+                }
+            expect (found);
+        }
+
+        beginTest ("incomplete or unsafe manifest entries are left out");
+        {
+            juce::String error;
+            expect (Aerion::AI::ModelRegistry::parseManifest (manifestFor (sha, 10), &error).size() == 1);
+            expect (Aerion::AI::ModelRegistry::parseManifest (manifestFor ("abc", 10), &error).empty(), "short checksum");
+            expect (error.contains ("test"));
+            expect (Aerion::AI::ModelRegistry::parseManifest (manifestFor (sha, 0)).empty(), "no size");
+            expect (Aerion::AI::ModelRegistry::parseManifest (manifestFor (sha, 10, "1", "../evil.dll")).empty(), "path in the file name");
+            expect (Aerion::AI::ModelRegistry::parseManifest (manifestFor (sha, 10, "..")).empty(), "path in the version");
+            expect (Aerion::AI::ModelRegistry::parseManifest ("not json").empty());
+        }
+
+        beginTest ("status follows the files: missing, ready, outdated, removed");
+        {
+            const juce::TemporaryFile tempDir;
+            const auto dir = tempDir.getFile();
+            using S = Aerion::AI::ModelStatus;
+
+            Aerion::AI::ModelRegistry registry (manifestFor (sha, 5, "2"), dir);
+            expect (registry.status ("test") == S::missing);
+            expect (registry.fileFor ("test") == dir.getChildFile ("test/2/m.onnx"));
+
+            // An older version only: an update is available.
+            dir.getChildFile ("test/1/m.onnx").create();
+            dir.getChildFile ("test/1/m.onnx").replaceWithText ("old");
+            expect (registry.status ("test") == S::outdated);
+
+            // The current version with the wrong size does not count.
+            registry.fileFor ("test").create();
+            registry.fileFor ("test").replaceWithText ("12");
+            expect (registry.status ("test") == S::outdated);
+
+            registry.fileFor ("test").replaceWithText ("12345");
+            expect (registry.status ("test") == S::ready);
+            expect (registry.isReady ("test"));
+
+            expect (registry.remove ("test"));
+            expect (! dir.getChildFile ("test").exists());
+            expect (registry.status ("test") == S::missing);
+            expect (registry.status ("unknown") == S::missing);
+        }
+
+        beginTest ("a download is kept only when its size and SHA-256 match");
+        {
+            const juce::TemporaryFile tempDir;
+            const auto dir = tempDir.getFile();
+            dir.createDirectory();
+            const auto source = dir.getChildFile ("source.bin");
+            source.replaceWithText ("model weights");
+
+            Downloads::Request r;
+            r.url = juce::URL (source).toString (false);
+            r.size = source.getSize();
+            r.sha256 = juce::SHA256 (source).toHexString();
+            r.what = "model";
+
+            const auto target = dir.getChildFile ("models/test/1/m.onnx");
+            double lastProgress = -2.0;
+            auto error = Downloads::download (r, target, [&] (double p) { lastProgress = p; return true; });
+            expect (error.isEmpty(), error);
+            expectEquals (target.loadFileAsString(), juce::String ("model weights"));
+            expectWithinAbsoluteError (lastProgress, 1.0, 1.0e-9);
+            expect (! target.getSiblingFile ("m.onnx.part").exists());
+
+            // A wrong checksum: nothing is left at the target or as .part.
+            target.deleteFile();
+            r.sha256 = juce::String::repeatedString ("0", 64);
+            error = Downloads::download (r, target, {});
+            expect (error.contains ("checksum"), error);
+            expect (! target.exists());
+            expect (! target.getSiblingFile ("m.onnx.part").exists());
+
+            // Cancelled from the progress callback.
+            r.sha256 = juce::SHA256 (source).toHexString();
+            error = Downloads::download (r, target, [] (double) { return false; });
+            expectEquals (error, Downloads::cancelledMessage());
+            expect (! target.exists());
+        }
+
+        beginTest ("Basic Pitch loads in ONNX Runtime (if downloaded)");
+        {
+            Aerion::AI::ModelRegistry registry;
+            if (! registry.isReady ("basic-pitch") || ! Aerion::AI::OnnxRuntime::expectedLibrary().existsAsFile())
+            {
+                logMessage ("Basic Pitch is not downloaded; skipped.");
+            }
+            else
+            {
+               #if AERION_LOCAL_AI
+                try
+                {
+                    Aerion::AI::OnnxSession session (registry.fileFor ("basic-pitch"), 1);
+                    const auto inputs = session.inputNames(), outputs = session.outputNames();
+                    expectEquals ((int) inputs.size(), 1);
+                    expectEquals ((int) outputs.size(), 3);   // contour, note, onset
+                    juce::StringArray names;
+                    for (auto& n : outputs) names.add (n);
+                    logMessage ("Basic Pitch: input " + juce::String (inputs[0]) + ", outputs " + names.joinIntoString (", "));
+                }
+                catch (const std::exception& e)
+                {
+                    expect (false, juce::String ("Basic Pitch did not load: ") + e.what());
+                }
+               #endif
+            }
+        }
+    }
+};
+
+static ModelRegistryTests modelRegistryTests;

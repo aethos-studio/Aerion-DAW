@@ -66,6 +66,7 @@ public:
     std::function<void()> onNudgeLeft, onNudgeRight, onTrimLeft, onTrimRight, onDeleteEvent;
     std::function<void()> onRescanPlugins, onTogglePdc;
     std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowControlSurfaces, onShowLoudnessMeter;
+    std::function<void()> onShowLocalAIModels;
     std::function<void()> onShowPluginOverview;
     std::function<void()> onToggleAutoCrossfade;
     std::function<void()> onToggleAutomationFollowsClips;
@@ -634,6 +635,8 @@ private:
         m.addItem (5, "MIDI Learn", true, midiLearnOn);
         m.addItem (6, "MIDI Mappings...");
         m.addItem (8, "Control Surfaces...");
+        m.addSeparator();
+        m.addItem (9, "Local AI Models...");
         return m;
     }
 
@@ -646,6 +649,7 @@ private:
         if (r == 5 && onToggleMidiLearn)     onToggleMidiLearn();
         if (r == 6 && onShowMidiMappings)    onShowMidiMappings();
         if (r == 8 && onShowControlSurfaces) onShowControlSurfaces();
+        if (r == 9 && onShowLocalAIModels)   onShowLocalAIModels();
         if (r == 7 && onToggleAutomationFollowsClips) onToggleAutomationFollowsClips();
         if (r >= 1000 && onAutoCrossfadeMaxChanged) onAutoCrossfadeMaxChanged (r - 1000);
     }

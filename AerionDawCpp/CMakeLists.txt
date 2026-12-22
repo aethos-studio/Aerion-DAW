@@ -193,6 +193,8 @@ juce_add_binary_data(AerionDawResources
         Resources/Icons/aerion_transport_rewind.svg
         Resources/Icons/aerion_transport_forward.svg
         Resources/Icons/aerion_transport_loop.svg
+        # Local AI model list (Source/AI/ModelRegistry.cpp).
+        Resources/LocalAI/models.json
         # The user manual (Help > User Manual), kept at the repository root.
         ../Aerion-DAW-Manual.html
 )
@@ -232,6 +234,9 @@ target_sources(AerionDaw PRIVATE
     Source/AI/OnnxRuntime.cpp
     Source/AI/InferenceService.h
     Source/AI/InferenceService.cpp
+    Source/AI/ModelRegistry.h
+    Source/AI/ModelRegistry.cpp
+    Source/Views/ModelManagerWindow.h
     Source/Export/MixdownExportDialog.h
     Source/Export/MixdownExportDialog.cpp
     Source/Export/MixdownExportJob.h
@@ -239,6 +244,8 @@ target_sources(AerionDaw PRIVATE
     Source/Export/WaveformPreviewComponent.h
     Source/Updates/UpdateChecker.h
     Source/Updates/UpdateChecker.cpp
+    Source/Updates/Downloader.h
+    Source/Updates/Downloader.cpp
     Source/Updates/UpdateDialog.h
     Source/Updates/Updater.h
 )
@@ -467,6 +474,10 @@ if (AERION_BUILD_TESTS)
         Source/AI/OnnxRuntime.cpp
         Source/AI/InferenceService.h
         Source/AI/InferenceService.cpp
+        Source/AI/ModelRegistry.h
+        Source/AI/ModelRegistry.cpp
+        Source/Updates/Downloader.h
+        Source/Updates/Downloader.cpp
         Source/Tests/LocalAITests.cpp
     )
     aerion_use_local_ai(AerionTests TRUE)
@@ -520,6 +531,9 @@ if (AERION_BUILD_TESTS)
         Source/Audio/OutputAnalysers.cpp
         Source/ScannerProcesses.cpp
         Source/Updates/UpdateChecker.cpp
+        Source/Updates/Downloader.cpp
+        Source/AI/OnnxRuntime.cpp
+        Source/AI/ModelRegistry.cpp
         Source/PluginFaultGuard.cpp
         Source/GoogleDriveClient.cpp
         Source/AerionTooltipWindow.cpp
@@ -547,6 +561,7 @@ if (AERION_BUILD_TESTS)
     )
 
     target_compile_features(AerionBench PRIVATE cxx_std_20)
+    aerion_use_local_ai(AerionBench FALSE)
 
     target_compile_definitions(AerionBench PRIVATE
         JUCE_PLUGINHOST_VST3=1

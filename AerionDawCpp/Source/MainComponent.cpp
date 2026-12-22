@@ -189,6 +189,7 @@ MainComponent::MainComponent()
     menuBar.onToggleMidiLearn     = [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); };
     menuBar.onShowMidiMappings    = [this] { showMidiMappings(); };
     menuBar.onShowControlSurfaces = [this] { showControlSurfaces(); };
+    menuBar.onShowLocalAIModels   = [this] { showModelManager(); };
     menuBar.onShowLoudnessMeter   = [this] { showLoudnessMeter(); };
     toolbar.onStopMidiLearn    = [this] { audioEngine.setMidiLearnActive (false); };
     audioEngine.onMidiLearnChanged = [this]
@@ -896,6 +897,7 @@ MainComponent::~MainComponent()
     audioEngine.onMidiLearnChanged = nullptr;
     midiMappingsWindow = nullptr;
     controlSurfacesWindow = nullptr;
+    modelManagerWindow = nullptr;
     loudnessWindow = nullptr;
     pluginOverviewWindow = nullptr;
     closeEmbeddedPianoRoll();
@@ -1181,6 +1183,21 @@ void MainComponent::showControlSurfaces()
 
     controlSurfacesWindow->refresh();
     controlSurfacesWindow->toFront (true);
+}
+
+void MainComponent::showModelManager()
+{
+    if (modelManagerWindow == nullptr)
+        modelManagerWindow = std::make_unique<ModelManagerWindow> (localModels, [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (safe != nullptr)
+                    safe->modelManagerWindow = nullptr;
+            });
+        });
+
+    modelManagerWindow->toFront (true);
 }
 
 void MainComponent::setInsertBarShown (bool shown)

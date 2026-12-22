@@ -8,6 +8,8 @@
 #include "../CrashReporter.h"
 #include "../UserManual.h"
 #include "../Updates/UpdateChecker.h"
+#include "../Updates/Downloader.h"
+#include "../AI/ModelRegistry.h"
 
 //==============================================================================
 // Aerion smoke tests (Milestone 5).
@@ -483,6 +485,33 @@ static int crashInto (const juce::File& reportsFolder, const juce::File& logFile
 // "--check-updates <version>": asks GitHub as a build of that version would,
 // then downloads and checks the installer it is offered. Needs the network,
 // so it is a manual check, not part of the test run.
+/** AerionTests --download-model <id>: downloads one Local AI model into the
+    real models folder through the same request and checks the app uses, so the
+    model tests can run against it. Exit code 0 on success. */
+static int downloadModel (const juce::String& id)
+{
+    Aerion::AI::ModelRegistry registry;
+    const auto* m = registry.find (id);
+    if (m == nullptr)
+    {
+        std::cout << "Unknown model: " << id << std::endl;
+        return 2;
+    }
+
+    Downloads::Request r;
+    r.url = m->url;
+    r.size = m->size;
+    r.sha256 = m->sha256;
+    r.what = "model";
+    r.host = juce::URL (m->url).getDomain();
+    r.extraHeaders = "User-Agent: Aerion-DAW";
+
+    const auto target = registry.fileFor (id);
+    const auto error = Downloads::download (r, target, {});
+    std::cout << (error.isEmpty() ? "Downloaded and verified: " + target.getFullPathName() : error) << std::endl;
+    return error.isEmpty() ? 0 : 1;
+}
+
 static int checkUpdatesAs (const juce::String& versionText)
 {
     const auto version = Updates::Version::parse (versionText);
@@ -523,6 +552,9 @@ int main (int argc, char* argv[])
 
     if (argc == 4 && juce::String (argv[1]) == "--crash-into")
         return crashInto (juce::File (juce::String::fromUTF8 (argv[2])), juce::File (juce::String::fromUTF8 (argv[3])));
+
+    if (argc == 3 && juce::String (argv[1]) == "--download-model")
+        return downloadModel (juce::String::fromUTF8 (argv[2]));
 
     if (argc == 3 && juce::String (argv[1]) == "--check-updates")
         return checkUpdatesAs (juce::String::fromUTF8 (argv[2]));
