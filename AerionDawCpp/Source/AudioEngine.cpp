@@ -1423,6 +1423,56 @@ te::AudioTrack* AudioEngineManager::addMidiTrack()
     return t.get();
 }
 
+te::AudioTrack* AudioEngineManager::createMidiTrackFromNotes (te::Track& source, te::TimeRange range,
+                                                              const juce::String& name, const std::vector<ConvertedNote>& notes)
+{
+    if (edit == nullptr || range.getLength() <= te::TimeDuration())
+        return nullptr;
+
+    auto* um = &edit->getUndoManager();
+    um->beginNewTransaction ("Convert to MIDI");
+
+    auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (source, false), nullptr);
+    auto* at = t.get();
+    if (at == nullptr)
+        return nullptr;
+
+    // Set up as addMidiTrack does.
+    at->state.setProperty (IDs::isMidiTrack, true, nullptr);
+    if (at->getLevelMeterPlugin() == nullptr)
+        at->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}),
+                                     at->pluginList.size(), nullptr);
+    applyDefaultMidiMappings (at);
+    at->setName (name);
+
+    if (auto clip = at->insertMIDIClip (name, range, nullptr))
+    {
+        auto& tempo = edit->tempoSequence;
+        auto& seq = clip->getSequence();
+        const auto startBeat = tempo.toBeats (range.getStart());
+        auto beatsAt = [&] (double secs)
+        {
+            return te::BeatPosition() + (tempo.toBeats (range.getStart() + te::TimeDuration::fromSeconds (secs)) - startBeat);
+        };
+
+        for (const auto& n : notes)
+        {
+            const auto from = beatsAt (n.start);
+            const auto to   = beatsAt (n.start + n.length);
+            if (to <= from)
+                continue;
+            seq.addNote (juce::jlimit (0, 127, n.pitch), from, to - from,
+                         juce::jlimit (1, 127, n.velocity), 0, um);
+            for (const auto& [secs, value] : n.pitchWheel)
+                seq.addControllerEvent (beatsAt (secs), te::MidiControllerEvent::pitchWheelType,
+                                        juce::jlimit (0, 16383, value), um);
+        }
+    }
+
+    broadcastChange();
+    return at;
+}
+
 te::FolderTrack* AudioEngineManager::addFolderTrack()
 {
     auto f = edit->insertNewFolderTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr, false);

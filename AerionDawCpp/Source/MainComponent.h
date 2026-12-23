@@ -6,12 +6,14 @@
 #include "AI/InferenceService.h"
 #include "AI/ModelRegistry.h"
 #include "AI/ClipAnalysis.h"
+#include "AI/ClipToMidi.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
 #include "Export/MixdownExportDialog.h"
 #include "UI/GraphicsEngine.h"
 #include "UI/UiScale.h"
 #include "Updates/Updater.h"
+#include "Views/ConvertToMidiDialog.h"
 
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
@@ -248,6 +250,7 @@ private:
     // Declared before the service so they outlive its jobs.
     Aerion::AI::AnalysisCache analysisCache;   // tempo / key results per audio file
     Aerion::AI::ClipAnalysis  clipAnalysis { localAI, analysisCache };
+    Aerion::AI::ClipToMidi    clipToMidi { localAI, analysisCache };
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     Aerion::AI::ModelRegistry localModels;  // downloaded on demand (Audio > Local AI Models...)
     ProjectData projectData;
@@ -371,6 +374,16 @@ private:
     void analyseClip (tracktion::Clip& clip, const juce::String& action);
     void analyseSelectedClip (const juce::String& action);
     void showAnalysisResult (const Aerion::AI::ClipAnalysisResult& result);
+    // Analyse > Convert to MIDI...: asks for the Basic Pitch model if needed,
+    // runs it, then shows the preview dialog.
+    void convertClipToMidi (tracktion::EditItemID clipID);
+    void showConvertToMidi (const Aerion::AI::MidiConversion& conversion);
+    std::unique_ptr<ConvertToMidiDialog> convertToMidiDialog;
+    Aerion::AI::BasicPitch::Settings midiConversionSettings;   // the dialog's last settings
+    // While a Local AI job runs, the toolbar shows its name and progress;
+    // clicking it cancels the job.
+    void updateJobChip();
+    juce::String jobChipText;
     // After a short loop is imported: detect its tempo and, if it differs from
     // the project's, offer Follow Tempo in the toolbar (Audio > Suggest Tempo
     // for Imported Loops turns it off).

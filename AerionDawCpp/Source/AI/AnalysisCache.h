@@ -39,6 +39,10 @@ namespace Aerion::AI
         /** The entry's folder where new results are written (for stems). */
         juce::File folderFor (const juce::String& key) const;
 
+        /** An existing file `name` in the entry, from the project folder or else
+            the fallback; a nonexistent File when there is none. */
+        juce::File findFile (const juce::String& key, const juce::String& name) const;
+
     private:
         juce::File fallbackRoot;
         juce::File projectFolder;

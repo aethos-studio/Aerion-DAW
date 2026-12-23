@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../UIComponents.h"
+#include "../Views/ConvertToMidiDialog.h"
 #include "../UI/GraphicsEngine.h"
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
@@ -1216,6 +1217,45 @@ int main (int argc, char* argv[])
             models.setBounds (0, 0, 580, 392);
             for (float scale : { 1.0f, 1.25f })
                 writeSnapshot (models, scale, dir.getChildFile (scale > 1.0f ? "model_manager_125.png" : "model_manager_100.png"));
+        }
+
+        // Analyse > Convert to MIDI: a melody over held chords, 8 s, one note with a bend.
+        {
+            namespace BP = Aerion::AI::BasicPitch;
+            const int frames = 700;
+            BP::Activations a;
+            a.numFrames = frames;
+            a.note.assign ((size_t) frames * BP::numPitches, 0.0f);
+            a.onset.assign ((size_t) frames * BP::numPitches, 0.0f);
+            a.contour.assign ((size_t) frames * BP::contourBins, 0.0f);
+            auto hold = [&] (int pitch, int from, int to, float level)
+            {
+                for (int t = from; t < to && t < frames; ++t)
+                    a.note[(size_t) (t * BP::numPitches + pitch - BP::lowestPitch)] = level;
+                a.onset[(size_t) (from * BP::numPitches + pitch - BP::lowestPitch)] = 0.9f;
+            };
+            const int melody[] = { 69, 72, 74, 76, 74, 72, 69, 67, 69, 72, 74, 76, 79, 76, 74, 72 };
+            for (int i = 0; i < 16; ++i)
+                hold (melody[i], 2 + i * 43, 2 + i * 43 + 36, 0.45f + 0.04f * (float) (i % 5));
+            const int chords[][3] = { { 57, 60, 64 }, { 53, 57, 60 }, { 48, 52, 55 }, { 55, 59, 62 } };
+            for (int c = 0; c < 4; ++c)
+                for (int n : chords[c])
+                    hold (n, 2 + c * 172, 2 + c * 172 + 165, 0.6f);
+            for (int t = 2 + 12 * 43; t < 2 + 12 * 43 + 36; ++t)
+                a.contour[(size_t) (t * BP::contourBins + 3 * (79 - BP::lowestPitch) + (t % 8 < 4 ? 1 : 0))] = 0.9f;
+
+            Aerion::AI::MidiConversion conversion;
+            conversion.clipName = "Lead Vocal Take 3";
+            conversion.timing.clipLength = 8.0;
+            conversion.timing.sourceLength = 8.0;
+            conversion.activations = std::make_shared<const BP::Activations> (std::move (a));
+            BP::Settings settings;
+            settings.pitchBends = true;
+
+            ConvertToMidiDialog::Content dialog (conversion, settings);
+            dialog.setBounds (0, 0, 720, 432);
+            for (float scale : { 1.0f, 1.25f })
+                writeSnapshot (dialog, scale, dir.getChildFile (scale > 1.0f ? "convert_to_midi_125.png" : "convert_to_midi_100.png"));
         }
 
         // A wide transport bar shows every readout.

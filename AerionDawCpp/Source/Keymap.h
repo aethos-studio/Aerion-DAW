@@ -85,6 +85,7 @@ struct AerionActionCatalog
         // Local AI analysis: no default keys, bind them in Keyboard Shortcuts.
         add ("clip.detectTempo",       "Clip",       "Detect Tempo",         "");
         add ("clip.detectKey",         "Clip",       "Detect Key",           "");
+        add ("clip.convertToMidi",     "Clip",       "Convert to MIDI",      "");
 
         add ("audio.crossfade",        "Audio",      "Force Crossfade",      "X");
 

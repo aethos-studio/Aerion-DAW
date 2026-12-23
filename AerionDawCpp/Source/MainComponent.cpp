@@ -922,6 +922,7 @@ MainComponent::~MainComponent()
     midiMappingsWindow = nullptr;
     controlSurfacesWindow = nullptr;
     modelManagerWindow = nullptr;
+    convertToMidiDialog = nullptr;
     loudnessWindow = nullptr;
     pluginOverviewWindow = nullptr;
     closeEmbeddedPianoRoll();
@@ -1036,6 +1037,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     if (km.matches ("clip.split", key))          { splitClipsAtPlayhead();   return true; }
     if (km.matches ("clip.detectTempo", key))    { analyseSelectedClip ("clip.detectTempo"); return true; }
     if (km.matches ("clip.detectKey", key))      { analyseSelectedClip ("clip.detectKey");   return true; }
+    if (km.matches ("clip.convertToMidi", key))  { analyseSelectedClip ("clip.convertToMidi"); return true; }
 
     if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
     if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
@@ -1211,6 +1213,111 @@ void MainComponent::showControlSurfaces()
     controlSurfacesWindow->toFront (true);
 }
 
+void MainComponent::convertClipToMidi (tracktion::EditItemID clipID)
+{
+    auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipID));
+    if (wave == nullptr)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Convert to MIDI",
+                                                "Convert to MIDI works on audio clips.");
+        return;
+    }
+
+    const auto problem = ModelManagerWindow::runtimeProblem();
+    if (problem.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Convert to MIDI", problem);
+        return;
+    }
+
+    // The model may need downloading first; the clip may be gone by then.
+    localModels.require ("basic-pitch", [safe = juce::Component::SafePointer<MainComponent> (this), clipID] (bool ready)
+    {
+        if (safe == nullptr || ! ready)
+            return;
+        auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), clipID));
+        const auto* model = safe->localModels.find ("basic-pitch");
+        if (w == nullptr || model == nullptr)
+            return;
+
+        safe->analysisCache.setProjectFolder (safe->currentProjectFile.existsAsFile()
+                                                  ? safe->currentProjectFile.getParentDirectory() : juce::File());
+        const auto why = safe->clipToMidi.start (*w, safe->localModels.fileFor ("basic-pitch"), model->version,
+            [safe] (const Aerion::AI::MidiConversion& conversion)
+            {
+                if (safe != nullptr)
+                    safe->showConvertToMidi (conversion);
+            });
+        if (why.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Convert to MIDI", why);
+        safe->updateJobChip();
+    });
+}
+
+void MainComponent::showConvertToMidi (const Aerion::AI::MidiConversion& conversion)
+{
+    if (conversion.error.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                "Convert to MIDI: " + conversion.clipName, conversion.error);
+        return;
+    }
+
+    const auto trackID = conversion.trackID;
+    const auto range = tracktion::TimeRange (tracktion::TimePosition::fromSeconds (conversion.timing.clipStart),
+                                             tracktion::TimeDuration::fromSeconds (conversion.timing.clipLength));
+    const auto name = conversion.clipName + " (MIDI)";
+
+    auto onCreate = [this, trackID, range, name] (const ConvertToMidiDialog::Notes& notes,
+                                                  const Aerion::AI::BasicPitch::Settings& settings)
+    {
+        midiConversionSettings = settings;
+        auto* source = tracktion::findTrackForID (audioEngine.getEdit(), trackID);
+        if (source == nullptr)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Convert to MIDI",
+                                                    "The clip's track was deleted, so there is nowhere to put the MIDI track.");
+            return;
+        }
+        audioEngine.createMidiTrackFromNotes (*source, range, name, notes);
+    };
+
+    auto onClosed = [this]
+    {
+        // The dialog asks to close from its own handlers or its close button; delete it afterwards.
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->convertToMidiDialog = nullptr;
+        });
+    };
+
+    convertToMidiDialog = std::make_unique<ConvertToMidiDialog> (conversion, midiConversionSettings,
+                                                                 std::move (onCreate), std::move (onClosed));
+}
+
+void MainComponent::updateJobChip()
+{
+    auto job = localAI.getRunningJob();
+    if (job == nullptr || job->getProgress().shouldCancel())   // a cancelled job may take a moment to stop
+    {
+        if (jobChipText.isNotEmpty() && toolbar.getHint() == jobChipText)
+            toolbar.setHint ({}, {}, nullptr);   // leave anything else shown there alone
+        jobChipText.clear();
+        return;
+    }
+
+    const double f = job->getProgress().getFraction();
+    const auto text = job->getName().toUpperCase()
+                    + (f >= 0.0 ? " " + juce::String (juce::roundToInt (f * 100.0)) + " %" : juce::String ("..."));
+    if (text == jobChipText && toolbar.getHint() == text)
+        return;
+
+    jobChipText = text;
+    toolbar.setHint (text, job->getName() + " is running on this computer. Click to cancel it.",
+                     [job] { job->cancel(); });
+}
+
 void MainComponent::analyseSelectedClip (const juce::String& action)
 {
     const auto clips = timeline.getSelectedClips();
@@ -1221,6 +1328,12 @@ void MainComponent::analyseSelectedClip (const juce::String& action)
 void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& action)
 {
     using namespace Aerion::AI;
+    if (action == "clip.convertToMidi")
+    {
+        convertClipToMidi (clip.itemID);
+        return;
+    }
+
     const auto kind  = action == "clip.detectTempo" ? ClipAnalysisKind::tempo : ClipAnalysisKind::key;
     const auto title = juce::String (kind == ClipAnalysisKind::tempo ? "Detect Tempo" : "Detect Key");
 
@@ -2332,6 +2445,8 @@ void MainComponent::timerCallback()
     const auto nowMs = juce::Time::getMillisecondCounter();
     const int elapsedMs = lastChoreMs == 0 ? 0 : (int) (nowMs - lastChoreMs);
     lastChoreMs = nowMs;
+
+    updateJobChip();
 
     // Stopped: refresh the transport CPU / buffer readout so it doesn't look frozen.
     if (! audioEngine.isPlaying() && ! audioEngine.isRecording())

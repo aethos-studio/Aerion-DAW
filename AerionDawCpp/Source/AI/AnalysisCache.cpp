@@ -54,6 +54,21 @@ namespace Aerion::AI
         return (projectFolder != juce::File() ? projectFolder.getChildFile ("Analysis") : fallbackRoot).getChildFile (key);
     }
 
+    juce::File AnalysisCache::findFile (const juce::String& key, const juce::String& name) const
+    {
+        if (key.isEmpty() || name.isEmpty())
+            return {};
+        std::scoped_lock sl (mutex);
+        juce::Array<juce::File> roots;
+        if (projectFolder != juce::File())
+            roots.add (projectFolder.getChildFile ("Analysis"));
+        roots.add (fallbackRoot);
+        for (auto& root : roots)
+            if (auto f = root.getChildFile (key).getChildFile (name); f.existsAsFile())
+                return f;
+        return {};
+    }
+
     juce::var AnalysisCache::load (const juce::String& key) const
     {
         if (key.isEmpty())

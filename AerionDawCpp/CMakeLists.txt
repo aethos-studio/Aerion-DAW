@@ -242,7 +242,12 @@ target_sources(AerionDaw PRIVATE
     Source/AI/AnalysisCache.cpp
     Source/AI/ClipAnalysis.h
     Source/AI/ClipAnalysis.cpp
+    Source/AI/BasicPitch.h
+    Source/AI/BasicPitch.cpp
+    Source/AI/ClipToMidi.h
+    Source/AI/ClipToMidi.cpp
     Source/Views/ModelManagerWindow.h
+    Source/Views/ConvertToMidiDialog.h
     Source/Export/MixdownExportDialog.h
     Source/Export/MixdownExportDialog.cpp
     Source/Export/MixdownExportJob.h
@@ -488,10 +493,15 @@ if (AERION_BUILD_TESTS)
         Source/AI/AnalysisCache.cpp
         Source/AI/ClipAnalysis.h
         Source/AI/ClipAnalysis.cpp
+        Source/AI/BasicPitch.h
+        Source/AI/BasicPitch.cpp
+        Source/AI/ClipToMidi.h
+        Source/AI/ClipToMidi.cpp
         Source/Updates/Downloader.h
         Source/Updates/Downloader.cpp
         Source/Tests/LocalAITests.cpp
         Source/Tests/AudioAnalysisTests.cpp
+        Source/Tests/ConvertToMidiTests.cpp
     )
     aerion_use_local_ai(AerionTests TRUE)
 
@@ -547,6 +557,10 @@ if (AERION_BUILD_TESTS)
         Source/Updates/Downloader.cpp
         Source/AI/OnnxRuntime.cpp
         Source/AI/ModelRegistry.cpp
+        Source/AI/InferenceService.cpp
+        Source/AI/AnalysisCache.cpp
+        Source/AI/BasicPitch.cpp
+        Source/AI/ClipToMidi.cpp
         Source/PluginFaultGuard.cpp
         Source/GoogleDriveClient.cpp
         Source/AerionTooltipWindow.cpp

@@ -71,7 +71,8 @@ public:
     std::function<void(tracktion::Track*, const juce::PluginDescription&)> onPluginDroppedOnTrack;
     // MIDI clip double-clicked in timeline (MainComponent uses this for embedded Piano Roll)
     std::function<void(tracktion::MidiClip&)> onMidiClipDoubleClicked;
-    // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo", "clip.detectKey").
+    // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
+    // "clip.detectKey", "clip.convertToMidi").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
 
     Timeline(AudioEngineManager& ae, ProjectData& pd) : audioEngine(ae), projectData(pd)
@@ -4483,6 +4484,8 @@ public:
         juce::PopupMenu analyseMenu;
         analyseMenu.addItem (60, "Detect Tempo" + km.menuHint ("clip.detectTempo"), onAnalyseClip != nullptr);
         analyseMenu.addItem (61, "Detect Key"   + km.menuHint ("clip.detectKey"),   onAnalyseClip != nullptr);
+        analyseMenu.addSeparator();
+        analyseMenu.addItem (62, "Convert to MIDI..." + km.menuHint ("clip.convertToMidi"), onAnalyseClip != nullptr);
         m.addSeparator();
         m.addSubMenu ("Analyse", analyseMenu);
 
@@ -4498,10 +4501,10 @@ public:
                     return;
                 }
 
-                if (result == 60 || result == 61)
+                if (result >= 60 && result <= 62)
                 {
                     if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
-                        safe->onAnalyseClip (*c, result == 60 ? "clip.detectTempo" : "clip.detectKey");
+                        safe->onAnalyseClip (*c, result == 60 ? "clip.detectTempo" : result == 61 ? "clip.detectKey" : "clip.convertToMidi");
                     return;
                 }
 

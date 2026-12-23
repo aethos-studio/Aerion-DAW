@@ -11,6 +11,7 @@
 #include "../Updates/Downloader.h"
 #include "../AI/ModelRegistry.h"
 #include "../AI/ClipAnalysis.h"
+#include "../AI/ClipToMidi.h"
 
 //==============================================================================
 // Aerion smoke tests (Milestone 5).
@@ -544,6 +545,45 @@ static int analyseFile (const juce::File& file)
     return tempo.error.isEmpty() && key.error.isEmpty() ? 0 : 1;
 }
 
+/** AerionTests --convert-midi <audio file> [<activations.bin>]: the notes Convert
+    to MIDI finds with its default settings, as "pitch start end velocity" lines
+    (seconds in the file). Saves the model's output when a second path is given. */
+static int convertFileToMidi (const juce::File& file, const juce::File& dump)
+{
+    using namespace Aerion::AI;
+    ModelRegistry registry;
+    if (! registry.isReady ("basic-pitch"))
+    {
+        std::cout << "Basic Pitch is not downloaded (Audio > Local AI Models...)." << std::endl;
+        return 1;
+    }
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("AerionConvert", {});
+    AnalysisCache cache (scratch);
+    Progress progress;
+    MidiConversion result;
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    ClipToMidi::convertFile (file, registry.fileFor ("basic-pitch"), registry.find ("basic-pitch")->version,
+                             cache, progress, result);
+    const auto ms = juce::Time::getMillisecondCounterHiRes() - started;
+    scratch.deleteRecursively();
+    if (result.error.isNotEmpty() || result.activations == nullptr)
+    {
+        std::cout << result.error << std::endl;
+        return 1;
+    }
+    if (dump != juce::File())
+        result.activations->save (dump);
+
+    const auto notes = BasicPitch::extractNotes (*result.activations, {});
+    std::cout << file.getFileName() << ": " << notes.size() << " notes, "
+              << result.activations->numFrames << " frames, " << juce::roundToInt (ms) << " ms" << std::endl;
+    for (const auto& n : notes)
+        std::cout << n.pitch << " " << juce::String (n.start, 4) << " " << juce::String (n.end, 4)
+                  << " " << n.velocity() << std::endl;
+    return 0;
+}
+
 static int checkUpdatesAs (const juce::String& versionText)
 {
     const auto version = Updates::Version::parse (versionText);
@@ -590,6 +630,10 @@ int main (int argc, char* argv[])
 
     if (argc == 3 && juce::String (argv[1]) == "--analyse")
         return analyseFile (juce::File (juce::String::fromUTF8 (argv[2])));
+
+    if ((argc == 3 || argc == 4) && juce::String (argv[1]) == "--convert-midi")
+        return convertFileToMidi (juce::File (juce::String::fromUTF8 (argv[2])),
+                                  argc == 4 ? juce::File (juce::String::fromUTF8 (argv[3])) : juce::File());
 
     if (argc == 3 && juce::String (argv[1]) == "--check-updates")
         return checkUpdatesAs (juce::String::fromUTF8 (argv[2]));

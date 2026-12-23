@@ -111,6 +111,21 @@ public:
 
     tracktion::AudioTrack*  addAudioTrack();
     tracktion::AudioTrack*  addMidiTrack();
+
+    /** A note for createMidiTrackFromNotes: times in seconds from the clip's
+        start; pitchWheel holds (time, 14-bit value, 8192 = centre) events. */
+    struct ConvertedNote
+    {
+        double start = 0.0, length = 0.0;
+        int pitch = 60, velocity = 100;
+        std::vector<std::pair<double, int>> pitchWheel;
+    };
+
+    /** Analyse > Convert to MIDI: adds a MIDI track right below `source`, named
+        `name`, with one clip over `range` that holds the notes. One undo step.
+        Returns the new track, or nullptr. */
+    tracktion::AudioTrack* createMidiTrackFromNotes (tracktion::Track& source, tracktion::TimeRange range,
+                                                     const juce::String& name, const std::vector<ConvertedNote>& notes);
     tracktion::FolderTrack* addFolderTrack();
     tracktion::FolderTrack* groupTracks (const juce::Array<tracktion::Track*>& tracks);
     void deleteTrack (tracktion::Track*);
