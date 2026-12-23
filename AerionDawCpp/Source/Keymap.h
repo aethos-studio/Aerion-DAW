@@ -82,6 +82,9 @@ struct AerionActionCatalog
         add ("clip.trimRight",         "Clip",       "Trim Clip Longer",     "alt + cursor right");
         // The key labelled Delete on a Mac is Backspace; forward Delete needs fn there.
         add ("clip.delete",            "Clip",       "Delete Clip / Track",  "delete", true, "backspace");
+        // Local AI analysis: no default keys, bind them in Keyboard Shortcuts.
+        add ("clip.detectTempo",       "Clip",       "Detect Tempo",         "");
+        add ("clip.detectKey",         "Clip",       "Detect Key",           "");
 
         add ("audio.crossfade",        "Audio",      "Force Crossfade",      "X");
 

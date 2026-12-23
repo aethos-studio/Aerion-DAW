@@ -1169,6 +1169,22 @@ int main (int argc, char* argv[])
             writeSnapshot (mixer,     scale, dir.getChildFile ("mixer"     + suffix));
         }
 
+        // The CLIP section, with an analysed tempo and key in its TEMPO / KEY row.
+        if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (dragClip))
+        {
+            Inspector clipInspector (audioEngine, projectData);
+            clipInspector.selectedTrack = wave->getTrack();
+            clipInspector.setSelectedClip (wave);
+            clipInspector.clipAnalysisSummary = [] (tracktion::WaveAudioClip&)
+            {
+                return std::pair<juce::String, juce::String> { "120 BPM", "Am" };
+            };
+            clipInspector.setBounds (0, 0, 240, 900);
+            for (float scale : { 1.0f, 1.5f })
+                writeSnapshot (clipInspector, scale, dir.getChildFile (scale > 1.0f ? "inspector_clip_150.png"
+                                                                                    : "inspector_clip_100.png"));
+        }
+
         // Audio > Local AI Models: one model ready, one not downloaded, one with an update.
         {
             const juce::TemporaryFile modelsDir;

@@ -815,6 +815,22 @@ MainComponent::MainComponent()
     tabMixer.onClick   = [showPanel] { showPanel (BottomPanel::Mixer); };
     tabPianoRoll.onClick = [this] { showPianoRollTab (true); };
 
+    timeline.onAnalyseClip  = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
+    inspector.onAnalyseClip = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
+    inspector.clipAnalysisSummary = [this] (tracktion::WaveAudioClip& clip)
+    {
+        std::pair<juce::String, juce::String> known;
+        if (auto t = clipAnalysis.cachedTempo (clip); t && t->bpm > 0.0)
+        {
+            const double bpm = t->bpm * (clip.getAutoTempo() ? 1.0 : clip.getSpeedRatio());
+            known.first = (std::abs (bpm - std::round (bpm)) < 0.05 ? juce::String (juce::roundToInt (bpm))
+                                                                    : juce::String (bpm, 1)) + " BPM";
+        }
+        if (auto k = clipAnalysis.cachedKey (clip); k && k->isValid())
+            known.second = AudioEngineManager::getKeyName ({ k->root, k->minor });
+        return known;
+    };
+
     // MIDI clip double-click callback for embedded editor
     timeline.onMidiClipDoubleClicked = [this] (tracktion::MidiClip& clip)
     {
@@ -1010,6 +1026,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     if (km.matches ("clip.paste", key))          { pasteClipsAtPlayhead();   return true; }
     if (km.matches ("clip.duplicate", key))      { duplicateSelectedClips(); return true; }
     if (km.matches ("clip.split", key))          { splitClipsAtPlayhead();   return true; }
+    if (km.matches ("clip.detectTempo", key))    { analyseSelectedClip ("clip.detectTempo"); return true; }
+    if (km.matches ("clip.detectKey", key))      { analyseSelectedClip ("clip.detectKey");   return true; }
 
     if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
     if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
@@ -1183,6 +1201,104 @@ void MainComponent::showControlSurfaces()
 
     controlSurfacesWindow->refresh();
     controlSurfacesWindow->toFront (true);
+}
+
+void MainComponent::analyseSelectedClip (const juce::String& action)
+{
+    const auto clips = timeline.getSelectedClips();
+    if (! clips.isEmpty() && clips.getFirst() != nullptr)
+        analyseClip (*clips.getFirst(), action);
+}
+
+void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& action)
+{
+    using namespace Aerion::AI;
+    const auto kind  = action == "clip.detectTempo" ? ClipAnalysisKind::tempo : ClipAnalysisKind::key;
+    const auto title = juce::String (kind == ClipAnalysisKind::tempo ? "Detect Tempo" : "Detect Key");
+
+    analysisCache.setProjectFolder (currentProjectFile.existsAsFile() ? currentProjectFile.getParentDirectory()
+                                                                      : juce::File());
+    const bool started = clipAnalysis.start (clip, kind,
+        [safe = juce::Component::SafePointer<MainComponent> (this)] (const ClipAnalysisResult& result)
+        {
+            if (safe != nullptr)
+                safe->showAnalysisResult (result);
+        });
+
+    if (! started)
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title,
+            dynamic_cast<tracktion::MidiClip*> (&clip) != nullptr
+                ? juce::String ("A MIDI clip has no tempo to detect. Detect Key works on its notes.")
+                : juce::String ("This clip's audio file is missing, so there is nothing to analyse."));
+}
+
+void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& result)
+{
+    using namespace Aerion::AI;
+    const bool isTempo = result.kind == ClipAnalysisKind::tempo;
+    const auto title = juce::String (isTempo ? "Detect Tempo" : "Detect Key") + ": " + result.clipName;
+
+    inspector.repaint();   // its CLIP section shows what is now known
+    if (result.error.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title, result.error);
+        return;
+    }
+
+    // Each button applies one choice; 0 (Close, Escape) changes nothing.
+    std::vector<std::function<void()>> actions;
+    juce::String message;
+    auto* window = new juce::AlertWindow (title, {}, juce::MessageBoxIconType::NoIcon);
+    auto addChoice = [&] (const juce::String& label, std::function<void()> apply)
+    {
+        actions.push_back (std::move (apply));
+        window->addButton (label, (int) actions.size());
+    };
+
+    if (isTempo)
+    {
+        const double bpm = result.playedBpm();
+        auto text = [] (double v) { return std::abs (v - std::round (v)) < 0.05 ? juce::String (juce::roundToInt (v))
+                                                                                  : juce::String (v, 1); };
+        message << "Tempo: " << text (bpm) << " BPM";
+        if (std::abs (result.playedSpeed - 1.0) > 1.0e-6)
+            message << " (the file is " << text (result.tempo.bpm) << " BPM, played at "
+                    << juce::String (result.playedSpeed, 2) << "x)";
+        message << "\n\nThe project is at " << text (audioEngine.getTempoBpm (0)) << " BPM.";
+        if (! result.tempo.sure)
+            message << "\nThis tempo is outside the range detection is reliable for. Check it by ear.";
+        else
+            message << "\nDetection can land on half or double the real tempo.";
+
+        for (double choice : { bpm, bpm / 2.0, bpm * 2.0 })
+            if (choice >= 20.0 && choice <= 999.0)
+                addChoice ("Set " + text (choice) + " BPM", [this, choice] { audioEngine.applyDetectedTempo (choice); });
+    }
+    else
+    {
+        const auto& k = result.key;
+        message << "Key: " << Analysis::keyName (k.root, k.minor);
+        if (k.isRelativeAmbiguous())
+            message << "\nIt could also be " << Analysis::keyName (k.altRoot, k.altMinor)
+                    << ": the two keys share their notes, so listen for the home note.";
+        message << "\n\nThe project key is "
+                << Analysis::keyName (audioEngine.getProjectKey().root, audioEngine.getProjectKey().minor) << ".";
+
+        auto setKey = [this] (int root, bool minor) { audioEngine.setProjectKey ({ root, minor }); transport.repaint(); };
+        addChoice ("Set " + Analysis::keyName (k.root, k.minor), [setKey, k] { setKey (k.root, k.minor); });
+        if (k.isRelativeAmbiguous())
+            addChoice ("Set " + Analysis::keyName (k.altRoot, k.altMinor), [setKey, k] { setKey (k.altRoot, k.altMinor); });
+    }
+
+    if (result.fromCache)
+        message << "\n(From this file's earlier analysis.)";
+    window->setMessage (message);
+    window->addButton ("Close", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([actions] (int chosen)
+    {
+        if (chosen > 0 && chosen <= (int) actions.size())
+            actions[(size_t) chosen - 1]();
+    }), true);
 }
 
 void MainComponent::showModelManager()

@@ -10,6 +10,7 @@
 #include "../Updates/UpdateChecker.h"
 #include "../Updates/Downloader.h"
 #include "../AI/ModelRegistry.h"
+#include "../AI/ClipAnalysis.h"
 
 //==============================================================================
 // Aerion smoke tests (Milestone 5).
@@ -107,7 +108,9 @@ public:
         {
             AerionKeymap km;
             for (auto& a : AerionActionCatalog::actions())
-                if (a.rebindable)
+                // An empty default is deliberate (Detect Tempo, Detect Key): the
+                // user binds it in Keyboard Shortcuts if they want one.
+                if (a.rebindable && a.defaultKey.isNotEmpty())
                     expect (km.get (a.id).isValid(),
                             "missing default binding for " + a.id);
         }
@@ -512,6 +515,35 @@ static int downloadModel (const juce::String& id)
     return error.isEmpty() ? 0 : 1;
 }
 
+/** AerionTests --analyse <audio file>: tempo and key as Analyse > Detect Tempo /
+    Detect Key would report them, without the cache. Exit code 0 on success. */
+static int analyseFile (const juce::File& file)
+{
+    using namespace Aerion::AI;
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("AerionAnalyse", {});
+    AnalysisCache cache (scratch);
+    Progress progress;
+    ClipAnalysisResult tempo, key;
+    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::tempo, 0.0f, cache, progress, tempo);
+    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::key,   0.0f, cache, progress, key);
+    scratch.deleteRecursively();
+
+    std::cout << file.getFileName() << std::endl;
+    if (tempo.error.isNotEmpty())
+        std::cout << "  tempo: " << tempo.error << std::endl;
+    else
+        std::cout << "  tempo: " << tempo.tempo.bpm << " BPM" << (tempo.tempo.sure ? "" : " (unsure)") << std::endl;
+    if (key.error.isNotEmpty())
+        std::cout << "  key:   " << key.error << std::endl;
+    else
+        std::cout << "  key:   " << Analysis::keyName (key.key.root, key.key.minor)
+                  << " (score " << juce::String (key.key.score, 3) << "; next "
+                  << Analysis::keyName (key.key.altRoot, key.key.altMinor) << " " << juce::String (key.key.altScore, 3)
+                  << (key.key.isRelativeAmbiguous() ? ", shown as an alternative" : "") << ")" << std::endl;
+    return tempo.error.isEmpty() && key.error.isEmpty() ? 0 : 1;
+}
+
 static int checkUpdatesAs (const juce::String& versionText)
 {
     const auto version = Updates::Version::parse (versionText);
@@ -555,6 +587,9 @@ int main (int argc, char* argv[])
 
     if (argc == 3 && juce::String (argv[1]) == "--download-model")
         return downloadModel (juce::String::fromUTF8 (argv[2]));
+
+    if (argc == 3 && juce::String (argv[1]) == "--analyse")
+        return analyseFile (juce::File (juce::String::fromUTF8 (argv[2])));
 
     if (argc == 3 && juce::String (argv[1]) == "--check-updates")
         return checkUpdatesAs (juce::String::fromUTF8 (argv[2]));

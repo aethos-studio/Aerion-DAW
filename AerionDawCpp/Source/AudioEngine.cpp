@@ -2622,6 +2622,14 @@ void AudioEngineManager::setTempo (double bpm)
     broadcastChange();
 }
 
+void AudioEngineManager::applyDetectedTempo (double bpm)
+{
+    if (edit == nullptr || bpm <= 0.0)
+        return;
+    edit->getUndoManager().beginNewTransaction ("Set Tempo from Clip");
+    setTempo (juce::jlimit (20.0, 999.0, bpm));
+}
+
 void AudioEngineManager::setTimeSig (int numerator, int denominator)
 {
     if (edit == nullptr) return;

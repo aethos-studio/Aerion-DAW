@@ -71,6 +71,8 @@ public:
     std::function<void(tracktion::Track*, const juce::PluginDescription&)> onPluginDroppedOnTrack;
     // MIDI clip double-clicked in timeline (MainComponent uses this for embedded Piano Roll)
     std::function<void(tracktion::MidiClip&)> onMidiClipDoubleClicked;
+    // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo", "clip.detectKey").
+    std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
 
     Timeline(AudioEngineManager& ae, ProjectData& pd) : audioEngine(ae), projectData(pd)
     {
@@ -4478,6 +4480,12 @@ public:
         m.addSubMenu (juce::String ("Pitch (") + (pitchSt > 0.0f ? "+" : "") + juce::String (pitchSt, 1) + " st)", pitchMenu, editable);
         m.addSubMenu ("Speed (" + (followTempo ? juce::String ("Follow Tempo") : juce::String (speedRatio, 2) + "x") + ")", speedMenu, speedEditable);
 
+        juce::PopupMenu analyseMenu;
+        analyseMenu.addItem (60, "Detect Tempo" + km.menuHint ("clip.detectTempo"), onAnalyseClip != nullptr);
+        analyseMenu.addItem (61, "Detect Key"   + km.menuHint ("clip.detectKey"),   onAnalyseClip != nullptr);
+        m.addSeparator();
+        m.addSubMenu ("Analyse", analyseMenu);
+
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
             [safe = juce::Component::SafePointer<Timeline> (this), id = clip.itemID] (int result)
             {
@@ -4487,6 +4495,13 @@ public:
                 if (result >= 30 && result <= 34)
                 {
                     safe->handleClipEditMenuAction (result, id);
+                    return;
+                }
+
+                if (result == 60 || result == 61)
+                {
+                    if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
+                        safe->onAnalyseClip (*c, result == 60 ? "clip.detectTempo" : "clip.detectKey");
                     return;
                 }
 
@@ -4554,11 +4569,26 @@ public:
         m.addItem (33, "Duplicate" + km.menuHint ("clip.duplicate"), editable);
         m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
 
+        if (dynamic_cast<tracktion::MidiClip*> (&clip) != nullptr)
+        {
+            juce::PopupMenu analyseMenu;
+            analyseMenu.addItem (61, "Detect Key" + km.menuHint ("clip.detectKey"), onAnalyseClip != nullptr);
+            m.addSeparator();
+            m.addSubMenu ("Analyse", analyseMenu);
+        }
+
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
             [safe = juce::Component::SafePointer<Timeline> (this), id = clip.itemID] (int result)
             {
-                if (safe != nullptr && result != 0)
-                    safe->handleClipEditMenuAction (result, id);
+                if (safe == nullptr || result == 0)
+                    return;
+                if (result == 61)
+                {
+                    if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
+                        safe->onAnalyseClip (*c, "clip.detectKey");
+                    return;
+                }
+                safe->handleClipEditMenuAction (result, id);
             });
     }
 

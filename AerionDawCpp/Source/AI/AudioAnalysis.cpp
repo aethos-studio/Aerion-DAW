@@ -1,0 +1,215 @@
+#include "AudioAnalysis.h"
+
+// Not part of tracktion_engine.h; the engine includes it in its own build.
+// SoundTouch's BPMDetect is always compiled into the engine
+// (tracktion_engine_timestretch.cpp), so this only declares it.
+#include <tracktion_engine/timestretch/tracktion_TempoDetect.h>
+
+namespace Aerion::AI::Analysis
+{
+    namespace
+    {
+        // Krumhansl & Kessler (1982) probe-tone profiles, tonic first.
+        constexpr std::array<float, 12> majorProfile { 6.35f, 2.23f, 3.48f, 2.33f, 4.38f, 4.09f,
+                                                       2.52f, 5.19f, 2.39f, 3.66f, 2.29f, 2.88f };
+        constexpr std::array<float, 12> minorProfile { 6.33f, 2.68f, 3.52f, 5.38f, 2.60f, 3.53f,
+                                                       2.54f, 4.75f, 3.98f, 2.69f, 3.34f, 3.17f };
+
+        constexpr double lowestHz  = 65.0;    // C2
+        constexpr double highestHz = 2100.0;  // about C7
+
+        float pearson (const Chroma& x, const std::array<float, 12>& profile, int rotation)
+        {
+            double mx = 0.0, my = 0.0;
+            for (int i = 0; i < 12; ++i)
+            {
+                mx += x[(size_t) i];
+                my += profile[(size_t) i];
+            }
+            mx /= 12.0;
+            my /= 12.0;
+
+            double sxy = 0.0, sxx = 0.0, syy = 0.0;
+            for (int i = 0; i < 12; ++i)
+            {
+                const double dx = x[(size_t) ((i + rotation) % 12)] - mx;
+                const double dy = profile[(size_t) i] - my;
+                sxy += dx * dy;
+                sxx += dx * dx;
+                syy += dy * dy;
+            }
+            return sxx > 0.0 && syy > 0.0 ? (float) (sxy / std::sqrt (sxx * syy)) : 0.0f;
+        }
+    }
+
+    ChromaFrames chromaFrames (const float* mono, int numSamples, double sampleRate, Progress* progress)
+    {
+        ChromaFrames result;
+        if (mono == nullptr || numSamples <= 0 || sampleRate <= 0.0)
+            return result;
+
+        // About 0.37 s windows: 16384 samples at 44.1 / 48 kHz, enough to tell
+        // semitones apart at the bottom of the range (2.7 Hz per bin).
+        const int order = juce::jlimit (10, 16, (int) std::round (std::log2 (sampleRate * 0.37)));
+        const int size  = 1 << order;
+        const int hop   = size / 4;
+        result.hopSeconds = hop / sampleRate;
+
+        // Each FFT bin in range goes to its nearest pitch class, weighted down
+        // the further it is from the semitone's centre.
+        struct BinMap { int bin; int pitchClass; float weight; };
+        std::vector<BinMap> map;
+        for (int b = 1; b < size / 2; ++b)
+        {
+            const double hz = b * sampleRate / size;
+            if (hz < lowestHz || hz > highestHz)
+                continue;
+            const double midi = 69.0 + 12.0 * std::log2 (hz / 440.0);
+            const double nearest = std::round (midi);
+            const float weight = (float) (1.0 - 2.0 * std::abs (midi - nearest));
+            map.push_back ({ b, (((int) nearest % 12) + 12) % 12, weight * weight });
+        }
+
+        juce::dsp::FFT fft (order);
+        std::vector<float> window ((size_t) size), buffer ((size_t) size * 2);
+        for (int i = 0; i < size; ++i)
+            window[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) size);
+
+        std::vector<float> energies;
+        const int frames = numSamples <= size ? 1 : 1 + (numSamples - size + hop - 1) / hop;
+        for (int f = 0; f < frames; ++f)
+        {
+            if (progress != nullptr)
+            {
+                if (progress->shouldCancel())
+                    return {};
+                if ((f & 63) == 0)
+                    progress->set ((double) f / frames);
+            }
+
+            const int start = f * hop;
+            double energy = 0.0;
+            for (int i = 0; i < size; ++i)
+            {
+                const float s = start + i < numSamples ? mono[start + i] : 0.0f;
+                buffer[(size_t) i] = s * window[(size_t) i];
+                energy += (double) s * s;
+            }
+            std::fill (buffer.begin() + size, buffer.end(), 0.0f);
+            fft.performFrequencyOnlyForwardTransform (buffer.data(), true);
+
+            Chroma c {};
+            for (const auto& m : map)
+                c[(size_t) m.pitchClass] += m.weight * buffer[(size_t) m.bin];
+
+            // Log compression, so one loud note does not drown the rest.
+            for (auto& v : c)
+                v = std::log1p (100.0f * v / (float) size);
+
+            result.frames.push_back (c);
+            energies.push_back ((float) energy);
+        }
+
+        // Frames 60 dB below the loudest count as silence; the rest are
+        // normalised so every moment of the music weighs the same.
+        const float loudest = energies.empty() ? 0.0f : *std::max_element (energies.begin(), energies.end());
+        for (size_t f = 0; f < result.frames.size(); ++f)
+        {
+            auto& c = result.frames[f];
+            const float peak = *std::max_element (c.begin(), c.end());
+            if (energies[f] < loudest * 1.0e-6f || peak <= 0.0f)
+                c.fill (0.0f);
+            else
+                for (auto& v : c)
+                    v /= peak;
+        }
+        return result;
+    }
+
+    Chroma total (const ChromaFrames& frames)
+    {
+        Chroma sum {};
+        for (const auto& c : frames.frames)
+            for (int i = 0; i < 12; ++i)
+                sum[(size_t) i] += c[(size_t) i];
+        return sum;
+    }
+
+    Chroma chromaFromNotes (const std::vector<Note>& notes)
+    {
+        Chroma c {};
+        for (const auto& n : notes)
+            c[(size_t) (((n.pitch % 12) + 12) % 12)] += (float) n.length * juce::jlimit (0.05f, 1.0f, n.velocity);
+        return c;
+    }
+
+    bool KeyResult::isRelativeAmbiguous() const noexcept
+    {
+        if (! isValid() || altRoot < 0 || minor == altMinor)
+            return false;
+        // The relative minor's tonic is 3 semitones below the major's.
+        const int majorRoot = minor ? altRoot : root;
+        const int minorRoot = minor ? root : altRoot;
+        return (majorRoot + 9) % 12 == minorRoot && score - altScore < 0.1f;
+    }
+
+    KeyResult keyFromChroma (const Chroma& chroma)
+    {
+        KeyResult r;
+        if (*std::max_element (chroma.begin(), chroma.end()) <= 0.0f)
+            return r;
+
+        struct Candidate { int root; bool minor; float score; };
+        std::vector<Candidate> all;
+        for (int root = 0; root < 12; ++root)
+        {
+            all.push_back ({ root, false, pearson (chroma, majorProfile, root) });
+            all.push_back ({ root, true,  pearson (chroma, minorProfile, root) });
+        }
+        std::sort (all.begin(), all.end(), [] (const Candidate& a, const Candidate& b) { return a.score > b.score; });
+
+        r.root = all[0].root;     r.minor = all[0].minor;     r.score = all[0].score;
+        r.altRoot = all[1].root;  r.altMinor = all[1].minor;  r.altScore = all[1].score;
+        return r;
+    }
+
+    juce::String keyName (int root, bool minor)
+    {
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        if (root < 0 || root > 11)
+            return "Unknown";
+        return juce::String (names[root]) + (minor ? " minor" : " major");
+    }
+
+    TempoResult detectTempo (const juce::AudioBuffer<float>& audio, double sampleRate, Progress* progress)
+    {
+        TempoResult result;
+        const int channels = juce::jmin (2, audio.getNumChannels());
+        if (channels == 0 || audio.getNumSamples() == 0 || sampleRate <= 0.0)
+            return result;
+
+        tracktion::TempoDetect detector (channels, sampleRate);
+        constexpr int block = 65536;
+        const int total = audio.getNumSamples();
+        for (int start = 0; start < total; start += block)
+        {
+            if (progress != nullptr)
+            {
+                if (progress->shouldCancel())
+                    return {};
+                progress->set ((double) start / total);
+            }
+            const int n = juce::jmin (block, total - start);
+            const float* channelPointers[2] = { audio.getReadPointer (0, start),
+                                                audio.getReadPointer (channels - 1, start) };
+            detector.processSection (channelPointers, n);
+        }
+
+        const double bpm = detector.finishAndDetect();
+        if (bpm <= 0.0)
+            return result;
+        result.bpm  = std::abs (bpm - std::round (bpm)) < 0.3 ? std::round (bpm) : bpm;
+        result.sure = detector.isBpmSensible();
+        return result;
+    }
+}

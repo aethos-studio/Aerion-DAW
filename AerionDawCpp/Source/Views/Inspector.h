@@ -62,6 +62,12 @@ public:
     bool         solo       { false };
     tracktion::Track* selectedTrack = nullptr;
 
+    /** Analyse row in the CLIP section. `clipAnalysisSummary` gives what is
+        already known for the clip, e.g. { "120 BPM", "Am" } (empty = not yet);
+        `onAnalyseClip` runs "clip.detectTempo" or "clip.detectKey". */
+    std::function<std::pair<juce::String, juce::String> (tracktion::WaveAudioClip&)> clipAnalysisSummary;
+    std::function<void (tracktion::Clip&, const juce::String& action)> onAnalyseClip;
+
     /** The Timeline's selected clip; audio clips get a CLIP section. */
     void setSelectedClip (tracktion::Clip* clip)
     {
@@ -221,14 +227,15 @@ public:
         // Selected audio clip
         if (auto* wave = getSelectedWaveClip())
         {
-            drawClipSection (g, b.removeFromTop (148), *wave);
+            drawClipSection (g, b.removeFromTop (172), *wave);
             b.removeFromTop (10);
         }
         else
         {
             clipGainBounds = clipPitchBounds = clipSpeedBounds
                            = clipReverseBounds = clipNormaliseBounds = clipFollowBounds
-                           = clipGainEnvBounds = clipWarpBounds = {};
+                           = clipGainEnvBounds = clipWarpBounds
+                           = clipDetectTempoBounds = clipDetectKeyBounds = {};
         }
 
         // Inserts
@@ -243,21 +250,6 @@ public:
             drawSendSection (g, b.removeFromTop (sendsH), sends, 0.4f);
             b.removeFromTop (20);
         }
-
-        // AI DSP Workflow at bottom (still scaffolded  -  buttons are visual only).
-        g.setColour (Theme::recordRed.withAlpha (0.3f));
-        g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-        g.drawText ("AI DSP WORKFLOW", b.getX(), b.getY(), b.getWidth(), 20, juce::Justification::left);
-        b.removeFromTop (22);
-
-        Theme::drawRoundedPanel (g, b.removeFromTop (36).toFloat(), Theme::surface.withAlpha (0.3f));
-        g.setColour (Theme::textMain.withAlpha (0.3f));
-        g.setFont (Theme::uiSize (11.0f));
-        g.drawText ("Separate Stems", b.getX(), b.getY() - 36, b.getWidth(), 36, juce::Justification::centred);
-        b.removeFromTop (8);
-        Theme::drawRoundedPanel (g, b.removeFromTop (36).toFloat(), Theme::surface.withAlpha (0.3f));
-        g.setColour (Theme::textMain.withAlpha (0.3f));
-        g.drawText ("Audio to MIDI", b.getX(), b.getY() - 36, b.getWidth(), 36, juce::Justification::centred);
 
         if (layoutSignature() != syncedLayout)
             triggerAsyncUpdate();
@@ -286,6 +278,13 @@ public:
             if (onClipControl && isClipTrackFrozenOrFreezing (audioEngine, wave))
             {
                 showFrozenTrackInsertAlert();
+                return;
+            }
+            // Analysis reads the clip's file and changes nothing, so it works on frozen tracks too.
+            if (clipDetectTempoBounds.contains (pos) || clipDetectKeyBounds.contains (pos))
+            {
+                if (onAnalyseClip)
+                    onAnalyseClip (*wave, clipDetectTempoBounds.contains (pos) ? "clip.detectTempo" : "clip.detectKey");
                 return;
             }
             if (clipGainBounds.contains (pos))    { setClipGainFromX (e.x); return; }
@@ -628,6 +627,7 @@ private:
     juce::ValueTree clipState;
     juce::Rectangle<int> clipGainBounds, clipPitchBounds, clipSpeedBounds;
     juce::Rectangle<int> clipReverseBounds, clipNormaliseBounds, clipFollowBounds, clipGainEnvBounds, clipWarpBounds;
+    juce::Rectangle<int> clipDetectTempoBounds, clipDetectKeyBounds;
     static constexpr float kClipGainMinDb = -24.0f, kClipGainMaxDb = 24.0f;
 
     tracktion::WaveAudioClip* getSelectedWaveClip() const
@@ -751,6 +751,25 @@ private:
         buttons2.removeFromLeft (4);
         clipWarpBounds = buttons2.removeFromLeft (52);
         drawPill (g, clipWarpBounds, "WARP", wave.getWarpTime(), Theme::meterYellow);
+
+        // Analyse: what is known for this clip's file, and the buttons that find out.
+        b.removeFromTop (4);
+        auto analyseRow = b.removeFromTop (20);
+        const auto known = clipAnalysisSummary ? clipAnalysisSummary (wave) : std::pair<juce::String, juce::String>();
+        g.setFont (Theme::uiSize (10.0f));
+        auto valueText = [&g] (juce::Rectangle<int> r, const juce::String& text)
+        {
+            g.setColour (text.isEmpty() ? Theme::textMuted : Theme::textMain);
+            g.drawText (text.isEmpty() ? juce::String ("--") : text, r, juce::Justification::centredLeft, true);
+        };
+        clipDetectTempoBounds = analyseRow.removeFromLeft (46);
+        drawPill (g, clipDetectTempoBounds, "TEMPO", false, Theme::active);
+        analyseRow.removeFromLeft (4);
+        valueText (analyseRow.removeFromLeft (46), known.first);
+        clipDetectKeyBounds = analyseRow.removeFromLeft (32);
+        drawPill (g, clipDetectKeyBounds, "KEY", false, Theme::active);
+        analyseRow.removeFromLeft (4);
+        valueText (analyseRow, known.second);
     }
 
     // Screen-reader / keyboard controls over the painted ones, rebuilt after a
@@ -767,7 +786,7 @@ private:
                         monBounds, freezeBounds, inputRoutingBounds, hpfBounds, lpfBounds,
                         clipGainBounds, clipPitchBounds, clipSpeedBounds,
                         clipReverseBounds, clipNormaliseBounds, clipFollowBounds,
-                        clipGainEnvBounds, clipWarpBounds })
+                        clipGainEnvBounds, clipWarpBounds, clipDetectTempoBounds, clipDetectKeyBounds })
             h = ((((h * 1000003 + r.getX()) * 1000003 + r.getY()) * 1000003 + r.getWidth()) * 1000003) + r.getHeight();
 
         return h;
@@ -875,7 +894,9 @@ private:
 
             for (auto [id, title, r] : { std::tuple { "clipReverse", "Reverse clip", clipReverseBounds },
                                          std::tuple { "clipNormalise", "Normalise clip", clipNormaliseBounds },
-                                         std::tuple { "clipFollowTempo", "Follow tempo", clipFollowBounds } })
+                                         std::tuple { "clipFollowTempo", "Follow tempo", clipFollowBounds },
+                                         std::tuple { "clipDetectTempo", "Detect tempo", clipDetectTempoBounds },
+                                         std::tuple { "clipDetectKey", "Detect key", clipDetectKeyBounds } })
             {
                 Accessibility::Control c;
                 c.id = id;

@@ -5,6 +5,7 @@
 #include "GoogleDriveClient.h"
 #include "AI/InferenceService.h"
 #include "AI/ModelRegistry.h"
+#include "AI/ClipAnalysis.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
 #include "Export/MixdownExportDialog.h"
@@ -244,6 +245,9 @@ private:
 
     AudioEngineManager audioEngine;
     GoogleDriveClient driveClient;
+    // Declared before the service so they outlive its jobs.
+    Aerion::AI::AnalysisCache analysisCache;   // tempo / key results per audio file
+    Aerion::AI::ClipAnalysis  clipAnalysis { localAI, analysisCache };
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     Aerion::AI::ModelRegistry localModels;  // downloaded on demand (Audio > Local AI Models...)
     ProjectData projectData;
@@ -363,6 +367,10 @@ private:
     void showControlSurfaces();
     std::unique_ptr<ModelManagerWindow> modelManagerWindow;
     void showModelManager();
+    // Analyse > Detect Tempo / Detect Key (action: "clip.detectTempo" / "clip.detectKey")
+    void analyseClip (tracktion::Clip& clip, const juce::String& action);
+    void analyseSelectedClip (const juce::String& action);
+    void showAnalysisResult (const Aerion::AI::ClipAnalysisResult& result);
     std::unique_ptr<LoudnessWindow> loudnessWindow;
     void showLoudnessMeter();
 

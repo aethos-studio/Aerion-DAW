@@ -236,6 +236,12 @@ target_sources(AerionDaw PRIVATE
     Source/AI/InferenceService.cpp
     Source/AI/ModelRegistry.h
     Source/AI/ModelRegistry.cpp
+    Source/AI/AudioAnalysis.h
+    Source/AI/AudioAnalysis.cpp
+    Source/AI/AnalysisCache.h
+    Source/AI/AnalysisCache.cpp
+    Source/AI/ClipAnalysis.h
+    Source/AI/ClipAnalysis.cpp
     Source/Views/ModelManagerWindow.h
     Source/Export/MixdownExportDialog.h
     Source/Export/MixdownExportDialog.cpp
@@ -476,9 +482,16 @@ if (AERION_BUILD_TESTS)
         Source/AI/InferenceService.cpp
         Source/AI/ModelRegistry.h
         Source/AI/ModelRegistry.cpp
+        Source/AI/AudioAnalysis.h
+        Source/AI/AudioAnalysis.cpp
+        Source/AI/AnalysisCache.h
+        Source/AI/AnalysisCache.cpp
+        Source/AI/ClipAnalysis.h
+        Source/AI/ClipAnalysis.cpp
         Source/Updates/Downloader.h
         Source/Updates/Downloader.cpp
         Source/Tests/LocalAITests.cpp
+        Source/Tests/AudioAnalysisTests.cpp
     )
     aerion_use_local_ai(AerionTests TRUE)
 

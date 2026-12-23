@@ -71,6 +71,8 @@ public:
     void setTransportPosition (double seconds) { edit->getTransport().setPosition(tracktion::TimePosition::fromSeconds(seconds)); }
 
     void setTempo (double bpm);
+    /** Sets the project's (first) tempo as one undo step: Analyse > Detect Tempo. */
+    void applyDetectedTempo (double bpm);
     void setTimeSig (int numerator, int denominator);
     int getNumTimeSigs() const;
     double getTimeSigStartBeat (int index) const;
