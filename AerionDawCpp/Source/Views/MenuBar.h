@@ -67,6 +67,8 @@ public:
     std::function<void()> onRescanPlugins, onTogglePdc;
     std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowControlSurfaces, onShowLoudnessMeter;
     std::function<void()> onShowLocalAIModels;
+    std::function<void()> onToggleSuggestLoopTempo;
+    bool suggestLoopTempo = true;   // Audio > Suggest Tempo for Imported Loops
     std::function<void()> onShowPluginOverview;
     std::function<void()> onToggleAutoCrossfade;
     std::function<void()> onToggleAutomationFollowsClips;
@@ -637,6 +639,7 @@ private:
         m.addItem (8, "Control Surfaces...");
         m.addSeparator();
         m.addItem (9, "Local AI Models...");
+        m.addItem (10, "Suggest Tempo for Imported Loops", true, suggestLoopTempo);
         return m;
     }
 
@@ -650,6 +653,7 @@ private:
         if (r == 6 && onShowMidiMappings)    onShowMidiMappings();
         if (r == 8 && onShowControlSurfaces) onShowControlSurfaces();
         if (r == 9 && onShowLocalAIModels)   onShowLocalAIModels();
+        if (r == 10 && onToggleSuggestLoopTempo) onToggleSuggestLoopTempo();
         if (r == 7 && onToggleAutomationFollowsClips) onToggleAutomationFollowsClips();
         if (r >= 1000 && onAutoCrossfadeMaxChanged) onAutoCrossfadeMaxChanged (r - 1000);
     }

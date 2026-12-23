@@ -1169,6 +1169,14 @@ int main (int argc, char* argv[])
             writeSnapshot (mixer,     scale, dir.getChildFile ("mixer"     + suffix));
         }
 
+        // The suggestion after a loop is imported, beside the update notice.
+        toolbar.setUpdateNotice ("UPDATE READY", "Aerion 0.6.0 is ready");
+        toolbar.setHint ("LOOP 96 BPM: FOLLOW TEMPO", "The loop is 96 BPM and the project is 120 BPM.", [] {});
+        for (float scale : { 1.0f, 1.5f })
+            writeSnapshot (toolbar, scale, dir.getChildFile (scale > 1.0f ? "toolbar_hint_150.png" : "toolbar_hint_100.png"));
+        toolbar.setHint ({}, {}, nullptr);
+        toolbar.setUpdateNotice ({}, {});
+
         // The CLIP section, with an analysed tempo and key in its TEMPO / KEY row.
         if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (dragClip))
         {

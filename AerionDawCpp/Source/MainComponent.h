@@ -371,6 +371,12 @@ private:
     void analyseClip (tracktion::Clip& clip, const juce::String& action);
     void analyseSelectedClip (const juce::String& action);
     void showAnalysisResult (const Aerion::AI::ClipAnalysisResult& result);
+    // After a short loop is imported: detect its tempo and, if it differs from
+    // the project's, offer Follow Tempo in the toolbar (Audio > Suggest Tempo
+    // for Imported Loops turns it off).
+    void suggestLoopTempo (tracktion::WaveAudioClip* clip);
+    bool isLoopTempoSuggestionOn();
+    int loopHintToken = 0;
     std::unique_ptr<LoudnessWindow> loudnessWindow;
     void showLoudnessMeter();
 

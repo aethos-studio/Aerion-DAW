@@ -257,6 +257,39 @@ public:
             expectWithinAbsoluteError (engine.getTempoBpm (0), before, 1.0e-6);
         }
 
+        beginTest ("a 96 BPM loop matched to a 120 BPM project plays its 4 beats in 2 s, and undo restores it");
+        {
+            engine.setTempo (120.0);
+            juce::AudioBuffer<float> loop (2, (int) (2.5 * rate));   // 4 beats at 96 BPM
+            loop.clear();
+            addNote (loop, 57, 0.0, 2.5);
+            const auto loopFile = root.getChildFile ("loop96.wav");
+            {
+                juce::WavAudioFormat format;
+                auto out = loopFile.createOutputStream();
+                std::unique_ptr<juce::AudioFormatWriter> writer (format.createWriterFor (out.get(), rate, 2, 16, {}, 0));
+                out.release();
+                writer->writeFromAudioSampleBuffer (loop, 0, loop.getNumSamples());
+            }
+            auto* loopTrack = engine.addAudioTrack();
+            auto* clip = engine.insertAudioClipOnTrack (loopTrack, loopFile, 4.0);
+            expect (clip != nullptr);
+            if (clip != nullptr)
+            {
+                expectWithinAbsoluteError (clip->getPosition().getLength().inSeconds(), 2.5, 0.01);
+
+                engine.matchClipToProjectTempo (*clip, 96.0);
+                expect (clip->getAutoTempo());
+                expectWithinAbsoluteError (clip->getLoopInfo().getNumBeats(), 4.0, 1.0e-6);
+                expectWithinAbsoluteError (clip->getPosition().getLength().inSeconds(), 2.0, 0.01);
+                expectWithinAbsoluteError (clip->getPosition().getStart().inSeconds(), 4.0, 1.0e-6);
+
+                engine.getUndoManager().undo();
+                expect (! clip->getAutoTempo());
+                expectWithinAbsoluteError (clip->getPosition().getLength().inSeconds(), 2.5, 0.01);
+            }
+        }
+
         root.deleteRecursively();
     }
 

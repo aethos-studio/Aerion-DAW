@@ -190,6 +190,12 @@ MainComponent::MainComponent()
     menuBar.onShowMidiMappings    = [this] { showMidiMappings(); };
     menuBar.onShowControlSurfaces = [this] { showControlSurfaces(); };
     menuBar.onShowLocalAIModels   = [this] { showModelManager(); };
+    menuBar.onToggleSuggestLoopTempo = [this]
+    {
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("suggestLoopTempo", ! isLoopTempoSuggestionOn());
+        syncMenuBarState();
+    };
     menuBar.onShowLoudnessMeter   = [this] { showLoudnessMeter(); };
     toolbar.onStopMidiLearn    = [this] { audioEngine.setMidiLearnActive (false); };
     audioEngine.onMidiLearnChanged = [this]
@@ -592,12 +598,14 @@ MainComponent::MainComponent()
         // If only one file, just insert it sequentially on the target track
         if (files.size() == 1)
         {
+            te::WaveAudioClip* inserted = nullptr;
             if (targetTrack != nullptr)
-                audioEngine.insertAudioClipOnTrack (targetTrack, files[0], insertTime);
-            else
-                audioEngine.importAudioFileAtPosition (files[0], insertTime);
+                inserted = audioEngine.insertAudioClipOnTrack (targetTrack, files[0], insertTime);
+            else if (auto* track = audioEngine.importAudioFileAtPosition (files[0], insertTime))
+                inserted = dynamic_cast<te::WaveAudioClip*> (track->getClips().getLast());
             timeline.repaint();
             mixer.repaint();
+            suggestLoopTempo (inserted);
             return;
         }
 
@@ -1301,6 +1309,65 @@ void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& re
     }), true);
 }
 
+bool MainComponent::isLoopTempoSuggestionOn()
+{
+    auto* s = audioEngine.getUserSettings();
+    return s == nullptr || s->getBoolValue ("suggestLoopTempo", true);
+}
+
+void MainComponent::suggestLoopTempo (tracktion::WaveAudioClip* clip)
+{
+    using namespace Aerion::AI;
+    constexpr double maxLoopSeconds = 30.0;
+    if (clip == nullptr || clip->getAutoTempo() || ! isLoopTempoSuggestionOn()
+        || clip->getSourceLength().inSeconds() > maxLoopSeconds)
+        return;
+
+    analysisCache.setProjectFolder (currentProjectFile.existsAsFile() ? currentProjectFile.getParentDirectory()
+                                                                      : juce::File());
+    clipAnalysis.start (*clip, ClipAnalysisKind::tempo,
+        [safe = juce::Component::SafePointer<MainComponent> (this)] (const ClipAnalysisResult& r)
+        {
+            if (safe == nullptr || r.error.isNotEmpty() || ! r.tempo.sure)
+                return;
+
+            auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), r.clipID));
+            if (wave == nullptr || wave->getAutoTempo())
+                return;
+
+            // In time already: the same tempo, or half or double of it.
+            const double loopBpm = r.tempo.bpm, projectBpm = safe->audioEngine.getTempoBpm (0);
+            for (double ratio : { 1.0, 0.5, 2.0 })
+                if (projectBpm > 0.0 && std::abs (loopBpm * ratio / projectBpm - 1.0) <= 0.01)
+                    return;
+
+            auto bpmText = [] (double v) { return std::abs (v - std::round (v)) < 0.05 ? juce::String (juce::roundToInt (v))
+                                                                                       : juce::String (v, 1); };
+            const int token = ++safe->loopHintToken;
+            safe->toolbar.setHint ("LOOP " + bpmText (loopBpm) + " BPM: FOLLOW TEMPO",
+                "\"" + r.clipName + "\" is " + bpmText (loopBpm) + " BPM and the project is " + bpmText (projectBpm)
+                    + " BPM. Click to make the clip follow the project tempo (undoable).",
+                [safe, id = r.clipID, loopBpm]
+                {
+                    if (safe == nullptr)
+                        return;
+                    if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
+                    {
+                        safe->audioEngine.matchClipToProjectTempo (*w, loopBpm);
+                        safe->timeline.repaint();
+                        safe->inspector.repaint();
+                    }
+                });
+
+            // A suggestion, not a task: it goes away by itself.
+            juce::Timer::callAfterDelay (20000, [safe, token]
+            {
+                if (safe != nullptr && safe->loopHintToken == token)
+                    safe->toolbar.setHint ({}, {}, nullptr);
+            });
+        });
+}
+
 void MainComponent::showModelManager()
 {
     if (modelManagerWindow == nullptr)
@@ -1763,6 +1830,7 @@ void MainComponent::syncMenuBarState()
     menuBar.autoCrossfadeOn  = (bool)   projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true);
     menuBar.autoCrossfadeMaxMs = (int)  projectData.getProjectTree().getProperty (IDs::autoCrossfadeMaxMs, 120);
     menuBar.automationFollowsClipsOn = audioEngine.isAutomationFollowingClips();
+    menuBar.suggestLoopTempo = isLoopTempoSuggestionOn();
     menuBar.metronomeOn     = audioEngine.isMetronomeEnabled();
     menuBar.countInBars      = audioEngine.getCountInBars();
     menuBar.punchEnabled     = audioEngine.isPunchEnabled();

@@ -3512,6 +3512,41 @@ void AudioEngineManager::syncClipTimeStretchMode (te::AudioClipBase& clip)
     }
 }
 
+void AudioEngineManager::matchClipToProjectTempo (te::WaveAudioClip& clip, double sourceBpm)
+{
+    const double srcSecs = clip.getSourceLength().inSeconds();
+    if (edit == nullptr || sourceBpm <= 0.0 || srcSecs <= 0.0)
+        return;
+
+    edit->getUndoManager().beginNewTransaction ("Match Loop to Project Tempo");
+
+    const auto start = clip.getPosition().getStart();
+    const bool wholeFile = std::abs (clip.getPosition().getLength().inSeconds() - srcSecs) < 0.01
+                            && clip.getPosition().getOffset().inSeconds() < 0.001;
+    const double beats = srcSecs * sourceBpm / 60.0;
+
+    auto li = clip.getLoopInfo();
+    if (li.getNumerator() <= 0 || li.getDenominator() <= 0)
+    {
+        const auto& sig = clip.edit.tempoSequence.getTimeSigAt (start);
+        li.setNumerator (sig.numerator);
+        li.setDenominator (sig.denominator);
+    }
+    li.setNumBeats (beats);
+    clip.setLoopInfo (li);
+    clip.setSpeedRatio (1.0);
+    clip.setAutoTempo (true);
+    syncClipTimeStretchMode (clip);
+
+    if (wholeFile)
+    {
+        auto& ts = clip.edit.tempoSequence;
+        const auto end = ts.toTime (ts.toBeats (start) + te::BeatDuration::fromBeats (beats));
+        clip.setLength (end - start, true);
+    }
+    broadcastChange();
+}
+
 void AudioEngineManager::setClipAutoTempo (te::WaveAudioClip& clip, bool followTempo)
 {
     if (clip.getAutoTempo() == followTempo)

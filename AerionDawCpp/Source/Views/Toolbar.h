@@ -34,6 +34,7 @@ public:
             case 12: return followPlayback ? "Follow playback (on): the view keeps the playhead in sight"
                                            : "Follow playback (off)";
             case 13: return updateNoticeTooltip;
+            case 14: return hintTooltip;
             default: return {};
         }
     }
@@ -63,6 +64,19 @@ public:
     }
 
     juce::String getUpdateNotice() const   { return updateNotice; }
+
+    /** A short suggestion that does not block, e.g. "LOOP 96 BPM: FOLLOW TEMPO".
+        Clicking it runs `onClick` and hides it; empty text hides it. */
+    void setHint (const juce::String& text, const juce::String& tooltip, std::function<void()> onClick)
+    {
+        hint = text;
+        hintTooltip = tooltip;
+        onHintClicked = std::move (onClick);
+        resized();
+        repaint();
+    }
+
+    juce::String getHint() const   { return hint; }
     juce::Rectangle<int> getUpdateNoticeBounds() const   { return updatePill; }
 
     bool followPlayback = false;
@@ -128,6 +142,17 @@ public:
                 updatePill = pill;
         }
 
+        // A hint sits left of the update notice (or of the right-hand group).
+        hintPill = {};
+        if (hint.isNotEmpty())
+        {
+            const int right = updatePill.isEmpty() ? xfadeBounds.getX() - 14 : updatePill.getX() - 8;
+            const int pillW = juce::roundToInt (juce::TextLayout::getStringWidth (noticeFont(), hint)) + 24;
+            const juce::Rectangle<int> pill { right - pillW, btnY + 4, pillW, btnS - 8 };
+            if (pill.getX() > learnPill.getRight() + 12)
+                hintPill = pill;
+        }
+
         auto toggle = [this] (const juce::String& id, const juce::String& title, juce::Rectangle<int> r,
                               std::function<bool()> isOn)
         {
@@ -158,6 +183,17 @@ public:
             c.role = Accessibility::Role::button;
             c.bounds = updatePill;
             c.press = [this] { if (onUpdateNoticeClicked) onUpdateNoticeClicked(); };
+            controls.push_back (c);
+        }
+
+        if (! hintPill.isEmpty())
+        {
+            Accessibility::Control c;
+            c.id = "hint";
+            c.title = hintTooltip.isNotEmpty() ? hintTooltip : hint;
+            c.role = Accessibility::Role::button;
+            c.bounds = hintPill;
+            c.press = [this] { clickHint(); };
             controls.push_back (c);
         }
 
@@ -233,6 +269,20 @@ public:
             g.drawText (updateNotice, updatePill, juce::Justification::centred, false);
         }
 
+        // A suggestion, e.g. to match an imported loop to the project tempo.
+        if (! hintPill.isEmpty())
+        {
+            auto pill = hintPill.toFloat();
+            const bool hov = hintPill.contains (hoverPos);
+            g.setColour (Theme::active.withAlpha (hov ? 0.4f : 0.22f));
+            g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+            g.setColour (Theme::active);
+            g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
+            g.setColour (Theme::textMain);
+            g.setFont (noticeFont());
+            g.drawText (hint, hintPill, juce::Justification::centred, false);
+        }
+
         // -- Right side --------------------------------------------------------
         const int W = getWidth();
 
@@ -294,6 +344,12 @@ public:
         if (updatePill.contains (e.getPosition()))
         {
             if (onUpdateNoticeClicked) onUpdateNoticeClicked();
+            return;
+        }
+
+        if (hintPill.contains (e.getPosition()))
+        {
+            clickHint();
             return;
         }
 
@@ -415,9 +471,19 @@ private:
     // Hit-test rectangles (laid out in resized, read in mouseDown)
     juce::Rectangle<int> snapBounds, selectBounds, razorBounds, compBounds;
     juce::Rectangle<int> inspectorBtn, browserBtn, clickBtn, punchBtn, pdcBtn, countInBtn;
-    juce::Rectangle<int> xfadeBounds, followBtn, learnPill, updatePill;
+    juce::Rectangle<int> xfadeBounds, followBtn, learnPill, updatePill, hintPill;
 
     juce::String updateNotice, updateNoticeTooltip;
+    juce::String hint, hintTooltip;
+    std::function<void()> onHintClicked;
+
+    void clickHint()
+    {
+        auto action = std::move (onHintClicked);
+        setHint ({}, {}, nullptr);
+        if (action)
+            action();
+    }
 
     static juce::Font noticeFont()   { return Theme::uiSize (10.0f).withStyle (juce::Font::bold); }
 
@@ -435,6 +501,7 @@ private:
         if (W < 200) return 0;
 
         if (updatePill.contains (p)) return 13;
+        if (hintPill.contains (p))   return 14;
 
         if (juce::Rectangle<int> (8,   btnY, btnS, btnS).contains (p)) return 1;
         if (juce::Rectangle<int> (52,  btnY, btnS, btnS).contains (p)) return 2;

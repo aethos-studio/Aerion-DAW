@@ -182,6 +182,11 @@ public:
     static constexpr float  kMaxClipPitchSemitones =  48.0f;
 
     void setClipAutoTempo      (tracktion::WaveAudioClip& clip, bool followTempo);
+    /** Follow Tempo for a loop whose own tempo is known (detected): its beats
+        are counted at `sourceBpm`, so it plays in time with the project. A clip
+        that plays its whole file is resized to the loop's length at the
+        project tempo. One undo step. */
+    void matchClipToProjectTempo (tracktion::WaveAudioClip& clip, double sourceBpm);
     void setClipSpeedRatio     (tracktion::WaveAudioClip& clip, double speedRatio);
     void setClipPitchSemitones (tracktion::WaveAudioClip& clip, float semitones);
     static void syncClipTimeStretchMode (tracktion::AudioClipBase& clip);
