@@ -571,6 +571,31 @@ if (AERION_BUILD_TESTS)
     if (AERION_ENABLE_PROFILING)
         target_compile_definitions(AerionBench PRIVATE AERION_ENABLE_PROFILING=1)
     endif()
+
+    # --- Stem Separation spike (Milestone 7, A0) ----------------------------------
+    # Separates a WAV with HTDemucs through Aerion's own STFT and ONNX Runtime and
+    # prints time, memory and accuracy. A tool to run and read, not a test.
+    #
+    #   .\build\AerionStemSpike_artefacts\Release\AerionStemSpike.exe --model htdemucs.onnx --in song.wav --out stems
+    if (AERION_ENABLE_LOCAL_AI)
+        juce_add_console_app(AerionStemSpike PRODUCT_NAME "AerionStemSpike")
+        juce_generate_juce_header(AerionStemSpike)
+        target_sources(AerionStemSpike PRIVATE
+            Source/Tests/StemSpike.cpp
+            Source/AI/StemSeparator.cpp
+            Source/AI/OnnxRuntime.cpp
+        )
+        target_link_libraries(AerionStemSpike PRIVATE
+            juce::juce_core
+            juce::juce_events
+            juce::juce_audio_basics
+            juce::juce_audio_formats
+            juce::juce_dsp
+        )
+        target_compile_features(AerionStemSpike PRIVATE cxx_std_20)
+        target_compile_definitions(AerionStemSpike PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+        aerion_use_local_ai(AerionStemSpike TRUE)
+    endif()
 endif()
 
 # --- Packaging ----------------------------------------------------------------

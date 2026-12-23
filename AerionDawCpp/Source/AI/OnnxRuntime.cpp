@@ -142,6 +142,11 @@ namespace Aerion::AI
         options.SetIntraOpNumThreads (juce::jmax (1, intraOpThreads));
         options.SetInterOpNumThreads (1);
         options.SetGraphOptimizationLevel (GraphOptimizationLevel::ORT_ENABLE_ALL);
+        // The CPU arena and memory-pattern planning keep every buffer a run has
+        // ever needed. Without them HTDemucs peaks at about half the memory
+        // (4.8 GB -> 2.4 GB for one segment) and runs as fast (LOCAL_AI_SPIKE.md).
+        options.DisableCpuMemArena();
+        options.DisableMemPattern();
 
        #if JUCE_WINDOWS
         session = std::make_unique<Ort::Session> (OnnxRuntime::env(), modelFile.getFullPathName().toWideCharPointer(), options);
