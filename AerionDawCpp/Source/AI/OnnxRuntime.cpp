@@ -30,8 +30,12 @@ namespace Aerion::AI
         std::once_flag loadOnce;
         RuntimeStatus status;
         std::atomic<bool> loaded { false };
-        juce::DynamicLibrary library;   // never unloaded: Ort objects may outlive any owner
-        std::unique_ptr<Ort::Env> environment;
+        // Both are made once and deliberately never destroyed. At process exit
+        // ONNX Runtime's own statics are torn down first; destroying the Env
+        // after that touches a dead mutex and aborts ("mutex lock failed" on
+        // macOS). The OS frees everything at exit anyway.
+        juce::DynamicLibrary* library = nullptr;
+        Ort::Env* environment = nullptr;
 
         void ORT_API_CALL logToAerion (void*, OrtLoggingLevel severity, const char* category,
                                       const char*, const char*, const char* message)
@@ -59,14 +63,15 @@ namespace Aerion::AI
 
             // Full path: on Windows a plain "onnxruntime.dll" could find the older
             // copy Windows ML puts in System32.
-            if (! library.open (status.library.getFullPathName()))
+            library = new juce::DynamicLibrary();
+            if (! library->open (status.library.getFullPathName()))
             {
                 status.error = "The ONNX Runtime library could not be loaded (" + status.library.getFullPathName() + ").";
                 return;
             }
 
             using GetApiBase = const OrtApiBase* (ORT_API_CALL*) ();
-            auto getApiBase = reinterpret_cast<GetApiBase> (library.getFunction ("OrtGetApiBase"));
+            auto getApiBase = reinterpret_cast<GetApiBase> (library->getFunction ("OrtGetApiBase"));
             const OrtApiBase* base = getApiBase != nullptr ? getApiBase() : nullptr;
             if (base == nullptr)
             {
@@ -87,7 +92,7 @@ namespace Aerion::AI
 
             try
             {
-                environment = std::make_unique<Ort::Env> (ORT_LOGGING_LEVEL_WARNING, "Aerion", logToAerion, nullptr);
+                environment = new Ort::Env (ORT_LOGGING_LEVEL_WARNING, "Aerion", logToAerion, nullptr);
             }
             catch (const std::exception& e)
             {
