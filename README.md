@@ -4,7 +4,7 @@
 
 **Aerion DAW** is a native digital audio workstation built in **C++20** with **JUCE 8** and the **Tracktion Engine v3.2**. It targets serious home and project-studio production on **Windows 11** first, with **macOS** builds supported through CI and release packaging.
 
-**Current version:** v0.5.5 Alpha · **Active milestone:** [M7 — Pro Composition & Audio Editing](AerionDawCpp/Documentation/ROADMAP.md) · **[User Manual](Aerion-DAW-Manual.html)**
+**Current version:** v0.5.5 Alpha · **Active milestone:** M7 — Local AI & Audio Analysis · **[User Manual](Aerion-DAW-Manual.html)**
 
 [![Build & Smoke Tests](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml/badge.svg)](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml)
 
@@ -14,7 +14,7 @@
 
 Aerion is a **working alpha DAW**, not a demo shell. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–6 — editing, mixing, recording, project workflow, polish & stability, and complete core — are complete in **v0.5.5 Alpha**. Aerion works with your own instrument and effect plugins; it doesn't ship built-in ones.
 
-The long-term vision includes AI-assisted workflows and cloud project sync, but those are **scaffolding only** right now. The current focus is making the core DAW fast, stable, and trustworthy.
+Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection, audio-to-MIDI and stem separation. **Aerion's AI pledge:** every AI feature runs on your computer and only when you ask for it. The models come with Aerion, so nothing is downloaded and your audio never leaves your computer. No generative music, no credits or subscription, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
 ---
 
@@ -29,13 +29,23 @@ The long-term vision includes AI-assisted workflows and cloud project sync, but 
 - **Follow Playback** (on by default) in the timeline and piano roll
 - **Piano roll** with note editing, velocity lane, MIDI CC / pitch-bend lanes, quantize, and snap
 - **Tempo map** and **time signature** changes on the timeline ruler
+- **MIDI file import** (`.mid`): drag in or import, one track per part
 - **Automation** of volume, pan, sends and any plugin parameter, in several lanes per track, drawn or recorded (Read / Touch / Latch / Write), following clips when they are moved, copied, cut, pasted or duplicated
+
+### Analyse (local AI)
+
+- **Detect Tempo** and **Detect Key** on audio and MIDI clips, with one-click Set for the project; a tempo suggestion for imported loops
+- **Detect Chords**: every common chord type, inversions as slash chords, written as markers on the ruler
+- **Convert to MIDI** with Spotify's Basic Pitch: live preview, sensitivity and shortest-note controls, pitch bends
+- **Separate Stems** into vocals, drums, bass and other with HTDemucs, as time-aligned tracks in a folder, all undoable
+- Runs on [ONNX Runtime](https://onnxruntime.ai) on the CPU; models ship in the installer; results are cached per audio file
 
 ### Record
 
 - Per-track **record arm**, input routing, and monitor modes (Auto / On / Off)
 - **ASIO**, WASAPI, and DirectSound on Windows; CoreAudio on macOS
-- Metronome, count-in, punch in/out, plugin delay compensation
+- Metronome on its own bus (it never reaches the master plugins, meters or exports), count-in, punch in/out, plugin delay compensation
+- **SMPTE timecode** (23.976 / 24 / 25 / 29.97 DF / 30 fps) with a project start time, and **MIDI Timecode** out and in
 - Live recording waveform that grows under the playhead
 
 ### Mix
@@ -68,7 +78,7 @@ The long-term vision includes AI-assisted workflows and cloud project sync, but 
 | Platform | Status |
 |---|---|
 | **Windows 11 / 10 (x64)** | Primary development and daily-use target. Visual Studio 2022 + MSVC. |
-| **macOS** | Secondary. Built and packaged via GitHub Actions (universal ARM64 + Intel DMG). |
+| **macOS** | Secondary. Built and packaged via GitHub Actions (universal ARM64 + Intel DMG). Local AI features need Apple silicon. |
 | **Linux** | Not a supported product target. Engine code has ALSA/JACK hooks via JUCE, but there is no Linux installer or CI preset on `main`. |
 
 ---
@@ -83,23 +93,21 @@ The long-term vision includes AI-assisted workflows and cloud project sync, but 
 
 **Milestone 4 — Project & Workflow (v0.3).** Projects saved as one `.aerion` file, Collect & Save, freeze; mixdown and stem export to WAV / AIFF / FLAC / OGG with a preview, presets and file-name wildcards; tempo map and time-signature changes on the ruler; customisable keyboard shortcuts; recent projects; auto-save and crash recovery.
 
-**Milestone 5 — Polish & Stability (v0.4).** A fast interface (every measured repaint fits a 60 Hz frame at 1080p) and a lean audio engine (4.6 % of a 128-sample block at the 99th percentile for 32 tracks); UI scaling up to 200 %; resizable tracks; plugin crash protection on Windows and out-of-process plugin scanning; screen-reader and keyboard access; a log console and local crash reports; workspace layouts; CI on Windows and macOS and signed-when-possible installers. Numbers in [`PERFORMANCE.md`](AerionDawCpp/Documentation/PERFORMANCE.md).
+**Milestone 5 — Polish & Stability (v0.4).** A fast interface (every measured repaint fits a 60 Hz frame at 1080p) and a lean audio engine (4.6 % of a 128-sample block at the 99th percentile for 32 tracks); UI scaling up to 200 %; resizable tracks; plugin crash protection on Windows and out-of-process plugin scanning; screen-reader and keyboard access; a log console and local crash reports; workspace layouts; CI on Windows and macOS and signed-when-possible installers.
 
 **Milestone 6 — Complete Core (v0.5.5).** Quiet background updates (`UPDATE READY` / `Restart Now`), sidechain routing, project and track templates, MIDI learn with default mappings, Mackie Control Universal (+ XT extenders) surface support, BS.1770-4 loudness / phase correlation / spectrum meters, full parameter automation (Read / Touch / Latch / Write, multi-lane, thinning, automation following clips across move / copy / cut / paste / duplicate), Timeline multi-clip copy / cut / paste / duplicate with DAW shortcut presets, SoundTouch time-stretching (Follow Tempo, per-clip speed and ±48 st pitch), real-time per-clip gain envelopes, audio warp markers with detected transient snap ticks, an insert rack under the Mixer with eight assignable knobs per plugin, and a transport bar with two switchable time displays, recording time left, song key and a master meter and fader.
-
-What comes next is in the [roadmap](AerionDawCpp/Documentation/ROADMAP.md).
 
 ---
 
 ## Recent progress (December 2026)
 
-**v0.5.5 Alpha** ([release notes](AerionDawCpp/Documentation/releases/v0.5.5.md)) completes **Milestone 6 (Complete Core)** in full (future milestone test builds use `vX.Y.0-alpha.N` pre-release tags leading into `v0.6.0` for Milestone 7). On top of the automation, metering, MIDI learn, sidechain and template work from the 0.5 alpha series, it adds quiet background updates without installer windows, Timeline multi-clip selection with copy / cut / paste / duplicate, Mackie Control Universal + XT extender support, SoundTouch Follow Tempo / speed / pitch time-stretching, a real-time per-clip gain envelope, audio warp markers with transient snap ticks, an insert rack that shows the selected track's plugins with assignable knobs under the Mixer, and a fuller transport bar (main and second time displays, recording time left, key, master level).
+**v0.5.5 Alpha** ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.5)) completes **Milestone 6 (Complete Core)** in full (future milestone test builds use `vX.Y.0-alpha.N` pre-release tags leading into `v0.6.0` for Milestone 7). On top of the automation, metering, MIDI learn, sidechain and template work from the 0.5 alpha series, it adds quiet background updates without installer windows, Timeline multi-clip selection with copy / cut / paste / duplicate, Mackie Control Universal + XT extender support, SoundTouch Follow Tempo / speed / pitch time-stretching, a real-time per-clip gain envelope, audio warp markers with transient snap ticks, an insert rack that shows the selected track's plugins with assignable knobs under the Mixer, and a fuller transport bar (main and second time displays, recording time left, key, master level).
 
-**v0.5.4 Alpha** ([release notes](AerionDawCpp/Documentation/releases/v0.5.4.md)) completes **Full Parameter Automation** (Milestone 6): automate volume, pan, sends and any plugin parameter in several lanes per track; record it while playing with per-track Read / Touch / Latch / Write modes, from the mixer, a plugin's own window or a MIDI controller; thin or clear a lane; and let automation follow clips when they move. The piano roll's playhead now costs a fraction of what it did during playback.
+**v0.5.4 Alpha** ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.4)) completes **Full Parameter Automation** (Milestone 6): automate volume, pan, sends and any plugin parameter in several lanes per track; record it while playing with per-track Read / Touch / Latch / Write modes, from the mixer, a plugin's own window or a MIDI controller; thin or clear a lane; and let automation follow clips when they move. The piano roll's playhead now costs a fraction of what it did during playback.
 
-**v0.5.3 Alpha** ([release notes](AerionDawCpp/Documentation/releases/v0.5.3.md)) completes three more Milestone 6 items: a spectrum analyser and phase correlation meter (View > Meters), default MIDI mappings for new projects and tracks, and the CLAP hosting spike ([verdict: not now](AerionDawCpp/Documentation/CLAP_SPIKE.md)). From tester feedback it adds separate horizontal and vertical zoom for the timeline, and keyboard shortcut presets for Cubase, Pro Tools, Logic Pro, Ableton Live, Studio One and REAPER. It also fixes meters that read on a different scale from their fader, the Inspector after a plugin drop, a stray focus frame and a freeze in the Export Mixdown preview.
+**v0.5.3 Alpha** ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.3)) completes three more Milestone 6 items: a spectrum analyser and phase correlation meter (View > Meters), default MIDI mappings for new projects and tracks, and the CLAP hosting spike (verdict: not now). From tester feedback it adds separate horizontal and vertical zoom for the timeline, and keyboard shortcut presets for Cubase, Pro Tools, Logic Pro, Ableton Live, Studio One and REAPER. It also fixes meters that read on a different scale from their fader, the Inspector after a plugin drop, a stray focus frame and a freeze in the Export Mixdown preview.
 
-**v0.5.2 Alpha** adds three Milestone 6 features and two fixes ([release notes](AerionDawCpp/Documentation/releases/v0.5.2.md)):
+**v0.5.2 Alpha** adds three Milestone 6 features and two fixes ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.2)):
 
 - **Track templates**: save a track or folder with its plugins and sends, insert it into any project (Track > Insert from Template)
 - **MIDI learn**: map controller knobs and faders to track faders, pan and plugin controls; mappings are saved with the project
@@ -131,7 +139,7 @@ What comes next is in the [roadmap](AerionDawCpp/Documentation/ROADMAP.md).
 
 | Area | State |
 |---|---|
-| Performance | UI and audio targets met; numbers in [`PERFORMANCE.md`](AerionDawCpp/Documentation/PERFORMANCE.md) |
+| Performance | UI and audio targets met |
 | Plugin crash protection | Windows catches crashes while processing, loading, saving, restoring and opening editors. Crashes inside an open editor, and all plugin crashes on macOS, need out-of-process plugin hosting (planned for Milestone 9) |
 | Error reporting | Done: the app log shows in a **Console** bottom-panel tab; a crash writes a local report (stack, log, Windows minidump) that the next launch points to |
 | High-DPI / UI scaling | Done: **View → UI Size** (Auto / 100–200 %) scales the whole interface; the Timeline stays fast and sharp on scaled displays |
@@ -139,9 +147,8 @@ What comes next is in the [roadmap](AerionDawCpp/Documentation/ROADMAP.md).
 | Tests | Smoke tests for `ProjectData`, `AerionKeymap`, `AudioEngineManager` (incl. plugin settings, track heights, clip gain / reverse and sidechain sources through save and load, normalise, templates, master inserts, automation override), graphics engine choice, UI size, plugin fault handling (processing and saving) and dialogs; `AerionBench --verify` (pixel checks, fader drags, accessibility) runs in CI at 100 % and 125 % UI size and passed on Windows and macOS for v0.4.0; `AerionBench --audio` measures the audio side |
 | Packaging | Windows NSIS and macOS DMG; production signing and notarization wait on paid certificates (the workflow runs them once the secrets are added) |
 | Accessibility | Mixer, Transport, Toolbar, Inspector and track headers; Timeline clips and Piano Roll notes not yet |
-| AI / Cloud | `AIManager` is a mock; Google Drive client has placeholder OAuth credentials |
-
-See [`ROADMAP.md`](AerionDawCpp/Documentation/ROADMAP.md) for what's coming and [`STATUS.md`](AerionDawCpp/Documentation/STATUS.md) for the detailed status.
+| Local AI | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
+| Cloud | Google Drive client has placeholder OAuth credentials |
 
 ---
 
@@ -185,14 +192,14 @@ The app binary:
 build\AerionDaw_artefacts\Debug\Aerion DAW.exe
 ```
 
-For profiling builds, release packaging, and the paint benchmark, see [`DEVELOPMENT.md`](AerionDawCpp/Documentation/DEVELOPMENT.md).
+For release packaging, see the workflows in [`.github/workflows`](.github/workflows).
 
 ### CI and releases
 
 Both GitHub Actions workflows are **manual only** (`workflow_dispatch`):
 
 - **build-test** — Debug build + smoke tests on Windows and macOS
-- **release-package** — Windows NSIS installer and macOS DMG published to a GitHub Release, signed and notarized when the signing secrets are set (see the release section of [`DEVELOPMENT.md`](AerionDawCpp/Documentation/DEVELOPMENT.md))
+- **release-package** — Windows NSIS installer and macOS DMG published to a GitHub Release, signed and notarized when the signing secrets are set (the secrets are listed at the top of [`package-release.yml`](.github/workflows/package-release.yml))
 
 Run them from the [Actions tab](https://github.com/aethos-studio/Aerion-DAW/actions).
 
@@ -219,6 +226,7 @@ Aerion carries three small patches to Tracktion Engine in `AerionDawCpp/Patches/
 ```text
 Aerion-DAW/
   README.md                 This file
+  Aerion-DAW-Manual.html    The user manual (also built into the app)
   LICENSE                   GPLv3
   CMakePresets.json         Includes AerionDawCpp presets
   .github/                  CI workflows
@@ -231,7 +239,6 @@ Aerion-DAW/
     CMake/                  CMake helpers (patch application, packaging)
     Resources/              Icons, fonts, SVG assets
     External/               Third-party SDKs (e.g. Steinberg ASIO on Windows)
-    Documentation/          Roadmap, status, dev guides
     Tools/                  Dev helper scripts
 ```
 
@@ -245,7 +252,7 @@ Build output (`build/`), IDE caches, and local scratch folders are gitignored.
 |---|---|---|
 | **OS** | Windows 10 (64-bit) | Windows 11 (64-bit) |
 | **CPU** | Intel Core i5 / AMD Ryzen 5 | Intel Core i7 / AMD Ryzen 7 |
-| **RAM** | 4 GB | 16 GB |
+| **RAM** | 4 GB (8 GB to separate stems) | 16 GB |
 | **Graphics** | OpenGL 3.2 compatible | Dedicated GPU |
 | **Audio** | Windows Audio / ASIO4ALL | Dedicated ASIO interface |
 
@@ -260,5 +267,8 @@ Third-party libraries and notices:
 - **Tracktion Engine v3.2** (Tracktion Software Corporation) — GPLv3.
 - **SoundTouch Audio Processing Library** (Copyright © Olli Parviainen) — GNU LGPL v2.1 or later (time-stretching and pitch-shifting).
 - **Steinberg ASIO SDK** — GPLv3. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.
+- **ONNX Runtime** (Microsoft) — MIT (runs the local AI models).
+- **Basic Pitch** model (Spotify) — Apache 2.0 (Convert to MIDI).
+- **HTDemucs** model (Meta, Demucs v4), exported to ONNX by Aerion — MIT (Separate Stems).
 
 **Trademarks:** ASIO is a trademark of Steinberg Media Technologies GmbH. JUCE is a trademark of Raw Material Software Limited. VST is a trademark of Steinberg Media Technologies GmbH. Aerion uses VST3 plugin hosting only.
