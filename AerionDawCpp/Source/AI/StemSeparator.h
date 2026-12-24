@@ -31,6 +31,12 @@ namespace Aerion::AI
             samples, added to `out`. */
         static void inverseAdd (const float* spec, int length, float* const* out);
 
+        /** Every channel of `audio` from `from` to `to` Hz, `outLength` samples
+            long (0: the length the ratio gives). Low-passed below the lower of the
+            two Nyquist frequencies, forwards and backwards so nothing moves in time. */
+        static juce::AudioBuffer<float> resample (const juce::AudioBuffer<float>& audio,
+                                                  double from, double to, int outLength = 0);
+
        #if AERION_LOCAL_AI
         /** Loads the model. Throws as OnnxSession does. */
         explicit StemSeparator (const juce::File& modelFile,

@@ -12,6 +12,7 @@
 #include "../AI/ModelRegistry.h"
 #include "../AI/ClipAnalysis.h"
 #include "../AI/ClipToMidi.h"
+#include "../AI/ClipStems.h"
 
 //==============================================================================
 // Aerion smoke tests (Milestone 5).
@@ -584,6 +585,42 @@ static int convertFileToMidi (const juce::File& file, const juce::File& dump)
     return 0;
 }
 
+/** AerionTests --separate-stems <audio file> <output folder>: separates the file
+    as Separate Stems does and copies the four stems into the folder, with the
+    time it took and peak memory. */
+static int separateFileStems (const juce::File& file, const juce::File& outFolder)
+{
+    using namespace Aerion::AI;
+    ModelRegistry registry;
+    if (! registry.isReady ("htdemucs"))
+    {
+        std::cout << "HTDemucs is not downloaded (Audio > Local AI Models...)." << std::endl;
+        return 1;
+    }
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("AerionStems", {});
+    AnalysisCache cache (scratch);
+    Progress progress;
+    StemResult result;
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    ClipStems::separateFile (file, registry.fileFor ("htdemucs"), registry.find ("htdemucs")->version,
+                             cache, progress, result);
+    const auto ms = juce::Time::getMillisecondCounterHiRes() - started;
+    if (result.error.isNotEmpty())
+    {
+        std::cout << result.error << std::endl;
+        scratch.deleteRecursively();
+        return 1;
+    }
+    outFolder.createDirectory();
+    for (auto& f : result.files)
+        f.copyFileTo (outFolder.getChildFile (f.getFileName()));
+    scratch.deleteRecursively();
+    std::cout << file.getFileName() << ": " << result.files.size() << " stems in "
+              << juce::String (ms / 1000.0, 1) << " s -> " << outFolder.getFullPathName() << std::endl;
+    return 0;
+}
+
 static int checkUpdatesAs (const juce::String& versionText)
 {
     const auto version = Updates::Version::parse (versionText);
@@ -631,6 +668,9 @@ int main (int argc, char* argv[])
     if (argc == 3 && juce::String (argv[1]) == "--analyse")
         return analyseFile (juce::File (juce::String::fromUTF8 (argv[2])));
 
+    if (argc == 4 && juce::String (argv[1]) == "--separate-stems")
+        return separateFileStems (juce::File (juce::String::fromUTF8 (argv[2])),
+                                  juce::File (juce::String::fromUTF8 (argv[3])));
     if ((argc == 3 || argc == 4) && juce::String (argv[1]) == "--convert-midi")
         return convertFileToMidi (juce::File (juce::String::fromUTF8 (argv[2])),
                                   argc == 4 ? juce::File (juce::String::fromUTF8 (argv[3])) : juce::File());

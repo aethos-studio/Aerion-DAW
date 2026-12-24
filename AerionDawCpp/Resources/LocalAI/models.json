@@ -15,6 +15,20 @@
       "codeLicence": "Apache-2.0",
       "weightsLicence": "Apache-2.0",
       "licenceUrl": "https://github.com/spotify/basic-pitch/blob/main/LICENSE"
+    },
+    {
+      "id": "htdemucs",
+      "name": "HTDemucs",
+      "feature": "Separate Stems",
+      "version": "v4",
+      "file": "htdemucs.onnx",
+      "url": "https://github.com/aethos-studio/Aerion-DAW/releases/download/models-v1/htdemucs.onnx",
+      "sha256": "b6e78bf2704dd833c3fc76962ed349933dade87347325562ff2740ddedad9d9d",
+      "size": 174264717,
+      "source": "Meta AI (Demucs v4), exported to ONNX by Aerion",
+      "codeLicence": "MIT",
+      "weightsLicence": "MIT",
+      "licenceUrl": "https://github.com/facebookresearch/demucs/blob/main/LICENSE"
     }
   ]
 }

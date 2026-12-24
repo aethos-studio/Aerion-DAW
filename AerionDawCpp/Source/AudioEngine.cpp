@@ -1473,6 +1473,56 @@ te::AudioTrack* AudioEngineManager::createMidiTrackFromNotes (te::Track& source,
     return at;
 }
 
+te::FolderTrack* AudioEngineManager::insertStemsForClip (te::WaveAudioClip& clip, const juce::StringArray& names,
+                                                        const juce::Array<juce::File>& files)
+{
+    auto* source = clip.getTrack();
+    if (edit == nullptr || source == nullptr || names.isEmpty() || names.size() != files.size())
+        return nullptr;
+    for (auto& f : files)
+        if (! f.existsAsFile())
+            return nullptr;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Separate Stems");
+
+    auto folder = edit->insertNewFolderTrack (te::TrackInsertPoint (*source, false), nullptr, false);
+    if (folder == nullptr)
+        return nullptr;
+    setFolderSubmix (folder.get(), false);
+    folder->setName (clip.getName() + " Stems");
+
+    te::Track* previous = nullptr;
+    for (int i = 0; i < names.size(); ++i)
+    {
+        auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (folder.get(), previous), nullptr);
+        auto* at = t.get();
+        if (at == nullptr)
+            continue;
+        if (at->getLevelMeterPlugin() == nullptr)
+            at->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}),
+                                         0, nullptr);
+        applyDefaultMidiMappings (at);
+        at->setName (names[i]);
+
+        // A copy of the clip, so the stem plays the way the clip plays its file.
+        auto state = clip.state.createCopy();
+        te::EditItemID::remapIDs (state, nullptr, *edit);
+        state.setProperty (te::IDs::name, clip.getName() + " " + names[i], nullptr);
+        if (auto* copy = dynamic_cast<te::WaveAudioClip*> (at->insertClipWithState (state)))
+        {
+            copy->getSourceFileReference().setToDirectFileReference (files[i], false);
+            copy->setMuted (false);
+            copy->setGroup ({});
+        }
+        previous = at;
+    }
+
+    clip.setMuted (true);
+    broadcastChange();
+    return folder.get();
+}
+
 te::FolderTrack* AudioEngineManager::addFolderTrack()
 {
     auto f = edit->insertNewFolderTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr, false);

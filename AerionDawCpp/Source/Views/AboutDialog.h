@@ -27,7 +27,7 @@ public:
        #endif
 
         setOpaque (true);
-        setSize (440, 476);
+        setSize (440, 492);
     }
 
     void paint (juce::Graphics& g) override
@@ -82,14 +82,15 @@ public:
         g.setFont (bodyFont);
         g.setColour (juce::Colour (0xffaecbe0));
         {
-            auto creditRow = b.removeFromTop (108.0f);
+            auto creditRow = b.removeFromTop (124.0f);
             g.drawMultiLineText (
                 "Built with JUCE and Tracktion Engine.\n"
                 "Audio I/O routed through ASIO, WASAPI, DirectSound,\n"
                 "CoreAudio, ALSA, JACK and WinRT MIDI.\n"
                 "Time-stretching by SoundTouch (LGPL 2.1, Olli Parviainen).\n"
                 "Local AI runs on ONNX Runtime (MIT, Microsoft).\n"
-                "Convert to MIDI uses Basic Pitch (Apache 2.0, Spotify).",
+                "Convert to MIDI uses Basic Pitch (Apache 2.0, Spotify).\n"
+                "Separate Stems uses HTDemucs (MIT, Meta).",
                 creditRow.getX(), (int) creditRow.getY() + 10,
                 (int) creditRow.getWidth(), juce::Justification::centred);
         }

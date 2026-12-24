@@ -1038,6 +1038,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     if (km.matches ("clip.detectTempo", key))    { analyseSelectedClip ("clip.detectTempo"); return true; }
     if (km.matches ("clip.detectKey", key))      { analyseSelectedClip ("clip.detectKey");   return true; }
     if (km.matches ("clip.convertToMidi", key))  { analyseSelectedClip ("clip.convertToMidi"); return true; }
+    if (km.matches ("clip.separateStems", key))  { analyseSelectedClip ("clip.separateStems"); return true; }
 
     if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
     if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
@@ -1254,6 +1255,88 @@ void MainComponent::convertClipToMidi (tracktion::EditItemID clipID)
     });
 }
 
+void MainComponent::separateClipStems (tracktion::EditItemID clipID)
+{
+    auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipID));
+    if (wave == nullptr)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Separate Stems",
+                                                "Separate Stems works on audio clips.");
+        return;
+    }
+
+    const auto problem = ModelManagerWindow::runtimeProblem();
+    if (problem.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Separate Stems", problem);
+        return;
+    }
+
+    auto run = [safe = juce::Component::SafePointer<MainComponent> (this), clipID]
+    {
+        if (safe == nullptr)
+            return;
+        // The model may need downloading first; the clip may be gone by then.
+        safe->localModels.require ("htdemucs", [safe, clipID] (bool ready)
+        {
+            if (safe == nullptr || ! ready)
+                return;
+            auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), clipID));
+            const auto* model = safe->localModels.find ("htdemucs");
+            if (w == nullptr || model == nullptr)
+                return;
+
+            safe->analysisCache.setProjectFolder (safe->currentProjectFile.existsAsFile()
+                                                      ? safe->currentProjectFile.getParentDirectory() : juce::File());
+            const auto why = safe->clipStems.start (*w, safe->localModels.fileFor ("htdemucs"), model->version,
+                [safe] (const Aerion::AI::StemResult& result)
+                {
+                    if (safe != nullptr)
+                        safe->insertSeparatedStems (result);
+                });
+            if (why.isNotEmpty())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Separate Stems", why);
+            safe->updateJobChip();
+        });
+    };
+
+    // HTDemucs peaks at about 2.7 GB; warn on machines that may start swapping.
+    const int memoryMB = juce::SystemStats::getMemorySizeInMegabytes();
+    if (memoryMB > 0 && memoryMB < Aerion::AI::ClipStems::minMemoryMB)
+    {
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Separate Stems",
+            "Stem Separation needs about 3 GB of free memory, and this computer has "
+                + juce::String (juce::roundToInt (memoryMB / 1024.0)) + " GB in all. "
+                "It may slow the computer down while it runs. Separate anyway?",
+            "Separate", "Cancel", nullptr,
+            juce::ModalCallbackFunction::create ([run] (int choice) { if (choice == 1) run(); }));
+        return;
+    }
+    run();
+}
+
+void MainComponent::insertSeparatedStems (const Aerion::AI::StemResult& result)
+{
+    if (result.error.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Separate Stems", result.error);
+        return;
+    }
+
+    auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), result.clipID));
+    if (wave == nullptr)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Separate Stems",
+            "The stems of " + result.clipName + " are ready, but the clip is gone, so they were not added. "
+            "Separating it again uses them at once.");
+        return;
+    }
+
+    if (audioEngine.insertStemsForClip (*wave, result.names, result.files) == nullptr)
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Separate Stems",
+                                                "Aerion could not add the stem tracks.");
+}
+
 void MainComponent::showConvertToMidi (const Aerion::AI::MidiConversion& conversion)
 {
     if (conversion.error.isNotEmpty())
@@ -1331,6 +1414,11 @@ void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& acti
     if (action == "clip.convertToMidi")
     {
         convertClipToMidi (clip.itemID);
+        return;
+    }
+    if (action == "clip.separateStems")
+    {
+        separateClipStems (clip.itemID);
         return;
     }
 

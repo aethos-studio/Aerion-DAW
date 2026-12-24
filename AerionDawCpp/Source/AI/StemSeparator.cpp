@@ -125,6 +125,61 @@ namespace Aerion::AI
         }
     }
 
+    juce::AudioBuffer<float> StemSeparator::resample (const juce::AudioBuffer<float>& audio,
+                                                      double from, double to, int outLength)
+    {
+        const int channels = audio.getNumChannels(), length = audio.getNumSamples();
+        if (outLength <= 0)
+            outLength = (int) std::llround ((double) length * to / juce::jmax (1.0, from));
+        juce::AudioBuffer<float> out (juce::jmax (1, channels), juce::jmax (0, outLength));
+        out.clear();
+        if (channels <= 0 || length <= 0 || outLength <= 0 || from <= 0.0 || to <= 0.0)
+            return out;
+
+        if (std::abs (from - to) < 0.5)
+        {
+            for (int c = 0; c < channels; ++c)
+                out.copyFrom (c, 0, audio, c, 0, juce::jmin (length, outLength));
+            return out;
+        }
+
+        auto lowpass = [] (float* data, int n, double cutoff, double rate)
+        {
+            auto sections = juce::dsp::FilterDesign<float>::designIIRLowpassHighOrderButterworthMethod (
+                (float) cutoff, rate, 8);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                for (auto* coeffs : sections)
+                {
+                    juce::dsp::IIR::Filter<float> filter (coeffs);
+                    for (int i = 0; i < n; ++i)
+                        data[i] = filter.processSample (data[i]);
+                }
+                std::reverse (data, data + n);
+            }
+        };
+
+        const double ratio = from / to;
+        std::vector<float> in;
+        for (int c = 0; c < channels; ++c)
+        {
+            in.assign (audio.getReadPointer (c), audio.getReadPointer (c) + length);
+            if (from > to)
+                lowpass (in.data(), length, 0.45 * to, from);   // nothing above the new Nyquist
+            in.resize ((size_t) length + 8, 0.0f);              // the interpolator's look-ahead
+
+            // The interpolator lags by its base latency (2 input samples); starting
+            // that far in puts the output on the input's time grid.
+            constexpr int latency = 2;
+            juce::LagrangeInterpolator interpolator;
+            const int produced = juce::jmin (outLength, (int) std::floor ((double) length / ratio));
+            interpolator.process (ratio, in.data() + latency, out.getWritePointer (c), produced);
+            if (from < to)
+                lowpass (out.getWritePointer (c), outLength, 0.45 * from, to);   // the interpolation's images
+        }
+        return out;
+    }
+
    #if AERION_LOCAL_AI
     StemSeparator::StemSeparator (const juce::File& modelFile, int threads)
         : session (modelFile, threads)

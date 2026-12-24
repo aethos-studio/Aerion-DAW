@@ -126,6 +126,12 @@ public:
         Returns the new track, or nullptr. */
     tracktion::AudioTrack* createMidiTrackFromNotes (tracktion::Track& source, tracktion::TimeRange range,
                                                      const juce::String& name, const std::vector<ConvertedNote>& notes);
+    /** Analyse > Separate Stems: adds a folder "<clip> Stems" right below the
+        clip's track, with one audio track per stem; each holds a copy of `clip`
+        (position, offset, speed, warp, pitch, fades, gain) playing its stem
+        file. Mutes `clip`. One undo step. Returns the folder, or nullptr. */
+    tracktion::FolderTrack* insertStemsForClip (tracktion::WaveAudioClip& clip, const juce::StringArray& names,
+                                                const juce::Array<juce::File>& files);
     tracktion::FolderTrack* addFolderTrack();
     tracktion::FolderTrack* groupTracks (const juce::Array<tracktion::Track*>& tracks);
     void deleteTrack (tracktion::Track*);

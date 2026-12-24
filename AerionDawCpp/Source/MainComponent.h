@@ -7,6 +7,7 @@
 #include "AI/ModelRegistry.h"
 #include "AI/ClipAnalysis.h"
 #include "AI/ClipToMidi.h"
+#include "AI/ClipStems.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
 #include "Export/MixdownExportDialog.h"
@@ -251,6 +252,7 @@ private:
     Aerion::AI::AnalysisCache analysisCache;   // tempo / key results per audio file
     Aerion::AI::ClipAnalysis  clipAnalysis { localAI, analysisCache };
     Aerion::AI::ClipToMidi    clipToMidi { localAI, analysisCache };
+    Aerion::AI::ClipStems     clipStems { localAI, analysisCache };
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     Aerion::AI::ModelRegistry localModels;  // downloaded on demand (Audio > Local AI Models...)
     ProjectData projectData;
@@ -378,6 +380,8 @@ private:
     // runs it, then shows the preview dialog.
     void convertClipToMidi (tracktion::EditItemID clipID);
     void showConvertToMidi (const Aerion::AI::MidiConversion& conversion);
+    void separateClipStems (tracktion::EditItemID clipID);
+    void insertSeparatedStems (const Aerion::AI::StemResult& result);
     std::unique_ptr<ConvertToMidiDialog> convertToMidiDialog;
     Aerion::AI::BasicPitch::Settings midiConversionSettings;   // the dialog's last settings
     // While a Local AI job runs, the toolbar shows its name and progress;
