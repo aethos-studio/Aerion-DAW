@@ -627,6 +627,55 @@ namespace Aerion::AI::Analysis
             joinedSpans.erase (joinedSpans.begin());
         }
 
+        // A new bass note under the same chord (C, then C/E) that holds for at
+        // least `minSeconds` splits the segment, so each part is named with
+        // its own bass. Brief bass notes (a walking line) do not.
+        if (input.bass.size() == input.frames.size())
+        {
+            const int minFrames = juce::jmax (1, (int) std::ceil (minSeconds / input.hopSeconds));
+            auto bassAt = [&] (int f)
+            {
+                const auto& b = input.bass[(size_t) f];
+                const int top = (int) (std::max_element (b.begin(), b.end()) - b.begin());
+                return b[(size_t) top] > 0.0f ? top : -1;
+            };
+            std::vector<ChordSegment> split;
+            std::vector<std::pair<int, int>> splitSpans;
+            for (size_t i = 0; i < joined.size(); ++i)
+            {
+                const auto [first, last] = joinedSpans[i];
+                std::vector<int> cuts;   // frames where a lasting new bass starts
+                int current = -2;
+                for (int f = first; f < last;)
+                {
+                    const int b = bassAt (f);
+                    int g = f;
+                    while (g < last && bassAt (g) == b)
+                        ++g;
+                    if (b >= 0 && g - f >= minFrames && b != current)
+                    {
+                        if (current != -2 && f - first >= minFrames)
+                            cuts.push_back (f);
+                        current = b;
+                    }
+                    f = g;
+                }
+                int from = first;
+                cuts.push_back (last);
+                for (int cut : cuts)
+                {
+                    auto part = joined[i];
+                    part.start = from == first ? joined[i].start : boundary (from);
+                    part.end   = cut == last ? joined[i].end : boundary (cut);
+                    split.push_back (part);
+                    splitSpans.push_back ({ from, cut });
+                    from = cut;
+                }
+            }
+            joined = std::move (split);
+            joinedSpans = std::move (splitSpans);
+        }
+
         // Second pass, what each chord is: its notes and bass over the whole
         // segment.
         const auto& harmony = input.harmony.size() == input.frames.size() ? input.harmony : input.frames;

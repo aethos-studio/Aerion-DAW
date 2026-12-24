@@ -149,6 +149,25 @@ public:
             expectEquals (wrong, 0, firstWrong);
         }
 
+        beginTest ("a 16-bar chord sheet from notes reads as written: triads, inversions, sevenths, ninths, a 13th, altered and diminished");
+        {
+            const std::vector<std::tuple<int, std::vector<int>, int>> sheet {
+                { 0, { 0,4,7 }, 0 }, { 0, { 0,4,7 }, 4 }, { 5, { 0,4,7 }, 5 }, { 7, { 0,4,7 }, 11 },
+                { 9, { 0,3,7,10 }, 9 }, { 2, { 0,3,7,10 }, 2 }, { 7, { 0,4,7,10 }, 7 }, { 0, { 0,4,7,11 }, 0 },
+                { 5, { 0,4,7,11 }, 9 }, { 11, { 0,3,6,10 }, 11 }, { 4, { 0,3,4,7,10 }, 4 }, { 9, { 0,2,3,7,10 }, 9 },
+                { 2, { 0,2,4,7,9,10 }, 2 }, { 7, { 0,5,7 }, 7 }, { 10, { 0,3,6,9 }, 10 }, { 0, { 0,2,4,7,9 }, 0 } };
+            std::vector<A::TimedNote> notes;
+            for (size_t i = 0; i < sheet.size(); ++i)
+            {
+                const auto& [root, iv, bass] = sheet[i];
+                notes.push_back ({ 36 + bass, i * 2.0, 1.9, 90 / 127.0f });
+                for (int x : iv)
+                    notes.push_back ({ 60 + root + x, i * 2.0, 1.9, 90 / 127.0f });
+            }
+            expectEquals (names (A::chordsFromChroma (A::chromaFramesFromNotes (notes))),
+                          juce::String ("C C/E F G/B Am7 Dm7 G7 Cmaj7 Fmaj7/A Bm7b5 E7#9 Am9 D13 Gsus4 Bbdim7 C6/9"));
+        }
+
         beginTest ("inversions from notes: the bass note makes a slash chord");
         {
             using Q = A::ChordQuality;
@@ -388,6 +407,59 @@ public:
             expect (started);
             expectEquals (names.joinIntoString (" "), juce::String ("C G Am F"));
             expectWithinAbsoluteError (firstStart, 4.0, 0.05);
+        }
+
+        beginTest ("an imported .mid chord sheet reads as written, from the file to the clip's chords");
+        {
+            // 16 bars, one chord a bar: the bass in octave 2, the chord in octave 4.
+            const std::vector<std::tuple<int, std::vector<int>, int>> sheet {
+                { 0, { 0,4,7 }, 0 }, { 0, { 0,4,7 }, 4 }, { 5, { 0,4,7 }, 5 }, { 7, { 0,4,7 }, 11 },
+                { 9, { 0,3,7,10 }, 9 }, { 2, { 0,3,7,10 }, 2 }, { 7, { 0,4,7,10 }, 7 }, { 0, { 0,4,7,11 }, 0 },
+                { 5, { 0,4,7,11 }, 9 }, { 11, { 0,3,6,10 }, 11 }, { 4, { 0,3,4,7,10 }, 4 }, { 9, { 0,2,3,7,10 }, 9 },
+                { 2, { 0,2,4,7,9,10 }, 2 }, { 7, { 0,5,7 }, 7 }, { 10, { 0,3,6,9 }, 10 }, { 0, { 0,2,4,7,9 }, 0 } };
+            constexpr int ppq = 480;
+            juce::MidiMessageSequence seq;
+            for (size_t i = 0; i < sheet.size(); ++i)
+            {
+                const auto& [root, intervals, bass] = sheet[i];
+                std::vector<int> pitches { 36 + bass };
+                for (int x : intervals)
+                    pitches.push_back (60 + root + x);
+                for (int p : pitches)
+                {
+                    seq.addEvent (juce::MidiMessage::noteOn (1, p, (juce::uint8) 90), (double) i * 4 * ppq);
+                    seq.addEvent (juce::MidiMessage::noteOff (1, p), ((double) i * 4 + 3.8) * ppq);
+                }
+            }
+            seq.updateMatchedPairs();
+            juce::MidiFile mf;
+            mf.setTicksPerQuarterNote (ppq);
+            mf.addTrack (seq);
+            auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("AerionChordSheet", ".mid");
+            {
+                juce::FileOutputStream out (file);
+                mf.writeTo (out, 1);
+            }
+
+            auto* clip = engine.importMidiFile (file, nullptr, 0.0);
+            expect (clip != nullptr);
+            file.deleteFile();
+            if (clip == nullptr)
+                return;
+
+            Aerion::AI::InferenceService service;
+            Aerion::AI::AnalysisCache cache (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("AerionChordTest"));
+            Aerion::AI::ClipAnalysis analysis (service, cache);
+            juce::StringArray names;
+            analysis.start (*clip, Aerion::AI::ClipAnalysisKind::chords,
+                            [&] (const Aerion::AI::ClipAnalysisResult& r)
+                            {
+                                expect (r.error.isEmpty(), r.error);
+                                for (auto& p : r.placedChords)
+                                    names.add (p.name);
+                            });
+            expectEquals (names.joinIntoString (" "),
+                          juce::String ("C C/E F G/B Am7 Dm7 G7 Cmaj7 Fmaj7/A Bm7b5 E7#9 Am9 D13 Gsus4 Bbdim7 C6/9"));
         }
     }
 };

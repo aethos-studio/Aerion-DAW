@@ -115,6 +115,22 @@ public:
     tracktion::AudioTrack*  addAudioTrack();
     tracktion::AudioTrack*  addMidiTrack();
 
+    /** .mid, .midi, .smf: a Standard MIDI File, by its extension. */
+    static bool isMidiFile (const juce::File&);
+    /** True when Aerion can read the file as audio (a format it knows, and a
+        length). Other files are refused rather than becoming empty clips. */
+    bool canReadAudioFile (const juce::File&);
+
+    /** Imports a Standard MIDI File at `startTimeSecs`: each track of the file
+        that has notes becomes one MIDI clip as long as the file. The first
+        goes on `target` when that is a MIDI track (and not frozen); the rest,
+        or all when it is not, go on new MIDI tracks named after the file's
+        tracks, below `target` or at the end. Notes keep their beat positions,
+        so they follow the project tempo; the file's own tempo is not applied.
+        One undo step, "Import MIDI File". Returns the first clip, or nullptr
+        when the file cannot be read or has no notes. */
+    tracktion::MidiClip* importMidiFile (const juce::File&, tracktion::AudioTrack* target, double startTimeSecs);
+
     /** A note for createMidiTrackFromNotes: times in seconds from the clip's
         start; pitchWheel holds (time, 14-bit value, 8192 = centre) events. */
     struct ConvertedNote

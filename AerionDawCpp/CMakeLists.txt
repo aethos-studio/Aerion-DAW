@@ -204,6 +204,8 @@ juce_generate_juce_header(AerionDaw)
 # Add source files
 target_sources(AerionDaw PRIVATE
     Source/Main.cpp
+    Source/UI/WindowFrame.h
+    Source/UI/WindowFrame.cpp
     Source/MainComponent.h
     Source/MainComponent.cpp
     Source/UI/ThemeTypefaces.cpp
@@ -516,6 +518,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/StemSeparationTests.cpp
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/MetronomeBusTests.cpp
+        Source/Tests/MidiImportTests.cpp
         Source/Tests/TimecodeTests.cpp
     )
     aerion_use_local_ai(AerionTests TRUE)

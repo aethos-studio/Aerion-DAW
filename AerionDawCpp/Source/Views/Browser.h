@@ -144,6 +144,12 @@ public:
                 g.drawText (selectedFile.getFileName(), wa.withTop (wa.getBottom() - 13),
                             juce::Justification::centred);
             }
+            else if (selectedFile.existsAsFile() && selectedFile.hasFileExtension ("mid;midi"))
+            {
+                g.setColour (Theme::textMuted);
+                g.setFont (Theme::uiSize (11.0f));
+                g.drawText ("MIDI file: double-click or drag to import", pa, juce::Justification::centred);
+            }
             else if (selectedFile.existsAsFile())
             {
                 g.setColour (Theme::textMuted);
@@ -441,7 +447,10 @@ public:
                     } else {
                         if (f != selectedFile) {
                             selectedFile = f;
-                            thumb.setSource (new juce::FileInputSource (f));
+                            if (f.hasFileExtension ("mid;midi"))
+                                thumb.clear();
+                            else
+                                thumb.setSource (new juce::FileInputSource (f));
                         }
                         if (onFilePicked) onFilePicked (f);
                         repaint();
@@ -498,7 +507,7 @@ private:
         });
 
         for (auto& f : children)
-            if (f.isDirectory() || f.hasFileExtension ("wav;mp3;aif;aiff;flac;ogg"))
+            if (f.isDirectory() || f.hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi"))
                 cachedFileChildren.add (f);
     }
 

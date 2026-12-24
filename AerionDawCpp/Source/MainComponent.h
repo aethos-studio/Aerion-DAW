@@ -74,6 +74,10 @@ private:
     void saveProjectAs();
     void collectAndSaveAs();
     void importAudioFile();
+    /** Imports the MIDI files among `files` (the first may go on `target`) and
+        says which files could not be imported; returns the audio files left. */
+    juce::Array<juce::File> importMidiAndKeepAudio (const juce::Array<juce::File>& files,
+                                                    tracktion::AudioTrack* target, double time);
     void exportMixdown();
     void showAudioSettings();
 

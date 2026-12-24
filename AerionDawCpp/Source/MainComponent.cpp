@@ -116,6 +116,8 @@ MainComponent::MainComponent()
             targetTrack = dynamic_cast<tracktion::AudioTrack*> (sel[0]);
 
         double pos = audioEngine.getTransportPosition();
+        if (importMidiAndKeepAudio ({ f }, targetTrack, pos).isEmpty())
+            return;
         if (targetTrack != nullptr) {
             if (audioEngine.isTrackFrozen(targetTrack) || audioEngine.isTrackFreezing(targetTrack)) {
                 juce::AlertWindow::showMessageBoxAsync(juce::AlertWindow::WarningIcon,
@@ -581,17 +583,25 @@ MainComponent::MainComponent()
 
     timeline.onImportFile = [this] (const juce::File& f)
     {
+        if (importMidiAndKeepAudio ({ f }, nullptr, 0.0).isEmpty())
+            return;
         audioEngine.importAudioFileAtPosition (f, 0.0); // legacy menu-import path
         timeline.repaint();
         mixer.repaint();
     };
 
     // Multi-file drag-and-drop with insertion mode dialog
-    timeline.onImportFiles = [this] (const juce::Array<juce::File>& files,
+    timeline.onImportFiles = [this] (const juce::Array<juce::File>& dropped,
                                       tracktion::AudioTrack* targetTrack,
                                       double insertTime)
     {
         namespace te = tracktion;
+
+        // MIDI files become MIDI clips; files Aerion cannot read are refused
+        // by name. The rest is audio, handled below.
+        const auto files = importMidiAndKeepAudio (dropped, targetTrack, insertTime);
+        if (files.isEmpty())
+            return;
 
         if (targetTrack != nullptr
             && (audioEngine.isTrackFrozen (targetTrack) || audioEngine.isTrackFreezing (targetTrack)))
@@ -2326,16 +2336,61 @@ void MainComponent::collectAndSaveAs()
 
 void MainComponent::importAudioFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Import Audio...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"), "*.wav;*.mp3;*.aif;*.flac");
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Audio or MIDI...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"),
+                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.mid;*.midi");
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {
                               auto file = fc.getResult();
-                              if (file.existsAsFile())
-                              {
+                              if (file.existsAsFile() && ! importMidiAndKeepAudio ({ file }, nullptr, 0.0).isEmpty())
                                   audioEngine.importAudioFile (file);
-                              }
                           });
+}
+
+juce::Array<juce::File> MainComponent::importMidiAndKeepAudio (const juce::Array<juce::File>& files,
+                                                               tracktion::AudioTrack* target, double time)
+{
+    juce::Array<juce::File> audio;
+    juce::StringArray refused, noNotes;
+    bool importedMidi = false;
+    for (const auto& f : files)
+    {
+        if (AudioEngineManager::isMidiFile (f))
+        {
+            // The first MIDI file may go on the target track; later ones get
+            // their own tracks, so clips never land on top of each other.
+            if (audioEngine.importMidiFile (f, importedMidi ? nullptr : target, time) != nullptr)
+                importedMidi = true;
+            else
+                noNotes.add (f.getFileName());
+        }
+        else if (audioEngine.canReadAudioFile (f))
+        {
+            audio.add (f);
+        }
+        else
+        {
+            refused.add (f.getFileName());
+        }
+    }
+
+    if (importedMidi)
+    {
+        timeline.repaint();
+        mixer.repaint();
+    }
+    if (! refused.isEmpty() || ! noNotes.isEmpty())
+    {
+        juce::String message;
+        if (! refused.isEmpty())
+            message << "Aerion cannot read " << refused.joinIntoString (", ")
+                    << ". It imports audio (WAV, AIFF, FLAC, MP3, OGG) and MIDI files.";
+        if (! noNotes.isEmpty())
+            message << (message.isEmpty() ? "" : "\n\n") << noNotes.joinIntoString (", ")
+                    << (noNotes.size() == 1 ? " has" : " have") << " no notes, or could not be read as a MIDI file.";
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Not Imported", message);
+    }
+    return audio;
 }
 
 void MainComponent::showAudioSettings()

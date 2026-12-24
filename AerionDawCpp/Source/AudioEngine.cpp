@@ -1522,6 +1522,103 @@ te::AudioTrack* AudioEngineManager::addMidiTrack()
     return t.get();
 }
 
+bool AudioEngineManager::isMidiFile (const juce::File& file)
+{
+    return file.hasFileExtension ("mid;midi;smf");
+}
+
+bool AudioEngineManager::canReadAudioFile (const juce::File& file)
+{
+    if (! file.existsAsFile() || isMidiFile (file))
+        return false;
+    te::AudioFile af (engine, file);
+    return af.isValid() && af.getLength() > 0.0;
+}
+
+te::MidiClip* AudioEngineManager::importMidiFile (const juce::File& file, te::AudioTrack* target, double startTimeSecs)
+{
+    if (edit == nullptr || ! file.existsAsFile())
+        return nullptr;
+
+    juce::OwnedArray<te::MidiList> lists;
+    juce::Array<te::BeatPosition> tempoBeats;
+    juce::Array<double> bpms;
+    juce::Array<int> numerators, denominators;
+    te::BeatDuration songLength;
+    if (! te::MidiList::readSeparateTracksFromFile (file, lists, tempoBeats, bpms, numerators, denominators, songLength, false))
+        return nullptr;
+
+    // Only the file's tracks that have notes; a tempo-only track is skipped.
+    juce::Array<te::MidiList*> withNotes;
+    te::BeatPosition lastEnd;
+    for (auto* list : lists)
+        if (! list->getNotes().isEmpty())
+        {
+            withNotes.add (list);
+            for (auto* n : list->getNotes())
+                lastEnd = juce::jmax (lastEnd, n->getEndBeat());
+        }
+    if (withNotes.isEmpty())
+        return nullptr;
+
+    // As long as the file, or to the end of its last note, in whole bars of 4.
+    auto lengthBeats = juce::jmax (songLength.inBeats(), lastEnd.inBeats());
+    lengthBeats = juce::jmax (4.0, std::ceil (lengthBeats / 4.0 - 1.0e-6) * 4.0);
+
+    auto& tempo = edit->tempoSequence;
+    const auto start = te::TimePosition::fromSeconds (juce::jmax (0.0, startTimeSecs));
+    const auto end = tempo.toTime (tempo.toBeats (start) + te::BeatDuration::fromBeats (lengthBeats));
+
+    auto* um = &edit->getUndoManager();
+    um->beginNewTransaction ("Import MIDI File");
+
+    auto canTake = [this] (te::AudioTrack* t)
+    {
+        return t != nullptr && t->state.getProperty (IDs::isMidiTrack, false)
+               && ! isTrackFrozen (t) && ! isTrackFreezing (t);
+    };
+
+    te::MidiClip* first = nullptr;
+    te::Track* previous = target;
+    for (int i = 0; i < withNotes.size(); ++i)
+    {
+        auto* list = withNotes[i];
+        const auto trackName = list->getImportedMidiTrackName().isNotEmpty() ? list->getImportedMidiTrackName()
+                                                                              : file.getFileNameWithoutExtension();
+        te::AudioTrack* track = nullptr;
+        if (i == 0 && canTake (target))
+        {
+            track = target;
+        }
+        else
+        {
+            auto t = previous != nullptr ? edit->insertNewAudioTrack (te::TrackInsertPoint (*previous, false), nullptr)
+                                         : edit->insertNewAudioTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr);
+            track = t.get();
+            if (track == nullptr)
+                continue;
+            track->state.setProperty (IDs::isMidiTrack, true, nullptr);
+            if (track->getLevelMeterPlugin() == nullptr)
+                track->pluginList.insertPlugin (edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}),
+                                                track->pluginList.size(), nullptr);
+            applyDefaultMidiMappings (track);
+            track->setName (withNotes.size() == 1 ? file.getFileNameWithoutExtension() : trackName);
+        }
+        previous = track;
+
+        const auto clipName = withNotes.size() == 1 ? file.getFileNameWithoutExtension() : trackName;
+        if (auto clip = track->insertMIDIClip (clipName, { start, end }, nullptr))
+        {
+            clip->getSequence().copyFrom (*list, um);
+            if (first == nullptr)
+                first = clip.get();
+        }
+    }
+
+    broadcastChange();
+    return first;
+}
+
 te::AudioTrack* AudioEngineManager::createMidiTrackFromNotes (te::Track& source, te::TimeRange range,
                                                               const juce::String& name, const std::vector<ConvertedNote>& notes)
 {
@@ -3348,7 +3445,12 @@ void AudioEngineManager::applySyncToEdit()
 
 void AudioEngineManager::importAudioFile (const juce::File& file)
 {
-    if (! file.existsAsFile()) return;
+    if (isMidiFile (file))
+    {
+        importMidiFile (file, nullptr, 0.0);
+        return;
+    }
+    if (! canReadAudioFile (file)) return;
 
     auto* track = addAudioTrack();
     if (track != nullptr)
@@ -3372,7 +3474,8 @@ tracktion::WaveAudioClip* AudioEngineManager::insertAudioClipOnTrack (
 
     te::AudioFile af (engine, file);
     double len = af.getLength();
-    if (len <= 0.0) len = 1.0;
+    if (! af.isValid() || len <= 0.0)
+        return nullptr;   // not audio Aerion can read: no empty clip
 
     auto clip = track->insertWaveClip (
         file.getFileNameWithoutExtension(), file,
@@ -3390,7 +3493,7 @@ tracktion::WaveAudioClip* AudioEngineManager::insertAudioClipOnTrack (
 tracktion::AudioTrack* AudioEngineManager::importAudioFileAtPosition (
     const juce::File& file, double startTimeSecs)
 {
-    if (! file.existsAsFile()) return nullptr;
+    if (! canReadAudioFile (file)) return nullptr;
 
     auto* track = addAudioTrack();
     if (track != nullptr)

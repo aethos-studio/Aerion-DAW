@@ -4,6 +4,7 @@
 #include "UIComponents.h"
 #include "CrashReporter.h"
 #include "UI/UiScale.h"
+#include "UI/WindowFrame.h"
 #include "Updates/UpdateChecker.h"
 
 class AerionDawApplication  : public juce::JUCEApplication
@@ -243,6 +244,26 @@ public:
         void closeButtonPressed() override
         {
             JUCEApplication::getInstance()->systemRequestedQuit();
+        }
+
+        // Windows 11's own window border: none when maximised (it would show
+        // as light lines on the screen's edges), Aerion's border colour otherwise.
+        void resized() override
+        {
+            DocumentWindow::resized();
+            updateSystemBorder();
+        }
+
+        void visibilityChanged() override
+        {
+            DocumentWindow::visibilityChanged();
+            updateSystemBorder();
+        }
+
+        void updateSystemBorder()
+        {
+            const bool maximised = isFullScreen() || isKioskMode();
+            Aerion::WindowFrame::setSystemBorder (*this, ! maximised, Theme::border);
         }
 
     private:

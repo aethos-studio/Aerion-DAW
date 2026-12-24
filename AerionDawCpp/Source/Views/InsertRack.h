@@ -50,9 +50,13 @@ public:
     static constexpr int kChromeH    = kHeaderH + 2 * kPad + kSlotHeaderH;
     /** The least height that is useful: two rows of knobs. */
     static constexpr int kPreferredH = kChromeH + 2 * kCardInsetY + 2 * kKnobCellH + kScrollH;
-    /** The compact bar: the plugin names only, a quarter of the old default.
-        New projects open the bar at this height; drag it taller for knobs. */
-    static constexpr int kCompactH   = kChromeH + kScrollH;
+    /** The compact bar's live strip under each plugin's name: its main
+        values as small bars that move with the plugin, and can be dragged. */
+    static constexpr int kStripH     = 26;
+    /** The compact bar: names and the live strip, about a third of the old
+        default. New projects open the bar at this height; drag it taller for
+        knobs or the plugin's own window. */
+    static constexpr int kCompactH   = kChromeH + kStripH + kScrollH;
     static constexpr int kMinW       = 560;
 
     /** The plugins shown for a track. The app shows its third-party inserts;
@@ -440,6 +444,7 @@ public:
                         break;
                     case SlotKind::knobs:
                     case SlotKind::editor:
+                    case SlotKind::strip:
                         break;
                 }
                 return;
@@ -639,7 +644,8 @@ private:
         editor,      // the plugin's own window, working
         tooBig,      // its window cannot get small enough for the bar: open it on its own
         poppedOut,   // its window is open on its own
-        elsewhere    // another view shows it
+        elsewhere,   // another view shows it
+        strip        // the bar is too low for knobs or its window: its main values, live
     };
 
     struct Slot
@@ -647,6 +653,7 @@ private:
         tracktion::Plugin* plugin = nullptr;
         SlotKind kind = SlotKind::knobs;
         juce::Rectangle<int> bounds;
+        bool hasEditor = false;   // a window of its own can be shown
     };
 
     struct KnobHit
@@ -1053,8 +1060,22 @@ private:
             Slot s;
             s.plugin = p;
             int w = kCardW;
+            const bool canEdit = live && ! isFrozen && AudioEngineManager::hasOwnEditor (*p) && failedEditors.count (id) == 0;
+            s.hasEditor = canEdit;
 
-            if (live && ! isFrozen && AudioEngineManager::hasOwnEditor (*p) && failedEditors.count (id) == 0)
+            if (editorRoomH < kKnobCellH)
+            {
+                // Too low for a row of knobs or any window: the live strip.
+                // An embedded window is let go (another view may hold it).
+                s.kind = SlotKind::strip;
+                if (canEdit)
+                {
+                    w = kMinSlotW;
+                    if (lentAway.count (id) == 0)
+                        dropEditor (id);
+                }
+            }
+            else if (canEdit)
             {
                 w = kMinSlotW;
 
@@ -1250,12 +1271,15 @@ private:
             g.strokePath (chevron, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
 
-        if (s.kind == SlotKind::editor || s.kind == SlotKind::tooBig || s.kind == SlotKind::poppedOut)
+        const bool stripWithWindow = s.kind == SlotKind::strip && s.hasEditor;
+        if (s.kind == SlotKind::editor || s.kind == SlotKind::tooBig || s.kind == SlotKind::poppedOut || stripWithWindow)
         {
             head.removeFromRight (4);
-            const bool open = s.kind == SlotKind::poppedOut;
-            hit.popOutBtn = head.removeFromRight (open ? 74 : 58).withSizeKeepingCentre (open ? 74 : 58, 16);
-            drawPill (g, hit.popOutBtn, open ? "BRING BACK" : "POP OUT", open, Theme::active);
+            const bool open = s.kind == SlotKind::poppedOut || (stripWithWindow && isWindowOpen (plugin));
+            const juce::String label = stripWithWindow ? (open ? "CLOSE" : "WINDOW") : (open ? "BRING BACK" : "POP OUT");
+            const int pillW = label == "BRING BACK" ? 74 : 58;
+            hit.popOutBtn = head.removeFromRight (pillW).withSizeKeepingCentre (pillW, 16);
+            drawPill (g, hit.popOutBtn, label, open, Theme::active);
         }
 
         const bool canStep = audioEngine.getPluginNumPrograms (&plugin) > 1;
@@ -1331,9 +1355,59 @@ private:
             case SlotKind::knobs:
                 paintKnobs (g, body.reduced (kCardInsetX - kEditorInset, kCardInsetY - kEditorInset), plugin, hit);
                 break;
+
+            case SlotKind::strip:
+                paintStrip (g, body.reduced (kCardInsetX - kEditorInset, 1), plugin, hit);
+                break;
         }
 
         return hit;
+    }
+
+    /** The compact bar's live strip: the plugin's first parameters side by
+        side, each a name, its value and a thin bar, repainted as they move. */
+    void paintStrip (juce::Graphics& g, juce::Rectangle<int> inner, tracktion::Plugin& plugin, SlotHit& hit)
+    {
+        if (inner.getHeight() < 8)
+            return;
+        const float alpha = plugin.isEnabled() ? 1.0f : 0.5f;
+        const auto params = audioEngine.getRackParameters (plugin);
+        if (params.isEmpty())
+        {
+            g.setColour (Theme::textMuted.withAlpha (0.6f));
+            g.setFont (Theme::uiSize (9.5f));
+            g.drawText ("No parameters", inner, juce::Justification::centredLeft, false);
+            return;
+        }
+
+        constexpr int minCellW = 64, gap = 8;
+        const int count = juce::jlimit (1, params.size(), (inner.getWidth() + gap) / (minCellW + gap));
+        const int cellW = (inner.getWidth() - gap * (count - 1)) / count;
+        for (int i = 0; i < count; ++i)
+        {
+            auto* param = params[i];
+            const juce::Rectangle<int> cell (inner.getX() + i * (cellW + gap), inner.getY(), cellW, inner.getHeight());
+            const float v = juce::jlimit (0.0f, 1.0f, param->getCurrentNormalisedValue());
+            const bool active = drag.param == param;
+
+            auto text = cell.withTrimmedBottom (5);
+            g.setFont (Theme::uiSize (9.0f));
+            const auto value = valueText (*param, v);
+            const int valueW = juce::jmin (text.getWidth() / 2,
+                                           juce::roundToInt (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), value)) + 2);
+            g.setColour (Theme::textMain.withAlpha (0.9f * alpha));
+            g.drawText (value, text.removeFromRight (valueW), juce::Justification::centredRight, false);
+            g.setColour (Theme::textMuted.withAlpha (alpha));
+            g.drawText (shortName (*param), text.withTrimmedRight (4), juce::Justification::centredLeft, true);
+
+            const auto bar = cell.withTop (cell.getBottom() - 3).toFloat();
+            g.setColour (Theme::border.withAlpha (0.9f));
+            g.fillRoundedRectangle (bar, 1.5f);
+            g.setColour ((active ? Theme::accent : trackColour).withAlpha ((active ? 1.0f : 0.85f) * alpha));
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (3.0f, bar.getWidth() * v)), 1.5f);
+
+            hit.knobs.add ({ cell, param });
+        }
     }
 
     void paintKnobs (juce::Graphics& g, juce::Rectangle<int> inner, tracktion::Plugin& plugin, SlotHit& hit)
@@ -1602,6 +1676,7 @@ private:
         {
             mix ((juce::int64) (juce::pointer_sized_int) p);
             mix (p->isEnabled() ? 1 : 0);
+            mix (isWindowOpen (*p) ? 1 : 0);   // the strip's WINDOW / CLOSE pill
             mix (audioEngine.hasPluginFaulted (p) ? 1 : 0);
             mix (presetText (*p).hashCode64());
             for (auto* param : audioEngine.getRackParameters (*p))
