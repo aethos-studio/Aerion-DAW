@@ -511,6 +511,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/AudioAnalysisTests.cpp
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
+        Source/Tests/ChordDetectionTests.cpp
     )
     aerion_use_local_ai(AerionTests TRUE)
 

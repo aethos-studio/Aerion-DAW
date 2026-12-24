@@ -3,12 +3,13 @@
 #include "AudioAnalysis.h"
 #include "AnalysisCache.h"
 #include "InferenceService.h"
+#include "ClipToMidi.h"
 
 // Analyse › Detect Tempo / Detect Key on a clip: the job, the cache, and what
 // the clip changes about the answer (its speed and its pitch).
 namespace Aerion::AI
 {
-    enum class ClipAnalysisKind { tempo, key };
+    enum class ClipAnalysisKind { tempo, key, chords };
 
     struct ClipAnalysisResult
     {
@@ -23,6 +24,15 @@ namespace Aerion::AI
         double playedBpm() const noexcept  { return tempo.bpm * playedSpeed; }
 
         Analysis::KeyResult key;           // as heard: the clip's pitch change is included
+
+        /** Detect Chords: from analyseAudioFile, in the file's seconds without the
+            clip's pitch change; for a MIDI clip, in seconds from the clip's start. */
+        std::vector<Analysis::ChordSegment> chords;
+
+        struct PlacedChord { double start = 0.0, end = 0.0; juce::String name; };
+        /** The chords as the clip plays them: timeline seconds, cut to the clip,
+            pitch change applied. Set by start(). */
+        std::vector<PlacedChord> placedChords;
     };
 
     class ClipAnalysis
@@ -46,6 +56,16 @@ namespace Aerion::AI
         static juce::var toVar (const Analysis::KeyResult&);
         static std::optional<Analysis::TempoResult> tempoFrom (const juce::var&);
         static std::optional<Analysis::KeyResult>   keyFrom (const juce::var&);
+        static juce::var toVar (const std::vector<Analysis::ChordSegment>&);
+        static std::optional<std::vector<Analysis::ChordSegment>> chordsFrom (const juce::var&);
+
+        /** Chords in a clip's own time (`toClipSeconds` maps a chord time to
+            seconds from the clip's start) to the timeline: cut to the clip,
+            transposed, equal neighbours joined; "no chord" between chords kept
+            as N.C., at the edges dropped. */
+        static std::vector<ClipAnalysisResult::PlacedChord> place (const std::vector<Analysis::ChordSegment>& chords,
+                                                                   const std::function<double (double)>& toClipSeconds,
+                                                                   double clipStart, double clipLength, float pitchSemitones);
 
         /** The work of a job, on the calling thread: reads the file (or the
             cache), detects, stores the result. `cacheKey` receives the file's key.

@@ -1523,6 +1523,55 @@ te::FolderTrack* AudioEngineManager::insertStemsForClip (te::WaveAudioClip& clip
     return folder.get();
 }
 
+int AudioEngineManager::writeChordMarkers (te::TimeRange range, const std::vector<ChordMarker>& chords, bool snapToBeats)
+{
+    if (edit == nullptr || chords.empty())
+        return 0;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Detect Chords");
+    edit->ensureMarkerTrack();
+    auto* mt = edit->getMarkerTrack();
+    if (mt == nullptr)
+        return 0;
+
+    // Earlier chord markers that start in the range go; the user's own stay.
+    const auto existing = mt->getClips();   // a copy: removing changes the track's list
+    for (auto* c : existing)
+        if (auto* marker = dynamic_cast<te::MarkerClip*> (c))
+            if ((bool) marker->state.getProperty (IDs::chordMarker, false)
+                && range.containsInclusive (marker->getPosition().getStart()))
+                marker->removeFromParent();
+
+    auto& tempo = edit->tempoSequence;
+    auto snap = [&] (double secs)
+    {
+        if (! snapToBeats)
+            return secs;
+        const auto beats = tempo.toBeats (te::TimePosition::fromSeconds (secs)).inBeats();
+        const double nearest = std::round (beats);
+        return std::abs (beats - nearest) <= 0.25 ? tempo.toTime (te::BeatPosition::fromBeats (nearest)).inSeconds() : secs;
+    };
+
+    int written = 0;
+    for (const auto& chord : chords)
+    {
+        const double a = juce::jmax (range.getStart().inSeconds(), snap (chord.start));
+        const double b = juce::jmin (range.getEnd().inSeconds(), snap (chord.end));
+        if (b - a < 0.01)
+            continue;
+        auto clip = mt->insertNewClip (te::TrackItem::Type::marker, chord.name,
+                                       { te::TimePosition::fromSeconds (a), te::TimePosition::fromSeconds (b) }, nullptr);
+        if (clip != nullptr)
+        {
+            clip->state.setProperty (IDs::chordMarker, true, &um);
+            ++written;
+        }
+    }
+    broadcastChange();
+    return written;
+}
+
 te::FolderTrack* AudioEngineManager::addFolderTrack()
 {
     auto f = edit->insertNewFolderTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr, false);

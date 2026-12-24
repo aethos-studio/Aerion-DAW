@@ -14,6 +14,7 @@ namespace Aerion::AI::Analysis
     struct ChromaFrames
     {
         double hopSeconds = 0.0;
+        double firstCentre = 0.0;     // seconds: the middle of frame 0's window
         std::vector<Chroma> frames;   // each normalised to a peak of 1; silent frames are all 0
     };
 
@@ -57,6 +58,37 @@ namespace Aerion::AI::Analysis
 
     /** "A minor", "F# major". */
     juce::String keyName (int root, bool minor);
+
+    struct TimedNote
+    {
+        int    pitch    = 60;    // MIDI note number
+        double start    = 0.0;   // seconds
+        double length   = 0.5;   // seconds
+        float  velocity = 1.0f;  // 0..1
+    };
+
+    /** Chroma over time from notes (a MIDI clip), `hopSeconds` per frame, in
+        the same form as chromaFrames gives for audio. */
+    ChromaFrames chromaFramesFromNotes (const std::vector<TimedNote>& notes, double hopSeconds = 0.1);
+
+    struct ChordSegment
+    {
+        double start = 0.0, end = 0.0;   // seconds, in the time of the frames
+        int    root  = -1;               // 0 = C .. 11 = B; -1 = no chord
+        bool   minor = false;
+        float  score = 0.0f;             // mean match with the chord's notes, 0..1
+
+        bool isChord() const noexcept    { return root >= 0; }
+    };
+
+    /** Major and minor triads over time (Milestone 7, step 7): each frame is
+        matched against the 24 chords and "no chord", then a Viterbi pass picks
+        the path that changes chord only when the music clearly does. Segments
+        shorter than `minSeconds` are joined to the one before. */
+    std::vector<ChordSegment> chordsFromChroma (const ChromaFrames& frames, double minSeconds = 0.6);
+
+    /** "Am", "F#", "Bb"; "N.C." for no chord. */
+    juce::String chordName (int root, bool minor);
 
     struct TempoResult
     {

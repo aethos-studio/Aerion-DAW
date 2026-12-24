@@ -54,6 +54,7 @@ namespace Aerion::AI::Analysis
         const int size  = 1 << order;
         const int hop   = size / 4;
         result.hopSeconds = hop / sampleRate;
+        result.firstCentre = 0.5 * size / sampleRate;
 
         // Each FFT bin in range goes to its nearest pitch class, weighted down
         // the further it is from the semitone's centre.
@@ -171,6 +172,158 @@ namespace Aerion::AI::Analysis
         r.root = all[0].root;     r.minor = all[0].minor;     r.score = all[0].score;
         r.altRoot = all[1].root;  r.altMinor = all[1].minor;  r.altScore = all[1].score;
         return r;
+    }
+
+    ChromaFrames chromaFramesFromNotes (const std::vector<TimedNote>& notes, double hopSeconds)
+    {
+        ChromaFrames result;
+        result.hopSeconds = hopSeconds;
+        result.firstCentre = 0.5 * hopSeconds;
+        double end = 0.0;
+        for (const auto& n : notes)
+            end = juce::jmax (end, n.start + n.length);
+        if (hopSeconds <= 0.0 || end <= 0.0)
+            return result;
+
+        result.frames.assign ((size_t) std::ceil (end / hopSeconds), Chroma {});
+        for (const auto& n : notes)
+        {
+            if (n.length <= 0.0)
+                continue;
+            const int pc = ((n.pitch % 12) + 12) % 12;
+            const int first = juce::jmax (0, (int) std::floor (n.start / hopSeconds));
+            const int last  = juce::jmin ((int) result.frames.size() - 1, (int) std::ceil ((n.start + n.length) / hopSeconds) - 1);
+            for (int f = first; f <= last; ++f)
+            {
+                // The part of the frame the note sounds in.
+                const double from = juce::jmax (n.start, f * hopSeconds);
+                const double to   = juce::jmin (n.start + n.length, (f + 1) * hopSeconds);
+                if (to > from)
+                    result.frames[(size_t) f][(size_t) pc] += (float) ((to - from) / hopSeconds) * juce::jmax (0.05f, n.velocity);
+            }
+        }
+        for (auto& c : result.frames)
+        {
+            const float peak = *std::max_element (c.begin(), c.end());
+            if (peak > 0.0f)
+                for (auto& v : c)
+                    v /= peak;
+        }
+        return result;
+    }
+
+    std::vector<ChordSegment> chordsFromChroma (const ChromaFrames& input, double minSeconds)
+    {
+        const int numFrames = (int) input.frames.size();
+        if (numFrames == 0 || input.hopSeconds <= 0.0)
+            return {};
+
+        // States 0..11 major on that root, 12..23 minor, 24 no chord.
+        constexpr int numStates = 25, noChord = 24;
+        auto stateScore = [] (const Chroma& c, int state) -> float
+        {
+            double norm = 0.0;
+            for (auto v : c)
+                norm += (double) v * v;
+            if (norm <= 0.0)
+                return state == noChord ? 1.0f : 0.0f;   // silence
+            if (state == noChord)
+                return 0.5f;                              // what a chord has to beat
+            const int root = state % 12;
+            const int third = root + (state < 12 ? 4 : 3);
+            const int fifth = root + 7;
+            const double dot = c[(size_t) root] + c[(size_t) (third % 12)] + c[(size_t) (fifth % 12)];
+            return (float) (dot / (std::sqrt (norm) * std::sqrt (3.0)));   // cosine with the triad
+        };
+
+        // Changing chord costs what about half a second of a clearly better
+        // match (0.25 per frame higher) earns, whatever the frame rate.
+        const float changeCost = (float) (0.25 * 0.5 / input.hopSeconds);
+
+        std::vector<float> score ((size_t) numFrames * numStates);
+        for (int f = 0; f < numFrames; ++f)
+            for (int s = 0; s < numStates; ++s)
+                score[(size_t) (f * numStates + s)] = stateScore (input.frames[(size_t) f], s);
+
+        std::vector<float> best (numStates), next (numStates);
+        std::vector<int> from ((size_t) numFrames * numStates, 0);
+        for (int s = 0; s < numStates; ++s)
+            best[(size_t) s] = score[(size_t) s];
+        for (int f = 1; f < numFrames; ++f)
+        {
+            const int top = (int) (std::max_element (best.begin(), best.end()) - best.begin());
+            for (int s = 0; s < numStates; ++s)
+            {
+                const float stay = best[(size_t) s], change = best[(size_t) top] - changeCost;
+                // On a tie (a rest between chords) the change comes as late as
+                // possible: a chord holds through a rest until the next one plays.
+                const bool keep = stay > change;
+                next[(size_t) s] = (keep ? stay : change) + score[(size_t) (f * numStates + s)];
+                from[(size_t) (f * numStates + s)] = keep ? s : top;
+            }
+            std::swap (best, next);
+        }
+
+        std::vector<int> path ((size_t) numFrames);
+        path.back() = (int) (std::max_element (best.begin(), best.end()) - best.begin());
+        for (int f = numFrames - 1; f > 0; --f)
+            path[(size_t) (f - 1)] = from[(size_t) (f * numStates + path[(size_t) f])];
+
+        // Frame f stands for the time between the middles of its neighbours.
+        auto boundary = [&] (int f) { return f <= 0 ? 0.0 : input.firstCentre + (f - 0.5) * input.hopSeconds; };
+
+        std::vector<ChordSegment> segments;
+        for (int f = 0; f < numFrames;)
+        {
+            int g = f;
+            double sum = 0.0;
+            while (g < numFrames && path[(size_t) g] == path[(size_t) f])
+                sum += score[(size_t) (g * numStates + path[(size_t) g])], ++g;
+            ChordSegment seg;
+            seg.start = boundary (f);
+            seg.end   = boundary (g == numFrames ? numFrames : g);
+            if (g == numFrames)
+                seg.end = input.firstCentre + (numFrames - 0.5) * input.hopSeconds;
+            const int s = path[(size_t) f];
+            seg.root  = s == noChord ? -1 : s % 12;
+            seg.minor = s >= 12 && s < noChord;
+            seg.score = s == noChord ? 0.0f : (float) (sum / (g - f));
+            segments.push_back (seg);
+            f = g;
+        }
+
+        // Short segments go to the one before (or after, at the start); then
+        // equal neighbours are joined.
+        std::vector<ChordSegment> joined;
+        for (const auto& seg : segments)
+        {
+            if (! joined.empty() && seg.end - seg.start < minSeconds)
+                joined.back().end = seg.end;
+            else
+                joined.push_back (seg);
+        }
+        if (joined.size() > 1 && joined.front().end - joined.front().start < minSeconds)
+        {
+            joined[1].start = joined.front().start;
+            joined.erase (joined.begin());
+        }
+        std::vector<ChordSegment> out;
+        for (const auto& seg : joined)
+        {
+            if (! out.empty() && out.back().root == seg.root && out.back().minor == seg.minor)
+                out.back().end = seg.end;
+            else
+                out.push_back (seg);
+        }
+        return out;
+    }
+
+    juce::String chordName (int root, bool minor)
+    {
+        static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        if (root < 0 || root > 11)
+            return "N.C.";
+        return juce::String (names[root]) + (minor ? "m" : "");
     }
 
     juce::String keyName (int root, bool minor)

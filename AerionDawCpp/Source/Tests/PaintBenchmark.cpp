@@ -1299,6 +1299,26 @@ int main (int argc, char* argv[])
             writeSnapshot (timeline, scale, dir.getChildFile (scale > 1.0f ? "timeline_compact_150.png" : "timeline_compact_100.png"));
         timeline.setVerticalZoom (1.0);
 
+        // Detect Chords markers beside a user marker on the ruler.
+        {
+            auto& edit = audioEngine.getEdit();
+            edit.ensureMarkerTrack();
+            if (auto* mt = edit.getMarkerTrack())
+                mt->insertNewClip (tracktion::TrackItem::Type::marker, "Verse",
+                                   { tracktion::TimePosition::fromSeconds (0.0), tracktion::TimePosition::fromSeconds (1.0) }, nullptr);
+            std::vector<AudioEngineManager::ChordMarker> chords;
+            const char* names[] = { "Am", "F", "C", "G", "Am", "F", "C", "G" };
+            for (int i = 0; i < 8; ++i)
+                chords.push_back ({ i * 2.0, (i + 1) * 2.0, names[i] });
+            audioEngine.writeChordMarkers ({ tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (16.0) }, chords);
+            for (float scale : { 1.0f, 1.25f })
+                writeSnapshot (timeline, scale, dir.getChildFile (scale > 1.0f ? "timeline_chords_125.png" : "timeline_chords_100.png"));
+            audioEngine.getUndoManager().undo();
+            if (auto* mt = edit.getMarkerTrack())
+                for (auto* c : juce::Array<tracktion::Clip*> (mt->getClips()))
+                    c->removeFromParent();
+        }
+
         // Automation lanes: volume with a curve, and a shorter pan lane.
         if (tracks.size() > 1)
         {

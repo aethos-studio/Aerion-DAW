@@ -526,9 +526,10 @@ static int analyseFile (const juce::File& file)
                              .getNonexistentChildFile ("AerionAnalyse", {});
     AnalysisCache cache (scratch);
     Progress progress;
-    ClipAnalysisResult tempo, key;
-    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::tempo, 0.0f, cache, progress, tempo);
-    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::key,   0.0f, cache, progress, key);
+    ClipAnalysisResult tempo, key, chords;
+    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::tempo,  0.0f, cache, progress, tempo);
+    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::key,    0.0f, cache, progress, key);
+    ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::chords, 0.0f, cache, progress, chords);
     scratch.deleteRecursively();
 
     std::cout << file.getFileName() << std::endl;
@@ -543,6 +544,15 @@ static int analyseFile (const juce::File& file)
                   << " (score " << juce::String (key.key.score, 3) << "; next "
                   << Analysis::keyName (key.key.altRoot, key.key.altMinor) << " " << juce::String (key.key.altScore, 3)
                   << (key.key.isRelativeAmbiguous() ? ", shown as an alternative" : "") << ")" << std::endl;
+    if (chords.error.isNotEmpty())
+        std::cout << "  chords: " << chords.error << std::endl;
+    else
+    {
+        std::cout << "  chords:";
+        for (const auto& c : chords.chords)
+            std::cout << " " << Analysis::chordName (c.root, c.minor) << "@" << juce::String (c.start, 2);
+        std::cout << std::endl;
+    }
     return tempo.error.isEmpty() && key.error.isEmpty() ? 0 : 1;
 }
 

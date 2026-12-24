@@ -72,7 +72,7 @@ public:
     // MIDI clip double-clicked in timeline (MainComponent uses this for embedded Piano Roll)
     std::function<void(tracktion::MidiClip&)> onMidiClipDoubleClicked;
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
-    // "clip.detectKey", "clip.convertToMidi", "clip.separateStems").
+    // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
 
     Timeline(AudioEngineManager& ae, ProjectData& pd) : audioEngine(ae), projectData(pd)
@@ -1539,6 +1539,12 @@ public:
         // Draw Markers
         if (auto* mt = audioEngine.getEdit().getMarkerTrack())
         {
+            std::vector<float> sigFlagXs;   // non-root time signature flags in the SIG row
+            for (int i = 0; i < audioEngine.getNumTimeSigs(); ++i)
+                if (const double beat = audioEngine.getTimeSigStartBeat (i); beat > 0.0001)
+                    sigFlagXs.push_back (timeToX (audioEngine.getEdit().tempoSequence.toTime (
+                                                      tracktion::BeatPosition::fromBeats (beat)).inSeconds()) + 4.0f);
+
             for (auto* clip : mt->getClips())
             {
                 if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip))
@@ -1546,6 +1552,31 @@ public:
                     float mx = timeToX (marker->getPosition().getStart().inSeconds());
                     if (mx >= kHeaderWidth && mx < getWidth() - kVScrollW)
                     {
+                        // Detect Chords markers sit in the SIG row, clear of the bar
+                        // numbers they would land on (chords start on beats): a quieter
+                        // tab, and the name only as wide as the chord lasts.
+                        if ((bool) marker->state.getProperty (IDs::chordMarker, false))
+                        {
+                            const float endX = timeToX (marker->getPosition().getEnd().inSeconds());
+                            // Past the SIG row's label column (and the first time signature in it).
+                            float labelX = juce::jmax (mx + 6.0f, (float) (kHeaderWidth + kRulerLaneLabelW + 4));
+                            for (float sx : sigFlagXs)            // step past a time signature flag
+                                if (labelX + 4.0f > sx && labelX < sx + 36.0f)
+                                    labelX = sx + 40.0f;
+                            const int labelW = juce::jlimit (0, 60, (int) (endX - labelX) - 4);
+                            g.setColour (Theme::textMuted.withAlpha (0.85f));
+                            g.fillRoundedRectangle (mx, 3.0f, 3.0f, 12.0f, 1.0f);
+                            g.setColour (Theme::textMuted.withAlpha (0.35f));
+                            g.fillRect (mx + 0.5f, 15.0f, 1.0f, (float) (kRulerTopH - 15));
+                            if (labelW >= 10)
+                            {
+                                g.setColour (Theme::textMain);
+                                g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+                                g.drawText (marker->getName(), (int) labelX, 3, labelW, 12, juce::Justification::left, true);
+                            }
+                            continue;
+                        }
+
                         g.setColour (Theme::accent.withAlpha (0.85f));
                         g.fillRoundedRectangle (mx, (float) kRulerSigH + 2.0f, 10.0f, 10.0f, 2.0f); // Flag
                         g.fillRect (mx + 0.5f, (float) kRulerSigH + 2.0f, 1.0f, 18.0f);              // Pole
@@ -4484,6 +4515,7 @@ public:
         juce::PopupMenu analyseMenu;
         analyseMenu.addItem (60, "Detect Tempo" + km.menuHint ("clip.detectTempo"), onAnalyseClip != nullptr);
         analyseMenu.addItem (61, "Detect Key"   + km.menuHint ("clip.detectKey"),   onAnalyseClip != nullptr);
+        analyseMenu.addItem (64, "Detect Chords" + km.menuHint ("clip.detectChords"), onAnalyseClip != nullptr);
         analyseMenu.addSeparator();
         analyseMenu.addItem (62, "Convert to MIDI..." + km.menuHint ("clip.convertToMidi"), onAnalyseClip != nullptr);
         analyseMenu.addItem (63, "Separate Stems..." + km.menuHint ("clip.separateStems"), onAnalyseClip != nullptr);
@@ -4502,11 +4534,12 @@ public:
                     return;
                 }
 
-                if (result >= 60 && result <= 63)
+                if (result >= 60 && result <= 64)
                 {
                     if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
                         safe->onAnalyseClip (*c, result == 60 ? "clip.detectTempo" : result == 61 ? "clip.detectKey"
-                                                  : result == 62 ? "clip.convertToMidi" : "clip.separateStems");
+                                                  : result == 62 ? "clip.convertToMidi" : result == 63 ? "clip.separateStems"
+                                                  : "clip.detectChords");
                     return;
                 }
 
@@ -4578,6 +4611,7 @@ public:
         {
             juce::PopupMenu analyseMenu;
             analyseMenu.addItem (61, "Detect Key" + km.menuHint ("clip.detectKey"), onAnalyseClip != nullptr);
+            analyseMenu.addItem (64, "Detect Chords" + km.menuHint ("clip.detectChords"), onAnalyseClip != nullptr);
             m.addSeparator();
             m.addSubMenu ("Analyse", analyseMenu);
         }
@@ -4587,10 +4621,10 @@ public:
             {
                 if (safe == nullptr || result == 0)
                     return;
-                if (result == 61)
+                if (result == 61 || result == 64)
                 {
                     if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
-                        safe->onAnalyseClip (*c, "clip.detectKey");
+                        safe->onAnalyseClip (*c, result == 61 ? "clip.detectKey" : "clip.detectChords");
                     return;
                 }
                 safe->handleClipEditMenuAction (result, id);

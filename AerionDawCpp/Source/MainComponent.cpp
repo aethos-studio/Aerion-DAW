@@ -1039,6 +1039,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     if (km.matches ("clip.detectKey", key))      { analyseSelectedClip ("clip.detectKey");   return true; }
     if (km.matches ("clip.convertToMidi", key))  { analyseSelectedClip ("clip.convertToMidi"); return true; }
     if (km.matches ("clip.separateStems", key))  { analyseSelectedClip ("clip.separateStems"); return true; }
+    if (km.matches ("clip.detectChords", key))   { analyseSelectedClip ("clip.detectChords"); return true; }
 
     if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
     if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
@@ -1422,8 +1423,18 @@ void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& acti
         return;
     }
 
-    const auto kind  = action == "clip.detectTempo" ? ClipAnalysisKind::tempo : ClipAnalysisKind::key;
-    const auto title = juce::String (kind == ClipAnalysisKind::tempo ? "Detect Tempo" : "Detect Key");
+    const auto kind  = action == "clip.detectTempo"  ? ClipAnalysisKind::tempo
+                     : action == "clip.detectChords" ? ClipAnalysisKind::chords : ClipAnalysisKind::key;
+    const auto title = juce::String (kind == ClipAnalysisKind::tempo  ? "Detect Tempo"
+                                   : kind == ClipAnalysisKind::chords ? "Detect Chords" : "Detect Key");
+
+    if (kind == ClipAnalysisKind::chords)
+        if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (&clip); wave != nullptr && wave->isLooping())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, title,
+                "Detect Chords does not work on looped clips yet. Turn the clip's loop off first.");
+            return;
+        }
 
     analysisCache.setProjectFolder (currentProjectFile.existsAsFile() ? currentProjectFile.getParentDirectory()
                                                                       : juce::File());
@@ -1444,6 +1455,24 @@ void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& acti
 void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& result)
 {
     using namespace Aerion::AI;
+    if (result.kind == ClipAnalysisKind::chords)
+    {
+        if (result.error.isNotEmpty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                    "Detect Chords: " + result.clipName, result.error);
+            return;
+        }
+        auto* clip = tracktion::findClipForID (audioEngine.getEdit(), result.clipID);
+        if (clip == nullptr)
+            return;   // deleted while the job ran
+        std::vector<AudioEngineManager::ChordMarker> markers;
+        for (const auto& c : result.placedChords)
+            markers.push_back ({ c.start, c.end, c.name });
+        audioEngine.writeChordMarkers (clip->getEditTimeRange(), markers);
+        timeline.repaint();
+        return;
+    }
     const bool isTempo = result.kind == ClipAnalysisKind::tempo;
     const auto title = juce::String (isTempo ? "Detect Tempo" : "Detect Key") + ": " + result.clipName;
 

@@ -61,6 +61,73 @@ namespace Aerion::AI
         return k;
     }
 
+    juce::var ClipAnalysis::toVar (const std::vector<Analysis::ChordSegment>& chords)
+    {
+        juce::Array<juce::var> list;
+        for (const auto& c : chords)
+            list.add (juce::Array<juce::var> { c.start, c.end, c.root, c.minor, (double) c.score });
+        return list;
+    }
+
+    std::optional<std::vector<Analysis::ChordSegment>> ClipAnalysis::chordsFrom (const juce::var& v)
+    {
+        if (! v.isArray())
+            return std::nullopt;
+        std::vector<Analysis::ChordSegment> out;
+        for (const auto& item : *v.getArray())
+        {
+            if (! item.isArray() || item.size() < 5)
+                return std::nullopt;
+            Analysis::ChordSegment c;
+            c.start = (double) item[0];
+            c.end   = (double) item[1];
+            c.root  = (int) item[2];
+            c.minor = (bool) item[3];
+            c.score = (float) (double) item[4];
+            out.push_back (c);
+        }
+        return out;
+    }
+
+    std::vector<ClipAnalysisResult::PlacedChord> ClipAnalysis::place (const std::vector<Analysis::ChordSegment>& chords,
+                                                                      const std::function<double (double)>& toClipSeconds,
+                                                                      double clipStart, double clipLength, float pitchSemitones)
+    {
+        const int shift = juce::roundToInt (pitchSemitones);
+        struct Item { double start, end; int root; bool minor; };
+        std::vector<Item> items;
+        for (const auto& c : chords)
+        {
+            double a = toClipSeconds (c.start), b = toClipSeconds (c.end);
+            if (a > b)
+                std::swap (a, b);   // a reversed clip
+            a = juce::jmax (0.0, a);
+            b = juce::jmin (clipLength, b);
+            if (b - a < 0.05)
+                continue;
+            items.push_back ({ a, b, c.root < 0 ? -1 : ((c.root + shift) % 12 + 12) % 12, c.minor });
+        }
+        std::sort (items.begin(), items.end(), [] (const Item& x, const Item& y) { return x.start < y.start; });
+
+        std::vector<Item> joined;
+        for (const auto& it : items)
+        {
+            if (! joined.empty() && joined.back().root == it.root && joined.back().minor == it.minor)
+                joined.back().end = juce::jmax (joined.back().end, it.end);
+            else
+                joined.push_back (it);
+        }
+        while (! joined.empty() && joined.front().root < 0)
+            joined.erase (joined.begin());
+        while (! joined.empty() && joined.back().root < 0)
+            joined.pop_back();
+
+        std::vector<ClipAnalysisResult::PlacedChord> out;
+        for (const auto& it : joined)
+            out.push_back ({ clipStart + it.start, clipStart + it.end, Analysis::chordName (it.root, it.minor) });
+        return out;
+    }
+
     juce::String ClipAnalysis::knownKeyFor (const juce::File& file)
     {
         auto it = knownKeys.find (file.getFullPathName());
@@ -109,6 +176,13 @@ namespace Aerion::AI
                 result.fromCache = true;
                 return;
             }
+        if (kind == ClipAnalysisKind::chords)
+            if (auto c = chordsFrom (stored["chords"]))
+            {
+                result.chords = *c;
+                result.fromCache = true;
+                return;
+            }
         if (kind == ClipAnalysisKind::key)
             if (auto k = keyFrom (stored["key"]))
             {
@@ -144,7 +218,7 @@ namespace Aerion::AI
         }
         else
         {
-            progress.set (0.0, "Detecting key");
+            progress.set (0.0, kind == ClipAnalysisKind::chords ? "Detecting chords" : "Detecting key");
             juce::AudioBuffer<float> mono (1, length);
             mono.copyFrom (0, 0, audio, 0, 0, length);
             if (channels > 1)
@@ -153,6 +227,19 @@ namespace Aerion::AI
                 mono.applyGain (0.5f);
             }
             const auto frames = Analysis::chromaFrames (mono.getReadPointer (0), length, reader->sampleRate, &progress);
+            if (progress.shouldCancel())
+                return;
+            if (kind == ClipAnalysisKind::chords)
+            {
+                result.chords = Analysis::chordsFromChroma (frames);
+                const bool any = std::any_of (result.chords.begin(), result.chords.end(),
+                                              [] (const auto& c) { return c.isChord(); });
+                if (! any)
+                    result.error = "No chords found. The audio may be silent or have no clear harmony.";
+                else
+                    cache.store (key, "chords", toVar (result.chords));
+                return;
+            }
             const auto k = Analysis::keyFromChroma (Analysis::total (frames));
             if (! k.isValid())
                 result.error = "No key found. The audio may be silent or have no pitched notes.";
@@ -175,8 +262,30 @@ namespace Aerion::AI
         // A MIDI clip's key comes straight from its notes: no audio, no job.
         if (auto* midi = dynamic_cast<tracktion::MidiClip*> (&clip))
         {
-            if (kind != ClipAnalysisKind::key)
+            if (kind == ClipAnalysisKind::tempo)
                 return false;
+            if (kind == ClipAnalysisKind::chords)
+            {
+                const auto pos = midi->getPosition();
+                const double clipStart = pos.getStart().inSeconds();
+                std::vector<Analysis::TimedNote> notes;
+                for (auto* n : midi->getSequence().getNotes())
+                {
+                    const double a = midi->getTimeOfContentBeat (n->getStartBeat()).inSeconds() - clipStart;
+                    const double b = midi->getTimeOfContentBeat (n->getEndBeat()).inSeconds() - clipStart;
+                    if (b > 0.0 && b > a)
+                        notes.push_back ({ n->getNoteNumber(), juce::jmax (0.0, a), b - juce::jmax (0.0, a),
+                                           n->getVelocity() / 127.0f });
+                }
+                result->chords = Analysis::chordsFromChroma (Analysis::chromaFramesFromNotes (notes));
+                result->placedChords = place (result->chords, [] (double t) { return t; },
+                                              clipStart, pos.getLength().inSeconds(), 0.0f);
+                if (result->placedChords.empty())
+                    result->error = notes.empty() ? juce::String ("This clip has no notes.")
+                                                  : juce::String ("No chords found. The notes may not form triads.");
+                done (*result);
+                return true;
+            }
             std::vector<Analysis::Note> notes;
             for (auto* n : midi->getSequence().getNotes())
                 notes.push_back ({ n->getNoteNumber(), n->getLengthBeats().inBeats(), n->getVelocity() / 127.0f });
@@ -197,6 +306,7 @@ namespace Aerion::AI
 
         result->playedSpeed = wave->getAutoTempo() ? 1.0 : wave->getSpeedRatio();
         const float pitch = wave->getPitchChange();
+        const auto timing = ClipTiming::of (*wave);
         auto& cacheRef = cache;
         auto keyOut = std::make_shared<juce::String>();
 
@@ -206,10 +316,17 @@ namespace Aerion::AI
             return juce::Result::ok();
         };
 
-        auto finished = [this, result, file, keyOut, done = std::move (done)] (Job::State state, const juce::String& error)
+        auto finished = [this, result, file, keyOut, timing, pitch, done = std::move (done)] (Job::State state, const juce::String& error)
         {
             if (state == Job::State::cancelled)
                 return;
+            if (result->kind == ClipAnalysisKind::chords && result->error.isEmpty())
+            {
+                result->placedChords = place (result->chords, [&timing] (double t) { return timing.toClipTime (t); },
+                                              timing.clipStart, timing.clipLength, pitch);
+                if (result->placedChords.empty() && state == Job::State::succeeded)
+                    result->error = "No chords found in the part of the file this clip plays.";
+            }
             if (keyOut->isNotEmpty())
                 knownKeys[file.getFullPathName()] = { file.getSize(), file.getLastModificationTime().toMilliseconds(), *keyOut };
             if (state == Job::State::failed)
@@ -217,7 +334,8 @@ namespace Aerion::AI
             done (*result);
         };
 
-        service.submit (Job::create (kind == ClipAnalysisKind::tempo ? "Detect Tempo" : "Detect Key",
+        service.submit (Job::create (kind == ClipAnalysisKind::tempo ? "Detect Tempo"
+                                     : kind == ClipAnalysisKind::chords ? "Detect Chords" : "Detect Key",
                                      std::move (work), std::move (finished)));
         return true;
     }

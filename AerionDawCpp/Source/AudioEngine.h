@@ -132,6 +132,12 @@ public:
         file. Mutes `clip`. One undo step. Returns the folder, or nullptr. */
     tracktion::FolderTrack* insertStemsForClip (tracktion::WaveAudioClip& clip, const juce::StringArray& names,
                                                 const juce::Array<juce::File>& files);
+    /** Analyse > Detect Chords: one marker per chord, named e.g. "Am", over
+        `range`. Chord markers already in the range are replaced; other markers
+        stay. With `snapToBeats`, a chord change within a quarter beat of a beat
+        moves onto it. One undo step. Returns the number of markers written. */
+    struct ChordMarker { double start = 0.0, end = 0.0; juce::String name; };
+    int writeChordMarkers (tracktion::TimeRange range, const std::vector<ChordMarker>& chords, bool snapToBeats = true);
     tracktion::FolderTrack* addFolderTrack();
     tracktion::FolderTrack* groupTracks (const juce::Array<tracktion::Track*>& tracks);
     void deleteTrack (tracktion::Track*);
