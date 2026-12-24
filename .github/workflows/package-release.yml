@@ -75,9 +75,76 @@ jobs:
             exit 1
           fi
 
+  # HTDemucs (Separate Stems) ships inside the installers. It is too large for
+  # the repository, so it is rebuilt here from Meta's published checkpoint with
+  # the pinned environment in Tools/LocalAI/requirements-export.txt. The export
+  # is reproducible: the result must match the sha256 in models.json, or the
+  # release stops. Cached between runs; Basic Pitch is fetched by CMake.
+  models:
+    name: Bundled Local AI models
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Expected checksum
+        id: expected
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          m = next(m for m in json.load(open("AerionDawCpp/Resources/LocalAI/models.json"))["models"] if m["id"] == "htdemucs")
+          print(f"sha256={m['sha256']}")
+          print(f"path=models/{m['id']}/{m['version']}/{m['file']}")
+          PY
+
+      - name: Restore the exported model
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: models
+          key: htdemucs-${{ steps.expected.outputs.sha256 }}
+
+      - uses: actions/setup-python@v7
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        with:
+          python-version: '3.14'
+
+      - name: Export HTDemucs to ONNX
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        env:
+          MODEL_PATH: ${{ steps.expected.outputs.path }}
+        run: |
+          python -m venv export-venv
+          export-venv/bin/python -m pip install --quiet -r AerionDawCpp/Tools/LocalAI/requirements-export.txt \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+          out="$(dirname "$MODEL_PATH")"
+          mkdir -p "$out"
+          export-venv/bin/python AerionDawCpp/Tools/LocalAI/export_htdemucs.py "$out"
+          rm -f "$out"/*.sha256
+
+      - name: Check the model against the manifest
+        env:
+          MODEL_PATH: ${{ steps.expected.outputs.path }}
+          EXPECTED: ${{ steps.expected.outputs.sha256 }}
+        run: |
+          have="$(sha256sum "$MODEL_PATH" | cut -d' ' -f1)"
+          if [ "$have" != "$EXPECTED" ]; then
+            echo "::error::htdemucs.onnx has sha256 $have, models.json expects $EXPECTED. Check the pinned versions in requirements-export.txt."
+            exit 1
+          fi
+          ls -l "$MODEL_PATH"
+
+      - name: Upload the model for the installer jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: aerion-models
+          path: models
+          retention-days: 1
+          compression-level: 0
+
   windows-installer:
     name: Windows installer (NSIS)
-    needs: validate-tag
+    needs: [validate-tag, models]
     if: ${{ inputs.platforms != 'macos' }}
     runs-on: windows-latest
 
@@ -116,6 +183,12 @@ jobs:
           git submodule update --init --recursive --depth 1
           Pop-Location
 
+      - name: Download the bundled models
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-models
+          path: models
+
       - name: Configure (Release)
         shell: pwsh
         env:
@@ -124,6 +197,8 @@ jobs:
           cmake -S AerionDawCpp -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DAERION_PACKAGE_VERSION="$($env:TAG_NAME -replace '^[vV]', '')"
+          -DAERION_MODELS_DIR="${{ github.workspace }}\models"
+          -DAERION_REQUIRE_BUNDLED_MODELS=ON
           -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="${{ github.workspace }}\tracktion_engine-src"
 
       - name: Build (Release)
@@ -233,7 +308,7 @@ jobs:
 
   macos-installer:
     name: macOS installer (DMG)
-    needs: validate-tag
+    needs: [validate-tag, models]
     if: ${{ inputs.platforms != 'windows' }}
     runs-on: macos-latest
 
@@ -260,6 +335,12 @@ jobs:
           git submodule set-url modules/juce https://github.com/juce-framework/JUCE.git
           git submodule update --init --recursive --depth 1
 
+      - name: Download the bundled models
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-models
+          path: models
+
       - name: Configure (Release, universal)
         env:
           TAG_NAME: ${{ inputs.tag_name }}
@@ -267,6 +348,8 @@ jobs:
           cmake -S AerionDawCpp -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DAERION_PACKAGE_VERSION="${TAG_NAME#[vV]}"
+          -DAERION_MODELS_DIR="$GITHUB_WORKSPACE/models"
+          -DAERION_REQUIRE_BUNDLED_MODELS=ON
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           -DAERION_ENABLE_ASIO=NEVER

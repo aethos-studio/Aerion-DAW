@@ -261,22 +261,25 @@ public:
     {
         const auto sha = juce::String::repeatedString ("ab", 32);
 
-        beginTest ("the embedded manifest lists Basic Pitch with a checksum and licence");
+        beginTest ("the embedded manifest bundles Basic Pitch and HTDemucs, with checksums and licences");
         {
             juce::String error;
             auto models = Aerion::AI::ModelRegistry::parseManifest (Aerion::AI::ModelRegistry::embeddedManifest(), &error);
             expect (error.isEmpty(), error);
             expect (! models.empty());
-            bool found = false;
+            int found = 0;
             for (auto& m : models)
-                if (m.id == "basic-pitch")
-                {
-                    found = true;
-                    expectEquals (m.sha256.length(), 64);
-                    expect (m.size > 0 && m.url.startsWith ("https://"));
-                    expectEquals (m.weightsLicence, juce::String ("Apache-2.0"));
-                }
-            expect (found);
+            {
+                if (m.id != "basic-pitch" && m.id != "htdemucs")
+                    continue;
+                ++found;
+                expectEquals (m.sha256.length(), 64);
+                expect (m.size > 0);
+                expect (m.bundled, m.id + " ships with Aerion");
+                expect (m.url.isEmpty(), m.id + " is never downloaded at run time");
+                expectEquals (m.weightsLicence, juce::String (m.id == "htdemucs" ? "MIT" : "Apache-2.0"));
+            }
+            expectEquals (found, 2);
         }
 
         beginTest ("incomplete or unsafe manifest entries are left out");
@@ -319,6 +322,37 @@ public:
             expect (! dir.getChildFile ("test").exists());
             expect (registry.status ("test") == S::missing);
             expect (registry.status ("unknown") == S::missing);
+        }
+
+        beginTest ("a bundled model is included when the app has it, and cannot be removed or downloaded");
+        {
+            const juce::TemporaryFile userTemp, appTemp;
+            const auto user = userTemp.getFile(), app = appTemp.getFile();
+            using S = Aerion::AI::ModelStatus;
+            const auto manifest = R"({ "models": [ { "id": "test", "name": "Test", "feature": "Testing", "version": "1", "file": "m.onnx", "bundled": true, "sha256": ")"
+                                + sha + R"(", "size": 5, "codeLicence": "MIT", "weightsLicence": "MIT" } ] })";
+            expectEquals ((int) Aerion::AI::ModelRegistry::parseManifest (manifest).size(), 1, "a bundled model needs no URL");
+
+            Aerion::AI::ModelRegistry registry (manifest, user, app);
+            expect (registry.status ("test") == S::missing);
+            expect (! registry.isReady ("test"));
+
+            juce::String error;
+            registry.download ("test", [&error] (const juce::String& e) { error = e; });
+            expect (error.contains ("Reinstall"), "no URL: says to reinstall, downloads nothing");
+
+            const auto shipped = app.getChildFile ("test/1/m.onnx");
+            shipped.create();
+            shipped.replaceWithText ("12345");
+            expect (registry.status ("test") == S::included);
+            expect (registry.isReady ("test"));
+            expect (registry.fileFor ("test") == shipped);
+            expect (! registry.remove ("test"));
+            expect (shipped.existsAsFile());
+
+            shipped.replaceWithText ("12");   // damaged: not used
+            expect (registry.status ("test") == S::missing);
+            expect (registry.fileFor ("test") == user.getChildFile ("test/1/m.onnx"));
         }
 
         beginTest ("a download is kept only when its size and SHA-256 match");

@@ -1194,7 +1194,33 @@ int main (int argc, char* argv[])
                                                                                     : "inspector_clip_100.png"));
         }
 
-        // Audio > Local AI Models: one model ready, one not downloaded, one with an update.
+        // Audio > Local AI Models: two models included with Aerion, as in a release.
+        {
+            const juce::TemporaryFile shippedDir, userDir;
+            const auto sha = juce::String::repeatedString ("ab", 32);
+            auto bundledEntry = [&] (const char* id, const char* name, const char* feature, int size, const char* lic, const char* source)
+            {
+                return juce::String ("{ \"id\": \"") + id + "\", \"name\": \"" + name + "\", \"feature\": \"" + feature
+                     + "\", \"version\": \"1\", \"file\": \"m.onnx\", \"bundled\": true, \"sha256\": \""
+                     + sha + "\", \"size\": " + juce::String (size) + ", \"source\": \"" + source
+                     + "\", \"codeLicence\": \"" + lic + "\", \"weightsLicence\": \"" + lic + "\" }";
+            };
+            const auto manifest = "{ \"models\": [ " + bundledEntry ("basic-pitch", "Basic Pitch", "Convert to MIDI", 5, "Apache-2.0", "Spotify (ICASSP 2022)") + ", "
+                                + bundledEntry ("htdemucs", "HTDemucs", "Separate Stems", 7, "MIT", "Meta AI (Demucs v4), exported to ONNX by Aerion") + " ] }";
+            Aerion::AI::ModelRegistry registry (manifest, userDir.getFile(), shippedDir.getFile());
+            shippedDir.getFile().getChildFile ("basic-pitch/1/m.onnx").create();
+            shippedDir.getFile().getChildFile ("basic-pitch/1/m.onnx").replaceWithText ("12345");
+            shippedDir.getFile().getChildFile ("htdemucs/1/m.onnx").create();
+            shippedDir.getFile().getChildFile ("htdemucs/1/m.onnx").replaceWithText ("1234567");
+
+            ModelManagerWindow::Content models (registry);
+            models.setBounds (0, 0, 580, 392);
+            for (float scale : { 1.0f, 1.25f })
+                writeSnapshot (models, scale, dir.getChildFile (scale > 1.0f ? "model_manager_included_125.png" : "model_manager_included_100.png"));
+        }
+
+        // Audio > Local AI Models, for a model that is downloaded: one ready, one
+        // not downloaded, one with an update.
         {
             const juce::TemporaryFile modelsDir;
             const auto sha = juce::String::repeatedString ("ab", 32);

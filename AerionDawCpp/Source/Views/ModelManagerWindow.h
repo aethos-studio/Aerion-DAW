@@ -1,8 +1,9 @@
 #pragma once
 
 // Audio > Local AI Models...: the models Local AI features use, with their size,
-// licences and state, and Download / Cancel / Update / Remove for each.
-// Models are downloaded only from here or when a feature asks for one.
+// licences and state. Models included with Aerion need nothing; one that is not
+// would get Download / Cancel / Update / Remove, and be downloaded only from
+// here or when a feature asks for it.
 
 #include "ViewShared.h"
 #include "../UI/Accessibility.h"
@@ -85,7 +86,8 @@ public:
                 case Status::missing:     return "DOWNLOAD";
                 case Status::downloading: return "CANCEL";
                 case Status::outdated:    return "UPDATE";
-                case Status::ready:       return {};
+                case Status::ready:
+                case Status::included:    return {};
             }
             return {};
         }
@@ -94,7 +96,7 @@ public:
         {
             if (registry.status (id) == Status::downloading)
                 registry.cancelDownload (id);
-            else if (registry.status (id) != Status::ready)
+            else if (canDownload (id) && ! registry.isReady (id))
                 registry.download (id);
             layout();
         }
@@ -116,6 +118,20 @@ public:
                                       safe->layout();
                                   }
                               });
+        }
+
+        bool canDownload (const juce::String& id) const
+        {
+            const auto* m = registry.find (id);
+            return m != nullptr && m->url.isNotEmpty();
+        }
+
+        bool anyDownloadable() const
+        {
+            for (const auto& m : registry.getModels())
+                if (m.url.isNotEmpty())
+                    return true;
+            return false;
         }
 
         void layout()
@@ -142,7 +158,7 @@ public:
                 const auto st = registry.status (m.id);
                 if (st == Status::ready)
                     row.secondary = buttons.withSizeKeepingCentre (kButtonW, kButtonH);
-                else
+                else if (st != Status::included && canDownload (m.id))
                     row.primary = buttons.withSizeKeepingCentre (kButtonW, kButtonH);
 
                 const auto id = m.id;
@@ -182,10 +198,22 @@ public:
             repaint();
         }
 
+        juce::File shownFolder() const
+        {
+            if (! anyDownloadable() && registry.getBundledFolder() != juce::File())
+                return registry.getBundledFolder();
+            return Registry::defaultFolder();
+        }
+
         void showFolder()
         {
-            auto dir = Registry::defaultFolder();
-            dir.createDirectory();
+            auto dir = shownFolder();
+            if (! dir.isDirectory())
+            {
+                if (dir != Registry::defaultFolder())
+                    return;
+                dir.createDirectory();
+            }
             dir.revealToUser();
         }
 
@@ -227,8 +255,11 @@ public:
             auto f = footerArea.withTrimmedRight (openFolderBtn.getWidth() + 8);
             g.setColour (Theme::textMuted);
             g.setFont (Theme::uiSize (9.5f));
-            g.drawFittedText ("Models are kept in " + Registry::defaultFolder().getFullPathName()
-                                  + ", not in your projects or in the installer.",
+            g.drawFittedText (anyDownloadable()
+                                  ? "Downloaded models are kept in " + Registry::defaultFolder().getFullPathName()
+                                        + ", not in your projects."
+                                  : "These models are installed with Aerion, in " + shownFolder().getFullPathName()
+                                        + ". Nothing is downloaded.",
                               f, juce::Justification::centredLeft, 2);
             drawButton (g, openFolderBtn, "SHOW FOLDER", false);
         }
@@ -288,9 +319,13 @@ public:
             }
             else
             {
-                g.setColour (st == Status::ready ? Theme::meterGreen : Theme::textMuted);
+                const bool ok = st == Status::ready || st == Status::included;
+                const bool absent = ! ok && ! canDownload (row.id);   // bundled, but not in this copy
+                g.setColour (ok ? Theme::meterGreen : absent ? Theme::meterYellow : Theme::textMuted);
                 g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-                g.drawText (Aerion::AI::describe (st).toUpperCase(), line3, juce::Justification::centredLeft, false);
+                g.drawText (absent ? juce::String ("NOT IN THIS COPY OF AERION. REINSTALL TO GET IT BACK")
+                                   : Aerion::AI::describe (st).toUpperCase(),
+                            line3, juce::Justification::centredLeft, true);
             }
 
             if (! row.primary.isEmpty())

@@ -503,6 +503,14 @@ static int downloadModel (const juce::String& id)
         return 2;
     }
 
+    if (m->url.isEmpty())
+    {
+        std::cout << id << " ships with Aerion and has no download URL. "
+                  << (registry.isReady (id) ? "Found: " + registry.fileFor (id).getFullPathName()
+                                            : juce::String ("Not in this build.")) << std::endl;
+        return registry.isReady (id) ? 0 : 1;
+    }
+
     Downloads::Request r;
     r.url = m->url;
     r.size = m->size;

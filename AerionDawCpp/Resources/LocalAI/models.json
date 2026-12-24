@@ -1,6 +1,6 @@
 {
   "manifestVersion": 1,
-  "comment": "Local AI models (Milestone 7). Each is downloaded on demand and checked against size and sha256. Only models with a clear licence for code and weights belong here; see Documentation/MILESTONE_7.md.",
+  "comment": "Local AI models (Milestone 7). A model marked bundled ships inside the app and its installer: the build takes it from AERION_MODELS_DIR (fetching buildUrl, or made by Tools/LocalAI/export_htdemucs.py) and checks it against sha256. Any other model would be downloaded on demand from url and checked the same way. Only models with a clear licence for code and weights belong here; see Documentation/MILESTONE_7.md.",
   "models": [
     {
       "id": "basic-pitch",
@@ -8,7 +8,8 @@
       "feature": "Convert to MIDI",
       "version": "icassp2022",
       "file": "nmp.onnx",
-      "url": "https://raw.githubusercontent.com/spotify/basic-pitch/dfb20ef559dff1792e11e022f3f0c7008c1dee6d/basic_pitch/saved_models/icassp_2022/nmp.onnx",
+      "bundled": true,
+      "buildUrl": "https://raw.githubusercontent.com/spotify/basic-pitch/dfb20ef559dff1792e11e022f3f0c7008c1dee6d/basic_pitch/saved_models/icassp_2022/nmp.onnx",
       "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
       "size": 230444,
       "source": "Spotify (ICASSP 2022)",
@@ -22,7 +23,7 @@
       "feature": "Separate Stems",
       "version": "v4",
       "file": "htdemucs.onnx",
-      "url": "https://github.com/aethos-studio/Aerion-DAW/releases/download/models-v1/htdemucs.onnx",
+      "bundled": true,
       "sha256": "b6e78bf2704dd833c3fc76962ed349933dade87347325562ff2740ddedad9d9d",
       "size": 174264717,
       "source": "Meta AI (Demucs v4), exported to ONNX by Aerion",

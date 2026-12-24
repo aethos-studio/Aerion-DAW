@@ -1,11 +1,15 @@
-"""Export HTDemucs to ONNX for Aerion's Stem Separation (development only).
+"""Export HTDemucs to ONNX for Aerion's Stem Separation.
 
-Not part of the build. Run it in a throwaway virtual environment:
+The model ships inside Aerion's installers. The release workflow
+(.github/workflows/package-release.yml) runs this script and checks the result
+against the sha256 in Resources/LocalAI/models.json; with the pinned versions in
+requirements-export.txt the export is byte-for-byte reproducible. To make it
+locally, for a build with AERION_MODELS_DIR=<dir>, use a throwaway environment
+on Python 3.14:
 
     python -m venv demucs-venv
-    demucs-venv/Scripts/python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-    demucs-venv/Scripts/python -m pip install numpy onnx onnxruntime soundfile demucs
-    demucs-venv/Scripts/python export_htdemucs.py <out-folder> [--model htdemucs] [--check song.wav]
+    demucs-venv/Scripts/python -m pip install -r requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
+    demucs-venv/Scripts/python export_htdemucs.py <dir>/htdemucs/v4 [--model htdemucs] [--check song.wav]
 
 The graph holds the network only. The STFT before it and the iSTFT after it
 are not in the graph (ONNX has no complex tensors and its STFT op is not

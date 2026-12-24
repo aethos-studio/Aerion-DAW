@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "UI/GlobalKeys.h"
 #include "UI/Dialogs.h"
 #include "CrashReporter.h"
 
@@ -53,6 +54,16 @@ MainComponent::MainComponent()
     attachToCurrentEditState();
     addKeyListener (this);
     setWantsKeyboardFocus (true);
+
+    // Transport and Ctrl shortcuts keep working while a plugin's own window
+    // inside Aerion has keyboard focus (UI/GlobalKeys.h). A held key does
+    // nothing again, but stays away from the plugin.
+    Aerion::GlobalKeys::install ([this] (const juce::KeyPress& key, bool repeat)
+    {
+        if (! audioEngine.getKeymap().isBound (key))
+            return false;
+        return repeat || keyPressed (key, nullptr);
+    });
 
     // Defer plugin scan so the main window can appear before the cache load
     // and disk scan starts. The scan runs on a background thread and fires
@@ -948,6 +959,7 @@ MainComponent::~MainComponent()
     projectData.getProjectTree().removeListener (this);
     audioEngine.removeListener (this);
     removeKeyListener (this);
+    Aerion::GlobalKeys::remove();
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* origin)

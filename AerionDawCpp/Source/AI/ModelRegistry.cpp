@@ -51,6 +51,12 @@ namespace Aerion::AI
     };
 
     //==============================================================================
+    static juce::String notIncludedMessage (const ModelInfo& m)
+    {
+        return m.feature + " needs the " + m.name + " model, which comes with Aerion, but this copy "
+               "of Aerion does not have it. Reinstall Aerion to get it back.";
+    }
+
     juce::String describe (ModelStatus s)
     {
         switch (s)
@@ -59,6 +65,7 @@ namespace Aerion::AI
             case ModelStatus::downloading: return "Downloading";
             case ModelStatus::ready:       return "Ready";
             case ModelStatus::outdated:    return "Update available";
+            case ModelStatus::included:    return "Included";
         }
         return {};
     }
@@ -68,6 +75,17 @@ namespace Aerion::AI
         return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                    .getChildFile ("AerionDAW")
                    .getChildFile ("Models");
+    }
+
+    juce::File ModelRegistry::bundledFolder()
+    {
+       #if JUCE_MAC
+        return juce::File::getSpecialLocation (juce::File::currentApplicationFile)
+                   .getChildFile ("Contents").getChildFile ("Resources").getChildFile ("Models");
+       #else
+        return juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                   .getParentDirectory().getChildFile ("Models");
+       #endif
     }
 
     juce::String ModelRegistry::embeddedManifest()
@@ -98,6 +116,7 @@ namespace Aerion::AI
             m.version        = v.getProperty ("version", "1").toString();
             m.fileName       = v.getProperty ("file", {}).toString();
             m.url            = v.getProperty ("url", {}).toString();
+            m.bundled        = (bool) v.getProperty ("bundled", false);
             m.sha256         = v.getProperty ("sha256", {}).toString().trim().toLowerCase();
             m.size           = (juce::int64) v.getProperty ("size", 0);
             m.source         = v.getProperty ("source", {}).toString();
@@ -109,7 +128,8 @@ namespace Aerion::AI
             const bool safeName = m.fileName.isNotEmpty() && ! m.fileName.containsAnyOf ("/\\:") && m.fileName != ".."
                                && m.id.isNotEmpty() && ! m.id.containsAnyOf ("/\\:.")
                                && ! m.version.containsAnyOf ("/\\:") && m.version != "..";
-            const bool checked  = m.url.startsWith ("https://") && m.sha256.length() == 64
+            const bool fetchable = m.url.startsWith ("https://") || (m.bundled && m.url.isEmpty());
+            const bool checked  = fetchable && m.sha256.length() == 64
                                && m.sha256.containsOnly ("0123456789abcdef") && m.size > 0;
 
             if (safeName && checked)
@@ -125,11 +145,11 @@ namespace Aerion::AI
     }
 
     //==============================================================================
-    ModelRegistry::ModelRegistry (juce::File f)
-        : ModelRegistry (embeddedManifest(), std::move (f)) {}
+    ModelRegistry::ModelRegistry (juce::File f, juce::File b)
+        : ModelRegistry (embeddedManifest(), std::move (f), std::move (b)) {}
 
-    ModelRegistry::ModelRegistry (const juce::String& manifestJson, juce::File f)
-        : folder (std::move (f))
+    ModelRegistry::ModelRegistry (const juce::String& manifestJson, juce::File f, juce::File b)
+        : folder (std::move (f)), bundled (std::move (b))
     {
         juce::String error;
         models = parseManifest (manifestJson, &error);
@@ -159,10 +179,22 @@ namespace Aerion::AI
         return folder.getChildFile (m.id).getChildFile (m.version);
     }
 
+    juce::File ModelRegistry::bundledFile (const ModelInfo& m) const
+    {
+        if (! m.bundled || bundled == juce::File())
+            return {};
+        return bundled.getChildFile (m.id).getChildFile (m.version).getChildFile (m.fileName);
+    }
+
     juce::File ModelRegistry::fileFor (const juce::String& id) const
     {
         if (auto* m = find (id))
+        {
+            const auto b = bundledFile (*m);
+            if (b != juce::File() && b.existsAsFile() && b.getSize() == m->size)
+                return b;
             return versionFolder (*m).getChildFile (m->fileName);
+        }
         return {};
     }
 
@@ -171,6 +203,9 @@ namespace Aerion::AI
         const auto* m = find (id);
         if (m == nullptr)
             return ModelStatus::missing;
+
+        if (const auto b = bundledFile (*m); b != juce::File() && b.existsAsFile() && b.getSize() == m->size)
+            return ModelStatus::included;
 
         if (downloads.count (id) > 0)
             return ModelStatus::downloading;
@@ -215,6 +250,12 @@ namespace Aerion::AI
 
         if (downloads.count (id) > 0)
             return;
+
+        if (m->url.isEmpty())
+        {
+            downloadFinished (id, notIncludedMessage (*m));
+            return;
+        }
 
         errors.erase (id);
         auto thread = std::make_unique<DownloadThread> (*this, *m, fileFor (id));
@@ -264,7 +305,7 @@ namespace Aerion::AI
 
     bool ModelRegistry::remove (const juce::String& id)
     {
-        if (downloads.count (id) > 0 || find (id) == nullptr)
+        if (downloads.count (id) > 0 || find (id) == nullptr || status (id) == ModelStatus::included)
             return false;
         errors.erase (id);
         const bool ok = ! folder.getChildFile (id).exists() || folder.getChildFile (id).deleteRecursively();
@@ -299,6 +340,14 @@ namespace Aerion::AI
                     if (then) then (error.isEmpty());
                 });
         };
+
+        if (m->url.isEmpty())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    m->feature + " is not available", notIncludedMessage (*m));
+            if (then) then (false);
+            return;
+        }
 
         if (status (id) == ModelStatus::downloading)
         {

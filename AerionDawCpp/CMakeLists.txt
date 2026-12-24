@@ -148,6 +148,85 @@ juce_add_gui_app(AerionDaw
 # before the macOS ad-hoc signing step, which signs what is in the bundle.
 aerion_use_local_ai(AerionDaw TRUE)
 
+# ---- Local AI models, installed with Aerion --------------------------------------
+# Every model marked "bundled" in Resources/LocalAI/models.json ships inside the
+# app and its installer, so no feature downloads anything at run time. The files
+# come from AERION_MODELS_DIR/<id>/<version>/<file>; a model with a "buildUrl"
+# (Basic Pitch) is fetched there at configure time, the others (HTDemucs) are
+# made by Tools/LocalAI/export_htdemucs.py, which the release workflow runs.
+# Each file must match the manifest's SHA-256. They are copied next to the exe
+# (Windows: Models/...) or into the bundle (macOS: Contents/Resources/Models/...).
+set(AERION_MODELS_DIR "${CMAKE_BINARY_DIR}/models" CACHE PATH "Folder holding the bundled Local AI models, as <id>/<version>/<file>")
+option(AERION_REQUIRE_BUNDLED_MODELS "Fail the configure step when a bundled model is missing (release packaging)" OFF)
+set(AERION_BUNDLED_MODELS "")
+if (AERION_ENABLE_LOCAL_AI)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/LocalAI/models.json")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/Resources/LocalAI/models.json" _aerion_manifest)
+    string(JSON _aerion_model_count LENGTH "${_aerion_manifest}" models)
+    math(EXPR _aerion_last_model "${_aerion_model_count} - 1")
+    foreach (_i RANGE ${_aerion_last_model})
+        string(JSON _bundled ERROR_VARIABLE _err GET "${_aerion_manifest}" models ${_i} bundled)
+        if (NOT _bundled OR _err)
+            continue()
+        endif()
+        string(JSON _id      GET "${_aerion_manifest}" models ${_i} id)
+        string(JSON _version GET "${_aerion_manifest}" models ${_i} version)
+        string(JSON _file    GET "${_aerion_manifest}" models ${_i} file)
+        string(JSON _sha     GET "${_aerion_manifest}" models ${_i} sha256)
+        string(JSON _url ERROR_VARIABLE _err GET "${_aerion_manifest}" models ${_i} buildUrl)
+        if (_err)
+            set(_url "")
+        endif()
+
+        set(_rel "${_id}/${_version}/${_file}")
+        set(_src "${AERION_MODELS_DIR}/${_rel}")
+        if (NOT EXISTS "${_src}" AND _url)
+            message(STATUS "Aerion DAW: downloading model ${_id} for the build")
+            file(DOWNLOAD "${_url}" "${_src}" EXPECTED_HASH SHA256=${_sha} STATUS _st)
+            list(GET _st 0 _code)
+            if (NOT _code EQUAL 0)
+                file(REMOVE "${_src}")
+            endif()
+        endif()
+
+        set(_problem "")
+        if (NOT EXISTS "${_src}")
+            set(_problem "is missing: ${_src}")
+        else()
+            file(SHA256 "${_src}" _have)
+            if (NOT _have STREQUAL _sha)
+                set(_problem "does not match the manifest (sha256 ${_have}, expected ${_sha}): ${_src}")
+            endif()
+        endif()
+
+        if (_problem)
+            if (AERION_REQUIRE_BUNDLED_MODELS)
+                message(FATAL_ERROR "Aerion DAW: bundled model ${_id} ${_problem}")
+            endif()
+            message(WARNING "Aerion DAW: bundled model ${_id} ${_problem}. This build leaves it out; the feature that needs it will say so.")
+        else()
+            list(APPEND AERION_BUNDLED_MODELS "${_rel}")
+        endif()
+    endforeach()
+
+    foreach (_rel IN LISTS AERION_BUNDLED_MODELS)
+        get_filename_component(_reldir "${_rel}" DIRECTORY)
+        if (APPLE)
+            set(_dest "$<TARGET_BUNDLE_CONTENT_DIR:AerionDaw>/Resources/Models/${_rel}")
+        else()
+            set(_dest "$<TARGET_FILE_DIR:AerionDaw>/Models/${_rel}")
+        endif()
+        add_custom_command(TARGET AerionDaw POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AERION_MODELS_DIR}/${_rel}" "${_dest}"
+            COMMENT "Copying the ${_rel} model into the build output")
+        if (WIN32)
+            install(FILES "${AERION_MODELS_DIR}/${_rel}" DESTINATION "Models/${_reldir}")
+        endif()   # macOS: the bundle already holds it
+    endforeach()
+    list(LENGTH AERION_BUNDLED_MODELS _n)
+    message(STATUS "Aerion DAW: ${_n} Local AI model(s) bundled")
+endif()
+
 # macOS-specific bundle and signing configuration
 if (APPLE)
     set_target_properties(AerionDaw PROPERTIES
@@ -206,6 +285,8 @@ target_sources(AerionDaw PRIVATE
     Source/Main.cpp
     Source/UI/WindowFrame.h
     Source/UI/WindowFrame.cpp
+    Source/UI/GlobalKeys.h
+    Source/UI/GlobalKeys.cpp
     Source/MainComponent.h
     Source/MainComponent.cpp
     Source/UI/ThemeTypefaces.cpp
@@ -465,6 +546,9 @@ if (AERION_BUILD_TESTS)
     target_sources(AerionTests PRIVATE
         Source/Tests/TestsMain.cpp
         Source/Tests/AudioEngineTests.cpp
+        Source/Tests/GlobalKeysTests.cpp
+        Source/UI/GlobalKeys.h
+        Source/UI/GlobalKeys.cpp
         Source/Tests/PluginFaultTests.cpp
         Source/Tests/CrashReporterTests.cpp
         Source/Tests/UpdateTests.cpp

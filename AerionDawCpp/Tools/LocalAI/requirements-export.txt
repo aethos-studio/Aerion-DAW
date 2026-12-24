@@ -1,0 +1,17 @@
+# Pinned environment for export_htdemucs.py (Python 3.14). With exactly these
+# versions the export is byte-for-byte reproducible and matches the sha256 of
+# htdemucs in Resources/LocalAI/models.json; the release workflow checks that.
+# Install with:
+#   pip install -r requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu
+torchaudio==2.11.1+cpu
+demucs==4.1.0
+einops==0.8.2
+julius==0.2.8
+numpy==2.5.5
+onnx==1.24.0
+onnxruntime==1.32.0
+PyYAML==6.0.5
+soundfile==0.14.0
+lameenc==1.9.0
+tqdm==4.70.2

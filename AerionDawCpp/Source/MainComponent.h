@@ -258,7 +258,7 @@ private:
     Aerion::AI::ClipToMidi    clipToMidi { localAI, analysisCache };
     Aerion::AI::ClipStems     clipStems { localAI, analysisCache };
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
-    Aerion::AI::ModelRegistry localModels;  // downloaded on demand (Audio > Local AI Models...)
+    Aerion::AI::ModelRegistry localModels;  // installed with Aerion (Audio > Local AI Models...)
     ProjectData projectData;
 
     DAWMenuBar menuBar;

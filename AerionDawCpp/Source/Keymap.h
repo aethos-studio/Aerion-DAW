@@ -360,6 +360,15 @@ public:
         return it != bindings.end() && it->second.isValid() && sameKey (it->second, key);
     }
 
+    /** True when an action outside the Piano Roll uses this key. */
+    bool isBound (const juce::KeyPress& key) const
+    {
+        for (auto& b : bindings)
+            if (! b.first.startsWith ("pianoRoll.") && b.second.isValid() && sameKey (b.second, key))
+                return true;
+        return false;
+    }
+
     /** Piano Roll keys act only while the Piano Roll has focus, which takes
         them first, so they may repeat keys from the rest of Aerion. */
     static bool sameScope (const juce::String& a, const juce::String& b)
