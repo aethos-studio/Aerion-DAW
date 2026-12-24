@@ -16,12 +16,17 @@ namespace
                                                       { 45, 60, 64, 69 }, { 41, 60, 65, 69 } };
     const juce::StringArray progressionNames { "C", "G", "Am", "F" };
 
-    std::vector<float> synthesize (double rate, double chordSeconds)
+    /** Each chord for `chordSeconds`, notes with `harmonics` overtones at
+        1/h^power: power 2 is soft (a few harmonics, as an electric piano has),
+        power 1 bright (a sawtooth-like pad or a guitar). */
+    std::vector<float> synthesize (double rate, double chordSeconds,
+                                   const std::vector<std::vector<int>>& chords = progression,
+                                   int harmonics = 4, double power = 2.0)
     {
         const int per = (int) (chordSeconds * rate);
-        std::vector<float> out ((size_t) per * progression.size(), 0.0f);
-        for (size_t k = 0; k < progression.size(); ++k)
-            for (int pitch : progression[k])
+        std::vector<float> out ((size_t) per * chords.size(), 0.0f);
+        for (size_t k = 0; k < chords.size(); ++k)
+            for (int pitch : chords[k])
             {
                 const double hz = 440.0 * std::pow (2.0, (pitch - 69) / 12.0);
                 for (int i = 0; i < per; ++i)
@@ -29,21 +34,53 @@ namespace
                     const double t = i / rate;
                     const double env = std::exp (-t * 1.5) * juce::jmin (1.0, t * 200.0);
                     double v = 0.0;
-                    for (int h = 1; h <= 4; ++h)   // a few harmonics, as a real instrument has
-                        v += std::sin (juce::MathConstants<double>::twoPi * hz * h * t) / (h * h);
+                    for (int h = 1; h <= harmonics; ++h)
+                        if (hz * h < rate * 0.45)
+                            v += std::sin (juce::MathConstants<double>::twoPi * hz * h * t) / std::pow ((double) h, power);
                     out[k * (size_t) per + (size_t) i] += (float) (0.08 * env * v);
                 }
             }
         return out;
     }
 
-    std::vector<A::TimedNote> progressionNotes (double chordSeconds)
+    std::vector<A::TimedNote> progressionNotes (double chordSeconds, const std::vector<std::vector<int>>& chords = progression)
     {
         std::vector<A::TimedNote> notes;
-        for (size_t k = 0; k < progression.size(); ++k)
-            for (int pitch : progression[k])
+        for (size_t k = 0; k < chords.size(); ++k)
+            for (int pitch : chords[k])
                 notes.push_back ({ pitch, k * chordSeconds, chordSeconds * 0.95, 0.8f });
         return notes;
+    }
+
+    A::ChordSegment segment (double start, double end, int root, A::ChordQuality q = A::ChordQuality::major, int bass = -1)
+    {
+        A::ChordSegment c;
+        c.start = start;  c.end = end;  c.root = root;  c.quality = q;  c.bass = bass;
+        c.score = root < 0 ? 0.0f : 0.9f;
+        return c;
+    }
+
+    /** The chord names, no-chord stretches left out. */
+    juce::String names (const std::vector<A::ChordSegment>& chords)
+    {
+        juce::StringArray out;
+        for (const auto& c : chords)
+            if (c.isChord())
+                out.add (A::chordName (c));
+        return out.joinIntoString (" ");
+    }
+
+    /** The notes of `q` on `root`: the bass (`bass` semitones above the root,
+        in octave 2) and every chord note in octave 4. */
+    std::vector<int> voicing (int root, A::ChordQuality q, bool withOptional, int bassInterval = 0)
+    {
+        const auto shape = A::chordShape (q);
+        const int notes = shape.required | (withOptional ? shape.optional : 0);
+        std::vector<int> pitches { 36 + (root + bassInterval) % 12 };
+        for (int i = 0; i < 12; ++i)
+            if ((notes >> i) & 1)
+                pitches.push_back (60 + root + i);
+        return pitches;
     }
 }
 
@@ -60,11 +97,11 @@ public:
                 real.push_back (c);
         juce::String found;
         for (const auto& c : chords)
-            found << A::chordName (c.root, c.minor) << "@" << juce::String (c.start, 2) << " ";
+            found << A::chordName (c) << "@" << juce::String (c.start, 2) << " ";
         expectEquals ((int) real.size(), 4, found);
         for (int i = 0; i < juce::jmin (4, (int) real.size()); ++i)
         {
-            expectEquals (A::chordName (real[(size_t) i].root, real[(size_t) i].minor), progressionNames[i], found);
+            expectEquals (A::chordName (real[(size_t) i]), progressionNames[i], found);
             if (i > 0)
                 expectWithinAbsoluteError (real[(size_t) i].start, i * chordSeconds, tolerance);
         }
@@ -78,6 +115,118 @@ public:
             expectEquals (A::chordName (6, false), juce::String ("F#"));
             expectEquals (A::chordName (10, false), juce::String ("Bb"));
             expectEquals (A::chordName (-1, false), juce::String ("N.C."));
+            expectEquals (A::chordName (0, A::ChordQuality::major7), juce::String ("Cmaj7"));
+            expectEquals (A::chordName (6, A::ChordQuality::halfDiminished7), juce::String ("F#m7b5"));
+            expectEquals (A::chordName (0, A::ChordQuality::major, 4), juce::String ("C/E"));
+            expectEquals (A::chordName (9, A::ChordQuality::minor7, 7), juce::String ("Am7/G"));
+            expectEquals (A::chordName (10, A::ChordQuality::diminished7), juce::String ("Bbdim7"));
+            expectEquals (A::chordName (3, A::ChordQuality::sixNine), juce::String ("Eb6/9"));
+            expectEquals (A::chordName (2, A::ChordQuality::minorMajor7), juce::String ("Dm(maj7)"));
+            expectEquals (A::chordName (7, A::ChordQuality::dominant7sharp9), juce::String ("G7#9"));
+            expect (A::isMinorQuality (A::ChordQuality::minor7));
+            expect (A::isMinorQuality (A::ChordQuality::halfDiminished7));
+            expect (! A::isMinorQuality (A::ChordQuality::dominant7sharp9));   // has the major third
+            expect (! A::isMinorQuality (A::ChordQuality::sus4));
+        }
+
+        beginTest ("every chord type on every root, from notes, with and without its optional notes");
+        {
+            int wrong = 0;
+            juce::String firstWrong;
+            for (int q = 0; q < A::numChordQualities; ++q)
+                for (int root = 0; root < 12; ++root)
+                    for (bool withOptional : { true, false })
+                    {
+                        const auto quality = (A::ChordQuality) q;
+                        if (! withOptional && A::chordShape (quality).optional == 0)
+                            continue;
+                        const auto found = names (A::chordsFromChroma (A::chromaFramesFromNotes (
+                            progressionNotes (2.0, { voicing (root, quality, withOptional) }))));
+                        const auto expected = A::chordName (root, quality);
+                        if (found != expected && wrong++ == 0)
+                            firstWrong = expected + (withOptional ? "" : " (no optional notes)") + " read as " + found;
+                    }
+            expectEquals (wrong, 0, firstWrong);
+        }
+
+        beginTest ("inversions from notes: the bass note makes a slash chord");
+        {
+            using Q = A::ChordQuality;
+            const std::vector<std::vector<int>> chords { voicing (0, Q::major, false, 4),      // C/E
+                                                         voicing (7, Q::major, false, 4),      // G/B
+                                                         voicing (9, Q::minor7, true, 10),     // Am7/G
+                                                         voicing (2, Q::dominant7, true, 4),   // D7/F#
+                                                         voicing (5, Q::major7, true, 4),      // Fmaj7/A
+                                                         voicing (11, Q::diminished7, false, 0) };  // Bdim7, B in the bass
+            expectEquals (names (A::chordsFromChroma (A::chromaFramesFromNotes (progressionNotes (2.0, chords)))),
+                          juce::String ("C/E G/B Am7/G D7/F# Fmaj7/A Bdim7"));
+        }
+
+        beginTest ("notes shared by two chords: the bass decides (C6 or Am7, Csus2 or Gsus4)");
+        {
+            const std::vector<std::vector<int>> chords { { 36, 60, 64, 67, 69 }, { 45, 60, 64, 67, 69 },
+                                                         { 36, 60, 62, 67 },     { 43, 60, 62, 67 } };
+            expectEquals (names (A::chordsFromChroma (A::chromaFramesFromNotes (progressionNotes (2.0, chords)))),
+                          juce::String ("C6 Am7 Csus2 Gsus4"));
+        }
+
+        beginTest ("a melody note over a triad for a quarter of the chord adds no extension");
+        {
+            auto notes = progressionNotes (2.0, { { 36, 60, 64, 67 } });
+            notes.push_back ({ 71, 0.5, 0.5, 1.0f });   // B: would make Cmaj7
+            notes.push_back ({ 74, 1.0, 0.5, 1.0f });   // D: would make Cadd9
+            expectEquals (names (A::chordsFromChroma (A::chromaFramesFromNotes (notes))), juce::String ("C"));
+        }
+
+        beginTest ("sevenths and an inversion in synthesized audio: Dm7 G7 Cmaj7 Am7 C/E");
+        {
+            constexpr double rate = 44100.0;
+            const std::vector<std::vector<int>> chords { { 38, 62, 65, 69, 72 }, { 43, 59, 62, 65, 67 },
+                                                         { 36, 60, 64, 67, 71 }, { 45, 60, 64, 67, 69 },
+                                                         { 40, 60, 64, 67 } };
+            for (double power : { 2.0, 1.0 })
+            {
+                const auto audio = synthesize (rate, 2.0, chords, power < 1.5 ? 8 : 4, power);
+                const auto frames = A::chromaFrames (audio.data(), (int) audio.size(), rate);
+                expectEquals (names (A::chordsFromChroma (frames)), juce::String ("Dm7 G7 Cmaj7 Am7 C/E"),
+                              power < 1.5 ? "bright tone" : "soft tone");
+            }
+        }
+
+        beginTest ("a loud melody over the chords adds no extensions; a melody alone is no chord");
+        {
+            constexpr double rate = 44100.0;
+            // A plucked pentatonic line, one note a beat, three times as loud as
+            // each chord note: over F it plays G and D (Fadd9, F6), over C A and D.
+            const int phrase[] { 69, 72, 74, 76, 74, 72, 69, 67 };
+            const int beat = (int) (0.5 * rate);
+            std::vector<float> melody ((size_t) beat * 16, 0.0f);
+            for (int k = 0; k < 16; ++k)
+            {
+                const double hz = 440.0 * std::pow (2.0, (phrase[k % 8] - 69) / 12.0);
+                for (int i = 0; i < (int) (beat * 0.8); ++i)
+                {
+                    const double t = i / rate;
+                    melody[(size_t) (k * beat + i)] += (float) (0.24 * std::exp (-t * 3.0) * juce::jmin (1.0, t * 100.0)
+                                                                * std::sin (juce::MathConstants<double>::twoPi * hz * t));
+                }
+            }
+            auto mix = synthesize (rate, 2.0, { { 45, 57, 60, 64 }, { 41, 53, 57, 60 }, { 48, 48, 52, 55 }, { 43, 55, 59, 62 } }, 3, 1.0);
+            for (size_t i = 0; i < mix.size() && i < melody.size(); ++i)
+                mix[i] += melody[i];
+            auto frames = A::chromaFrames (mix.data(), (int) mix.size(), rate);
+            expectEquals (names (A::chordsFromChroma (frames)), juce::String ("Am F C G"));
+
+            frames = A::chromaFrames (melody.data(), (int) melody.size(), rate);
+            expectEquals (names (A::chordsFromChroma (frames)), juce::String());
+        }
+
+        beginTest ("triads in bright synthesized audio stay triads: the overtones are no sevenths or ninths");
+        {
+            constexpr double rate = 44100.0;
+            const auto audio = synthesize (rate, 2.0, progression, 10, 1.0);
+            const auto frames = A::chromaFrames (audio.data(), (int) audio.size(), rate);
+            expectProgression (A::chordsFromChroma (frames), 2.0, 0.35);
         }
 
         beginTest ("I-V-vi-IV in synthesized audio reads C G Am F, changes within 0.35 s");
@@ -106,24 +255,25 @@ public:
             std::vector<A::TimedNote> notes { { 60, 0.0, 2.0, 1.0f }, { 64, 0.0, 2.0, 1.0f }, { 67, 0.0, 2.0, 1.0f },
                                               { 57, 4.0, 2.0, 1.0f }, { 60, 4.0, 2.0, 1.0f }, { 64, 4.0, 2.0, 1.0f } };
             const auto chords = A::chordsFromChroma (A::chromaFramesFromNotes (notes));
-            juce::StringArray names;
+            juce::StringArray found;
             for (auto& c : chords)
-                names.add (A::chordName (c.root, c.minor));
-            expectEquals (names.joinIntoString (" "), juce::String ("C N.C. Am"));
+                found.add (A::chordName (c));
+            expectEquals (found.joinIntoString (" "), juce::String ("C N.C. Am"));
         }
 
         beginTest ("placing chords: cut to the clip, transposed, no-chord edges dropped, reversed clips flip");
         {
             using Aerion::AI::ClipAnalysis;
-            std::vector<A::ChordSegment> chords { { 0.0, 1.0, -1, false, 0.0f }, { 1.0, 3.0, 0, false, 0.9f },
-                                                  { 3.0, 4.0, -1, false, 0.0f }, { 4.0, 6.0, 9, true, 0.9f },
-                                                  { 6.0, 9.0, 7, false, 0.9f } };
+            using Q = A::ChordQuality;
+            std::vector<A::ChordSegment> chords { segment (0.0, 1.0, -1), segment (1.0, 3.0, 0, Q::major, 4),
+                                                  segment (3.0, 4.0, -1), segment (4.0, 6.0, 9, Q::minor7),
+                                                  segment (6.0, 9.0, 7) };
             // File time 0 at clip time -0.5 (an offset of 0.5 s), clip 6 s long from 10 s, up 2 semitones.
             auto placed = ClipAnalysis::place (chords, [] (double t) { return t - 0.5; }, 10.0, 6.0, 2.0f);
             juce::StringArray names;
             for (auto& p : placed)
                 names.add (p.name);
-            expectEquals (names.joinIntoString (" "), juce::String ("D N.C. Bm A"));
+            expectEquals (names.joinIntoString (" "), juce::String ("D/F# N.C. Bm7 A"));
             if (placed.size() == 4)
             {
                 expectWithinAbsoluteError (placed[0].start, 10.5, 1.0e-9);
@@ -135,22 +285,26 @@ public:
             names.clear();
             for (auto& p : placed)
                 names.add (p.name);
-            expectEquals (names.joinIntoString (" "), juce::String ("G Am N.C. C"));
+            expectEquals (names.joinIntoString (" "), juce::String ("G Am7 N.C. C/E"));
         }
 
         beginTest ("chords survive the analysis cache");
         {
             using Aerion::AI::ClipAnalysis;
-            std::vector<A::ChordSegment> chords { { 0.0, 2.0, 0, false, 0.9f }, { 2.0, 4.0, 9, true, 0.8f } };
+            std::vector<A::ChordSegment> chords { segment (0.0, 2.0, 0), segment (2.0, 4.0, 9, A::ChordQuality::minor7, 7) };
             const auto back = ClipAnalysis::chordsFrom (juce::JSON::parse (juce::JSON::toString (ClipAnalysis::toVar (chords))));
             expect (back.has_value());
             if (back.has_value() && back->size() == 2)
             {
                 expectEquals ((*back)[1].root, 9);
-                expect ((*back)[1].minor);
+                expect ((*back)[1].quality == A::ChordQuality::minor7);
+                expectEquals ((*back)[1].bass, 7);
+                expectEquals ((*back)[0].bass, -1);
                 expectWithinAbsoluteError ((*back)[1].start, 2.0, 1.0e-9);
             }
             expect (! ClipAnalysis::chordsFrom (juce::var ("nonsense")).has_value());
+            // Results from before every chord type (major or minor only) are detected again.
+            expect (! ClipAnalysis::chordsFrom (juce::JSON::parse ("[[0.0, 2.0, 0, false, 0.9]]")).has_value());
         }
 
         engineTests();

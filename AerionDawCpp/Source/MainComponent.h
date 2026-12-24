@@ -160,7 +160,7 @@ private:
             // With the Mixer (or Piano Roll) folded away, this divider sizes the insert bar.
             if (owner.bottomPanelCollapsed)
             {
-                owner.insertBarHeight = juce::jmax (InsertRack::kPreferredH, startHeight - e.getDistanceFromDragStartY());
+                owner.insertBarHeight = juce::jmax (InsertRack::kCompactH, startHeight - e.getDistanceFromDragStartY());
                 owner.resized();
                 return;
             }
@@ -187,7 +187,7 @@ private:
         void mouseDrag (const juce::MouseEvent& e) override
         {
             const int dy = e.getDistanceFromDragStartY();
-            owner.insertBarHeight = juce::jmax (InsertRack::kPreferredH, startBar - dy);
+            owner.insertBarHeight = juce::jmax (InsertRack::kCompactH, startBar - dy);
             if (! owner.bottomPanelCollapsed)
             {
                 owner.mixerHeightChosen = true;
@@ -295,12 +295,12 @@ private:
 
     // The insert bar (plugin overview): the selected track's plugins, under the
     // Mixer or Piano Roll or on its own; as tall as the user drags it.
-    static constexpr const char* kInsertBarHeightKey = "insertBar.height";
     InsertRack       insertBar { audioEngine };
     InsertBarResizer insertBarResizer { *this };
     bool insertBarShown       = false;
-    int  insertBarHeight      = 340;   // asked for; resized() fits it to the window
-    int  shownInsertBarHeight = 340;   // what resized() last laid out
+    int  insertBarHeight      = InsertRack::kCompactH;   // asked for; resized() fits it to the window
+    int  shownInsertBarHeight = InsertRack::kCompactH;   // what resized() last laid out
+    void loadInsertBarHeight();   // from the open project; new projects start compact
     void setInsertBarShown (bool shown);
     void saveInsertBarHeight();
 
@@ -370,6 +370,8 @@ private:
     void showMidiMappings();
     std::unique_ptr<ControlSurfacesWindow> controlSurfacesWindow;
     void showControlSurfaces();
+    std::unique_ptr<SyncWindow> syncWindow;   // Audio > Timecode and Sync...
+    void showSyncWindow();
     std::unique_ptr<ModelManagerWindow> modelManagerWindow;
     void showModelManager();
     // Analyse > Detect Tempo / Detect Key (action: "clip.detectTempo" / "clip.detectKey")

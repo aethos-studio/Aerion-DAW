@@ -22,6 +22,7 @@ namespace Aerion::AI
         auto* o = new juce::DynamicObject();
         o->setProperty ("bpm", t.bpm);
         o->setProperty ("sure", t.sure);
+        o->setProperty ("method", 2);   // Aerion's beat analysis; 1 (absent) was SoundTouch
         return o;
     }
 
@@ -39,8 +40,8 @@ namespace Aerion::AI
 
     std::optional<Analysis::TempoResult> ClipAnalysis::tempoFrom (const juce::var& v)
     {
-        if (! v.isObject() || ! v.hasProperty ("bpm"))
-            return std::nullopt;
+        if (! v.isObject() || ! v.hasProperty ("bpm") || (int) v.getProperty ("method", 1) < 2)
+            return std::nullopt;   // older results came from SoundTouch: detect again
         Analysis::TempoResult t;
         t.bpm = (double) v["bpm"];
         t.sure = (bool) v["sure"];
@@ -65,7 +66,7 @@ namespace Aerion::AI
     {
         juce::Array<juce::var> list;
         for (const auto& c : chords)
-            list.add (juce::Array<juce::var> { c.start, c.end, c.root, c.minor, (double) c.score });
+            list.add (juce::Array<juce::var> { c.start, c.end, c.root, (int) c.quality, (double) c.score, c.bass });
         return list;
     }
 
@@ -76,14 +77,20 @@ namespace Aerion::AI
         std::vector<Analysis::ChordSegment> out;
         for (const auto& item : *v.getArray())
         {
-            if (! item.isArray() || item.size() < 5)
+            // Six fields since every chord type (root, quality, score, bass);
+            // older results had five (major or minor only): detect again.
+            if (! item.isArray() || item.size() < 6)
+                return std::nullopt;
+            const int quality = (int) item[3];
+            if (quality < 0 || quality >= Analysis::numChordQualities)
                 return std::nullopt;
             Analysis::ChordSegment c;
             c.start = (double) item[0];
             c.end   = (double) item[1];
             c.root  = (int) item[2];
-            c.minor = (bool) item[3];
+            c.quality = (Analysis::ChordQuality) quality;
             c.score = (float) (double) item[4];
+            c.bass  = (int) item[5];
             out.push_back (c);
         }
         return out;
@@ -94,7 +101,8 @@ namespace Aerion::AI
                                                                       double clipStart, double clipLength, float pitchSemitones)
     {
         const int shift = juce::roundToInt (pitchSemitones);
-        struct Item { double start, end; int root; bool minor; };
+        struct Item { double start, end; Analysis::ChordSegment chord; };
+        auto move = [shift] (int pc) { return pc < 0 ? -1 : ((pc + shift) % 12 + 12) % 12; };
         std::vector<Item> items;
         for (const auto& c : chords)
         {
@@ -105,26 +113,29 @@ namespace Aerion::AI
             b = juce::jmin (clipLength, b);
             if (b - a < 0.05)
                 continue;
-            items.push_back ({ a, b, c.root < 0 ? -1 : ((c.root + shift) % 12 + 12) % 12, c.minor });
+            auto chord = c;
+            chord.root = move (c.root);
+            chord.bass = move (c.bass);
+            items.push_back ({ a, b, chord });
         }
         std::sort (items.begin(), items.end(), [] (const Item& x, const Item& y) { return x.start < y.start; });
 
         std::vector<Item> joined;
         for (const auto& it : items)
         {
-            if (! joined.empty() && joined.back().root == it.root && joined.back().minor == it.minor)
+            if (! joined.empty() && joined.back().chord.sameChord (it.chord))
                 joined.back().end = juce::jmax (joined.back().end, it.end);
             else
                 joined.push_back (it);
         }
-        while (! joined.empty() && joined.front().root < 0)
+        while (! joined.empty() && ! joined.front().chord.isChord())
             joined.erase (joined.begin());
-        while (! joined.empty() && joined.back().root < 0)
+        while (! joined.empty() && ! joined.back().chord.isChord())
             joined.pop_back();
 
         std::vector<ClipAnalysisResult::PlacedChord> out;
         for (const auto& it : joined)
-            out.push_back ({ clipStart + it.start, clipStart + it.end, Analysis::chordName (it.root, it.minor) });
+            out.push_back ({ clipStart + it.start, clipStart + it.end, Analysis::chordName (it.chord) });
         return out;
     }
 
@@ -207,47 +218,68 @@ namespace Aerion::AI
         if (progress.shouldCancel())
             return;
 
-        if (kind == ClipAnalysisKind::tempo)
+        // One pass works out everything not yet known about the file, so the
+        // file is read once and the other two results are then instant.
+        const double rate = reader->sampleRate;
+        reader.reset();
+        const bool needTempo  = ! tempoFrom (stored["tempo"]).has_value();
+        const bool needKey    = ! keyFrom (stored["key"]).has_value();
+        const bool needChords = ! chordsFrom (stored["chords"]).has_value();
+
+        std::optional<Analysis::TempoResult> tempo;
+        if (needTempo)
         {
             progress.set (0.0, "Detecting tempo");
-            result.tempo = Analysis::detectTempo (audio, reader->sampleRate, &progress);
-            if (result.tempo.bpm <= 0.0)
-                result.error = "No tempo found. The audio may have no clear beat.";
-            else
-                cache.store (key, "tempo", toVar (result.tempo));
-        }
-        else
-        {
-            progress.set (0.0, kind == ClipAnalysisKind::chords ? "Detecting chords" : "Detecting key");
-            juce::AudioBuffer<float> mono (1, length);
-            mono.copyFrom (0, 0, audio, 0, 0, length);
-            if (channels > 1)
-            {
-                mono.addFrom (0, 0, audio, 1, 0, length);
-                mono.applyGain (0.5f);
-            }
-            const auto frames = Analysis::chromaFrames (mono.getReadPointer (0), length, reader->sampleRate, &progress);
+            tempo = Analysis::detectTempo (audio, rate, &progress);
             if (progress.shouldCancel())
                 return;
-            if (kind == ClipAnalysisKind::chords)
-            {
-                result.chords = Analysis::chordsFromChroma (frames);
-                const bool any = std::any_of (result.chords.begin(), result.chords.end(),
-                                              [] (const auto& c) { return c.isChord(); });
-                if (! any)
-                    result.error = "No chords found. The audio may be silent or have no clear harmony.";
-                else
-                    cache.store (key, "chords", toVar (result.chords));
+            if (tempo->bpm > 0.0)
+                cache.store (key, "tempo", toVar (*tempo));
+        }
+
+        std::optional<Analysis::KeyResult> keyResult;
+        std::optional<std::vector<Analysis::ChordSegment>> chords;
+        if (needKey || needChords)
+        {
+            progress.set (0.0, "Detecting key and chords");
+            double monoRate = rate;
+            const auto mono = Analysis::analysisMono (audio, length, monoRate);
+            audio.setSize (0, 0);
+            const auto frames = Analysis::chromaFrames (mono.data(), (int) mono.size(), monoRate, &progress);
+            if (progress.shouldCancel())
                 return;
-            }
-            const auto k = Analysis::keyFromChroma (Analysis::total (frames));
-            if (! k.isValid())
-                result.error = "No key found. The audio may be silent or have no pitched notes.";
-            else
+            if (needKey)
             {
-                cache.store (key, "key", toVar (k));
-                result.key = transposed (k, pitchSemitones);
+                keyResult = Analysis::keyFromChroma (Analysis::total (frames));
+                if (keyResult->isValid())
+                    cache.store (key, "key", toVar (*keyResult));
             }
+            if (needChords)
+            {
+                chords = Analysis::chordsFromChroma (frames);
+                if (std::any_of (chords->begin(), chords->end(), [] (const auto& c) { return c.isChord(); }))
+                    cache.store (key, "chords", toVar (*chords));
+            }
+        }
+
+        switch (kind)
+        {
+            case ClipAnalysisKind::tempo:
+                result.tempo = tempo.value_or (Analysis::TempoResult {});
+                if (result.tempo.bpm <= 0.0)
+                    result.error = "No tempo found. The audio may have no clear beat.";
+                break;
+            case ClipAnalysisKind::key:
+                if (! keyResult.has_value() || ! keyResult->isValid())
+                    result.error = "No key found. The audio may be silent or have no pitched notes.";
+                else
+                    result.key = transposed (*keyResult, pitchSemitones);
+                break;
+            case ClipAnalysisKind::chords:
+                result.chords = chords.value_or (std::vector<Analysis::ChordSegment> {});
+                if (std::none_of (result.chords.begin(), result.chords.end(), [] (const auto& c) { return c.isChord(); }))
+                    result.error = "No chords found. The audio may be silent or have no clear harmony.";
+                break;
         }
     }
 
@@ -282,7 +314,7 @@ namespace Aerion::AI
                                               clipStart, pos.getLength().inSeconds(), 0.0f);
                 if (result->placedChords.empty())
                     result->error = notes.empty() ? juce::String ("This clip has no notes.")
-                                                  : juce::String ("No chords found. The notes may not form triads.");
+                                                  : juce::String ("No chords found. The notes may not form chords.");
                 done (*result);
                 return true;
             }

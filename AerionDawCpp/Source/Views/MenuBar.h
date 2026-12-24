@@ -67,6 +67,9 @@ public:
     std::function<void()> onRescanPlugins, onTogglePdc;
     std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowControlSurfaces, onShowLoudnessMeter;
     std::function<void()> onShowLocalAIModels;
+    std::function<void()> onShowTimecodeSync;       // Audio > Timecode and Sync...
+    std::function<void(bool)> onRulerTimecodeChanged;   // View > Ruler Time
+    bool rulerTimecode = false;
     std::function<void()> onToggleSuggestLoopTempo;
     bool suggestLoopTempo = true;   // Audio > Suggest Tempo for Imported Loops
     std::function<void()> onShowPluginOverview;
@@ -637,6 +640,7 @@ private:
         m.addItem (5, "MIDI Learn", true, midiLearnOn);
         m.addItem (6, "MIDI Mappings...");
         m.addItem (8, "Control Surfaces...");
+        m.addItem (11, "Timecode and Sync...");
         m.addSeparator();
         m.addItem (9, "Local AI Models...");
         m.addItem (10, "Suggest Tempo for Imported Loops", true, suggestLoopTempo);
@@ -653,6 +657,7 @@ private:
         if (r == 6 && onShowMidiMappings)    onShowMidiMappings();
         if (r == 8 && onShowControlSurfaces) onShowControlSurfaces();
         if (r == 9 && onShowLocalAIModels)   onShowLocalAIModels();
+        if (r == 11 && onShowTimecodeSync)   onShowTimecodeSync();
         if (r == 10 && onToggleSuggestLoopTempo) onToggleSuggestLoopTempo();
         if (r == 7 && onToggleAutomationFollowsClips) onToggleAutomationFollowsClips();
         if (r >= 1000 && onAutoCrossfadeMaxChanged) onAutoCrossfadeMaxChanged (r - 1000);
@@ -715,6 +720,11 @@ private:
             zoomSub.addItem (800 + i, juce::String (kZoomActions[i].name) + hint (kZoomActions[i].id));
         }
         m.addSubMenu ("Zoom", zoomSub);
+
+        juce::PopupMenu rulerSub;
+        rulerSub.addItem (900, "Minutes and Seconds", true, ! rulerTimecode);
+        rulerSub.addItem (901, "Timecode",            true, rulerTimecode);
+        m.addSubMenu ("Ruler Time", rulerSub);
         m.addSeparator();
 
         juce::PopupMenu wsSub;
@@ -793,6 +803,7 @@ private:
             onGraphicsEngineChanged (r - 500);
         if (r >= 600 && r <= 602 && onLightweightUiChanged)
             onLightweightUiChanged (r - 600);
+        if ((r == 900 || r == 901) && onRulerTimecodeChanged) onRulerTimecodeChanged (r == 901);
         if (r == 4 && onShowLoudnessMeter) onShowLoudnessMeter();
         if (r == 5 && onShowPluginOverview) onShowPluginOverview();
         if (r == 1 && onToggleInspector)   onToggleInspector();

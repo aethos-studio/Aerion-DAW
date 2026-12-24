@@ -550,7 +550,7 @@ static int analyseFile (const juce::File& file)
     {
         std::cout << "  chords:";
         for (const auto& c : chords.chords)
-            std::cout << " " << Analysis::chordName (c.root, c.minor) << "@" << juce::String (c.start, 2);
+            std::cout << " " << Analysis::chordName (c) << "@" << juce::String (c.start, 2);
         std::cout << std::endl;
     }
     return tempo.error.isEmpty() && key.error.isEmpty() ? 0 : 1;

@@ -13,12 +13,14 @@ class Transport : public juce::Component,
                   public juce::ValueTree::Listener
 {
 public:
-    enum class TimeFormat { bars = 0, seconds, samples };
+    enum class TimeFormat { bars = 0, seconds, samples, timecode };
 
     /** The CHANNEL panel: opens the Plugin Overview for the selected track. */
     std::function<void()> onShowPluginOverview;
     /** The selected track's name for the CHANNEL panel (empty: none selected). */
     std::function<juce::String()> getChannelName;
+    /** Time display menu › Timecode and Sync...: opens the Sync window. */
+    std::function<void()> onShowTimecodeSettings;
 
     Transport(AudioEngineManager& ae, ProjectData& pd) : audioEngine(ae), projectData(pd)
     {
@@ -107,15 +109,20 @@ public:
             case TimeFormat::bars:     return "BARS";
             case TimeFormat::seconds:  return "TIME";
             case TimeFormat::samples:  return "SAMPLES";
+            case TimeFormat::timecode: return "TIMECODE";
         }
         return {};
     }
 
     /** `seconds` in format `f`: "12.3.2.040" (bar.beat.16th.tick at 960 PPQ),
-        "1:05.250" (or "1:02:05.250") or the sample count. */
+        "1:05.250" (or "1:02:05.250"), the sample count, or SMPTE timecode
+        at the project's rate from its start time ("01:00:12:05"). */
     juce::String formatTime (TimeFormat f, double seconds)
     {
         seconds = juce::jmax (0.0, seconds);
+
+        if (f == TimeFormat::timecode)
+            return audioEngine.formatTimecode (seconds);
 
         if (f == TimeFormat::bars)
         {
@@ -651,16 +658,19 @@ private:
 
     static TimeFormat toFormat (int v)
     {
-        return v == (int) TimeFormat::seconds ? TimeFormat::seconds
-             : v == (int) TimeFormat::samples ? TimeFormat::samples
-                                              : TimeFormat::bars;
+        return v == (int) TimeFormat::seconds  ? TimeFormat::seconds
+             : v == (int) TimeFormat::samples  ? TimeFormat::samples
+             : v == (int) TimeFormat::timecode ? TimeFormat::timecode
+                                               : TimeFormat::bars;
     }
 
     void drawTimeDisplay (juce::Graphics& g, juce::Rectangle<int> b, TimeFormat f, double pos, float fontPt,
                           juce::Colour colour)
     {
         drawValue (g, b, formatTime (f, pos), colour, fontPt);
-        drawCaption (g, b, formatName (f), true);
+        drawCaption (g, b, f == TimeFormat::timecode
+                              ? "TC " + Aerion::Timecode::rateShortName (audioEngine.getTimecodeSettings().rate)
+                              : formatName (f), true);
     }
 
     void drawMaster (juce::Graphics& g)
@@ -759,12 +769,16 @@ private:
     void showFormatMenu (bool primary)
     {
         const auto current = primary ? primaryFormat : secondaryFormat;
-        const juce::String names[] = { "Bars and Beats", "Minutes and Seconds", "Samples" };
+        const juce::String names[] = { "Bars and Beats", "Minutes and Seconds", "Samples",
+                                       "Timecode (" + Aerion::Timecode::rateShortName (audioEngine.getTimecodeSettings().rate) + ")" };
 
         juce::PopupMenu m;
         m.addSectionHeader (primary ? "Main Time Display" : "Second Time Display");
-        for (auto f : { TimeFormat::bars, TimeFormat::seconds, TimeFormat::samples })
+        for (auto f : { TimeFormat::bars, TimeFormat::seconds, TimeFormat::samples, TimeFormat::timecode })
             m.addItem ((int) f + 1, names[(int) f], true, f == current);
+        m.addSeparator();
+        m.addItem (101, "Go to Timecode...");
+        m.addItem (100, "Timecode and Sync...", onShowTimecodeSettings != nullptr);
 
         juce::Component::SafePointer<Transport> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (primary ? primaryBounds : secondaryBounds)),
@@ -772,10 +786,63 @@ private:
                          {
                              if (chosen <= 0 || safe == nullptr)
                                  return;
+                             if (chosen == 101)
+                             {
+                                 safe->showGoToTimecode();
+                                 return;
+                             }
+                             if (chosen == 100)
+                             {
+                                 if (safe->onShowTimecodeSettings)
+                                     safe->onShowTimecodeSettings();
+                                 return;
+                             }
                              const auto f = toFormat (chosen - 1);
                              if (primary) safe->setTimeFormats (f, safe->secondaryFormat);
                              else         safe->setTimeFormats (safe->primaryFormat, f);
                          });
+    }
+
+    /** Asks for a timecode label and moves the playhead there. A label
+        before the project's start time, or not valid at its rate, is
+        refused with the reason. */
+    void showGoToTimecode (const juce::String& initial = {}, const juce::String& problem = {})
+    {
+        const auto tc = audioEngine.getTimecodeSettings();
+        juce::String message = "Timecode at " + Aerion::Timecode::rateName (tc.rate)
+                             + ". The project starts at " + Aerion::Timecode::format (tc.start, tc.rate) + ".";
+        if (problem.isNotEmpty())
+            message = problem + "\n\n" + message;
+
+        auto* aw = new juce::AlertWindow ("Go to Timecode", message, juce::AlertWindow::NoIcon);
+        aw->addTextEditor ("tc", initial.isNotEmpty() ? initial
+                                                      : audioEngine.formatTimecode (audioEngine.getTransportPosition()));
+        aw->addButton ("Go", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        aw->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+        juce::Component::SafePointer<Transport> safe (this);
+        aw->enterModalState (true, juce::ModalCallbackFunction::create ([safe, aw] (int result)
+        {
+            std::unique_ptr<juce::AlertWindow> owned (aw);
+            if (safe == nullptr || result != 1)
+                return;
+
+            const auto text = owned->getTextEditorContents ("tc").trim();
+            if (auto seconds = safe->audioEngine.parseTimecode (text))
+            {
+                safe->audioEngine.setTransportPosition (*seconds);
+                safe->repaint();
+                return;
+            }
+
+            // Ask again, with the reason, once this window has gone.
+            juce::MessageManager::callAsync ([safe, text]
+            {
+                if (safe != nullptr)
+                    safe->showGoToTimecode (text, "\"" + text + "\" is not a timecode in this project. "
+                                                  "Type hours:minutes:seconds:frames, no earlier than the start time.");
+            });
+        }), false);
     }
 
     void showKeyMenu()

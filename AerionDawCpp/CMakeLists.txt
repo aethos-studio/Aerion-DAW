@@ -218,6 +218,8 @@ target_sources(AerionDaw PRIVATE
     Source/Audio/OutputAnalysers.h
     Source/Audio/OutputAnalysers.cpp
     Source/Audio/OutputTap.h
+    Source/Audio/MasterTap.h
+    Source/Audio/Timecode.h
     Source/PluginFaultGuard.h
     Source/UserManual.h
     Source/PluginFaultGuard.cpp
@@ -251,6 +253,7 @@ target_sources(AerionDaw PRIVATE
     Source/AI/ClipStems.h
     Source/AI/ClipStems.cpp
     Source/Views/ModelManagerWindow.h
+    Source/Views/SyncWindow.h
     Source/Views/ConvertToMidiDialog.h
     Source/Export/MixdownExportDialog.h
     Source/Export/MixdownExportDialog.cpp
@@ -512,6 +515,8 @@ if (AERION_BUILD_TESTS)
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
         Source/Tests/ChordDetectionTests.cpp
+        Source/Tests/MetronomeBusTests.cpp
+        Source/Tests/TimecodeTests.cpp
     )
     aerion_use_local_ai(AerionTests TRUE)
 

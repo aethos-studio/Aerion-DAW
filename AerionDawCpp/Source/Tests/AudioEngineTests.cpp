@@ -260,6 +260,26 @@ public:
             expectEquals (engine.getCountInBars(), 0);
         }
 
+        beginTest ("the metronome click is not measured on the master bus (with an audio device)");
+        if (! engine.areAudioDevicesConnected())
+        {
+            logMessage ("No audio device is open; skipped.");
+        }
+        else
+        {
+            // An empty project with the click at full level: the master meter
+            // (and loudness, spectrum, correlation, fed from the same tap) stays silent.
+            engine.setMetronomeVolumeDb (0.0f);
+            engine.setMetronomeEnabled (true);
+            engine.setTransportPosition (0.0);
+            engine.play();
+            juce::Thread::sleep (1500);   // three clicks at 120 BPM
+            const float masterDb = engine.getTrackPeak (engine.getMasterTrack());
+            engine.stop();
+            engine.setMetronomeEnabled (false);
+            expectLessThan (masterDb, -60.0f, "the click reached the master meter");
+        }
+
         beginTest ("metronome settings round-trip");
         {
             engine.setMetronomeEnabled (true);
@@ -1792,6 +1812,65 @@ public:
             expect (engine.getProjectKey() == AudioEngineManager::ProjectKey { 0, false });
             engine.redo();
             expect (engine.getProjectKey() == AudioEngineManager::ProjectKey { 6, true });
+
+            // Timecode: rate and start belong to the project, are undoable,
+            // and reach Tracktion's MTC settings, including after an undo.
+            {
+                using namespace Aerion::Timecode;
+                auto& ed = engine.getEdit();
+                expect (engine.getTimecodeSettings() == AudioEngineManager::TimecodeSettings {});
+                expectEquals (engine.formatTimecode (0.0), juce::String ("00:00:00:00"));
+
+                AudioEngineManager::TimecodeSettings film { Rate::fps24, { 1, 0, 0, 0 } };
+                engine.setTimecodeSettings (film);
+                expect (engine.getTimecodeSettings() == film);
+                // Undoable, so the app marks the project unsaved. (Tracktion
+                // attaches that mark from the message loop, which this test
+                // does not run, so the undo history is checked instead.)
+                expectEquals (ed.getUndoManager().getUndoDescription(), juce::String ("Set Timecode"));
+                expectEquals (engine.formatTimecode (0.0),  juce::String ("01:00:00:00"));
+                expectEquals (engine.formatTimecode (61.5), juce::String ("01:01:01:12"));
+                expect (ed.getTimecodeFormat().type == tracktion::TimecodeType::fps24);
+                expectWithinAbsoluteError (ed.getTimecodeOffset().inSeconds(), 3600.0, 1.0e-9);
+
+                expectWithinAbsoluteError (*engine.parseTimecode ("01:00:10:12"), 10.5, 1.0e-9);
+                expect (! engine.parseTimecode ("00:59:59:23").has_value(), "before the start time");
+                expect (! engine.parseTimecode ("01:00:00:24").has_value(), "frame 24 at 24 fps");
+
+                engine.undo();
+                expect (engine.getTimecodeSettings() == AudioEngineManager::TimecodeSettings {});
+                expect (ed.getTimecodeFormat().type == tracktion::TimecodeType::fps25, "undo reaches Tracktion");
+                expectWithinAbsoluteError (ed.getTimecodeOffset().inSeconds(), 0.0, 1.0e-9);
+                engine.redo();
+                expect (engine.getTimecodeSettings() == film);
+                expectWithinAbsoluteError (ed.getTimecodeOffset().inSeconds(), 3600.0, 1.0e-9);
+
+                // Switching to drop-frame moves a skipped start label on to ;02.
+                engine.setTimecodeSettings ({ Rate::fps2997df, { 0, 1, 0, 0 } });
+                expect (engine.getTimecodeSettings().start == Parts { 0, 1, 0, 2 });
+                expectEquals (engine.formatTimecode (0.0), juce::String ("00:01:00;02"));
+                expect (ed.getTimecodeFormat().type == tracktion::TimecodeType::fps30);
+
+                // MTC ports are machine settings; with no port, nothing is sent
+                // and chase is off, and choosing a missing port changes nothing.
+                const auto savedOut = engine.getMtcOutputPort(), savedIn = engine.getMtcInputPort();
+                const bool savedFollow = engine.isFollowingMtc();
+                ed.getUndoManager().beginNewTransaction ("Before sync settings");
+                const int undoSteps = ed.getUndoManager().getNumActionsInCurrentTransaction();
+                engine.setMtcOutputPort ("Aerion Test Port That Does Not Exist");
+                engine.setMtcInputPort ("Aerion Test Port That Does Not Exist");
+                engine.setFollowMtc (true);
+                expect (! engine.isSendingMtc());
+                expect (! engine.isChasingMtc());
+                expect (! ed.isTimecodeSyncEnabled());
+                expectEquals (ed.getUndoManager().getNumActionsInCurrentTransaction(), undoSteps,
+                              "sync settings are not edits of the project");
+                engine.setMtcOutputPort (savedOut);
+                engine.setMtcInputPort (savedIn);
+                engine.setFollowMtc (savedFollow);
+
+                engine.setTimecodeSettings ({});
+            }
 
             // Recording time is free space over 2 channels x 24 bits at the sample rate.
             const double recordSecs = engine.getRecordTimeRemainingSeconds();

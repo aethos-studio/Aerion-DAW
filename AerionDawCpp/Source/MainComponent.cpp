@@ -70,10 +70,6 @@ MainComponent::MainComponent()
     addChildComponent (insertBar);
     addChildComponent (insertBarResizer);
     insertBar.onOpenOverviewWindow = [this] { showPluginOverview(); };
-    if (auto* s = audioEngine.getUserSettings())
-    {
-        insertBarHeight = juce::jmax (InsertRack::kPreferredH, s->getIntValue (kInsertBarHeightKey, insertBarHeight));
-    }
 
     mixer.onRackShownChanged = [this] (bool shown)
     {
@@ -95,6 +91,7 @@ MainComponent::MainComponent()
         showPluginOverview();
     };
     transport.onShowPluginOverview = [this] { showPluginOverview(); };
+    transport.onShowTimecodeSettings = [this] { showSyncWindow(); };
     transport.getChannelName = [this]
     {
         auto* t = inspector.selectedTrack;
@@ -190,6 +187,16 @@ MainComponent::MainComponent()
     menuBar.onShowMidiMappings    = [this] { showMidiMappings(); };
     menuBar.onShowControlSurfaces = [this] { showControlSurfaces(); };
     menuBar.onShowLocalAIModels   = [this] { showModelManager(); };
+    menuBar.onShowTimecodeSync    = [this] { showSyncWindow(); };
+    menuBar.onRulerTimecodeChanged = [this] (bool showTimecode)
+    {
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("rulerTimecode", showTimecode);
+        timeline.setRulerShowsTimecode (showTimecode);
+        syncMenuBarState();
+    };
+    if (auto* s = audioEngine.getUserSettings())
+        timeline.setRulerShowsTimecode (s->getBoolValue ("rulerTimecode", false));
     menuBar.onToggleSuggestLoopTempo = [this]
     {
         if (auto* s = audioEngine.getUserSettings())
@@ -921,6 +928,7 @@ MainComponent::~MainComponent()
     audioEngine.onMidiLearnChanged = nullptr;
     midiMappingsWindow = nullptr;
     controlSurfacesWindow = nullptr;
+    syncWindow = nullptr;
     modelManagerWindow = nullptr;
     convertToMidiDialog = nullptr;
     loudnessWindow = nullptr;
@@ -1215,6 +1223,22 @@ void MainComponent::showControlSurfaces()
     controlSurfacesWindow->toFront (true);
 }
 
+void MainComponent::showSyncWindow()
+{
+    if (syncWindow == nullptr)
+        syncWindow = std::make_unique<SyncWindow> (audioEngine, [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+            {
+                if (safe != nullptr)
+                    safe->syncWindow = nullptr;
+            });
+        });
+
+    syncWindow->refresh();
+    syncWindow->toFront (true);
+}
+
 void MainComponent::convertClipToMidi (tracktion::EditItemID clipID)
 {
     auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipID));
@@ -1469,8 +1493,19 @@ void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& re
         std::vector<AudioEngineManager::ChordMarker> markers;
         for (const auto& c : result.placedChords)
             markers.push_back ({ c.start, c.end, c.name });
-        audioEngine.writeChordMarkers (clip->getEditTimeRange(), markers);
+        const int written = audioEngine.writeChordMarkers (clip->getEditTimeRange(), markers);
         timeline.repaint();
+
+        // Zoomed out, the names do not fit and only the tabs show: say what happened.
+        const auto text = "CHORDS: " + juce::String (written) + (written == 1 ? " MARKER" : " MARKERS");
+        toolbar.setHint (text, "Detect Chords wrote " + juce::String (written) + " chord markers in the top row of the ruler. "
+                               "Zoom in to read every name. Click to hide this.",
+                         [] {});
+        juce::Timer::callAfterDelay (8000, [safe = juce::Component::SafePointer<MainComponent> (this), text]
+        {
+            if (safe != nullptr && safe->toolbar.getHint() == text)
+                safe->toolbar.setHint ({}, {}, nullptr);
+        });
         return;
     }
     const bool isTempo = result.kind == ClipAnalysisKind::tempo;
@@ -1621,10 +1656,27 @@ void MainComponent::setInsertBarShown (bool shown)
     resized();
 }
 
+namespace
+{
+    const juce::Identifier insertBarHeightID ("aerionInsertBarHeight");   // on the Edit's state
+}
+
 void MainComponent::saveInsertBarHeight()
 {
-    if (auto* s = audioEngine.getUserSettings())
-        s->setValue (kInsertBarHeightKey, insertBarHeight);
+    // Each project keeps its own height. A layout change, not an edit of the
+    // song: it must not mark the project unsaved.
+    auto& edit = audioEngine.getEdit();
+    const bool hadChanges = edit.hasChangedSinceSaved();
+    edit.state.setProperty (insertBarHeightID, insertBarHeight, nullptr);
+    if (! hadChanges)
+        edit.resetChangedStatus();
+}
+
+void MainComponent::loadInsertBarHeight()
+{
+    insertBarHeight = juce::jmax ((int) InsertRack::kCompactH,
+                                  (int) audioEngine.getEdit().state.getProperty (insertBarHeightID, InsertRack::kCompactH));
+    resized();
 }
 
 void MainComponent::showPluginOverview()
@@ -1916,6 +1968,7 @@ void MainComponent::attachToCurrentEditState()
     detachFromObservedEditState();
     observedEditState = audioEngine.getEdit().state;
     observedEditState.addListener (this);
+    loadInsertBarHeight();
 }
 
 void MainComponent::syncInspectorToTrack (tracktion::Track* track)
@@ -2068,6 +2121,7 @@ void MainComponent::syncMenuBarState()
     menuBar.midiLearnOn      = audioEngine.isMidiLearnActive();
     menuBar.loopEnabled      = audioEngine.isLooping();
     menuBar.followPlayback   = timeline.isFollowingPlayback();
+    menuBar.rulerTimecode    = timeline.rulerShowsTimecode();
     menuBar.keymap           = &audioEngine.getKeymap();
     menuBar.inspectorVisible = ! inspectorToggle.collapsed;
     menuBar.browserVisible   = ! browserToggle.collapsed;
@@ -2637,7 +2691,7 @@ void MainComponent::resized()
     {
         const int room = centerBounds.getHeight() - kTabH - 160;
         const bool panelShown = ! bottomPanelCollapsed && ! (mixer.detached && bottomPanel == BottomPanel::Mixer);
-        barH = juce::jlimit (InsertRack::kPreferredH, juce::jmax (InsertRack::kPreferredH, room - 4 - (panelShown ? 104 : 0)),
+        barH = juce::jlimit (InsertRack::kCompactH, juce::jmax (InsertRack::kCompactH, room - 4 - (panelShown ? 104 : 0)),
                              insertBarHeight);
         if (panelShown)
             bottomH = juce::jlimit (100, juce::jmax (100, room - barH - 8), bottomH);

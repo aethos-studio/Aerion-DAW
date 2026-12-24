@@ -4,11 +4,12 @@
 #include "LoudnessMeter.h"
 #include "OutputAnalysers.h"
 
-// Feeds the output analysers (loudness, spectrum, phase correlation) from
-// Tracktion's global output processor: the final device output, after the
-// master inserts and the master fader (which Tracktion applies after the
-// master plugin list). Only the first two output channels are measured.
-// Nothing is added to the Edit, so projects are unchanged.
+// Feeds the output analysers (loudness, spectrum, phase correlation, the
+// master meter's peak) with the master bus: after the master inserts and the
+// master fader. In the app a MasterTapNode calls measure() on the master
+// chain, before Tracktion adds the metronome click, so the click is never
+// measured. Only the first two channels are measured. Nothing is added to the
+// Edit, so projects are unchanged.
 
 namespace Aerion
 {
@@ -24,6 +25,7 @@ public:
     void prepareToPlay (double sampleRate, int) override
     {
         const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+        preparedRate = sr;
         loudness.prepare (sr, 2);
         spectrum.prepare (sr);
         correlation.prepare (sr);
@@ -33,10 +35,21 @@ public:
 
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
-        const auto* const* channels = buffer.getArrayOfReadPointers();
-        const int numChannels = juce::jmin (buffer.getNumChannels(), 2);
-        const int numSamples  = buffer.getNumSamples();
+        measure (buffer.getArrayOfReadPointers(), juce::jmin (buffer.getNumChannels(), 2), buffer.getNumSamples());
+    }
 
+    /** Prepares the analysers only when the rate changes: the master tap node
+        is prepared on every graph rebuild, which must not reset the loudness. */
+    void prepareIfRateChanged (double sampleRate)
+    {
+        const double sr = sampleRate > 0.0 ? sampleRate : 48000.0;
+        if (std::abs (preparedRate.exchange (sr) - sr) > 0.5)
+            prepareToPlay (sr, 0);
+    }
+
+    /** Audio thread: feeds the analysers (first two channels). */
+    void measure (const float* const* channels, int numChannels, int numSamples) noexcept
+    {
         loudness.process (channels, numChannels, numSamples);
         spectrum.process (channels, numChannels, numSamples);
         correlation.process (channels, numChannels, numSamples);
@@ -62,6 +75,7 @@ private:
     SpectrumAnalyser& spectrum;
     CorrelationMeter& correlation;
     OutputPeak* peak = nullptr;
+    std::atomic<double> preparedRate { 0.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OutputTap)
 };

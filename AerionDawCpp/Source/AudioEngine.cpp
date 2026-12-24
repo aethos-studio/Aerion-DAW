@@ -4,6 +4,7 @@
 #include "ProjectData.h"
 #include "Export/MixdownExportJob.h"
 #include "Audio/OutputTap.h"
+#include "Audio/MasterTap.h"
 #include "Audio/ClipGainEnvelope.h"
 #include "UI/ThemeTokens.h"
 
@@ -567,7 +568,7 @@ AudioEngineManager::AudioEngineManager()
             clampExcessiveAudioBufferSize (engine);
 
         engine.getDeviceManager().enableOutputClipping (true);
-        engine.getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<Aerion::OutputTap> (loudnessAnalyser, spectrumAnalyser, correlationMeter, &outputPeak));
+        installMasterTap();
         engine.getDeviceManager().deviceManager.addChangeListener (this);
         audioDevicesConnected = true;
         syncControlSurfaceBindings();
@@ -579,6 +580,27 @@ AudioEngineManager::AudioEngineManager()
                                   + " ms");
         broadcastStatusChange();
     });
+}
+
+namespace
+{
+    // The engine whose analysers the master tap feeds (one at a time).
+    std::atomic<AudioEngineManager*> masterTapOwner { nullptr };
+}
+
+void AudioEngineManager::installMasterTap()
+{
+    if (masterTap == nullptr)
+        masterTap = std::make_unique<Aerion::OutputTap> (loudnessAnalyser, spectrumAnalyser, correlationMeter, &outputPeak);
+    masterTapOwner = this;
+    Aerion::installMasterTapHook (*masterTap);
+}
+
+void AudioEngineManager::removeMasterTap()
+{
+    auto* self = this;
+    if (masterTapOwner.compare_exchange_strong (self, nullptr))
+        Aerion::removeMasterTapHook();
 }
 
 AudioEngineManager::~AudioEngineManager()
@@ -634,6 +656,7 @@ AudioEngineManager::~AudioEngineManager()
     releaseEditResources();
     pluginFaults->onFault = nullptr;
     edit = nullptr;
+    removeMasterTap();   // after the Edit's graph, which holds the tap's nodes
 }
 
 void AudioEngineManager::releaseEditResources()
@@ -973,6 +996,79 @@ void AudioEngineManager::setupInitialEdit()
     }
 }
 
+//==============================================================================
+// Timecode helpers
+
+namespace
+{
+    const juce::Identifier kTimecodeRateID  ("aerionTimecodeRate");
+    const juce::Identifier kTimecodeStartID ("aerionTimecodeStart");
+
+    constexpr const char* kMtcOutKey    = "sync.mtcOutput";
+    constexpr const char* kMtcInKey     = "sync.mtcInput";
+    constexpr const char* kFollowMtcKey = "sync.followMtc";
+
+    /** The nearest valid label at `rate`: fields clamped, a skipped
+        drop-frame label moved on to frame 02. */
+    Aerion::Timecode::Parts sanitiseStart (Aerion::Timecode::Parts p, Aerion::Timecode::Rate rate)
+    {
+        using namespace Aerion::Timecode;
+        p.hours   = juce::jlimit (0, 23, p.hours);
+        p.minutes = juce::jlimit (0, 59, p.minutes);
+        p.seconds = juce::jlimit (0, 59, p.seconds);
+        p.frames  = juce::jlimit (0, nominalFps (rate) - 1, p.frames);
+        if (! isValid (p, rate))
+            p.frames = 2;
+        return p;
+    }
+
+    std::shared_ptr<te::MidiInputDevice> findPhysicalMidiInput (te::Engine& engine, const juce::String& name)
+    {
+        if (name.isEmpty())
+            return {};
+
+        for (auto& d : engine.getDeviceManager().getMidiInDevices())
+            if (dynamic_cast<te::PhysicalMidiInputDevice*> (d.get()) != nullptr && d->getName() == name)
+                return d;
+
+        return {};
+    }
+
+    te::MidiOutputDevice* findMidiOutput (te::Engine& engine, const juce::String& name)
+    {
+        if (name.isEmpty())
+            return nullptr;
+
+        auto& dm = engine.getDeviceManager();
+        for (int i = 0; i < dm.getNumMidiOutDevices(); ++i)
+            if (auto* mo = dm.getMidiOutDevice (i); mo != nullptr && mo->getName() == name)
+                return mo;
+
+        return nullptr;
+    }
+
+    /** Re-applies the settings to Tracktion when an undo or redo changes them. */
+    struct TimecodeStateListener : public juce::ValueTree::Listener
+    {
+        TimecodeStateListener (juce::ValueTree s, std::function<void()> f)
+            : state (std::move (s)), changed (std::move (f))
+        {
+            state.addListener (this);
+        }
+
+        ~TimecodeStateListener() override   { state.removeListener (this); }
+
+        void valueTreePropertyChanged (juce::ValueTree& t, const juce::Identifier& id) override
+        {
+            if (t == state && (id == kTimecodeRateID || id == kTimecodeStartID))
+                changed();
+        }
+
+        juce::ValueTree state;
+        std::function<void()> changed;
+    };
+}
+
 void AudioEngineManager::attachEditListenerToCurrentEdit()
 {
     if (edit == nullptr)
@@ -989,6 +1085,9 @@ void AudioEngineManager::attachEditListenerToCurrentEdit()
     edit->getAutomationRecordManager().setWritingAutomation (true);
     syncControlSurfaceBindings();
     applyClickOutputToEdit();
+
+    timecodeStateListener = std::make_unique<TimecodeStateListener> (edit->state, [this] { applySyncToEdit(); });
+    applySyncToEdit();
 }
 
 namespace
@@ -3056,6 +3155,195 @@ juce::String AudioEngineManager::getKeyName (ProjectKey key)
 {
     static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
     return juce::String (names[juce::jlimit (0, 11, key.root)]) + (key.minor ? "m" : "");
+}
+
+//==============================================================================
+// Timecode and MIDI Timecode (helpers above attachEditListenerToCurrentEdit)
+
+AudioEngineManager::TimecodeSettings AudioEngineManager::getTimecodeSettings() const
+{
+    TimecodeSettings s;
+    if (edit == nullptr)
+        return s;
+
+    using namespace Aerion::Timecode;
+    s.rate = rateFromInt (edit->state.getProperty (kTimecodeRateID, (int) Rate::fps25));
+
+    // Stored with ':' and read leniently, so a start kept from another rate
+    // (frame 29 at 25 fps) still gives the nearest label.
+    juce::StringArray f;
+    f.addTokens (edit->state.getProperty (kTimecodeStartID, "00:00:00:00").toString(), ":;", {});
+    if (f.size() == 4)
+        s.start = sanitiseStart ({ f[0].getIntValue(), f[1].getIntValue(), f[2].getIntValue(), f[3].getIntValue() }, s.rate);
+
+    return s;
+}
+
+void AudioEngineManager::setTimecodeSettings (TimecodeSettings s)
+{
+    if (edit == nullptr)
+        return;
+
+    s.start = sanitiseStart (s.start, s.rate);
+    if (s == getTimecodeSettings())
+        return;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Set Timecode");
+    edit->state.setProperty (kTimecodeRateID, (int) s.rate, &um);
+    edit->state.setProperty (kTimecodeStartID,
+                             juce::String::formatted ("%02d:%02d:%02d:%02d", s.start.hours, s.start.minutes,
+                                                      s.start.seconds, s.start.frames), &um);
+    // The state listener has applied it to Tracktion.
+    broadcastChange();
+}
+
+juce::String AudioEngineManager::formatTimecode (double seconds) const
+{
+    using namespace Aerion::Timecode;
+    const auto s = getTimecodeSettings();
+    return format (framesFromSeconds (juce::jmax (0.0, seconds), s.rate) + framesFromParts (s.start, s.rate), s.rate);
+}
+
+std::optional<double> AudioEngineManager::parseTimecode (const juce::String& text) const
+{
+    using namespace Aerion::Timecode;
+    const auto s = getTimecodeSettings();
+    const auto p = parse (text, s.rate);
+    if (! p)
+        return std::nullopt;
+
+    const auto frames = framesFromParts (*p, s.rate) - framesFromParts (s.start, s.rate);
+    if (frames < 0)
+        return std::nullopt;
+
+    return secondsFromFrames (frames, s.rate);
+}
+
+juce::StringArray AudioEngineManager::getMidiOutputPortNames() const
+{
+    juce::StringArray names;
+    auto& dm = engine.getDeviceManager();
+    for (int i = 0; i < dm.getNumMidiOutDevices(); ++i)
+        if (auto* mo = dm.getMidiOutDevice (i); mo != nullptr && mo->getName().isNotEmpty())
+            names.addIfNotAlreadyThere (mo->getName());
+    return names;
+}
+
+juce::StringArray AudioEngineManager::getMidiInputPortNames() const
+{
+    juce::StringArray names;
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (dynamic_cast<te::PhysicalMidiInputDevice*> (d.get()) != nullptr && d->getName().isNotEmpty())
+            names.addIfNotAlreadyThere (d->getName());
+    return names;
+}
+
+juce::String AudioEngineManager::getMtcOutputPort() const
+{
+    auto* s = const_cast<AudioEngineManager*> (this)->getUserSettings();
+    return s != nullptr ? s->getValue (kMtcOutKey) : juce::String();
+}
+
+void AudioEngineManager::setMtcOutputPort (const juce::String& port)
+{
+    if (auto* s = getUserSettings())
+        s->setValue (kMtcOutKey, port);
+    applySyncToEdit();
+}
+
+juce::String AudioEngineManager::getMtcInputPort() const
+{
+    auto* s = const_cast<AudioEngineManager*> (this)->getUserSettings();
+    return s != nullptr ? s->getValue (kMtcInKey) : juce::String();
+}
+
+void AudioEngineManager::setMtcInputPort (const juce::String& port)
+{
+    if (auto* s = getUserSettings())
+        s->setValue (kMtcInKey, port);
+    applySyncToEdit();
+}
+
+bool AudioEngineManager::isFollowingMtc() const
+{
+    auto* s = const_cast<AudioEngineManager*> (this)->getUserSettings();
+    return s != nullptr && s->getBoolValue (kFollowMtcKey, false);
+}
+
+void AudioEngineManager::setFollowMtc (bool shouldFollow)
+{
+    if (auto* s = getUserSettings())
+        s->setValue (kFollowMtcKey, shouldFollow);
+    applySyncToEdit();
+}
+
+bool AudioEngineManager::isSendingMtc() const
+{
+    auto* mo = findMidiOutput (const_cast<te::Engine&> (engine), getMtcOutputPort());
+    return mo != nullptr && mo->isEnabled() && mo->isSendingTimecode()
+        && Aerion::Timecode::canSendMtc (getTimecodeSettings().rate);
+}
+
+bool AudioEngineManager::isChasingMtc() const
+{
+    auto in = findPhysicalMidiInput (const_cast<te::Engine&> (engine), getMtcInputPort());
+    return in != nullptr && in->isEnabled() && isFollowingMtc()
+        && edit != nullptr && edit->isTimecodeSyncEnabled();
+}
+
+void AudioEngineManager::applySyncToEdit()
+{
+    if (edit == nullptr)
+        return;
+
+    using namespace Aerion::Timecode;
+    const auto tc = getTimecodeSettings();
+
+    // Everything below is written without the undo manager, so it does not
+    // mark the project unsaved (Tracktion marks it from undoable changes).
+    // Running inside an undoable timecode change, it must not reset the
+    // saved status either: that change's mark is still on its way.
+    const int fps = nominalFps (tc.rate);
+    const auto type = fps == 24 ? te::TimecodeType::fps24
+                    : fps == 25 ? te::TimecodeType::fps25
+                                : te::TimecodeType::fps30;
+    if (edit->getTimecodeFormat().type != type)
+        edit->setTimecodeFormat (te::TimecodeDisplayFormat (type));
+
+    // The MTC generator adds the offset to project time; the reader takes it off.
+    edit->setTimecodeOffset (te::TimeDuration::fromSeconds (secondsFromFrames (framesFromParts (tc.start, tc.rate), tc.rate)));
+
+    // MTC out: only on the chosen port, and only at a rate Tracktion's
+    // generator sends exactly. The flag is kept per port by Tracktion.
+    const auto outPort = getMtcOutputPort();
+    auto& dm = engine.getDeviceManager();
+    for (int i = 0; i < dm.getNumMidiOutDevices(); ++i)
+    {
+        if (auto* mo = dm.getMidiOutDevice (i))
+        {
+            const bool want = outPort.isNotEmpty() && mo->getName() == outPort && canSendMtc (tc.rate);
+            if (want && ! mo->isEnabled())
+                mo->setEnabled (true);
+            if (mo->isSendingTimecode() != want)
+                mo->flipSendingTimecode();
+        }
+    }
+
+    // MTC in. Edit::updateMidiTimecodeDevices, which Tracktion also runs at
+    // every play start, matches the source by device *name*, while
+    // Edit::setCurrentMidiTimecodeSource stores the device ID, so the reader
+    // would never switch on. The name goes straight into the property.
+    const auto inPort = getMtcInputPort();
+    auto in = findPhysicalMidiInput (engine, inPort);
+    const bool chase = isFollowingMtc() && in != nullptr;
+    if (chase && ! in->isEnabled())
+        in->setEnabled (true);
+
+    auto transportState = edit->state.getOrCreateChildWithName (te::IDs::TRANSPORT, nullptr);
+    transportState.setProperty (te::IDs::midiTimecodeSourceDevice, chase ? inPort : juce::String(), nullptr);
+    transportState.setProperty (te::IDs::midiTimecodeEnabled, chase, nullptr);
+    edit->updateMidiTimecodeDevices();
 }
 
 void AudioEngineManager::importAudioFile (const juce::File& file)

@@ -50,6 +50,9 @@ public:
     static constexpr int kChromeH    = kHeaderH + 2 * kPad + kSlotHeaderH;
     /** The least height that is useful: two rows of knobs. */
     static constexpr int kPreferredH = kChromeH + 2 * kCardInsetY + 2 * kKnobCellH + kScrollH;
+    /** The compact bar: the plugin names only, a quarter of the old default.
+        New projects open the bar at this height; drag it taller for knobs. */
+    static constexpr int kCompactH   = kChromeH + kScrollH;
     static constexpr int kMinW       = 560;
 
     /** The plugins shown for a track. The app shows its third-party inserts;

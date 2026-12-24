@@ -119,7 +119,7 @@ public:
 
         for (double bpm : { 120.0, 95.0 })
         {
-            beginTest ("a click at " + juce::String (bpm) + " BPM is detected within 1 BPM");
+            beginTest ("a click at " + juce::String (bpm) + " BPM is detected within 0.05 BPM");
             juce::AudioBuffer<float> b (2, (int) (30.0 * rate));
             b.clear();
             juce::Random random (7);
@@ -137,7 +137,62 @@ public:
                 }
             }
             const auto t = Analysis::detectTempo (b, rate);
-            expectWithinAbsoluteError (t.bpm, bpm, 1.0);
+            expectWithinAbsoluteError (t.bpm, bpm, 0.05);
+            expect (t.sure);
+        }
+
+        // Drum patterns as real music has them, with a quiet bass line under.
+        struct Pattern { const char* name; double bpm; const char* kicks; const char* snares; bool swing; double alt; };
+        // Steps are 16ths over one bar: 'x' plays.
+        const Pattern patterns[] = {
+            { "four-on-the-floor house", 128.0,  "x...x...x...x...", "....x.......x...", false, 0.0 },
+            { "hip-hop with swung hats",  90.0,  "x.....x...x.....", "....x.......x...", true,  0.0 },
+            { "drum and bass",           174.0,  "x.........x.....", "....x.......x...", false, 87.0 },
+            { "an odd tempo, to the hundredth", 123.4, "x.......x.x.....", "....x.......x...", false, 0.0 },
+        };
+        for (const auto& p : patterns)
+        {
+            beginTest (juce::String ("tempo of ") + p.name + " (" + juce::String (p.bpm, 1) + " BPM)");
+            const double seconds = 60.0;
+            juce::AudioBuffer<float> b (2, (int) (seconds * rate));
+            b.clear();
+            juce::Random random (11);
+            const double step = 60.0 / p.bpm / 4.0;
+            auto add = [&] (double t, double len, auto&& voice)
+            {
+                const int s0 = (int) (t * rate);
+                for (int i = 0; i < (int) (len * rate) && s0 + i < b.getNumSamples(); ++i)
+                {
+                    const float v = voice ((double) i / rate);
+                    b.addSample (0, s0 + i, v);
+                    b.addSample (1, s0 + i, v);
+                }
+            };
+            for (int n = 0; n * step < seconds; ++n)
+            {
+                double t = n * step;
+                const int s = n % 16;
+                if (p.swing && (s % 4) == 2)
+                    t += step * 0.33;
+                if (p.kicks[s] == 'x')
+                    add (t, 0.25, [] (double u) { return (float) (0.8 * std::exp (-u * 18.0)
+                                                    * std::sin (juce::MathConstants<double>::twoPi * (50.0 * u + 60.0 * (1.0 - std::exp (-u * 30.0)) / 30.0 * 30.0 * 0.1))); });
+                if (p.snares[s] == 'x')
+                    add (t, 0.18, [&random] (double u) { return (float) (std::exp (-u * 25.0) * (0.5 * (random.nextFloat() * 2.0 - 1.0)
+                                                    + 0.3 * std::sin (juce::MathConstants<double>::twoPi * 190.0 * u))); });
+                if ((s % 2) == 0)   // hats on 8ths
+                    add (t, 0.05, [&random] (double u) { return (float) (0.15 * std::exp (-u * 90.0) * (random.nextFloat() * 2.0 - 1.0)); });
+            }
+            for (int i = 0; i < b.getNumSamples(); ++i)   // a held bass note
+            {
+                const float v = 0.1f * (float) std::sin (juce::MathConstants<double>::twoPi * 55.0 * i / rate);
+                b.addSample (0, i, v);
+                b.addSample (1, i, v);
+            }
+
+            const auto t = Analysis::detectTempo (b, rate);
+            const bool right = std::abs (t.bpm - p.bpm) <= 0.05 || (p.alt > 0.0 && std::abs (t.bpm - p.alt) <= 0.05);
+            expect (right, "detected " + juce::String (t.bpm, 2) + " BPM");
             expect (t.sure);
         }
 

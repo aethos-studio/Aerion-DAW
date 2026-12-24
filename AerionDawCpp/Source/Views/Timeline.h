@@ -1186,6 +1186,19 @@ public:
 
     bool isFollowingPlayback() const noexcept   { return followPlayback; }
 
+    /** View › Ruler Time: the clock labels in the bottom ruler row show
+        SMPTE timecode (the project's rate and start time) instead of
+        minutes and seconds. */
+    void setRulerShowsTimecode (bool shouldShow)
+    {
+        if (rulerTimecode == shouldShow)
+            return;
+        rulerTimecode = shouldShow;
+        repaint (kHeaderWidth, 0, getWidth() - kHeaderWidth, kRulerH);
+    }
+
+    bool rulerShowsTimecode() const noexcept   { return rulerTimecode; }
+
     /** Called every display frame. With Follow Playback on, while playing,
         pages the view when the playhead runs off it, so the playhead shows
         again near the left edge. The same when it jumps out of view (a loop
@@ -1545,6 +1558,54 @@ public:
                     sigFlagXs.push_back (timeToX (audioEngine.getEdit().tempoSequence.toTime (
                                                       tracktion::BeatPosition::fromBeats (beat)).inSeconds()) + 4.0f);
 
+            // Detect Chords markers, in time order: a tab and a line for each, and
+            // the name where it fits before the next chord. Zoomed out, only the
+            // tabs show: a subset of names would misread the progression.
+            {
+                std::vector<tracktion::MarkerClip*> chords;
+                for (auto* clip : mt->getClips())
+                    if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip))
+                        if ((bool) marker->state.getProperty (IDs::chordMarker, false))
+                            chords.push_back (marker);
+                std::sort (chords.begin(), chords.end(), [] (auto* x, auto* y)
+                           { return x->getPosition().getStart() < y->getPosition().getStart(); });
+
+                const auto font = Theme::uiSize (9.0f).withStyle (juce::Font::bold);
+                const float left = (float) (kHeaderWidth + kRulerLaneLabelW + 4);   // past the SIG label column
+                float lastLabelEnd = -1.0e9f;
+                for (size_t ci = 0; ci < chords.size(); ++ci)
+                {
+                    auto* marker = chords[ci];
+                    const float mx = timeToX (marker->getPosition().getStart().inSeconds());
+                    if (mx >= getWidth() - kVScrollW)
+                        break;
+                    if (mx >= kHeaderWidth)
+                    {
+                        g.setColour (Theme::textMain.withAlpha (0.55f));
+                        g.fillRect (mx, 3.0f, 2.0f, 12.0f);
+                        g.setColour (Theme::textMuted.withAlpha (0.35f));
+                        g.fillRect (mx + 0.5f, 15.0f, 1.0f, (float) (kRulerTopH - 15));
+                    }
+                    float endX = timeToX (marker->getPosition().getEnd().inSeconds());
+                    if (ci + 1 < chords.size())
+                        endX = juce::jmin (endX, timeToX (chords[ci + 1]->getPosition().getStart().inSeconds()));
+                    if (endX <= left)
+                        continue;
+                    float labelX = juce::jmax (mx + 5.0f, left);
+                    for (float sx : sigFlagXs)            // step past a time signature flag
+                        if (labelX + 4.0f > sx && labelX < sx + 36.0f)
+                            labelX = sx + 40.0f;
+                    const auto name = marker->getName();
+                    const float w = font.getStringWidthFloat (name) + 2.0f;
+                    if (labelX < lastLabelEnd + 4.0f || labelX + w > endX - 3.0f || labelX + w > getWidth() - kVScrollW)
+                        continue;
+                    g.setColour (Theme::textMain);
+                    g.setFont (font);
+                    g.drawText (name, juce::Rectangle<float> (labelX, 3.0f, w, 12.0f), juce::Justification::left, false);
+                    lastLabelEnd = labelX + w;
+                }
+            }
+
             for (auto* clip : mt->getClips())
             {
                 if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip))
@@ -1552,30 +1613,8 @@ public:
                     float mx = timeToX (marker->getPosition().getStart().inSeconds());
                     if (mx >= kHeaderWidth && mx < getWidth() - kVScrollW)
                     {
-                        // Detect Chords markers sit in the SIG row, clear of the bar
-                        // numbers they would land on (chords start on beats): a quieter
-                        // tab, and the name only as wide as the chord lasts.
                         if ((bool) marker->state.getProperty (IDs::chordMarker, false))
-                        {
-                            const float endX = timeToX (marker->getPosition().getEnd().inSeconds());
-                            // Past the SIG row's label column (and the first time signature in it).
-                            float labelX = juce::jmax (mx + 6.0f, (float) (kHeaderWidth + kRulerLaneLabelW + 4));
-                            for (float sx : sigFlagXs)            // step past a time signature flag
-                                if (labelX + 4.0f > sx && labelX < sx + 36.0f)
-                                    labelX = sx + 40.0f;
-                            const int labelW = juce::jlimit (0, 60, (int) (endX - labelX) - 4);
-                            g.setColour (Theme::textMuted.withAlpha (0.85f));
-                            g.fillRoundedRectangle (mx, 3.0f, 3.0f, 12.0f, 1.0f);
-                            g.setColour (Theme::textMuted.withAlpha (0.35f));
-                            g.fillRect (mx + 0.5f, 15.0f, 1.0f, (float) (kRulerTopH - 15));
-                            if (labelW >= 10)
-                            {
-                                g.setColour (Theme::textMain);
-                                g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-                                g.drawText (marker->getName(), (int) labelX, 3, labelW, 12, juce::Justification::left, true);
-                            }
-                            continue;
-                        }
+                            continue;   // drawn above
 
                         g.setColour (Theme::accent.withAlpha (0.85f));
                         g.fillRoundedRectangle (mx, (float) kRulerSigH + 2.0f, 10.0f, 10.0f, 2.0f); // Flag
@@ -1666,10 +1705,12 @@ public:
                 {
                     const double posSeconds = ts.toTime (tracktion::BeatPosition::fromBeats (absBeat)).inSeconds();
                     const int totalMs = juce::roundToInt (posSeconds * 1000.0);
-                    const juce::String timeStr = juce::String::formatted ("%d:%02d.%03d",
-                                                                          (totalMs / 1000) / 60,
-                                                                          (totalMs / 1000) % 60,
-                                                                          totalMs % 1000);
+                    const juce::String timeStr = rulerTimecode
+                        ? audioEngine.formatTimecode (posSeconds)
+                        : juce::String::formatted ("%d:%02d.%03d",
+                                                   (totalMs / 1000) / 60,
+                                                   (totalMs / 1000) % 60,
+                                                   totalMs % 1000);
                     g.setColour (Theme::textMuted.withAlpha (0.6f));
                     g.setFont (Theme::uiSize (8.5f));
                     g.drawText (timeStr, (int) x + 3, kRulerTopH + 3, 70, kRulerBotH - 5,
@@ -6020,6 +6061,7 @@ private:
 
     // Follow Playback (followPlayhead): the state seen on the previous frame.
     bool   followPlayback       = false;
+    bool   rulerTimecode        = false;   // View > Ruler Time
     bool   followPlayheadInView = true;
     bool   followWasPlaying     = false;
     double followLastSeconds    = 0.0;

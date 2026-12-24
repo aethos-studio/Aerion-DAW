@@ -1264,6 +1264,28 @@ int main (int argc, char* argv[])
             writeSnapshot (transport, scale, dir.getChildFile (scale > 1.0f ? "transport_wide_150.png" : "transport_wide_100.png"));
         transport.setBounds (0, 0, 1400, 60);
 
+        // Timecode at 29.97 DF from 01:00:00;00: the transport, the ruler and
+        // Audio > Timecode and Sync. The display formats are user settings,
+        // so they are put back afterwards.
+        {
+            const auto oldPrimary = transport.getPrimaryFormat(), oldSecondary = transport.getSecondaryFormat();
+            audioEngine.setTimecodeSettings ({ Aerion::Timecode::Rate::fps2997df, { 1, 0, 0, 0 } });
+            transport.setTimeFormats (Transport::TimeFormat::timecode, Transport::TimeFormat::bars);
+            writeSnapshot (transport, 1.0f, dir.getChildFile ("transport_timecode_100.png"));
+            transport.setTimeFormats (oldPrimary, oldSecondary);
+
+            timeline.setRulerShowsTimecode (true);
+            writeSnapshot (timeline, 1.0f, dir.getChildFile ("timeline_ruler_timecode_100.png"));
+            timeline.setRulerShowsTimecode (false);
+
+            SyncWindow::Content sync (audioEngine);
+            sync.setBounds (0, 0, SyncWindow::Content::kWidth, SyncWindow::Content::kHeight);
+            for (float scale : { 1.0f, 1.25f })
+                writeSnapshot (sync, scale, dir.getChildFile (scale > 1.0f ? "sync_window_125.png" : "sync_window_100.png"));
+
+            audioEngine.setTimecodeSettings ({});
+        }
+
         // The insert rack under the console, showing the first track's built-in
         // EQ (the app shows third-party inserts; none are installed here).
         if (! tracks.isEmpty())
@@ -1287,6 +1309,9 @@ int main (int argc, char* argv[])
                 rack.setTrack (tracks[0]);
                 for (float scale : { 1.0f, 1.5f })
                     writeSnapshot (rack, scale, dir.getChildFile (scale > 1.0f ? "insert_bar_150.png" : "insert_bar_100.png"));
+                rack.setBounds (0, 0, 1100, InsertRack::kCompactH);   // how a new project opens it
+                writeSnapshot (rack, 1.0f, dir.getChildFile ("insert_bar_compact_100.png"));
+                rack.setBounds (0, 0, 1100, InsertRack::kPreferredH + 40);
                 rack.setTrack (nullptr);
             }
             eq->deleteFromParent();
@@ -1307,12 +1332,16 @@ int main (int argc, char* argv[])
                 mt->insertNewClip (tracktion::TrackItem::Type::marker, "Verse",
                                    { tracktion::TimePosition::fromSeconds (0.0), tracktion::TimePosition::fromSeconds (1.0) }, nullptr);
             std::vector<AudioEngineManager::ChordMarker> chords;
-            const char* names[] = { "Am", "F", "C", "G", "Am", "F", "C", "G" };
-            for (int i = 0; i < 8; ++i)
-                chords.push_back ({ i * 2.0, (i + 1) * 2.0, names[i] });
-            audioEngine.writeChordMarkers ({ tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (16.0) }, chords);
+            const char* names[] = { "Am", "F", "C", "G" };
+            for (int i = 0; i < 90; ++i)   // three minutes, a chord a bar
+                chords.push_back ({ i * 2.0, (i + 1) * 2.0, names[i % 4] });
+            audioEngine.writeChordMarkers ({ tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (180.0) }, chords);
             for (float scale : { 1.0f, 1.25f })
                 writeSnapshot (timeline, scale, dir.getChildFile (scale > 1.0f ? "timeline_chords_125.png" : "timeline_chords_100.png"));
+            const double oldStart = timeline.getStartTime(), oldEnd = timeline.getStartTime() + 16.0;
+            timeline.zoomToTimeRange (0.0, 180.0);   // the whole song in view
+            writeSnapshot (timeline, 1.0f, dir.getChildFile ("timeline_chords_song_100.png"));
+            timeline.zoomToTimeRange (oldStart, oldEnd);
             audioEngine.getUndoManager().undo();
             if (auto* mt = edit.getMarkerTrack())
                 for (auto* c : juce::Array<tracktion::Clip*> (mt->getClips()))

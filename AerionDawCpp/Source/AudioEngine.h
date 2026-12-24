@@ -8,6 +8,9 @@
 #include "PluginFaultGuard.h"
 #include "Audio/LoudnessMeter.h"
 #include "Audio/OutputAnalysers.h"
+#include "Audio/Timecode.h"
+
+namespace Aerion { class OutputTap; }
 
 class AudioEngineManager : public juce::ChangeListener,
                            private juce::Timer
@@ -332,6 +335,41 @@ public:
     ProjectKey getProjectKey() const;
     void setProjectKey (ProjectKey key);   // undoable
     static juce::String getKeyName (ProjectKey key);   // "C", "F#m", ...
+
+    // Timecode (Audio › Timecode and Sync). The frame rate and the start time
+    // belong to the project: Edit state properties, undoable. Project time 0
+    // shows as the start time, 01:00:00:00 for a film reel.
+    struct TimecodeSettings
+    {
+        Aerion::Timecode::Rate  rate = Aerion::Timecode::Rate::fps25;
+        Aerion::Timecode::Parts start;
+        bool operator== (const TimecodeSettings& o) const noexcept { return rate == o.rate && start == o.start; }
+        bool operator!= (const TimecodeSettings& o) const noexcept { return ! operator== (o); }
+    };
+    TimecodeSettings getTimecodeSettings() const;
+    void setTimecodeSettings (TimecodeSettings);   // undoable
+    /** Project time `seconds` as a timecode label, start time included. */
+    juce::String formatTimecode (double seconds) const;
+    /** The project time a timecode label stands for (start time taken off);
+        empty when the text is not a valid label at the project's rate or
+        falls before the start time. */
+    std::optional<double> parseTimecode (const juce::String&) const;
+
+    // MIDI Timecode. The ports and Follow MTC are settings of this computer,
+    // kept in the user settings; they apply to every project.
+    juce::StringArray getMidiOutputPortNames() const;
+    juce::StringArray getMidiInputPortNames() const;
+    juce::String getMtcOutputPort() const;
+    void setMtcOutputPort (const juce::String&);       // empty: send no MTC
+    juce::String getMtcInputPort() const;
+    void setMtcInputPort (const juce::String&);        // empty: none
+    bool isFollowingMtc() const;
+    void setFollowMtc (bool);
+    /** True when MTC is going out: a port is chosen, it is open and the
+        project's rate can be sent (Timecode::canSendMtc). */
+    bool isSendingMtc() const;
+    /** True when Follow MTC is on and the input port is open. */
+    bool isChasingMtc() const;
 
     // Metronome
     bool isMetronomeEnabled() const;
@@ -739,12 +777,23 @@ private:
     };
     std::unique_ptr<MidiLearnWatcher> midiLearnWatcher;
 
-    // Fed by an Aerion::OutputTap on the device output.
+    // Fed with the master bus (before the metronome click is added) by an
+    // Aerion::MasterTapNode on the master chain, through masterTap.
     Aerion::LoudnessAnalyser loudnessAnalyser;
     Aerion::LoudnessMeter    loudnessMeter;
     Aerion::SpectrumAnalyser spectrumAnalyser;
     Aerion::CorrelationMeter correlationMeter;
-    Aerion::OutputPeak       outputPeak;   // the master meter: the device output
+    Aerion::OutputPeak       outputPeak;   // the master meter: the master bus
+    std::unique_ptr<Aerion::OutputTap> masterTap;
+    void installMasterTap();
+    void removeMasterTap();
+
+    // Hands the project's timecode settings to Tracktion (its display format
+    // and offset, which its MTC generator and reader use) and switches MTC
+    // out and in on the chosen ports. Runs when the project is opened, when
+    // a setting changes, and on undo or redo of a timecode change.
+    void applySyncToEdit();
+    std::unique_ptr<juce::ValueTree::Listener> timecodeStateListener;
 
     /** "master:volume", "track:3:pan" (1-based among audio tracks), or empty. */
     juce::String defaultMappingTargetFor (tracktion::AutomatableParameter*);

@@ -7,6 +7,7 @@
 #include "Views/PluginManagerWindow.h"
 #include "Views/MidiMappingsWindow.h"
 #include "Views/ControlSurfacesWindow.h"
+#include "Views/SyncWindow.h"
 #include "Views/ModelManagerWindow.h"
 #include "Views/LoudnessWindow.h"
 #include "Views/DAWPanel.h"
