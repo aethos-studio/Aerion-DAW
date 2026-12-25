@@ -702,7 +702,8 @@ public:
 
         if (e.x < kKeyW)
         {
-            setAuditionNote (yToNote (e.y));
+            if (e.y < ga.getBottom())   // below the keys: the lanes' empty corner
+                setAuditionNote (yToNote (e.y));
             return;
         }
 
@@ -1651,13 +1652,21 @@ private:
 
     void drawPianoKeys (juce::Graphics& g)
     {
+        // The keys end where the note grid ends; below them, beside the
+        // controller and velocity lanes, the column is left empty.
+        const auto ga = gridArea();
+        g.setColour (Theme::bgPanel);
+        g.fillRect (0, ga.getBottom(), kKeyW, getHeight() - ga.getBottom());
         g.setColour (Theme::surface);
-        g.fillRect (0, kGridTop, kKeyW, getHeight() - kGridTop);
+        g.fillRect (0, kGridTop, kKeyW, ga.getHeight());
+
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (0, kGridTop, kKeyW + 2, ga.getHeight());
 
         for (int note = 0; note <= 127; ++note)
         {
             int y = noteToY (note);
-            if (y + kRowH < 0 || y > getHeight()) continue;
+            if (y + kRowH < kGridTop || y > ga.getBottom()) continue;
             bool black = isBlackKey (note);
             const bool selectedPitch = highlightedPitches[(size_t) note];
 
@@ -1681,7 +1690,7 @@ private:
             }
         }
         g.setColour (Theme::border);
-        g.drawLine ((float) kKeyW, (float) kGridTop, (float) kKeyW, (float) getHeight(), 1.5f);
+        g.drawLine ((float) kKeyW, (float) kGridTop, (float) kKeyW, (float) ga.getBottom(), 1.5f);
     }
 
     static bool isBlackKey (int note) noexcept

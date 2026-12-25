@@ -18,6 +18,8 @@
 !define MUI_WELCOMEPAGE_TITLE "Welcome to Aerion DAW ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "This installs Aerion DAW ${VERSION} by Aethos Studio on this computer.\r\n\r\nTempo, key and chord detection are built in. Refract (Convert to MIDI and Separate Stems, with machine-learning models) is optional: tick it on the Components page if you want it. It runs only on this computer, and your audio never leaves it.\r\n\r\nClose Aerion before you continue if it is open.\r\n\r\nClick Next to continue."
 
+!define MUI_COMPONENTSPAGE_TEXT_DESCRIPTION_INFO "Select a component to see what it adds."
+
 !define MUI_FINISHPAGE_TITLE "Aerion DAW is installed"
 !define MUI_FINISHPAGE_TEXT "Aerion DAW ${VERSION} is ready.\r\n\r\nThe User Manual is under Help in the menu bar."
 !define MUI_FINISHPAGE_RUN_TEXT "Open Aerion DAW"
@@ -159,6 +161,15 @@ aerion_dark_tree:
   SendMessage $1 0x111D 0 ${AERION_FIELD_REF}    ; TVM_SETBKCOLOR
   SendMessage $1 0x111E 0 ${AERION_TEXT_REF}     ; TVM_SETTEXTCOLOR
   SendMessage $1 0x1128 0 ${AERION_BORDER_REF}   ; TVM_SETLINECOLOR
+  ; Components: the first entry starts selected, so its description shows
+  ; (AerionSelectedSection). The mouse move, posted so it arrives once the
+  ; page is visible, makes NSIS ask for it.
+  SendMessage $1 0x110A 9 0 $3                   ; TVM_GETNEXTITEM, TVGN_CARET
+  IntCmp $3 0 0 aerion_dark_tree_shown aerion_dark_tree_shown
+  SendMessage $1 0x110A 0 0 $3                   ; TVGN_ROOT
+  SendMessage $1 0x110B 9 $3                     ; TVM_SELECTITEM, TVGN_CARET
+aerion_dark_tree_shown:
+  System::Call 'user32::PostMessageW(p r1, i 0x0200, p 0, p 0)'   ; WM_MOUSEMOVE
   Goto aerion_dark_advance
 aerion_dark_list:
   System::Call 'uxtheme::SetWindowTheme(p r1, w "DarkMode_Explorer", p 0)'
@@ -196,3 +207,38 @@ FunctionEnd
 Function un.AerionDarkPage
   !insertmacro AERION_DARK_PAGE_BODY
 FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Components: the description is the selected entry's, not the one under the
+; mouse. NSIS calls .onMouseOverSection with the section under the mouse (or
+; -1 off the list); AerionSelectedSection puts the selected one in $0 first.
+; CPack writes the descriptions with MUI_FUNCTION_DESCRIPTION_BEGIN (Modern
+; UI is already included here), so that macro is replaced with one that does.
+
+Function AerionSelectedSection
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $0 -1
+  FindWindow $1 "#32770" "" $HWNDPARENT
+  GetDlgItem $1 $1 1032                          ; the components list
+  StrCmp $1 0 aerion_selected_done
+  SendMessage $1 0x110A 9 0 $2                   ; TVM_GETNEXTITEM, TVGN_CARET
+  StrCmp $2 0 aerion_selected_done
+  ; TVITEM with TVIF_PARAM: NSIS keeps the section index in lParam.
+  System::Call '*(i 4, p r2, i 0, i 0, p 0, i 0, i 0, i 0, i 0, p 0) p .r3'
+  SendMessage $1 0x113E 0 $3                     ; TVM_GETITEMW
+  System::Call '*$3(i, p, i, i, p, i, i, i, i, p .r0)'
+  System::Free $3
+aerion_selected_done:
+  Pop $3
+  Pop $2
+  Pop $1
+FunctionEnd
+
+!macroundef MUI_FUNCTION_DESCRIPTION_BEGIN
+!macro MUI_FUNCTION_DESCRIPTION_BEGIN
+  Function .onMouseOverSection
+    Call AerionSelectedSection
+    !insertmacro MUI_DESCRIPTION_BEGIN
+!macroend
