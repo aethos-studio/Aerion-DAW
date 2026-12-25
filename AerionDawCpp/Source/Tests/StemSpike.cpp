@@ -141,9 +141,10 @@ int main (int argc, char* argv[])
     const juce::File model (arg (args, "--model")), input (arg (args, "--in")), out (arg (args, "--out"));
     const juce::String refFolder = arg (args, "--ref");
     const int threads = arg (args, "--threads", "0").getIntValue();
+    const double overlap = arg (args, "--overlap", juce::String (StemSeparator::defaultOverlap)).getDoubleValue();
     if (! model.existsAsFile() || ! input.existsAsFile() || out == juce::File())
     {
-        std::cout << "usage: AerionStemSpike --model htdemucs.onnx --in song.wav --out <folder> [--ref <folder>] [--threads N]\n";
+        std::cout << "usage: AerionStemSpike --model htdemucs.onnx --in song.wav --out <folder> [--ref <folder>] [--threads N] [--overlap 0.25]\n";
         return 2;
     }
     out.createDirectory();
@@ -184,7 +185,7 @@ int main (int argc, char* argv[])
             std::cout << "\r  " << juce::roundToInt (progress.getFraction() * 100.0) << " %   " << std::flush;
         };
         t0 = juce::Time::getMillisecondCounterHiRes();
-        auto stems = separator.separate (mix, &progress);
+        auto stems = separator.separate (mix, &progress, overlap);
         t1 = juce::Time::getMillisecondCounterHiRes();
         const double took = (t1 - t0) / 1000.0;
         std::cout << "\nseparated in " << juce::String (took, 2) << " s = " << juce::String (took / seconds, 3)

@@ -691,6 +691,22 @@ int main (int argc, char* argv[])
     if (args.contains ("--audio"))
         return BenchBaseline::finish (args, runAudioBenchmark (args));
 
+    // --show-window: Audio > Local AI Models as a real window on the desktop
+    // for a few seconds, to look at (or capture) its frame as Windows draws it.
+    if (args.contains ("--show-window"))
+    {
+        MetalLookAndFeel laf;
+        juce::LookAndFeel::setDefaultLookAndFeel (&laf);
+        {
+            Aerion::AI::ModelRegistry registry;
+            ModelManagerWindow window (registry, {});
+            juce::Timer::callAfterDelay (6000, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+            juce::MessageManager::getInstance()->runDispatchLoop();
+        }
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        return 0;
+    }
+
     // Flat fills instead of decorative gradients, as View -> Lightweight UI does.
     Theme::lightweightUi() = args.contains ("--lightweight");
 
@@ -1217,6 +1233,16 @@ int main (int argc, char* argv[])
             models.setBounds (0, 0, 580, 392);
             for (float scale : { 1.0f, 1.25f })
                 writeSnapshot (models, scale, dir.getChildFile (scale > 1.0f ? "model_manager_included_125.png" : "model_manager_included_100.png"));
+
+            // The whole window, title bar and close button included, as the app draws it.
+            MetalLookAndFeel laf;
+            juce::LookAndFeel::setDefaultLookAndFeel (&laf);
+            {
+                ModelManagerWindow window (registry, {});
+                for (float scale : { 1.0f, 1.25f })
+                    writeSnapshot (window, scale, dir.getChildFile (scale > 1.0f ? "model_manager_window_125.png" : "model_manager_window_100.png"));
+            }
+            juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         }
 
         // Audio > Local AI Models, for a model that is downloaded: one ready, one

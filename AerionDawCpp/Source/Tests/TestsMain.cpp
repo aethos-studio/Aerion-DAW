@@ -13,6 +13,13 @@
 #include "../AI/ClipAnalysis.h"
 #include "../AI/ClipToMidi.h"
 #include "../AI/ClipStems.h"
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <psapi.h>
+#endif
 
 //==============================================================================
 // Aerion smoke tests (Milestone 5).
@@ -564,6 +571,41 @@ static int analyseFile (const juce::File& file)
     return tempo.error.isEmpty() && key.error.isEmpty() ? 0 : 1;
 }
 
+/** AerionTests --separate <audio file>: runs Separate Stems as the app does
+    (ClipStems::separateFile, into a scratch cache) and reports the time and the
+    process's peak memory, to check what a separation costs. */
+static int separateFileForMemory (const juce::File& file)
+{
+    using namespace Aerion::AI;
+    ModelRegistry registry;
+    const auto* model = registry.find ("htdemucs");
+    if (model == nullptr || ! registry.isReady (model->id))
+    {
+        std::cout << "The htdemucs model is not installed." << std::endl;
+        return 2;
+    }
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                             .getNonexistentChildFile ("AerionSeparate", {});
+    AnalysisCache cache (scratch);
+    Progress progress;
+    StemResult result;
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    ClipStems::separateFile (file, registry.fileFor (model->id), model->version, cache, progress, result);
+    const auto seconds = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+    scratch.deleteRecursively();
+
+    std::cout << file.getFileName() << ": " << (result.error.isNotEmpty() ? result.error : juce::String (result.files.size()) + " stems")
+              << " in " << juce::String (seconds, 1) << " s" << std::endl;
+   #if JUCE_WINDOWS
+    PROCESS_MEMORY_COUNTERS pmc {};
+    pmc.cb = sizeof (pmc);
+    if (K32GetProcessMemoryInfo (GetCurrentProcess(), &pmc, sizeof (pmc)))
+        std::cout << "  peak working set " << (pmc.PeakWorkingSetSize >> 20) << " MB, peak committed "
+                  << (pmc.PeakPagefileUsage >> 20) << " MB" << std::endl;
+   #endif
+    return result.error.isEmpty() ? 0 : 1;
+}
+
 /** AerionTests --convert-midi <audio file> [<activations.bin>]: the notes Convert
     to MIDI finds with its default settings, as "pitch start end velocity" lines
     (seconds in the file). Saves the model's output when a second path is given. */
@@ -682,6 +724,9 @@ int main (int argc, char* argv[])
 
     if (argc == 3 && juce::String (argv[1]) == "--download-model")
         return downloadModel (juce::String::fromUTF8 (argv[2]));
+
+    if (argc == 3 && juce::String (argv[1]) == "--separate")
+        return separateFileForMemory (juce::File (juce::String::fromUTF8 (argv[2])));
 
     if (argc == 3 && juce::String (argv[1]) == "--analyse")
         return analyseFile (juce::File (juce::String::fromUTF8 (argv[2])));

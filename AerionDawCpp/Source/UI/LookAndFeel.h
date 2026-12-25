@@ -170,7 +170,7 @@ public:
         void paintButton (juce::Graphics& g, bool isMouseOver, bool isMouseDown) override
         {
             // Use precise integer coordinates for maximum crispness
-            auto b = getLocalBounds().toFloat();
+            auto b = getLocalBounds().toFloat().reduced (0.5f);   // the outline stays inside
             auto c = color;
             if (isMouseDown)      c = c.darker (0.3f);
             else if (isMouseOver) c = c.brighter (0.1f);
@@ -221,7 +221,10 @@ public:
         // Make buttons significantly smaller and more compact (14x14 instead of default ~24x24)
         const int size = 14;
         const int gap = 8;
-        int curX = positionOnLeft ? x + 8 : x + w - size - 8;
+        // 14 px from the edge: clear of the corner Windows 11 rounds on every
+        // top-level window (8 px at 100 %), at any display scale.
+        const int edge = 14;
+        int curX = positionOnLeft ? x + edge : x + w - size - edge;
         const int curY = y + (h - size) / 2;
 
         juce::Button* buttons[] = { closeButton, maximiseButton, minimiseButton };

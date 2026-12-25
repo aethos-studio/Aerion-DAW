@@ -45,10 +45,14 @@ namespace Aerion::AI
         static juce::StringArray sourceNames()   { return { "Drums", "Bass", "Other", "Vocals" }; }
         int segmentLength() const noexcept       { return segment; }
 
+        /** How much neighbouring segments overlap, cross-faded. Demucs uses 0.25. */
+        static constexpr double defaultOverlap = 0.25;
+
         /** Separates stereo audio at 44.1 kHz. Returns one stereo buffer per
             source, or nothing when `progress` was cancelled. Run it on a worker. */
         std::vector<juce::AudioBuffer<float>> separate (const juce::AudioBuffer<float>& mix,
-                                                        Progress* progress = nullptr);
+                                                        Progress* progress = nullptr,
+                                                        double overlap = defaultOverlap);
 
     private:
         OnnxSession session;

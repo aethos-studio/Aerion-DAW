@@ -74,6 +74,9 @@ public:
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
     // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
+    // False when Local AI was not chosen in the installer: its items leave the
+    // Analyse menu (tempo, key and chords are Aerion's own DSP and stay).
+    bool localAIInstalled = true;
 
     Timeline(AudioEngineManager& ae, ProjectData& pd) : audioEngine(ae), projectData(pd)
     {
@@ -4546,6 +4549,7 @@ public:
         m.addItem (17, "Clear Gain Envelope", editable && ClipGainEnvelope::hasPoints (clip));
         m.addItem (1, "Normalise", editable);
         m.addItem (2, "Reverse", editable, clip.getIsReversed());
+        m.addItem (6, "Mute Clip", editable, clip.isMuted());   // Separate Stems mutes the source clip
         m.addSeparator();
         m.addItem (3, "Follow Tempo", editable, followTempo);
         m.addItem (4, "Warp Audio", editable, clip.getWarpTime());
@@ -4557,9 +4561,12 @@ public:
         analyseMenu.addItem (60, "Detect Tempo" + km.menuHint ("clip.detectTempo"), onAnalyseClip != nullptr);
         analyseMenu.addItem (61, "Detect Key"   + km.menuHint ("clip.detectKey"),   onAnalyseClip != nullptr);
         analyseMenu.addItem (64, "Detect Chords" + km.menuHint ("clip.detectChords"), onAnalyseClip != nullptr);
-        analyseMenu.addSeparator();
-        analyseMenu.addItem (62, "Convert to MIDI..." + km.menuHint ("clip.convertToMidi"), onAnalyseClip != nullptr);
-        analyseMenu.addItem (63, "Separate Stems..." + km.menuHint ("clip.separateStems"), onAnalyseClip != nullptr);
+        if (localAIInstalled)
+        {
+            analyseMenu.addSeparator();
+            analyseMenu.addItem (62, "Convert to MIDI..." + km.menuHint ("clip.convertToMidi"), onAnalyseClip != nullptr);
+            analyseMenu.addItem (63, "Separate Stems..." + km.menuHint ("clip.separateStems"), onAnalyseClip != nullptr);
+        }
         m.addSeparator();
         m.addSubMenu ("Analyse", analyseMenu);
 
@@ -4599,6 +4606,11 @@ public:
                     if (! wave->getIsReversed() && wave->getWarpTime())
                         safe->audioEngine.setClipWarpEnabled (*wave, false);
                     wave->setIsReversed (! wave->getIsReversed());
+                }
+                else if (result == 6)
+                {
+                    safe->audioEngine.getUndoManager().beginNewTransaction (wave->isMuted() ? "Unmute Clip" : "Mute Clip");
+                    wave->setMuted (! wave->isMuted());
                 }
                 else if (result == 3)  safe->audioEngine.setClipAutoTempo (*wave, ! wave->getAutoTempo());
                 else if (result == 4)  safe->audioEngine.setClipWarpEnabled (*wave, ! wave->getWarpTime());

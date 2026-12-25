@@ -203,10 +203,10 @@ namespace Aerion::AI
     }
 
     std::vector<juce::AudioBuffer<float>> StemSeparator::separate (const juce::AudioBuffer<float>& mix,
-                                                                   Progress* progress)
+                                                                   Progress* progress, double overlap)
     {
         const int total = mix.getNumSamples();
-        const int stride = (int) (0.75 * segment);    // apply_model's 25 % overlap
+        const int stride = (int) ((1.0 - juce::jlimit (0.0, 0.5, overlap)) * segment);   // apply_model's overlap
 
         // apply_model's triangle weights, peak 1.
         std::vector<float> weight ((size_t) segment);

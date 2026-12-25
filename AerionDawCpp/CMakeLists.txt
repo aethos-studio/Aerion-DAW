@@ -220,7 +220,7 @@ if (AERION_ENABLE_LOCAL_AI)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AERION_MODELS_DIR}/${_rel}" "${_dest}"
             COMMENT "Copying the ${_rel} model into the build output")
         if (WIN32)
-            install(FILES "${AERION_MODELS_DIR}/${_rel}" DESTINATION "Models/${_reldir}")
+            install(FILES "${AERION_MODELS_DIR}/${_rel}" DESTINATION "Models/${_reldir}" COMPONENT local_ai)
         endif()   # macOS: the bundle already holds it
     endforeach()
     list(LENGTH AERION_BUNDLED_MODELS _n)
@@ -782,9 +782,9 @@ if (WIN32)
     # it is already compiled into the .exe, so clear the property: otherwise
     # install(TARGETS) warns that RESOURCE files have no RESOURCE DESTINATION.
     set_target_properties(AerionDaw PROPERTIES RESOURCE "")
-    install(TARGETS AerionDaw RUNTIME DESTINATION .)
+    install(TARGETS AerionDaw RUNTIME DESTINATION . COMPONENT core)
     if (AERION_ENABLE_LOCAL_AI)
-        install(FILES ${AERION_ORT_RUNTIME_FILES} DESTINATION .)
+        install(FILES ${AERION_ORT_RUNTIME_FILES} DESTINATION . COMPONENT local_ai)
     endif()
 
     # Bundle only the small VC++ runtime DLLs (msvcp140.dll, vcruntime140.dll
@@ -794,6 +794,7 @@ if (WIN32)
     # on Windows 10+ and adding them ~doubles the installer size.
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
     set(CMAKE_INSTALL_UCRT_LIBRARIES FALSE)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT core)
     include(InstallRequiredSystemLibraries)
 
     set(CPACK_GENERATOR "NSIS")
@@ -817,12 +818,26 @@ if (WIN32)
     # Updates started by Aerion run the installer silently (/S) and may ask it
     # to keep the desktop shortcut (/DESKTOP) and to open Aerion again
     # (/RELAUNCH); see AerionUpdate.nsh. Its functions go at the top level of
-    # the script, the calls into the install section.
-    set(_aerion_update_nsh "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/AerionUpdate.nsh")
-    string(REPLACE "/" "\\\\" _aerion_update_nsh "${_aerion_update_nsh}")
-    set(CPACK_NSIS_DEFINES "!include '${_aerion_update_nsh}'")
+    # the script, the calls into the install section. AerionInstaller.nsh brings
+    # it in with Aerion's look (AerionLook.nsh: colours, words, the Open box)
+    # and the components (AerionComponents.nsh). It goes in the icon's slot:
+    # with components CPack replaces CPACK_NSIS_DEFINES with its own, and the
+    # icon code is the next place at the top level, before the pages.
+    set(_aerion_installer_nsh "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/AerionInstaller.nsh")
+    string(REPLACE "/" "\\\\" _aerion_installer_nsh "${_aerion_installer_nsh}")
+    set(CPACK_NSIS_INSTALLER_MUI_ICON_CODE "!include '${_aerion_installer_nsh}'")
+    # The artwork from make_installer_art.py, and Aerion's name where NSIS puts its own.
+    set(_aerion_art "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows")
+    string(REPLACE "/" "\\\\" _aerion_art "${_aerion_art}")
+    set(CPACK_NSIS_MUI_WELCOMEFINISHPAGE_BITMAP   "${_aerion_art}\\\\InstallerWelcome.bmp")
+    set(CPACK_NSIS_MUI_UNWELCOMEFINISHPAGE_BITMAP "${_aerion_art}\\\\InstallerWelcome.bmp")
+    set(CPACK_NSIS_MUI_HEADERIMAGE                "${_aerion_art}\\\\InstallerHeader.bmp")
+    set(CPACK_NSIS_MUI_FINISHPAGE_RUN             "Aerion DAW.exe")
+    set(CPACK_NSIS_BRANDING_TEXT                  "Aerion DAW - Aethos Studio")
+    # The licence page shows Aerion's licence (GPLv3), not CPack's placeholder.
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE")
     set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!include '${_aerion_wait_nsh}'\n  Call AerionReadUpdateOptions")
-    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "Call AerionRelaunchIfAsked")
+    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "Call AerionRememberComponents\n  Call AerionRelaunchIfAsked")
 
     # Start-menu + desktop shortcuts pointing at the installed exe.
     set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
@@ -830,12 +845,51 @@ if (WIN32)
     set(CPACK_PACKAGE_EXECUTABLES     "Aerion DAW" "Aerion DAW")
     set(CPACK_CREATE_DESKTOP_LINKS    "Aerion DAW")
 
-    # Installer + uninstaller icon (must be a .ico).
-    set(CPACK_NSIS_MUI_ICON           "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Aerion_Ico.ico")
-    set(CPACK_NSIS_MUI_UNIICON        "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Aerion_Ico.ico")
+    # Installer + uninstaller icon: AerionInstaller.nsh defines them (see above).
     set(CPACK_NSIS_INSTALLED_ICON_NAME "Aerion DAW.exe")
 
+    # What the installer offers. Local AI is opt-in: unticked unless this
+    # computer chose it before (AerionComponents.nsh remembers the choice
+    # across updates). Aetheris is listed, greyed out, until it exists. Only
+    # these components are packaged, so nothing else a sub-project installs
+    # reaches the installer.
+    set(CPACK_COMPONENTS_ALL core local_ai plugins_aetheris)   # CPack lists them by name
+    # CPack leaves out a component with no files; this note keeps Aetheris on
+    # the list. It is never installed: the entry stays unticked and greyed out.
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/AetherisPlaceholder.txt"
+            DESTINATION Aetheris RENAME README.txt COMPONENT plugins_aetheris)
+    # Every page in Theme's colours (AerionLook.nsh): CPack's own NSIS template,
+    # copied with AERION_DARK_PAGE before each page so a function themes the
+    # page as it is shown. CPack looks for templates in CPACK_MODULE_PATH first.
+    set(_aerion_nsis_stock "${CMAKE_ROOT}/Modules/Internal/CPack/NSIS.template.in")
+    file(READ "${_aerion_nsis_stock}" _aerion_nsis)
+    string(REGEX REPLACE "\n([ \t]*)!insertmacro MUI_PAGE_" "\n\\1!insertmacro AERION_DARK_PAGE\n\\1!insertmacro MUI_PAGE_" _aerion_nsis "${_aerion_nsis}")
+    string(REGEX REPLACE "\n([ \t]*)!insertmacro MUI_UNPAGE_" "\n\\1!insertmacro AERION_DARK_UNPAGE\n\\1!insertmacro MUI_UNPAGE_" _aerion_nsis "${_aerion_nsis}")
+    # CPack's own Install Options page (PATH, desktop icon) is not a Modern UI
+    # page: it is themed between building and showing it.
+    string(REPLACE "!insertmacro MUI_INSTALLOPTIONS_DISPLAY \"NSIS.InstallOptions.ini\""
+                   "Push $0\n  !insertmacro MUI_INSTALLOPTIONS_INITDIALOG \"NSIS.InstallOptions.ini\"\n  Pop $0\n  StrCpy $AerionDarkTarget $0\n  Call AerionDarkPage\n  Pop $0\n  !insertmacro MUI_INSTALLOPTIONS_SHOW"
+                   _aerion_nsis "${_aerion_nsis}")
+    string(REPLACE "@CPACK_NSIS_LICENSE_PAGE@" "!insertmacro AERION_DARK_PAGE\n  @CPACK_NSIS_LICENSE_PAGE@" _aerion_nsis "${_aerion_nsis}")
+    string(REPLACE "@CPACK_NSIS_PAGE_COMPONENTS@" "!insertmacro AERION_DARK_PAGE\n  @CPACK_NSIS_PAGE_COMPONENTS@" _aerion_nsis "${_aerion_nsis}")
+    if(NOT _aerion_nsis MATCHES "AERION_DARK_PAGE\n[ \t]*!insertmacro MUI_PAGE_FINISH")
+        message(WARNING "CPack's NSIS template changed: the installer pages keep Windows' colours")
+    endif()
+    file(WRITE "${CMAKE_BINARY_DIR}/CPackTemplates/NSIS.template.in" "${_aerion_nsis}")
+    set(CPACK_MODULE_PATH "${CMAKE_BINARY_DIR}/CPackTemplates" ${CMAKE_MODULE_PATH})
     include(CPack)
+    cpack_add_component(core
+        DISPLAY_NAME "Aerion DAW"
+        DESCRIPTION "The DAW itself. Tempo, key and chord detection are part of it."
+        REQUIRED)
+    cpack_add_component(local_ai
+        DISPLAY_NAME "Local AI"
+        DESCRIPTION "Convert to MIDI and Separate Stems, with their models (about 170 MB). Runs only on this computer and only when you use it; your audio never leaves it."
+        DISABLED)
+    cpack_add_component(plugins_aetheris
+        DISPLAY_NAME "Aetheris Plugin Suite"   # longer names are cut off in the list
+        DESCRIPTION "Aethos Studio's own plugins. Coming later: not available yet."
+        DISABLED REQUIRED)
 endif()
 
 if (APPLE)

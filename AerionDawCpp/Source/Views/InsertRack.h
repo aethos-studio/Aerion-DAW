@@ -776,6 +776,13 @@ private:
 
     std::map<tracktion::EditItemID, std::unique_ptr<juce::Component>> editors;   // plugin windows in the bar
     std::map<tracktion::EditItemID, juce::int64> fitRequests;   // what each was last fitted for
+    // While the bar is being resized, plugin windows are not fitted, made or
+    // dropped: heavy plugin windows take long to redraw at a new size and to
+    // open, and a drag would do that many times a second. They catch up once
+    // the height has stayed put for kSettleMs.
+    static constexpr double kSettleMs = 250.0;
+    int lastRoomH = -1;
+    double roomChangedAt = 0.0;
     std::set<tracktion::EditItemID> failedEditors;              // no window to show: knobs
     std::set<tracktion::EditItemID> lentAway;                   // shown by another view
 
@@ -1043,6 +1050,15 @@ private:
         const bool isFrozen = frozen (track);
         const int addW = plugins.isEmpty() ? 200 : kAddSlotW;
 
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (editorRoomH != lastRoomH)
+        {
+            // The first layout of a bar is not a resize.
+            roomChangedAt = lastRoomH < 0 ? 0.0 : now;
+            lastRoomH = editorRoomH;
+        }
+        const bool settling = live && now - roomChangedAt < kSettleMs;
+
         // Every plugin, side by side; the row scrolls when the chain is wider than the bar.
         int x = kPad;
 
@@ -1071,8 +1087,8 @@ private:
                 if (canEdit)
                 {
                     w = kMinSlotW;
-                    if (lentAway.count (id) == 0)
-                        dropEditor (id);
+                    if (lentAway.count (id) == 0 && ! settling)
+                        dropEditor (id);   // while resizing it only hides
                 }
             }
             else if (canEdit)
@@ -1088,6 +1104,21 @@ private:
                 {
                     dropEditor (id, false);
                     s.kind = SlotKind::elsewhere;
+                }
+                else if (settling)
+                {
+                    // Mid-resize: a window that already fits stays as it is;
+                    // otherwise the live strip until the height settles.
+                    const auto it = editors.find (id);
+                    if (it != editors.end() && it->second->getHeight() <= editorRoomH)
+                    {
+                        s.kind = SlotKind::editor;
+                        w = juce::jmax (kMinSlotW, it->second->getWidth() + 2 * kEditorInset);
+                    }
+                    else
+                    {
+                        s.kind = SlotKind::strip;
+                    }
                 }
                 else if (auto* e = getOrCreateEditor (*p))
                 {
@@ -1146,6 +1177,9 @@ private:
                 e->setVisible (false);
             }
         }
+
+        if (settling)
+            needsLayout = true;   // the timer lays out again until the height settles
 
         repaintAll();
         scheduleProxySync();

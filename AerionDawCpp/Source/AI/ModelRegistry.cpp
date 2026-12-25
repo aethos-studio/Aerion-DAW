@@ -53,8 +53,8 @@ namespace Aerion::AI
     //==============================================================================
     static juce::String notIncludedMessage (const ModelInfo& m)
     {
-        return m.feature + " needs the " + m.name + " model, which comes with Aerion, but this copy "
-               "of Aerion does not have it. Reinstall Aerion to get it back.";
+        return m.feature + " needs the " + m.name + " model, which comes with Local AI. Local AI is "
+               "not installed: run the Aerion DAW installer again (Reinstall) and tick Local AI.";
     }
 
     juce::String describe (ModelStatus s)

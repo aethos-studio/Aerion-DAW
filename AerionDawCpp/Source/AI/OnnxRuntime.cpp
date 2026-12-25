@@ -129,7 +129,46 @@ namespace Aerion::AI
     //==============================================================================
     int OnnxSession::defaultThreadCount()
     {
-        return juce::jmax (1, juce::SystemStats::getNumPhysicalCpus() - 2);
+        // One per physical core: the threads run below normal priority (see
+        // below), so audio and the UI still come first, and more than the
+        // physical cores is no faster (8 cores: 6 threads 2.6 s a stem segment,
+        // 8 threads 2.3 s, 12 or 16 threads 2.4-2.5 s). Small machines keep one
+        // core free.
+        const int cores = juce::SystemStats::getNumPhysicalCpus();
+        return juce::jmax (1, cores > 4 ? cores : cores - 1);
+    }
+
+    namespace
+    {
+        /** ONNX Runtime's worker threads, made by Aerion so they run at low
+            priority: a model run never takes CPU from the audio or the UI. */
+        struct PoolThread final : public juce::Thread
+        {
+            PoolThread (OrtThreadWorkerFn f, void* p) : juce::Thread ("Aerion Local AI pool"), fn (f), param (p) {}
+            void run() override   { fn (param); }
+            OrtThreadWorkerFn fn;
+            void* param;
+        };
+
+        OrtCustomThreadHandle createPoolThread (void*, OrtThreadWorkerFn fn, void* param)
+        {
+            auto* t = new PoolThread (fn, param);
+            if (! t->startThread (juce::Thread::Priority::low))
+            {
+                delete t;
+                return nullptr;
+            }
+            return reinterpret_cast<OrtCustomThreadHandle> (t);
+        }
+
+        void joinPoolThread (OrtCustomThreadHandle handle)
+        {
+            auto* t = reinterpret_cast<PoolThread*> (const_cast<OrtCustomHandleType*> (handle));
+            if (t == nullptr)
+                return;
+            t->waitForThreadToExit (-1);   // ONNX Runtime has told it to finish
+            delete t;
+        }
     }
 
     OnnxSession::OnnxSession (const juce::File& modelFile, int intraOpThreads)
@@ -141,6 +180,12 @@ namespace Aerion::AI
         Ort::SessionOptions options;
         options.SetIntraOpNumThreads (juce::jmax (1, intraOpThreads));
         options.SetInterOpNumThreads (1);
+        // Waiting pool threads sleep instead of spinning: as fast for these
+        // models, and about a quarter less CPU (HTDemucs, 6 threads: 15.7 s of
+        // CPU a segment spinning, 12.0 s not).
+        options.AddConfigEntry ("session.intra_op.allow_spinning", "0");
+        options.SetCustomCreateThreadFn (createPoolThread);
+        options.SetCustomJoinThreadFn (joinPoolThread);
         options.SetGraphOptimizationLevel (GraphOptimizationLevel::ORT_ENABLE_ALL);
         // The CPU arena and memory-pattern planning keep every buffer a run has
         // ever needed. Without them HTDemucs peaks at about half the memory

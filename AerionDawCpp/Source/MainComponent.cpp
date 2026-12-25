@@ -852,7 +852,13 @@ MainComponent::MainComponent()
     tabPianoRoll.onClick = [this] { showPianoRollTab (true); };
 
     timeline.onAnalyseClip  = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
+    timeline.localAIInstalled = ModelManagerWindow::runtimeProblem().isEmpty();
     inspector.onAnalyseClip = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
+    audioEngine.knownClipTempo = [this] (tracktion::WaveAudioClip& clip)
+    {
+        auto t = clipAnalysis.cachedTempo (clip);
+        return t && t->sure ? t->bpm : 0.0;   // an unsure tempo would stretch the clip wrongly
+    };
     inspector.clipAnalysisSummary = [this] (tracktion::WaveAudioClip& clip)
     {
         std::pair<juce::String, juce::String> known;
@@ -1568,6 +1574,19 @@ void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& re
         for (double choice : { bpm, bpm / 2.0, bpm * 2.0 })
             if (choice >= 20.0 && choice <= 999.0)
                 addChoice ("Set " + text (choice) + " BPM", [this, choice] { audioEngine.applyDetectedTempo (choice); });
+
+        // Or the other way round: the clip follows the project tempo, now and when it changes.
+        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), result.clipID));
+        if (wave != nullptr && result.tempo.sure && ! wave->getAutoTempo())
+            addChoice ("Follow Project Tempo", [this, id = result.clipID, fileBpm = result.tempo.bpm]
+            {
+                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), id)))
+                {
+                    audioEngine.matchClipToProjectTempo (*w, fileBpm);
+                    timeline.repaint();
+                    inspector.repaint();
+                }
+            });
     }
     else
     {

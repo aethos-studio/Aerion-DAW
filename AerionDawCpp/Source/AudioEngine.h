@@ -227,7 +227,14 @@ public:
     static constexpr float  kMinClipPitchSemitones = -48.0f;
     static constexpr float  kMaxClipPitchSemitones =  48.0f;
 
+    /** Follow Tempo on or off. Turned on for a clip whose file tempo is known
+        (knownClipTempo, from Detect Tempo), its beats are counted at that tempo,
+        as matchClipToProjectTempo: the clip plays at the project tempo and
+        follows every later tempo change. Otherwise the clip keeps the speed it
+        plays at now, taken as the project tempo. */
     void setClipAutoTempo      (tracktion::WaveAudioClip& clip, bool followTempo);
+    /** The tempo of a clip's audio file if it is known, else 0. Set by MainComponent. */
+    std::function<double (tracktion::WaveAudioClip&)> knownClipTempo;
     /** Follow Tempo for a loop whose own tempo is known (detected): its beats
         are counted at `sourceBpm`, so it plays in time with the project. A clip
         that plays its whole file is resized to the loop's length at the

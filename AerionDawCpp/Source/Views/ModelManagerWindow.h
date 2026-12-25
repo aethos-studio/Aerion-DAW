@@ -36,6 +36,13 @@ public:
         if (closed) closed();   // the owner deletes this window
     }
 
+    /** Local AI is a choice in the Windows installer, unticked unless chosen. */
+    static juce::String notInstalledMessage()
+    {
+        return "Local AI is not installed. To add it, run the Aerion DAW installer again "
+               "and tick Local AI on the Components page.";
+    }
+
     /** Why Local AI cannot run here, found without loading ONNX Runtime;
         empty when it should work. */
     static juce::String runtimeProblem()
@@ -49,7 +56,7 @@ public:
         if (OnnxRuntime::isLoaded())
             return OnnxRuntime::load().available ? juce::String() : OnnxRuntime::load().error;
         if (! OnnxRuntime::expectedLibrary().existsAsFile())
-            return "The ONNX Runtime library is missing. Reinstall Aerion to use Local AI.";
+            return notInstalledMessage();
         return {};
        #endif
     }
@@ -323,7 +330,7 @@ public:
                 const bool absent = ! ok && ! canDownload (row.id);   // bundled, but not in this copy
                 g.setColour (ok ? Theme::meterGreen : absent ? Theme::meterYellow : Theme::textMuted);
                 g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-                g.drawText (absent ? juce::String ("NOT IN THIS COPY OF AERION. REINSTALL TO GET IT BACK")
+                g.drawText (absent ? juce::String ("NOT INSTALLED. RUN THE INSTALLER AND TICK LOCAL AI")
                                    : Aerion::AI::describe (st).toUpperCase(),
                             line3, juce::Justification::centredLeft, true);
             }

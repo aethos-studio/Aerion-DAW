@@ -4092,6 +4092,14 @@ void AudioEngineManager::setClipAutoTempo (te::WaveAudioClip& clip, bool followT
     if (clip.getAutoTempo() == followTempo)
         return;
 
+    if (followTempo && knownClipTempo != nullptr)
+        if (const double fileBpm = knownClipTempo (clip); fileBpm > 0.0)
+        {
+            matchClipToProjectTempo (clip, fileBpm);
+            broadcastChange();
+            return;
+        }
+
     if (edit != nullptr)
         edit->getUndoManager().beginNewTransaction (followTempo ? "Enable Follow Tempo" : "Disable Follow Tempo");
 
