@@ -848,7 +848,7 @@ if (WIN32)
     # Installer + uninstaller icon: AerionInstaller.nsh defines them (see above).
     set(CPACK_NSIS_INSTALLED_ICON_NAME "Aerion DAW.exe")
 
-    # What the installer offers. Local AI is opt-in: unticked unless this
+    # What the installer offers. Refract (local AI) is opt-in: unticked unless this
     # computer chose it before (AerionComponents.nsh remembers the choice
     # across updates). Aetheris is listed, greyed out, until it exists. Only
     # these components are packaged, so nothing else a sub-project installs
@@ -883,8 +883,8 @@ if (WIN32)
         DESCRIPTION "The DAW itself. Tempo, key and chord detection are part of it."
         REQUIRED)
     cpack_add_component(local_ai
-        DISPLAY_NAME "Local AI"
-        DESCRIPTION "Convert to MIDI and Separate Stems, with their models (about 170 MB). Runs only on this computer and only when you use it; your audio never leaves it."
+        DISPLAY_NAME "Refract"   # Aerion's local AI tools; AerionComponents.nsh finds the section by this name
+        DESCRIPTION "Convert to MIDI and Separate Stems, with machine-learning models that run only on this computer and only when you use them (about 170 MB). Your audio never leaves it."
         DISABLED)
     cpack_add_component(plugins_aetheris
         DISPLAY_NAME "Aetheris Plugin Suite"   # longer names are cut off in the list

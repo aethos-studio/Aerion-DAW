@@ -358,7 +358,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <li><a href="#mixing">Mixing</a></li>
       <li><a href="#automation">Automation</a></li>
       <li><a href="#freeze">Freezing tracks</a></li>
-      <li><a href="#analysis">Analysis &amp; Local AI</a></li>
+      <li><a href="#analysis">Analysis &amp; Refract</a></li>
       <li><a href="#export">Exporting</a></li>
       <li><a href="#customise">Customising Aerion</a></li>
       <li><a href="#access">Accessibility</a></li>
@@ -410,9 +410,11 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ol class="steps">
     <li>Run the downloaded <code>.exe</code>.</li>
     <li>Windows SmartScreen shows <em>“Windows protected your PC”</em>. The installer is signed by Aethos Studio, but with its own certificate rather than one bought from a certificate authority, so Windows doesn't know the publisher yet. Click <span class="ui">More info</span>, then <span class="ui">Run anyway</span>.</li>
-    <li>Follow the installer. It adds Aerion DAW to the Start menu and installs the Visual C++ runtime it needs.</li>
+    <li>Follow the installer. Accept the licence: Aerion is free software under the GNU GPL version 3.</li>
+    <li>On the <span class="ui">Choose Components</span> page, tick <span class="ui">Refract</span> if you want Convert to MIDI and Separate Stems (about 170 MB more). It is off unless you chose it before. <span class="ui">Aerion DAW</span> is always installed, with tempo, key and chord detection; <span class="ui">Aetheris Plugin Suite</span> is greyed out because it isn't available yet.</li>
+    <li>The installer adds Aerion DAW to the Start menu and installs the Visual C++ runtime it needs. Leave <span class="ui">Open Aerion DAW</span> ticked on the last page to start Aerion.</li>
   </ol>
-  <p>Installing over an older version offers to remove the old one first; your projects and settings are kept. If Aerion is still open, the installer waits for it to close, and asks you to close it if it stays open.</p>
+  <p>Installing over an older version offers to remove the old one first; your projects and settings are kept, and so is your Refract choice, also for updates from inside Aerion. To add or remove Refract later, run the installer again. If Aerion is still open, the installer waits for it to close, and asks you to close it if it stays open.</p>
 
   <h3>macOS</h3>
   <ol class="steps">
@@ -741,13 +743,14 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Gain Envelope</strong> (<span class="ui">GAIN ENV</span> in the Inspector, or <span class="ui">Show Gain Envelope</span> in the clip's right-click menu) draws a real-time gain curve (−60 to +24 dB) directly over the clip's waveform. <strong>Double-click</strong> inside the clip to add a point (or double-click an existing point to reset it to 0 dB), <strong>drag</strong> points to shape the level (hold <kbd>Shift</kbd> for fine steps), and <strong>right-click</strong> a point to remove it. <span class="ui">Clear Gain Envelope</span> removes every point. The envelope moves and copies with the clip, and works on reversed and warped clips alike.</li>
     <li><strong>Normalise</strong> sets the clip gain so the loudest peak in the clip reaches −0.1 dB.</li>
     <li><strong>Reverse</strong> plays the clip backwards. Choose it again to play it forwards.</li>
+    <li><strong>Mute Clip</strong> silences the clip without removing it; a muted clip is drawn faded. Choose it again to hear the clip. Separate Stems mutes the clip it separates.</li>
   </ul>
   <p>None of these change your audio files, and all can be undone. The waveform grows or shrinks with the gain, and is drawn backwards for a reversed clip.</p>
 
   <h3>Time-stretching, Follow Tempo, pitch, speed and warp markers</h3>
   <p>Audio clips can stretch in time and shift in pitch independently:</p>
   <ul>
-    <li><strong>Follow Tempo</strong> (<span class="ui">FOLLOW</span> in the Inspector, or <span class="ui">Follow Tempo</span> in the clip menu) locks the clip to the song's tempo map, so changing the tempo stretches or compresses the audio without changing its pitch.</li>
+    <li><strong>Follow Tempo</strong> (<span class="ui">FOLLOW</span> in the Inspector, or <span class="ui">Follow Tempo</span> in the clip menu) locks the clip to the song's tempo map, so changing the tempo stretches or compresses the audio without changing its pitch. If <span class="ui">Detect Tempo</span> has found the clip's tempo, the clip is stretched to the project tempo at once and follows every later change. Otherwise Aerion takes the speed the clip plays at as the project tempo.</li>
     <li><strong>Pitch</strong> shifts the clip up or down by up to 48 semitones without changing its length. Drag the <span class="ui">Pitch</span> bar in the Inspector (hold <kbd>Shift</kbd> for tenths of a semitone), or pick an interval or <span class="ui">Set Pitch…</span> from the clip's <span class="ui">Pitch</span> submenu.</li>
     <li><strong>Speed</strong> plays the clip from 0.25× (quarter speed) to 4.00× (four times as fast) while keeping its pitch, resizing the clip on the timeline to match (available whenever Follow Tempo is off).</li>
     <li><strong>Warp Audio</strong> (<span class="ui">WARP</span> in the Inspector, or <span class="ui">Warp Audio</span> in the clip menu) lets you nudge individual hits inside an audio clip without cutting it. Detected transients appear as faint vertical ticks across the waveform. <strong>Double-click</strong> the clip (or its top band when the Gain Envelope is also shown) to drop a warp marker — snapping to a nearby transient unless <kbd>Shift</kbd> is held — then <strong>drag</strong> the marker left or right to stretch the audio on either side (snapping to the beat grid when Snap is on). <strong>Right-click</strong> or <kbd>Alt</kbd>-click a marker to remove it, or choose <span class="ui">Reset Warp Markers</span> to clear them all.</li>
@@ -838,7 +841,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Record</strong> from a MIDI keyboard on an armed MIDI track (see <a href="#recording">Recording</a>).</li>
     <li><strong>Double-click</strong> an empty spot on a MIDI track to create a 2-bar MIDI clip there.</li>
     <li><strong>Import a MIDI file</strong> (<code>.mid</code>): drag it onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio File…</span>. Dropped on a MIDI track, its notes land there; otherwise Aerion adds a MIDI track. A file with several parts gets one track per part, named after them. The notes follow the project's tempo, not the file's.</li>
-    <li><strong>Convert an audio clip</strong> into notes with <span class="menu">Analyse › Convert to MIDI…</span> (see <a href="#analysis">Analysis &amp; Local AI</a>).</li>
+    <li><strong>Convert an audio clip</strong> into notes with <span class="menu">Analyse › Convert to MIDI…</span> (see <a href="#analysis">Analysis &amp; Refract</a>).</li>
   </ul>
   <p><strong>Double-click a MIDI clip</strong> to open it in the Piano Roll, in the bottom panel, or select a track and click the <span class="ui">PIANO ROLL</span> tab: it opens the clip under the playhead, or the track's first clip. On a MIDI track with no clip yet, <span class="ui">NEW MIDI CLIP</span> makes a one-bar clip at the playhead. The Piano Roll's <span class="ui">DETACH</span> button moves the Piano Roll into its own window. A white line shows the playhead, and with Follow Playback on the Piano Roll keeps it in view (see <a href="#transport">Transport &amp; navigation</a>).</p>
 
@@ -1088,13 +1091,13 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 <!-- 16 -->
 <section class="chapter" id="analysis">
   <div class="eyebrow">Chapter 16</div>
-  <h2>Analysis &amp; Local AI</h2>
-  <p class="intro">Aerion can find a clip's tempo, key and chords, turn a recording into MIDI notes, and split a mix into vocals, drums, bass and the rest. Everything runs on your computer: the models come with Aerion, nothing is downloaded, and your audio never leaves your computer. Nothing runs until you ask for it, and Aerion uses no processor time for AI while it is idle. Aerion makes no music for you.</p>
+  <h2>Analysis &amp; Refract</h2>
+  <p class="intro">Aerion can find a clip's tempo, key and chords, turn a recording into MIDI notes, and split a mix into vocals, drums, bass and the rest. Everything runs on your computer: nothing is downloaded, and your audio never leaves your computer. Tempo, key and chord detection are part of Aerion. Convert to MIDI and Separate Stems use machine-learning models that come with <strong>Refract</strong>, Aerion's local AI tools: on Windows it is an optional part of the installer that you tick if you want it (see <a href="#install">Installing</a>); on macOS it is always included. Nothing runs until you ask for it, and Aerion uses no processor time for AI while it is idle. Aerion makes no music for you.</p>
 
-  <p>Right-click a clip and open <span class="menu">Analyse</span>. On an audio clip it offers all five tools below; on a MIDI clip, <span class="ui">Detect Key</span> and <span class="ui">Detect Chords</span>, read straight from its notes. Each tool works on the part of the file the clip plays, and follows the clip's pitch and speed. Results are kept with the audio file, so asking again is instant. In a saved project they are stored in the project's <code>Analysis</code> folder. Each tool can also have a key of its own (see <a href="#customise">Customising Aerion</a>).</p>
+  <p>Right-click a clip and open <span class="menu">Analyse</span>. On an audio clip it offers all five tools below (Convert to MIDI and Separate Stems only with Refract installed); on a MIDI clip, <span class="ui">Detect Key</span> and <span class="ui">Detect Chords</span>, read straight from its notes. Each tool works on the part of the file the clip plays, and follows the clip's pitch and speed. Results are kept with the audio file, so asking again is instant. In a saved project they are stored in the project's <code>Analysis</code> folder. Each tool can also have a key of its own (see <a href="#customise">Customising Aerion</a>).</p>
 
   <h3>Detect Tempo</h3>
-  <p>Finds the tempo of an audio clip. You can also click <span class="ui">TEMPO</span> in the Inspector's <span class="ui">CLIP</span> section. Aerion shows the tempo it found next to the project's, with buttons to set the project to it, or to half or double it: detection can land on half or double the tempo you hear. Setting the tempo is one undo step. A clip that follows the project tempo is measured at the speed it plays at.</p>
+  <p>Finds the tempo of an audio clip. You can also click <span class="ui">TEMPO</span> in the Inspector's <span class="ui">CLIP</span> section. Aerion shows the tempo it found next to the project's, with buttons to set the project to it, or to half or double it: detection can land on half or double the tempo you hear. Setting the tempo is one undo step. Or go the other way: <span class="ui">Follow Project Tempo</span> stretches the clip to the project's tempo, and it keeps following when you change the tempo. A clip that follows the project tempo is measured at the speed it plays at.</p>
   <p>When you drop in a short loop (under 30 seconds) whose tempo differs from the project's, the toolbar suggests <span class="ui">FOLLOW TEMPO</span>; click it to make the loop play in time with the project. Turn this off with <span class="menu">Audio › Suggest Tempo for Imported Loops</span>.</p>
 
   <h3>Detect Key</h3>
@@ -1114,11 +1117,11 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>The preview changes as you move the sliders, without listening again. <span class="ui">CREATE MIDI TRACK</span> adds a MIDI track under the clip's track, with the notes in place; one undo removes it. Give the new track an instrument to hear it. It works best on one instrument at a time; for a full mix, separate the stems first.</p>
 
   <h3>Separate Stems</h3>
-  <p>Splits an audio clip into four stems: <span class="ui">Vocals</span>, <span class="ui">Drums</span>, <span class="ui">Bass</span> and <span class="ui">Other</span>, with the HTDemucs model. It runs in the background, with progress and <span class="ui">Cancel</span> in the toolbar, so you can keep working; a 3-minute song takes about a minute and a half on a recent computer. When it's done, Aerion adds a folder track named after the clip under its track, with one track per stem, exactly in time with the original. The original clip is muted, not deleted. One undo removes everything it added; Cancel leaves nothing behind.</p>
+  <p>Splits an audio clip into four stems: <span class="ui">Vocals</span>, <span class="ui">Drums</span>, <span class="ui">Bass</span> and <span class="ui">Other</span>, with the HTDemucs model. It runs in the background, with progress and <span class="ui">Cancel</span> in the toolbar, so you can keep working; a 3-minute song takes under a minute and a half on a recent computer. It runs at low priority, so playback and the interface come first. When it's done, Aerion adds a folder track named after the clip under its track, with one track per stem, exactly in time with the original. The original clip is muted, not deleted: right-click it and choose <span class="ui">Mute Clip</span> to hear it again. One undo removes everything it added; Cancel leaves nothing behind.</p>
   <p>Separating needs about 3 GB of free memory. On a computer with less, Aerion warns you first. The stems are kept as WAV files, so separating the same clip again is instant.</p>
 
   <h3>The models</h3>
-  <p><span class="menu">Audio › Local AI Models…</span> lists the models Aerion uses, with their size and licence: Basic Pitch (Apache 2.0, Spotify) for Convert to MIDI and HTDemucs (MIT, Meta) for Separate Stems. Both show <span class="ui">INCLUDED</span>: they are installed with Aerion and work without a network. Local AI runs on Windows and on Macs with Apple silicon.</p>
+  <p><span class="menu">Audio › Refract Models…</span> lists the models Aerion uses, with their size and licence: Basic Pitch (Apache 2.0, Spotify) for Convert to MIDI and HTDemucs (MIT, Meta) for Separate Stems. With Refract installed, both show <span class="ui">INCLUDED</span>: they work without a network. Without it, the window says Refract is not installed: run the installer again and tick <span class="ui">Refract</span>. Refract runs on Windows and on Macs with Apple silicon.</p>
 </section>
 
 <!-- 17 -->
@@ -1359,7 +1362,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>No CLAP or VST2 plugins, and no Linux version.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
     <li><strong>The Cloud tab</strong> in the Browser is a placeholder and doesn't do anything yet.</li>
-    <li><strong>Local AI</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only.</li>
+    <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only.</li>
     <li><strong>Installer warnings:</strong> the Windows installer is signed with Aethos Studio's own certificate and the macOS app isn't signed yet, so both systems warn when you install (see <a href="#install">Installing</a>).</li>
     <li><strong>The Mac menu bar, shortcuts, trackpad gestures and in-place zip updater are new</strong> and have had limited testing on real Macs.</li>
   </ul>

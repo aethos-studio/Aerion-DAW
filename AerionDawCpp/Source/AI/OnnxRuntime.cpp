@@ -51,7 +51,7 @@ namespace Aerion::AI
             status.library = OnnxRuntime::expectedLibrary();
 
            #if JUCE_MAC && ! JUCE_ARM
-            status.error = "Local AI needs a Mac with Apple silicon.";
+            status.error = "Refract needs a Mac with Apple silicon.";
             return;
            #endif
 
@@ -243,7 +243,7 @@ namespace Aerion::AI
 
     const RuntimeStatus& OnnxRuntime::load()
     {
-        static const RuntimeStatus off { false, {}, "This build of Aerion has no Local AI.", {} };
+        static const RuntimeStatus off { false, {}, "This build of Aerion has no Refract.", {} };
         return off;
     }
 

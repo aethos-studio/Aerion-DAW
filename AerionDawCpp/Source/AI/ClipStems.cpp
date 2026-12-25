@@ -135,7 +135,7 @@ namespace Aerion::AI
         result.files = written;
        #else
         juce::ignoreUnused (model, cache, progress);
-        result.error = "This build of Aerion has no Local AI.";
+        result.error = "This build of Aerion has no Refract.";
        #endif
     }
 

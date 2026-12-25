@@ -16,7 +16,7 @@ class ModelManagerWindow : public juce::DocumentWindow
 {
 public:
     ModelManagerWindow (Aerion::AI::ModelRegistry& registry, std::function<void()> onClosed)
-        : DocumentWindow ("Local AI Models", Theme::bgPanel, DocumentWindow::closeButton),
+        : DocumentWindow ("Refract Models", Theme::bgPanel, DocumentWindow::closeButton),
           closed (std::move (onClosed))
     {
         setUsingNativeTitleBar (false);
@@ -36,11 +36,11 @@ public:
         if (closed) closed();   // the owner deletes this window
     }
 
-    /** Local AI is a choice in the Windows installer, unticked unless chosen. */
+    /** Refract (Aerion's name for its local AI tools) is a choice in the Windows installer, unticked unless chosen. */
     static juce::String notInstalledMessage()
     {
-        return "Local AI is not installed. To add it, run the Aerion DAW installer again "
-               "and tick Local AI on the Components page.";
+        return "Refract is not installed. To add it, run the Aerion DAW installer again "
+               "and tick Refract on the Components page.";
     }
 
     /** Why Local AI cannot run here, found without loading ONNX Runtime;
@@ -49,9 +49,9 @@ public:
     {
         using Aerion::AI::OnnxRuntime;
         if (! OnnxRuntime::isCompiledIn())
-            return "This build of Aerion has no Local AI.";
+            return "This build of Aerion has no Refract.";
        #if JUCE_MAC && ! JUCE_ARM
-        return "Local AI needs a Mac with Apple silicon.";
+        return "Refract needs a Mac with Apple silicon.";
        #else
         if (OnnxRuntime::isLoaded())
             return OnnxRuntime::load().available ? juce::String() : OnnxRuntime::load().error;
@@ -242,7 +242,7 @@ public:
 
             g.setColour (Theme::textMuted);
             g.setFont (Theme::uiSize (12.0f).withStyle (juce::Font::bold));
-            g.drawText ("LOCAL AI MODELS", b.removeFromTop (28), juce::Justification::centredLeft);
+            g.drawText ("REFRACT MODELS", b.removeFromTop (28), juce::Justification::centredLeft);
 
             const auto problem = runtimeProblem();
             g.setFont (Theme::uiSize (11.0f));
@@ -330,7 +330,7 @@ public:
                 const bool absent = ! ok && ! canDownload (row.id);   // bundled, but not in this copy
                 g.setColour (ok ? Theme::meterGreen : absent ? Theme::meterYellow : Theme::textMuted);
                 g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-                g.drawText (absent ? juce::String ("NOT INSTALLED. RUN THE INSTALLER AND TICK LOCAL AI")
+                g.drawText (absent ? juce::String ("NOT INSTALLED. RUN THE INSTALLER AND TICK REFRACT")
                                    : Aerion::AI::describe (st).toUpperCase(),
                             line3, juce::Justification::centredLeft, true);
             }

@@ -14,7 +14,7 @@
 
 Aerion is a **working alpha DAW**, not a demo shell. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–6 — editing, mixing, recording, project workflow, polish & stability, and complete core — are complete in **v0.5.5 Alpha**. Aerion works with your own instrument and effect plugins; it doesn't ship built-in ones.
 
-Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection, audio-to-MIDI and stem separation. **Aerion's AI pledge:** every AI feature runs on your computer and only when you ask for it. The models come with Aerion, so nothing is downloaded and your audio never leaves your computer. No generative music, no credits or subscription, no background CPU use when idle. Cloud project sync is still scaffolding only.
+Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection, audio-to-MIDI and stem separation. **Aerion's AI pledge:** every AI feature runs on your computer and only when you ask for it. **Refract**, Aerion's local AI tools (Convert to MIDI and Separate Stems), is opt-in: the Windows installer offers it as a component you tick (on macOS it is always included). Its models come in the installer, so nothing is downloaded and your audio never leaves your computer. No generative music, no credits or subscription, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
 ---
 
@@ -38,7 +38,8 @@ Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection
 - **Detect Chords**: every common chord type, inversions as slash chords, written as markers on the ruler
 - **Convert to MIDI** with Spotify's Basic Pitch: live preview, sensitivity and shortest-note controls, pitch bends
 - **Separate Stems** into vocals, drums, bass and other with HTDemucs, as time-aligned tracks in a folder, all undoable
-- Runs on [ONNX Runtime](https://onnxruntime.ai) on the CPU; models ship in the installer; results are cached per audio file
+- Runs on [ONNX Runtime](https://onnxruntime.ai) on the CPU, at low priority; results are cached per audio file
+- Convert to MIDI and Separate Stems come with **Refract**, an opt-in component of the Windows installer (always included on macOS); tempo, key and chord detection are always there
 
 ### Record
 
@@ -78,7 +79,7 @@ Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection
 | Platform | Status |
 |---|---|
 | **Windows 11 / 10 (x64)** | Primary development and daily-use target. Visual Studio 2022 + MSVC. |
-| **macOS** | Secondary. Built and packaged via GitHub Actions (universal ARM64 + Intel DMG). Local AI features need Apple silicon. |
+| **macOS** | Secondary. Built and packaged via GitHub Actions (universal ARM64 + Intel DMG). Refract needs Apple silicon. |
 | **Linux** | Not a supported product target. Engine code has ALSA/JACK hooks via JUCE, but there is no Linux installer or CI preset on `main`. |
 
 ---
@@ -147,7 +148,7 @@ Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection
 | Tests | Smoke tests for `ProjectData`, `AerionKeymap`, `AudioEngineManager` (incl. plugin settings, track heights, clip gain / reverse and sidechain sources through save and load, normalise, templates, master inserts, automation override), graphics engine choice, UI size, plugin fault handling (processing and saving) and dialogs; `AerionBench --verify` (pixel checks, fader drags, accessibility) runs in CI at 100 % and 125 % UI size and passed on Windows and macOS for v0.4.0; `AerionBench --audio` measures the audio side |
 | Packaging | Windows NSIS and macOS DMG; production signing and notarization wait on paid certificates (the workflow runs them once the secrets are added) |
 | Accessibility | Mixer, Transport, Toolbar, Inspector and track headers; Timeline clips and Piano Roll notes not yet |
-| Local AI | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
+| Local AI (Refract) | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
 | Cloud | Google Drive client has placeholder OAuth credentials |
 
 ---

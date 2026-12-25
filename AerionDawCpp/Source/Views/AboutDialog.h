@@ -88,7 +88,7 @@ public:
                 "Audio I/O routed through ASIO, WASAPI, DirectSound,\n"
                 "CoreAudio, ALSA, JACK and WinRT MIDI.\n"
                 "Time-stretching by SoundTouch (LGPL 2.1, Olli Parviainen).\n"
-                "Local AI runs on ONNX Runtime (MIT, Microsoft).\n"
+                "Refract runs on ONNX Runtime (MIT, Microsoft).\n"
                 "Convert to MIDI uses Basic Pitch (Apache 2.0, Spotify).\n"
                 "Separate Stems uses HTDemucs (MIT, Meta).",
                 creditRow.getX(), (int) creditRow.getY() + 10,

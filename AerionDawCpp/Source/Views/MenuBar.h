@@ -642,7 +642,7 @@ private:
         m.addItem (8, "Control Surfaces...");
         m.addItem (11, "Timecode and Sync...");
         m.addSeparator();
-        m.addItem (9, "Local AI Models...");
+        m.addItem (9, "Refract Models...");
         m.addItem (10, "Suggest Tempo for Imported Loops", true, suggestLoopTempo);
         return m;
     }

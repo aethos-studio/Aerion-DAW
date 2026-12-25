@@ -171,7 +171,7 @@ namespace Aerion::AI
         result.activations = std::make_shared<const BasicPitch::Activations> (std::move (a));
        #else
         juce::ignoreUnused (model);
-        result.error = "This build of Aerion has no Local AI.";
+        result.error = "This build of Aerion has no Refract.";
        #endif
     }
 

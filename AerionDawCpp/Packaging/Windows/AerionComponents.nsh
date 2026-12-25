@@ -1,14 +1,15 @@
 ; The installer's components (CMakeLists.txt, cpack_add_component):
 ;   Aerion DAW                             always installed
-;   Local AI                               opt-in: unticked on a first install
+;   Refract                                opt-in: unticked on a first install
 ;   Aetheris Plugin Suite                  greyed out, coming later: nothing to install yet
 ;
 ; CPack remembers a component choice in the uninstall registry key, but an
 ; update first runs the old version's uninstaller, which deletes that key. So
-; Aerion keeps its own record: whether this computer chose Local AI. It ticks
-; Local AI again for an update, interactive (before the first page) or silent
-; (the updater in Aerion runs the installer with /S), and is written at the end
-; of every install.
+; Aerion keeps its own record: whether this computer chose Refract (Aerion's
+; local AI tools: Convert to MIDI, Separate Stems). It ticks Refract again for
+; an update, interactive (before the first page) or silent (the updater in
+; Aerion runs the installer with /S), and is written at the end of every
+; install. The registry value keeps its first name, LocalAI.
 ;
 ; CPack puts this file at the top level of the script (CPACK_NSIS_DEFINES),
 ; before Sections.nsh and before the component sections: so the section is
@@ -19,7 +20,7 @@
 Var AerionLocalAISection
 Var AerionChoicesApplied
 
-; Sets $AerionLocalAISection to the index of the "Local AI" section, or -1.
+; Sets $AerionLocalAISection to the index of the "Refract" section, or -1.
 Function AerionFindLocalAI
   Push $0
   Push $1
@@ -29,7 +30,7 @@ aerion_find_section:
   ClearErrors
   SectionGetText $0 $1
   IfErrors aerion_find_section_done   ; past the last section
-  StrCmp $1 "Local AI" 0 +3
+  StrCmp $1 "Refract" 0 +3          ; DISPLAY_NAME in CMakeLists.txt
     StrCpy $AerionLocalAISection $0
     Goto aerion_find_section_done
   IntOp $0 $0 + 1
@@ -39,7 +40,7 @@ aerion_find_section_done:
   Pop $0
 FunctionEnd
 
-; Ticks Local AI if this computer chose it before. Once per run.
+; Ticks Refract if this computer chose it before. Once per run.
 Function AerionApplyComponentChoices
   StrCmp $AerionChoicesApplied 1 aerion_apply_done
   StrCpy $AerionChoicesApplied 1
@@ -76,7 +77,7 @@ FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_PRE AerionApplyComponentChoices
 
 ; Silent (updates): this hidden section is the script's first, so it runs
-; before the Local AI section is installed or skipped.
+; before the Refract section is installed or skipped.
 Section "-Aerion component choices"
   IfSilent 0 +2
     Call AerionApplyComponentChoices
