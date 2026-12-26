@@ -171,18 +171,45 @@ MixdownExportJob::MixdownExportJob (te::Engine& e,
 MixdownExportJob::~MixdownExportJob()
 {
     // Cancel and join the render thread before destroying renderEditCopy.
-    // The order is important: renderHandle must be destroyed before renderEditCopy.
-    if (renderHandle)
-    {
-        renderHandle->cancel();
-        renderHandle.reset();
-    }
+    // The order is important: renderThread must be destroyed before renderEditCopy.
+    renderThread.reset();
+}
+
+MixdownExportJob::RenderThread::RenderThread (const te::Renderer::Parameters& params, Finished f)
+    : juce::Thread ("Aerion render"),
+      renderStatus (std::make_unique<te::Edit::ScopedRenderStatus> (*params.edit, false)),   // must not reallocate: released off the message thread
+      task (te::render_utils::createRenderTask (params, {}, &progress, nullptr)),
+      finished (std::move (f))
+{
+}
+
+MixdownExportJob::RenderThread::~RenderThread()
+{
+    // Only here is the thread told to exit: the message thread is in this call,
+    // so it cannot be running what the render has just stopped waiting for.
+    cancelled = true;
+    stopThread (-1);
+    task.reset();   // what an interrupted render leaves is freed on this thread
+}
+
+void MixdownExportJob::RenderThread::run()
+{
+    while (! cancelled && task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
+
+    const auto error = cancelled ? juce::String ("Cancelled") : task->errorMessage;
+
+    // Closes the file before anyone is told. Needs the message thread, so not
+    // when that one is waiting for this to end.
+    if (! threadShouldExit())
+        task.reset();
+    renderStatus.reset();
+    finished (error);
 }
 
 void MixdownExportJob::start()
 {
     juce::Logger::writeToLog ("MixdownExportJob::start() called");
-    if (!paramsReady || renderHandle != nullptr)
+    if (!paramsReady || renderThread != nullptr)
     {
         juce::Logger::writeToLog ("MixdownExportJob::start() - not ready or already started");
         return;
@@ -190,30 +217,28 @@ void MixdownExportJob::start()
 
     juce::WeakReference<MixdownExportJob> weakThis (this);
 
-    renderHandle = te::EditRenderer::render (
+    renderThread = std::make_unique<RenderThread> (
         cachedParams,
-        [weakThis, finished = finishedFlag] (tl::expected<juce::File, std::string> result)
+        [weakThis, file = cachedParams.destFile] (const juce::String& error)
         {
-            finished->store (true);
-
-            juce::MessageManager::callAsync ([weakThis, result]() mutable
+            juce::MessageManager::callAsync ([weakThis, file, error]
             {
                 auto* self = weakThis.get();
                 if (self == nullptr)
                     return;
 
                 Result r;
-                if (result.has_value())
+                if (error.isEmpty())
                 {
-                    r.ok = result->existsAsFile();
-                    r.outputFile = *result;
+                    r.ok = file.existsAsFile();
+                    r.outputFile = file;
                     if (!r.ok)
                         r.error = "Output file missing after render";
                     juce::Logger::writeToLog ("MixdownExportJob::jobFinished - render succeeded, file exists");
                 }
                 else
                 {
-                    r.error = juce::String (result.error());
+                    r.error = error;
                     juce::Logger::writeToLog ("MixdownExportJob::jobFinished - render failed: " + r.error);
                 }
 
@@ -229,36 +254,33 @@ void MixdownExportJob::start()
             });
         });
 
+    renderThread->startThread();
     juce::Logger::writeToLog ("MixdownExportJob::start() - render started");
 }
 
 void MixdownExportJob::cancel()
 {
     juce::Logger::writeToLog ("MixdownExportJob: cancel() called");
-    if (renderHandle)
-        renderHandle->cancel();
+    if (renderThread)
+        renderThread->cancelled = true;
 }
 
 void MixdownExportJob::waitForCancel()
 {
     juce::Logger::writeToLog ("MixdownExportJob: waitForCancel() begin");
-    if (!renderHandle)
-        return;
-
-    renderHandle->cancel();
-    renderHandle.reset(); // Deterministic join of the render thread
+    renderThread.reset();   // waits for the thread
     juce::Logger::writeToLog ("MixdownExportJob: waitForCancel() end");
 }
 
 bool MixdownExportJob::isRunning() const
 {
-    return renderHandle != nullptr && renderHandle->getProgress() < 1.0f;
+    return renderThread != nullptr && renderThread->progress < 1.0f;
 }
 
 float MixdownExportJob::getProgress() const
 {
-    if (renderHandle)
-        return renderHandle->getProgress();
+    if (renderThread)
+        return renderThread->progress;
     return 0.0f;
 }
 

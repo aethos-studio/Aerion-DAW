@@ -240,14 +240,22 @@ inline int runAssistantChecks (AudioEngineManager& engine, const std::function<v
         check ("assistant: measures above full scale", std::abs ((double) loud["tracks"][0]["true_peak_db"] - 6.0) < 0.3, loud["tracks"][0]["true_peak_db"].toString() + " dB");
         check ("assistant: a measurement ends", engine.activeMeasurement == nullptr);
 
-        script.answers.push_back (claude (use ("m0", "get_project", "{}"), "tool_use"));
-        script.answers.push_back (claude (use ("m1", "measure_mix", "{\"start_seconds\":0,\"end_seconds\":60}"), "tool_use"));
-        session.send ("Measure it");
-        for (int i = 0; i < 400 && engine.activeMeasurement == nullptr; ++i) pump (1);
-        const bool ran = engine.activeMeasurement != nullptr;
-        session.stop();
-        settle();
-        check ("assistant: Stop ends a measurement", ran && engine.activeMeasurement == nullptr && ! session.isBusy());
+        // At once, while the render starts, and in the middle of it: the render
+        // needs the message thread at times, which must not wait for it then.
+        bool ran = true, ended = true;
+        for (int wait : { 0, 3, 60, 700 })
+        {
+            script.answers.push_back (claude (use ("m0", "get_project", "{}"), "tool_use"));
+            script.answers.push_back (claude (use ("m1", "measure_mix", "{\"start_seconds\":0,\"end_seconds\":60}"), "tool_use"));
+            session.send ("Measure it");
+            for (int i = 0; i < 400 && engine.activeMeasurement == nullptr; ++i) pump (1);
+            pump (wait);
+            ran = ran && engine.activeMeasurement != nullptr;
+            session.stop();
+            settle();
+            ended = ended && engine.activeMeasurement == nullptr && ! session.isBusy();
+        }
+        check ("assistant: Stop ends a measurement", ran && ended);
         engine.deleteTracks ({ static_cast<tracktion::Track*> (folder), other });
     }
 

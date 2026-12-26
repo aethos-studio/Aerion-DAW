@@ -39,7 +39,7 @@ public:
     bool isRunning() const;
     /** True once the render thread has delivered its result (also after a
         cancel), or if it never started; destroying the job then does not wait. */
-    bool hasFinished() const   { return renderHandle == nullptr || finishedFlag->load(); }
+    bool hasFinished() const   { return renderThread == nullptr || ! renderThread->isThreadRunning(); }
     float getProgress() const;
     juce::String getInitError() const { return initError; }
     bool isValid() const { return initError.isEmpty() && paramsReady; }
@@ -57,8 +57,28 @@ private:
     bool paramsReady = false;
 
     std::unique_ptr<tracktion::Edit> renderEditCopy;
-    std::shared_ptr<tracktion::EditRenderer::Handle> renderHandle;
-    std::shared_ptr<std::atomic<bool>> finishedFlag = std::make_shared<std::atomic<bool>> (false);
+
+    /** Runs the render. te::EditRenderer does the same on a std::thread, but its
+        cancel can hang: the render hands work to the message thread and waits
+        for it, for ever if the message thread is waiting for the render to end.
+        On a juce::Thread that wait is given up once the thread is told to exit. */
+    struct RenderThread : public juce::Thread
+    {
+        using Finished = std::function<void (const juce::String& error)>;
+
+        RenderThread (const tracktion::Renderer::Parameters&, Finished);
+        ~RenderThread() override;   // on the message thread; ends the render and waits for it
+        void run() override;
+
+        std::atomic<float> progress { 0.0f };
+        std::atomic<bool> cancelled { false };
+
+    private:
+        std::unique_ptr<tracktion::Edit::ScopedRenderStatus> renderStatus;
+        std::unique_ptr<tracktion::Renderer::RenderTask> task;
+        Finished finished;
+    };
+    std::unique_ptr<RenderThread> renderThread;
 
     juce::ListenerList<Listener> listeners;
 
