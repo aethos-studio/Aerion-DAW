@@ -148,7 +148,7 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 | Tests | Smoke tests for `ProjectData`, `AerionKeymap`, `AudioEngineManager` (incl. plugin settings, track heights, clip gain / reverse and sidechain sources through save and load, normalise, templates, master inserts, automation override), graphics engine choice, UI size, plugin fault handling (processing and saving) and dialogs; `AerionBench --verify` (pixel checks, fader drags, accessibility) runs in CI at 100 % and 125 % UI size and passed on Windows and macOS for v0.4.0; `AerionBench --audio` measures the audio side |
 | Packaging | Windows NSIS and macOS DMG; production signing and notarization wait on paid certificates (the workflow runs them once the secrets are added) |
 | Accessibility | Mixer, Transport, Toolbar, Inspector and track headers; Timeline clips and Piano Roll notes not yet |
-| Local AI (Refract) | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
+| Refract Tools | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
 | Cloud | Google Drive client has placeholder OAuth credentials |
 
 ---
