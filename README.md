@@ -32,7 +32,7 @@ Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection
 - **MIDI file import** (`.mid`): drag in or import, one track per part
 - **Automation** of volume, pan, sends and any plugin parameter, in several lanes per track, drawn or recorded (Read / Touch / Latch / Write), following clips when they are moved, copied, cut, pasted or duplicated
 
-### Analyse (local AI)
+### Analyse (Refract)
 
 - **Detect Tempo** and **Detect Key** on audio and MIDI clips, with one-click Set for the project; a tempo suggestion for imported loops
 - **Detect Chords**: every common chord type, inversions as slash chords, written as markers on the ruler
