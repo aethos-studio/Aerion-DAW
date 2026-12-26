@@ -5,14 +5,14 @@
 #include "ViewShared.h"
 
 //==============================================================================
-// Lists plugins on a track and allows opening their editors.
+// Lists plugins on a track and allows opening their editors. Closes itself when
+// the track is deleted or another project is opened.
 class PluginManagerWindow : public juce::DocumentWindow
 {
 public:
     PluginManagerWindow (tracktion::Track* t, AudioEngineManager& ae)
         : DocumentWindow (t->getName() + "  -  Plugins", Theme::bgPanel,
-                          DocumentWindow::closeButton | DocumentWindow::minimiseButton),
-          track (t), audioEngine (ae)
+                          DocumentWindow::closeButton | DocumentWindow::minimiseButton)
     {
         setUsingNativeTitleBar (false);
         setTitleBarHeight (28);
@@ -41,7 +41,10 @@ private:
         void paint (juce::Graphics& g) override
         {
             g.fillAll (Theme::bgPanel);
-            
+            insertRowHits.clearQuick();
+            if (track == nullptr)
+                return;
+
             auto b = getLocalBounds().reduced (10);
             auto header = b.removeFromTop (30);
             
@@ -58,7 +61,6 @@ private:
             g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
             g.drawText ("+ ADD", addBtnBounds, juce::Justification::centred);
 
-            insertRowHits.clearQuick();
             int y = header.getBottom() + 10;
 
             for (auto* plug : AudioEngineManager::getInsertDevices (track))
@@ -83,6 +85,8 @@ private:
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            if (track == nullptr)
+                return;
             if (addBtnBounds.contains (e.getPosition()))
             {
                 if (isInsertTrackFrozen (audioEngine, track)) {
@@ -90,7 +94,9 @@ private:
                     return;
                 }
                 auto screen = localAreaToGlobal (addBtnBounds);
-                PluginPicker::show (audioEngine, screen, [this] (const juce::PluginDescription& d) {
+                PluginPicker::show (audioEngine, screen, [this, safe = juce::Component::SafePointer<Content> (this)] (const juce::PluginDescription& d) {
+                    if (safe == nullptr || track == nullptr)
+                        return;
                     if (auto p = audioEngine.addPluginToTrack (track, d))
                         p->showWindowExplicitly();
                     repaint();
@@ -105,17 +111,23 @@ private:
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            if (track == nullptr)
+                return;
             handleInsertRowMouseDrag (e, insertRowHits, insertDragState, [this] { repaint(); });
         }
 
         void mouseUp (const juce::MouseEvent& e) override
         {
             juce::ignoreUnused (e);
+            if (track == nullptr)
+                return;
             handleInsertRowMouseUp (audioEngine, track, insertRowHits, insertDragState, [this] { repaint(); });
         }
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
+            if (track == nullptr)
+                return;
             for (auto& hit : insertRowHits)
             {
                 if (hit.labelArea.contains (e.getPosition()) && hit.plugin != nullptr)
@@ -126,16 +138,24 @@ private:
             }
         }
 
-        void timerCallback() override { repaint(); }
+        void timerCallback() override
+        {
+            if (track != nullptr)
+                return repaint();
 
-        tracktion::Track* track;
+            stopTimer();
+            juce::MessageManager::callAsync ([window = juce::Component::SafePointer<juce::Component> (getTopLevelComponent())]
+            {
+                delete window.getComponent();
+            });
+        }
+
+        tracktion::SafeSelectable<tracktion::Track> track;   // null once the track is gone
         AudioEngineManager& audioEngine;
         juce::Rectangle<int> addBtnBounds;
         juce::Array<InsertRowHitAreas> insertRowHits;
         InsertRowDragState insertDragState;
     };
 
-    tracktion::Track* track;
-    AudioEngineManager& audioEngine;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginManagerWindow)
 };

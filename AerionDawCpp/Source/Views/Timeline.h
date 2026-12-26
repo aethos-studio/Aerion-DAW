@@ -259,6 +259,19 @@ public:
             extraSelectedClipIDs.insert (clip->itemID);
     }
 
+    void deleteTracks (const juce::Array<tracktion::Track*>& tracks)
+    {
+        // First: the clips on these tracks, and in these folders, go with them.
+        clearSelectedClip();
+        for (auto* t : tracks)
+            if (t != nullptr)
+                selectedIds.removeString (t->itemID.toString());
+
+        audioEngine.deleteTracks (tracks);
+        if (onTrackSelected) onTrackSelected (nullptr);
+        repaint();
+    }
+
     bool deleteSelectedClips()
     {
         juce::Array<tracktion::Clip*> editable;
@@ -1799,6 +1812,47 @@ public:
         bb.bars = barIndex;
         bb.beats = tracktion::BeatDuration::fromBeats ((double) beatInBar);
         return ts.toBeats (bb).inBeats();
+    }
+
+    /** A click on a track's header: alone it selects that track, with Ctrl / Cmd
+        it adds or removes it, with Shift it selects all from the last clicked
+        track to this one (Ctrl + Shift adds them). True if it is now selected. */
+    bool selectClickedTrack (tracktion::Track& clicked, const juce::ModifierKeys& mods)
+    {
+        const auto id = clicked.itemID.toString();
+        auto rows = getVisibleRows();
+        auto rowOf = [&rows] (const juce::String& wanted)
+        {
+            for (int i = 0; i < rows.size(); ++i)
+                if (rows.getReference (i).track->itemID.toString() == wanted)
+                    return i;
+            return -1;
+        };
+
+        const int from = mods.isShiftDown() ? rowOf (selectionAnchorId) : -1;
+        if (from >= 0)
+        {
+            const int to = rowOf (id);
+            if (! mods.isCommandDown())
+                selectedIds.clearQuick();
+            for (int i = juce::jmin (from, to); i <= juce::jmax (from, to); ++i)
+                selectedIds.addIfNotAlreadyThere (rows.getReference (i).track->itemID.toString());
+        }
+        else
+        {
+            if (! mods.isCommandDown())
+                selectedIds.clearQuick();
+            if (selectedIds.contains (id)) selectedIds.removeString (id);
+            else                           selectedIds.add (id);
+            selectionAnchorId = id;
+        }
+
+        const auto selected = getSelectedTracks();
+        const bool isSelected = selectedIds.contains (id);
+        if (onSelectionChanged) onSelectionChanged (selected);
+        if (onTrackSelected)    onTrackSelected (isSelected ? &clicked : selected.getLast());
+        repaint();
+        return isSelected;
     }
 
     juce::Array<tracktion::Track*> getSelectedTracks() const
@@ -4597,17 +4651,8 @@ public:
                         return;
                     }
 
-                    auto id = clickedTrack->itemID.toString();
-                    if (e.mods.isShiftDown()) {
-                        if (selectedIds.contains(id)) selectedIds.removeString(id);
-                        else                          selectedIds.add(id);
-                    } else {
-                        selectedIds.clearQuick();
-                        selectedIds.add(id);
-                    }
-                    if (onSelectionChanged) onSelectionChanged(getSelectedTracks());
-                    
-                    if (onTrackSelected)    onTrackSelected(clickedTrack);
+                    if (! selectClickedTrack (*clickedTrack, e.mods))
+                        return;   // taken out of the selection: nothing to drag
 
                     dragging             = true;
                     dragSourceTrack      = clickedTrack;
@@ -5327,16 +5372,17 @@ public:
         TrackColourMenu::addTo (m, audioEngine, track);
         m.addItem (12, "Save Track as Template...");
         m.addSeparator();
-        m.addItem (2, "Delete Track");
+        const int numToDelete = selectedIds.contains (track->itemID.toString()) ? getSelectedTracks().size() : 1;
+        m.addItem (2, numToDelete > 1 ? "Delete " + juce::String (numToDelete) + " Tracks" : juce::String ("Delete Track"));
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
             [this, track, parentFolder, folders, screenPos] (int chosen) {
                 // A selected track takes the whole selection with it.
-                juce::Array<tracktion::Track*> toColour { track };
+                juce::Array<tracktion::Track*> targets { track };
                 if (selectedIds.contains (track->itemID.toString()))
                     for (auto* t : getSelectedTracks())
-                        toColour.addIfNotAlreadyThere (t);
-                if (TrackColourMenu::handle (chosen, audioEngine, track, toColour, { screenPos.x, screenPos.y, 1, 1 }))
+                        targets.addIfNotAlreadyThere (t);
+                if (TrackColourMenu::handle (chosen, audioEngine, track, targets, { screenPos.x, screenPos.y, 1, 1 }))
                     return;
 
                 if (chosen == 12)
@@ -5382,18 +5428,8 @@ public:
                 }
                 else if (chosen == 2)
                 {
-                    selectedIds.removeString (track->itemID.toString());
-                    // Clear selection before delete: clips on this track are destroyed and
-                    // selectedClip would otherwise dangle until parentChanged runs.
-                    if (auto* ct = dynamic_cast<tracktion::ClipTrack*> (track))
-                        for (auto* c : ct->getClips())
-                            if (c != nullptr)
-                                extraSelectedClipIDs.erase (c->itemID);
-                    if (selectedClip != nullptr && selectedClip->getTrack() == track)
-                        setSelectedClip (nullptr, true);
-                    audioEngine.deleteTrack (track);
-                    if (onTrackSelected) onTrackSelected (nullptr);
-                    repaint();
+                    // A click inside the selection means all of it.
+                    deleteTracks (targets);
                 }
                 else if (chosen == 10)
                 {
@@ -6469,6 +6505,7 @@ private:
     ProjectData& projectData;
     int lastMouseX = -1;
     juce::StringArray selectedIds;
+    juce::String selectionAnchorId;   // where a Shift-click range starts
     juce::StringArray collapsedFolders;
     tracktion::AutomatableParameter* draggingParam = nullptr;
     int draggingPointIdx = -1;

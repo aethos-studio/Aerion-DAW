@@ -1,4 +1,5 @@
 #include "MixdownExportJob.h"
+#include "../AudioEngine.h"
 
 namespace te = tracktion;
 
@@ -127,7 +128,7 @@ MixdownExportJob::MixdownExportJob (te::Engine& e,
             {
                 juce::Logger::writeToLog ("MixdownExportJob: XML created, loading edit from state");
                 auto vt = juce::ValueTree::fromXml (*xml);
-                renderEditCopy = te::loadEditFromState (engine, vt, te::Edit::forRendering);
+                renderEditCopy = AudioEngineManager::loadEdit (engine, vt, te::Edit::forRendering);
                 if (renderEditCopy != nullptr)
                 {
                     editPtr = renderEditCopy.get();

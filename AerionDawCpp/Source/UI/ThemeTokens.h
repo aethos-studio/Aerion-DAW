@@ -29,7 +29,8 @@ namespace Theme
     inline const juce::Colour recordRed     = juce::Colour::fromString ("#ffe53e3e");
 
     // The colours a track can have (see AudioEngineManager::getTrackColour).
-    // New tracks take them in this order, so neighbours are far apart in hue.
+    // Tracks start with the first; new folders take the others in this order, so
+    // neighbours are far apart in hue.
     struct TrackColour { const char* name; juce::Colour colour; };
 
     inline const TrackColour trackPalette[] = {

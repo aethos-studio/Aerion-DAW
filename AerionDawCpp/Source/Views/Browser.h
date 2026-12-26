@@ -1,6 +1,6 @@
 #pragma once
 
-// Right-hand Browser panel (files, plugins, cloud).
+// Right-hand Browser panel (files, plugins, cloud, assistant).
 
 #include "ViewShared.h"
 
@@ -58,6 +58,8 @@ public:
         searchBox.setBounds (8, 38, getWidth() - 16, 26);
         const auto list = listArea();
         scrollBar.setBounds (list.withLeft (getWidth() - 9).withWidth (7));
+        if (assistant != nullptr)
+            assistant->setBounds (getLocalBounds().withTrimmedTop (33).reduced (1, 0).withTrimmedBottom (1));
     }
 
     /** Filters the plugin list as if `text` were typed (for tests). */
@@ -98,7 +100,34 @@ public:
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
 
-    enum class Tab { plugins, files, cloud };
+    enum class Tab { plugins, files, cloud, assistant };
+
+    /** Offers the Assistant tab. The panel belongs to the caller; null while it
+        is in a window of its own. */
+    void setAssistant (juce::Component* panel)
+    {
+        if (assistant != nullptr)
+            removeChildComponent (assistant);
+        assistant = panel;
+        assistantOffered = true;
+        if (assistant != nullptr)
+            addChildComponent (assistant);
+        else if (tab == Tab::assistant)
+            tab = Tab::plugins;
+        showTab (tab);
+    }
+    void showAssistant()   { showTab (Tab::assistant); }
+
+    /** Takes the tab away again. */
+    void removeAssistant()
+    {
+        setAssistant (nullptr);
+        assistantOffered = false;
+        showTab (tab);
+    }
+
+    /** The Assistant tab was clicked while the panel is in its own window. */
+    std::function<void()> onAssistantWindowWanted;
 
     std::function<void (const juce::PluginDescription&)> onPluginPicked;
     std::function<void (const juce::File&)>              onFilePicked;
@@ -156,16 +185,25 @@ public:
             rescanBtn = {};
         }
 
-        int third = header.getWidth() / 3;
-        pluginsTabBounds = header.removeFromLeft (third);
-        filesTabBounds   = header.removeFromLeft (third);
-        cloudTabBounds   = header;
-
+        // Each tab as wide as its name needs, the space left over shared out.
         g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
-        for (auto [b, label, t] : { std::tuple { pluginsTabBounds, "Plugins", Tab::plugins },
-                                    std::tuple { filesTabBounds,   "Files",   Tab::files   },
-                                    std::tuple { cloudTabBounds,   "Cloud",   Tab::cloud   } })
+        struct TabHeader { juce::Rectangle<int>* bounds; const char* label; Tab tab; };
+        std::vector<TabHeader> tabs { { &pluginsTabBounds, "Plugins", Tab::plugins }, { &filesTabBounds, "Files", Tab::files },
+                                      { &cloudTabBounds, "Cloud", Tab::cloud } };
+        assistantTabBounds = {};
+        if (assistantOffered)
+            tabs.push_back ({ &assistantTabBounds, "Refract", Tab::assistant });
+        int textW = 0;
+        for (auto& t : tabs)
+            textW += juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t.label);
+        const int spare = juce::jmax (0, header.getWidth() - textW) / (int) tabs.size();
+        for (auto& t : tabs)
+            *t.bounds = &t == &tabs.back() ? header
+                                           : header.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t.label) + spare);
+
+        for (auto& [bounds, label, t] : tabs)
         {
+            const auto b = *bounds;
             bool active = (tab == t);
             g.setColour (active ? Theme::active : Theme::textMuted);
             g.drawText (label, b, juce::Justification::centred);
@@ -179,7 +217,7 @@ public:
 
         if (tab == Tab::plugins) paintPluginList (g);
         else if (tab == Tab::files) paintFileList (g);
-        else paintCloudTab (g);
+        else if (tab == Tab::cloud) paintCloudTab (g);
 
         // Waveform preview strip at the bottom (files tab only)
         if (tab == Tab::files)
@@ -483,7 +521,14 @@ public:
         if (filesTabBounds.contains   (e.getPosition())) { showTab (Tab::files);   return; }
         if (cloudTabBounds.contains   (e.getPosition())) { showTab (Tab::cloud);   return; }
 
-        if (tab == Tab::cloud)
+        if (assistantTabBounds.contains (e.getPosition()))
+        {
+            if (assistant != nullptr)          showTab (Tab::assistant);
+            else if (onAssistantWindowWanted)  onAssistantWindowWanted();
+            return;
+        }
+
+        if (tab == Tab::cloud || tab == Tab::assistant)
         {
             return;
         }
@@ -611,6 +656,9 @@ private:
     {
         tab = t;
         searchBox.setVisible (tab == Tab::plugins);
+        scrollBar.setVisible (tab != Tab::assistant);
+        if (assistant != nullptr)
+            assistant->setVisible (tab == Tab::assistant);
         scrollBar.setCurrentRangeStart (0.0);
         setContentHeight (0);   // the next paint measures the new list
         resized();
@@ -682,7 +730,9 @@ private:
     juce::Rectangle<int>                      driveRefreshBtnBounds;
     juce::Array<juce::Rectangle<int>>         driveRowBounds;
 
-    juce::Rectangle<int> rescanBtn, pluginsTabBounds, filesTabBounds, cloudTabBounds;
+    juce::Component* assistant = nullptr;
+    bool assistantOffered = false;
+    juce::Rectangle<int> rescanBtn, pluginsTabBounds, filesTabBounds, cloudTabBounds, assistantTabBounds;
     juce::Array<juce::Rectangle<int>>    rowBounds;
     juce::Array<juce::PluginDescription> rowDescs;
     juce::Array<juce::File>              rowFiles;

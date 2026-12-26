@@ -32,6 +32,8 @@ public:
     ~MixdownExportJob();
 
     void start();
+    /** 32-bit float samples in a WAV file, which keep levels above 0 dB. Before start(). */
+    void useFloatSamples()   { cachedParams.bitDepth = 32; }
     void cancel();
     void waitForCancel();
     bool isRunning() const;

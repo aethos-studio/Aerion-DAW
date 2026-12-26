@@ -40,7 +40,9 @@ aerion_find_section_done:
   Pop $0
 FunctionEnd
 
-; Ticks Refract if this computer chose it before. Once per run.
+; Ticks or unticks Refract: as the command line says (/REFRACT, /NOREFRACT: an
+; update, where the user chose in Aerion), else as this computer chose before.
+; Once per run.
 Function AerionApplyComponentChoices
   StrCmp $AerionChoicesApplied 1 aerion_apply_done
   StrCpy $AerionChoicesApplied 1
@@ -48,10 +50,23 @@ Function AerionApplyComponentChoices
   Push $1
   Call AerionFindLocalAI
   IntCmp $AerionLocalAISection 0 0 aerion_apply_pop   ; not found
+  StrCpy $AerionOption " /NOREFRACT"
+  Call AerionFindOption
+  StrCmp $AerionOptionFound 1 0 aerion_apply_wanted
+    SectionGetFlags $AerionLocalAISection $1
+    IntOp $1 $1 | 1
+    IntOp $1 $1 - 1                                    ; SF_SELECTED off
+    SectionSetFlags $AerionLocalAISection $1
+    Goto aerion_apply_pop
+aerion_apply_wanted:
+  StrCpy $AerionOption " /REFRACT"
+  Call AerionFindOption
+  StrCmp $AerionOptionFound 1 aerion_apply_tick
   ClearErrors
   ReadRegDWORD $0 HKLM "${AERION_CHOICES_KEY}" "LocalAI"
   IfErrors aerion_apply_pop
   StrCmp $0 1 0 aerion_apply_pop
+aerion_apply_tick:
     SectionGetFlags $AerionLocalAISection $1
     IntOp $1 $1 | 1                                    ; SF_SELECTED
     SectionSetFlags $AerionLocalAISection $1

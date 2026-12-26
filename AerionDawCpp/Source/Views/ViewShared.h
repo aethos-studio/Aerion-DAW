@@ -122,7 +122,7 @@ namespace TrackColourMenu
         return group;
     }
 
-    inline void addTo (juce::PopupMenu& menu, AudioEngineManager& engine, tracktion::Track* track)
+    inline juce::PopupMenu build (AudioEngineManager& engine, tracktion::Track* track)
     {
         const auto current = engine.getTrackColour (track);
         juce::PopupMenu sub;
@@ -142,7 +142,12 @@ namespace TrackColourMenu
         if (auto* folder = dynamic_cast<tracktion::FolderTrack*> (track))
             sub.addItem (kBaseId + 51, "Use for All Tracks Inside", ! folder->getAllAudioSubTracks (false).isEmpty());
 
-        menu.addSubMenu ("Track Colour", sub);
+        return sub;
+    }
+
+    inline void addTo (juce::PopupMenu& menu, AudioEngineManager& engine, tracktion::Track* track)
+    {
+        menu.addSubMenu ("Track Colour", build (engine, track));
     }
 
     /** Colours tracks as its sliders move, all as one undo step. */

@@ -176,9 +176,14 @@ public:
             const juce::File folder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Aerion DAW"));
             const auto path = folder.getFullPathName();
 
-            expectEquals (Updates::silentInstallerArguments (folder, false, false), "/S /D=" + path);
-            expectEquals (Updates::silentInstallerArguments (folder, true, true), "/S /RELAUNCH /DESKTOP /D=" + path);
-            expectEquals (Updates::silentInstallerArguments (folder, false, true), "/S /DESKTOP /D=" + path);
+            expectEquals (Updates::silentInstallerArguments (folder, false, false, false), "/S /NOREFRACT /D=" + path);
+            expectEquals (Updates::silentInstallerArguments (folder, true, true, true), "/S /RELAUNCH /DESKTOP /REFRACT /D=" + path);
+            expectEquals (Updates::silentInstallerArguments (folder, false, true, false), "/S /DESKTOP /NOREFRACT /D=" + path);
+
+            Updates::setUpdateIncludesRefract (true);
+            expect (Updates::updateIncludesRefract(), "the choice in the update window holds");
+            Updates::setUpdateIncludesRefract (false);
+            expect (! Updates::updateIncludesRefract());
         }
 
         beginTest ("the macOS update script is plain sh with Unix line ends");

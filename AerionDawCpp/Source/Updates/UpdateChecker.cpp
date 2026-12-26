@@ -335,6 +335,7 @@ Installation currentInstallation()
    #if JUCE_WINDOWS
     here.app = exe.getParentDirectory();
     here.canUpdateInPlace = here.app.getChildFile (uninstallerName).existsAsFile();
+    here.hasRefract = here.app.getChildFile ("onnxruntime.dll").existsAsFile();
 
     // The installer puts the shortcut on the all-users desktop (it runs as an
     // administrator); look on the user's own as well.
@@ -374,15 +375,21 @@ const Asset& assetFor (const Release& release, InstallMethod method)
     return method == InstallMethod::replaceApp ? release.appArchive : release.installer;
 }
 
-juce::String silentInstallerArguments (const juce::File& installFolder, bool relaunch, bool desktopShortcut)
+juce::String silentInstallerArguments (const juce::File& installFolder, bool relaunch, bool desktopShortcut, bool refract)
 {
     juce::String args ("/S");
     if (relaunch)
         args << " /RELAUNCH";
     if (desktopShortcut)
         args << " /DESKTOP";
+    args << (refract ? " /REFRACT" : " /NOREFRACT");
     return args << " /D=" << installFolder.getFullPathName();
 }
+
+namespace { std::optional<bool> chosenRefract; }
+
+bool updateIncludesRefract()                  { return chosenRefract.value_or (currentInstallation().hasRefract); }
+void setUpdateIncludesRefract (bool include)  { chosenRefract = include; }
 
 juce::String replaceAppScript()
 {
@@ -464,7 +471,8 @@ namespace
             case InstallMethod::silentInstaller:
             {
                 const auto here = currentInstallation();
-                const auto args = silentInstallerArguments (here.app, update.relaunch, here.hasDesktopShortcut);
+                const auto args = silentInstallerArguments (here.app, update.relaunch, here.hasDesktopShortcut,
+                                                             updateIncludesRefract());
                 juce::Logger::writeToLog ("Updates: installing " + update.file.getFullPathName() + " " + args);
                 return update.file.startAsProcess (args);
             }

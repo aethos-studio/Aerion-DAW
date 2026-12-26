@@ -31,6 +31,7 @@ public:
     const AerionKeymap* keymap = nullptr;
     bool   inspectorVisible = true;
     bool   browserVisible   = true;
+    bool   assistantOffered = false;   // only with Refract installed
     bool   mixerDetached    = false;
     juce::StringArray builtInWorkspaceNames;
     juce::StringArray customWorkspaceNames;
@@ -80,7 +81,7 @@ public:
     std::function<void(int)> onAutoCrossfadeMaxChanged;
     std::function<void()> onPlay, onStop, onRecord, onGoToStart;
     std::function<void()> onToggleLoop, onTogglePunch, onToggleFollowPlayback;
-    std::function<void()> onToggleInspector, onToggleBrowser, onToggleMixerDetach;
+    std::function<void()> onToggleInspector, onToggleBrowser, onToggleMixerDetach, onShowAssistant;
     std::function<void()> onGoToEnd;
     /** A View › Zoom item, by its keymap action id ("view.zoomIn", ...). */
     std::function<void(const juce::String&)> onViewAction;
@@ -710,6 +711,8 @@ private:
         m.addItem (3, mixerDetached ? "Dock Mixer" : "Detach Mixer");
         m.addItem (4, "Meters");
         m.addItem (5, "Plugin Overview");
+        if (assistantOffered)
+            m.addItem (6, "Refract");
         m.addSeparator();
 
         // Ids 800 + index into kZoomActions; the footer sliders do the same.
@@ -807,6 +810,7 @@ private:
         if ((r == 900 || r == 901) && onRulerTimecodeChanged) onRulerTimecodeChanged (r == 901);
         if (r == 4 && onShowLoudnessMeter) onShowLoudnessMeter();
         if (r == 5 && onShowPluginOverview) onShowPluginOverview();
+        if (r == 6 && onShowAssistant)      onShowAssistant();
         if (r == 1 && onToggleInspector)   onToggleInspector();
         if (r == 2 && onToggleBrowser)     onToggleBrowser();
         if (r == 3 && onToggleMixerDetach) onToggleMixerDetach();

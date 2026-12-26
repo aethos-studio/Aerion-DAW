@@ -99,6 +99,15 @@ public:
         addAndMakeVisible (status);
         addChildComponent (progressBar);
 
+        // The silent installer has no pages of its own, so it is asked here.
+        refract.setToggleState (Updates::updateIncludesRefract(), juce::dontSendNotification);
+        refract.setColour (juce::ToggleButton::textColourId, Theme::textMain);
+        refract.setTooltip ("Convert to MIDI, Separate Stems and the Refract chat. About 170 MB on disk. "
+                            "Untick to leave it out, or to remove it if it is installed.");
+        refract.onClick = [this] { Updates::setUpdateIncludesRefract (refract.getToggleState()); };
+        addChildComponent (refract);
+        refract.setVisible (method == Updates::InstallMethod::silentInstaller);
+
         for (auto* b : { &primary, &secondary, &tertiary })
             addAndMakeVisible (b);
 
@@ -129,6 +138,11 @@ public:
         r.removeFromBottom (10);
         auto statusRow = r.removeFromBottom (22);
         r.removeFromBottom (6);
+        if (refract.isVisible())
+        {
+            refract.setBounds (r.removeFromBottom (24));
+            r.removeFromBottom (4);
+        }
         releasePage.setBounds (r.removeFromBottom (20).withWidth (220));
         r.removeFromBottom (6);
         notes.setBounds (r);
@@ -311,6 +325,7 @@ private:
     juce::Label heading, subheading, status;
     juce::TextEditor notes;
     juce::HyperlinkButton releasePage;
+    juce::ToggleButton refract { "Include Refract, the optional AI tools" };
     double shownProgress = 0.0;
     juce::ProgressBar progressBar { shownProgress };
     juce::TextButton primary, secondary, tertiary;

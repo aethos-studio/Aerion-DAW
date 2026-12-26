@@ -15,7 +15,7 @@
 class ModelManagerWindow : public juce::DocumentWindow
 {
 public:
-    ModelManagerWindow (Aerion::AI::ModelRegistry& registry, std::function<void()> onClosed)
+    ModelManagerWindow (Aerion::AI::ModelRegistry& registry, std::function<void()> onClosed, std::function<void (bool)> onChoice = {})
         : DocumentWindow ("Refract Models", Theme::bgPanel, DocumentWindow::closeButton),
           closed (std::move (onClosed))
     {
@@ -23,6 +23,7 @@ public:
         setTitleBarHeight (28);
         setColour (DocumentWindow::textColourId, Theme::textMain);
         content = new Content (registry);
+        content->onChoice = std::move (onChoice);
         setContentOwned (content, true);
         setResizable (true, false);
         setResizeLimits (480, 320, 1200, 1000);
@@ -43,9 +44,27 @@ public:
                "and tick Refract on the Components page.";
     }
 
+    /** A disk image has no components to tick, so on macOS Refract comes with
+        Aerion but stays off until it is turned on in this window. */
+   #if JUCE_MAC
+    static inline bool chosenHere = true;
+   #else
+    static inline bool chosenHere = false;
+   #endif
+    static inline bool turnedOn = false;
+    static constexpr const char* turnedOnKey = "refract.on";
+
     /** Why Local AI cannot run here, found without loading ONNX Runtime;
         empty when it should work. */
     static juce::String runtimeProblem()
+    {
+        const auto problem = missing();
+        return problem.isEmpty() && chosenHere && ! turnedOn
+                   ? juce::String ("Refract is off. Turn it on in Audio > Refract Models.") : problem;
+    }
+
+    /** The same, but whether or not it is turned on. */
+    static juce::String missing()
     {
         using Aerion::AI::OnnxRuntime;
         if (! OnnxRuntime::isCompiledIn())
@@ -74,6 +93,18 @@ public:
         }
 
         ~Content() override   { registry.removeChangeListener (this); }
+
+        /** Turned on or off here (macOS). */
+        std::function<void (bool)> onChoice;
+
+        bool offersChoice() const   { return chosenHere && missing().isEmpty(); }
+
+        void toggleChoice()
+        {
+            turnedOn = ! turnedOn;
+            if (onChoice) onChoice (turnedOn);
+            layout();
+        }
 
         static constexpr int kRowH = 74, kPad = 12, kButtonW = 96, kButtonH = 24;
 
@@ -145,6 +176,7 @@ public:
         {
             rows.clear();
             auto b = getLocalBounds().reduced (kPad);
+            choiceBtn = offersChoice() ? b.withHeight (28).removeFromRight (110).withSizeKeepingCentre (110, kButtonH) : juce::Rectangle<int>();
             b.removeFromTop (28 + 40);                          // header and pledge
             footerArea = b.removeFromBottom (40);
             b.removeFromBottom (6);
@@ -201,6 +233,16 @@ public:
                 controls.push_back (std::move (c));
             }
 
+            if (! choiceBtn.isEmpty())
+            {
+                Accessibility::Control c;
+                c.id = "choice";
+                c.title = turnedOn ? "Turn Refract off" : "Turn Refract on";
+                c.bounds = choiceBtn;
+                c.press = [this] { toggleChoice(); };
+                controls.push_back (std::move (c));
+            }
+
             proxies.sync (std::move (controls));
             repaint();
         }
@@ -243,12 +285,17 @@ public:
             g.setColour (Theme::textMuted);
             g.setFont (Theme::uiSize (12.0f).withStyle (juce::Font::bold));
             g.drawText ("REFRACT MODELS", b.removeFromTop (28), juce::Justification::centredLeft);
+            if (! choiceBtn.isEmpty())
+                drawButton (g, choiceBtn, turnedOn ? "TURN OFF" : "TURN ON", ! turnedOn);
 
-            const auto problem = runtimeProblem();
+            const bool off = offersChoice() && ! turnedOn;
+            const auto problem = off ? juce::String() : runtimeProblem();
             g.setFont (Theme::uiSize (11.0f));
             g.setColour (problem.isNotEmpty() ? Theme::meterYellow : Theme::textMuted);
             g.drawFittedText (problem.isNotEmpty()
                                   ? problem
+                                  : off ? "Refract is off. Turning it on adds Convert to MIDI, Separate Stems and the Refract chat. "
+                                          "The models run on this computer; the chat goes online only after you give it an API key."
                                   : "Models run on this computer. Your audio never leaves it, and nothing runs until you use a feature.",
                               b.removeFromTop (40), juce::Justification::topLeft, 2);
 
@@ -349,6 +396,7 @@ public:
         {
             const auto pos = e.getPosition();
             if (openFolderBtn.contains (pos)) { showFolder(); return; }
+            if (choiceBtn.contains (pos))     { toggleChoice(); return; }
 
             for (const auto& row : rows)
             {
@@ -359,7 +407,7 @@ public:
 
         Registry& registry;
         std::vector<Row> rows;
-        juce::Rectangle<int> listArea, footerArea, openFolderBtn;
+        juce::Rectangle<int> listArea, footerArea, openFolderBtn, choiceBtn;
         Accessibility::ProxyPool proxies { *this };
     };
 

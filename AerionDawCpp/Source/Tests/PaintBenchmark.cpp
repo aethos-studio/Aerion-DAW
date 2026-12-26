@@ -4,6 +4,8 @@
 #include "../UI/GraphicsEngine.h"
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
+#include "AssistantCheck.h"
+#include "MessagePump.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
 
@@ -108,20 +110,6 @@ namespace
     }
 
    #if JUCE_WINDOWS
-    /** Runs the message loop until `done` says so, at most `maxMs`. */
-    template <typename Done>
-    bool pumpUntil (Done&& done, int maxMs)
-    {
-        const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) maxMs;
-        while (! done())
-        {
-            if (juce::Time::getMillisecondCounter() > end)
-                return false;
-            if (! juce::detail::dispatchNextMessageOnSystemQueue (true))
-                juce::Thread::sleep (2);
-        }
-        return true;
-    }
    #endif
 
     /** Writes a short quiet wav so clips reference a real file on disk and the
@@ -724,8 +712,7 @@ int main (int argc, char* argv[])
         {
             Aerion::AI::ModelRegistry registry;
             ModelManagerWindow window (registry, {});
-            juce::Timer::callAfterDelay (6000, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-            juce::MessageManager::getInstance()->runDispatchLoop();
+            pumpMessages (6000);
         }
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         return 0;
@@ -784,22 +771,22 @@ int main (int argc, char* argv[])
                 window->onClose = [&] { window.reset(); closed = true; };
 
                 window->setMinimised (true);
-                minimised = pumpUntil ([&] { return window->isMinimised(); }, 2000);
+                minimised = pumpMessagesUntil ([&] { return window->isMinimised(); }, 2000);
                 window->bringForward();
-                restored = pumpUntil ([&] { return ! window->isMinimised(); }, 2000);
+                restored = pumpMessagesUntil ([&] { return ! window->isMinimised(); }, 2000);
                 // JUCE disables these while the window is not the active one, which
                 // Windows may not let a test make it; a real click activates it first.
                 window->getMaximiseButton()->setEnabled (true);
                 window->getMaximiseButton()->triggerClick();
-                maximised = pumpUntil ([&] { return window->isFullScreen(); }, 2000);
+                maximised = pumpMessagesUntil ([&] { return window->isFullScreen(); }, 2000);
                 window->getCloseButton()->setEnabled (true);
                 window->getCloseButton()->triggerClick();
-                pumpUntil ([&] { return closed; }, 2000);
+                pumpMessagesUntil ([&] { return closed; }, 2000);
             }
             {
                 Aerion::PanelWindow again ("Bench", &settings, "bench.window");
                 again.place (640, 360);
-                remembered = pumpUntil ([&] { return again.isFullScreen(); }, 2000);
+                remembered = pumpMessagesUntil ([&] { return again.isFullScreen(); }, 2000);
             }
             file.deleteFile();
             const bool ok = buttons && maximised && minimised && restored && closed && remembered;
@@ -812,7 +799,8 @@ int main (int argc, char* argv[])
         startupFailures += runTitleBarCheck();
        #endif
 
-        juce::Timer::callAfterDelay (2000, [&audioEngine, &startupFailures]
+        bool startupChecked = false;
+        juce::Timer::callAfterDelay (2000, [&audioEngine, &startupFailures, &startupChecked]
         {
             auto check = [&startupFailures, &audioEngine] (const juce::String& name, bool ok)
             {
@@ -855,10 +843,50 @@ int main (int argc, char* argv[])
             flush();
             audioEngine.markEditSaved();
 
-            juce::MessageManager::getInstance()->stopDispatchLoop();
+            // A Piano Roll follows its clip: it stays open when the track is
+            // moved, and is told when the track, or the folder it is in, goes.
+            // Heap state: the last looks happen in later messages.
+            {
+                namespace te = tracktion;
+                struct Watched { int gone = 0; std::unique_ptr<PianoRollClipWatch> watch; };
+                auto direct = std::make_shared<Watched>(), inFolder = std::make_shared<Watched>(), moved = std::make_shared<Watched>();
+                auto addWatched = [&audioEngine] (std::shared_ptr<Watched> w)
+                {
+                    auto* t = audioEngine.addMidiTrack();
+                    auto clip = t->insertMIDIClip ({ te::TimePosition(), te::TimePosition::fromSeconds (2.0) }, nullptr);
+                    w->watch = std::make_unique<PianoRollClipWatch> (*clip, [p = w.get()] { ++p->gone; });
+                    return t;
+                };
+                auto* a = addWatched (direct);
+                auto* b = addWatched (inFolder);
+                auto* c = addWatched (moved);
+                auto* folder = audioEngine.addFolderTrack();
+                audioEngine.moveTrackAfter (b, nullptr, folder);
+                audioEngine.moveTrackAfter (c, nullptr, folder);
+                audioEngine.moveTrackAfter (c, nullptr, nullptr);
+                audioEngine.deleteTracks ({ a, folder });
+                const auto movedID = c->itemID.toString();
+                juce::Timer::callAfterDelay (200, [&startupFailures, &startupChecked, &audioEngine, direct, inFolder, moved, movedID]
+                {
+                    const bool ok = direct->gone == 1 && inFolder->gone == 1 && moved->gone == 0;
+                    std::cout << "  " << juce::String ("Piano Roll closes with its track").paddedRight (' ', 40) << (ok ? "ok" : "FAILED") << std::endl;
+                    if (! ok)
+                        std::cout << "    told: " << direct->gone << ", " << inFolder->gone << ", " << moved->gone << std::endl;
+                    startupFailures += ok ? 0 : 1;
+                    direct->watch.reset(); inFolder->watch.reset(); moved->watch.reset();
+                    audioEngine.deleteTrack (audioEngine.findTrackById (movedID));
+                    audioEngine.getEdit().getUndoManager().dispatchPendingMessages();
+                    audioEngine.markEditSaved();
+                    startupChecked = true;
+                });
+            }
         });
 
-        juce::MessageManager::getInstance()->runDispatchLoop();
+        if (! pumpMessagesUntil ([&] { return startupChecked; }, 30000))
+        {
+            std::cout << "  startup checks FAILED: not done in 30 s" << std::endl;
+            return 1;
+        }
     }
 
     auto sourceFile = createScratchAudioFile (2.0);
@@ -921,6 +949,26 @@ int main (int argc, char* argv[])
 
     if (args.contains ("--verify"))
     {
+        std::cout << "[verify the assistant]" << std::endl;
+        startupFailures += runAssistantChecks (audioEngine, nullptr);
+
+        // Manage Plugins redraws from its track all the time: deleting the track
+        // under it crashed the withdrawn v0.6.0.
+        {
+            auto* t = audioEngine.addAudioTrack();
+            juce::Component::SafePointer<juce::Component> window (new PluginManagerWindow (t, audioEngine));
+            pumpMessages (300);
+            const bool open = window != nullptr;
+            audioEngine.deleteTrack (t);
+            audioEngine.getUndoManager().clearUndoHistory();
+            const bool closed = pumpMessagesUntil ([&] { return window == nullptr; }, 3000);
+            std::cout << "  " << juce::String ("Manage Plugins closes with its track").paddedRight (' ', 48)
+                      << (open && closed ? "ok" : "FAILED") << std::endl;
+            startupFailures += open && closed ? 0 : 1;
+            if (window != nullptr)
+                delete window.getComponent();
+        }
+
         std::cout << "[verify mixer faders follow the mouse]" << std::endl;
         juce::Array<tracktion::Track*> faderTracks;
         if (auto tracks = audioEngine.getAudioTracks(); ! tracks.isEmpty())
@@ -934,8 +982,7 @@ int main (int argc, char* argv[])
         // back has had its chance.
         auto runLoopFor = [] (int ms)
         {
-            juce::Timer::callAfterDelay (ms, [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
-            juce::MessageManager::getInstance()->runDispatchLoop();
+            pumpMessages (ms);
         };
 
         for (bool playing : { false, true })
@@ -1260,7 +1307,7 @@ int main (int argc, char* argv[])
             auto* first = tracks.isEmpty() || tracks[0]->getClips().isEmpty() ? nullptr
                               : dynamic_cast<tracktion::WaveAudioClip*> (tracks[0]->getClips()[0]);
             if (first != nullptr
-                && ! pumpUntil ([&] { auto& t = audioEngine.getThumbnailForClip (*first, timeline); return t.getNumSamplesFinished() > 0 && t.isFullyLoaded(); }, 5000))
+                && ! pumpMessagesUntil ([&] { auto& t = audioEngine.getThumbnailForClip (*first, timeline); return t.getNumSamplesFinished() > 0 && t.isFullyLoaded(); }, 5000))
                 std::cout << "  waveforms did not load in time" << std::endl;
         }
        #endif
@@ -1293,7 +1340,7 @@ int main (int argc, char* argv[])
         }
 
         // The suggestion after a loop is imported, beside the update notice.
-        toolbar.setUpdateNotice ("UPDATE READY", "Aerion 0.6.0 is ready");
+        toolbar.setUpdateNotice ("UPDATE READY", "Aerion 0.5.6 is ready");
         toolbar.setHint ("LOOP 96 BPM: FOLLOW TEMPO", "The loop is 96 BPM and the project is 120 BPM.", [] {});
         for (float scale : { 1.0f, 1.5f })
             writeSnapshot (toolbar, scale, dir.getChildFile (scale > 1.0f ? "toolbar_hint_150.png" : "toolbar_hint_100.png"));
@@ -1342,6 +1389,8 @@ int main (int argc, char* argv[])
                 mixer.ensureTrackVisible (tracks.getLast());
                 shot (mixer, "mixer_scrolled");
                 mixer.setSelectedTrack (nullptr);
+
+                runAssistantChecks (audioEngine, shot);
 
                 Browser browser (audioEngine);
                 browser.setBounds (0, 0, 270, 420);
@@ -1589,6 +1638,22 @@ int main (int argc, char* argv[])
     {
         std::cout << std::endl << "[verify partial repaints match a full repaint]" << std::endl;
 
+        // Meters fall as they are painted. They have to be at rest for two
+        // renders of the same thing to look the same.
+        auto settleMeters = [&]
+        {
+            auto all = audioEngine.getMixerTracks();
+            all.add (audioEngine.getMasterTrack());
+            pumpMessagesUntil ([&]
+            {
+                bool rest = true;
+                for (auto* t : all)
+                    rest = audioEngine.getTrackPeak (t) <= -99.0f && rest;
+                return rest;
+            }, 8000);
+        };
+        settleMeters();
+
         struct Check
         {
             juce::String name;
@@ -1830,6 +1895,43 @@ int main (int argc, char* argv[])
             tree.setProperty (IDs::snapInterval, oldSnap, nullptr);
             timeline.zoomToTimeRange (start, start + 16.0);
             timeline.scrollTo (0.0, 0);
+
+            // Selecting tracks by their headers: Ctrl / Cmd adds and removes, Shift takes a range.
+            {
+                const auto rows = timeline.getVisibleRows();
+                auto click = [&] (int row, juce::ModifierKeys mods)
+                {
+                    const juce::Point<float> at (200.0f, (float) (timeline.rulerH() + rows[row].y + 12));
+                    const auto now = juce::Time::getCurrentTime();
+                    const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), at,
+                                              mods.withFlags (juce::ModifierKeys::leftButtonModifier),
+                                              juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                              juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                              juce::MouseInputSource::defaultTiltY, &timeline, &timeline, now, at, now, 1, false);
+                    timeline.mouseDown (e);
+                    timeline.mouseUp (e);
+                };
+                auto selected = [&]
+                {
+                    juce::StringArray out;
+                    const auto tracks = timeline.getSelectedTracks();
+                    for (int i = 0; i < rows.size(); ++i)
+                        if (tracks.contains (rows[i].track))
+                            out.add (juce::String (i));
+                    return out.joinIntoString (" ");
+                };
+                const juce::ModifierKeys ctrl (juce::ModifierKeys::commandModifier), shift (juce::ModifierKeys::shiftModifier);
+                juce::StringArray got;
+                click (0, {});     got.add (selected());
+                click (2, ctrl);   got.add (selected());
+                click (0, ctrl);   got.add (selected());
+                click (1, {});     got.add (selected());
+                click (3, shift);  got.add (selected());
+                click (0, shift);  got.add (selected());
+                click (2, {});     got.add (selected());
+                const auto result = got.joinIntoString (" | ");
+                check ("select several tracks", result == "0 | 0 2 | 2 | 1 | 1 2 3 | 0 1 | 2", result);
+            }
 
             // All automation: shown on every track, hidden again.
             const bool before = timeline.isAnyAutomationShown();
@@ -2108,6 +2210,7 @@ int main (int argc, char* argv[])
                            && bc.find ("key") != nullptr && bc.find ("masterVolume") != nullptr;
             check ("transport: 1600 px shows all", wide, juce::String (bc.size()) + " controls");
 
+            settleMeters();
             const auto masterRepaint = checkPartialRepaint (bar, 1600, 60, bar.getMasterBounds());
             check ("transport: master meter repaint", masterRepaint.visible == 0, masterRepaint.describe());
 

@@ -116,8 +116,10 @@ public:
 
         // Track header
         auto headerB = b.removeFromTop (master ? 26 : 70);
+        const juce::Rectangle<int> dot (headerB.getX(), headerB.getY() + 4, 12, 12);
+        colourDotBounds = selectedTrack != nullptr && ! master ? dot.expanded (4) : juce::Rectangle<int>();
         g.setColour (audioEngine.getTrackColour (selectedTrack));
-        g.fillEllipse ((float) headerB.getX(), (float) headerB.getY() + 4.0f, 12.0f, 12.0f);
+        g.fillEllipse (dot.toFloat());
         g.setColour (Theme::textMain);
         g.setFont (Theme::uiSize (15.0f).withStyle (juce::Font::bold));
         g.drawText (master ? juce::String ("Master") : trackName,
@@ -311,6 +313,12 @@ public:
                                                             "This clip is silent, or its audio file can't be read.");
                 return;
             }
+        }
+
+        if (colourDotBounds.contains (e.getPosition()) && selectedTrack != nullptr)
+        {
+            showColourMenu();
+            return;
         }
 
         // ARM / MUTE / SOLO pills
@@ -618,6 +626,7 @@ private:
     
     // Phase 1 Members
     juce::Rectangle<int> hpfBounds, lpfBounds, phaseBounds, monoBounds, filterAddBtn;
+    juce::Rectangle<int> colourDotBounds;   // the circle by the name, with a margin
     juce::Rectangle<int> armBounds, muteBounds, soloBounds, inputRoutingBounds;
     juce::Rectangle<int> monBounds, freezeBounds;
     bool filtersExpanded = true;
@@ -936,6 +945,22 @@ private:
     bool isMasterSelected() const
     {
         return selectedTrack != nullptr && selectedTrack->isMasterTrack();
+    }
+
+    /** The colours of the Track Colour menu, opened from the circle by the name. */
+    void showColourMenu()
+    {
+        const auto anchor = localAreaToGlobal (colourDotBounds);
+        TrackColourMenu::build (audioEngine, selectedTrack)
+            .showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (anchor),
+                            [safe = juce::Component::SafePointer<Inspector> (this),
+                             id = selectedTrack->itemID.toString(), anchor] (int result)
+                            {
+                                // By ID: the track can be deleted while the menu is open.
+                                if (safe != nullptr)
+                                    if (auto* t = safe->audioEngine.findTrackById (id))
+                                        TrackColourMenu::handle (result, safe->audioEngine, t, { t }, anchor);
+                            });
     }
 
     void paintRoutingHeader (juce::Graphics& g, juce::Rectangle<int> headerB)

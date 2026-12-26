@@ -366,8 +366,7 @@ MainComponent::MainComponent()
     menuBar.onAddMidiTrack   = [this] { audioEngine.addMidiTrack();    timeline.repaint(); mixer.repaint(); };
     menuBar.onAddFolderTrack = [this] { audioEngine.addFolderTrack(); audioEngine.syncFolderRouting(); timeline.repaint(); mixer.repaint(); };
     menuBar.onDeleteTrack    = [this] {
-        timeline.clearSelectedClip();
-        for (auto* t : timeline.getSelectedTracks()) audioEngine.deleteTrack (t);
+        timeline.deleteTracks (timeline.getSelectedTracks());
         syncInspectorToTrack (nullptr);
         timeline.repaint(); mixer.repaint();
     };
@@ -814,7 +813,25 @@ MainComponent::MainComponent()
     tabPianoRoll.onClick = [this] { showPianoRollTab (true); };
 
     timeline.onAnalyseClip  = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
-    timeline.localAIInstalled = ModelManagerWindow::runtimeProblem().isEmpty();
+    assistant.confirm = [] (const juce::String& title, const juce::String& message, const juce::String& yes, std::function<void (bool)> done)
+    {
+        Dialogs::confirm (title, message, yes, "Cancel", std::move (done));
+    };
+    assistant.onProjectChanged = [this] { refreshFromEngine(); };
+    assistantPanel.onDetachToggled = [this]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe == nullptr)                        return;
+            if (safe->assistantWindow != nullptr)       safe->dockAssistant();
+            else                                        safe->detachAssistant();
+        });
+    };
+    browser.onAssistantWindowWanted = [this] { showAssistant(); };
+    menuBar.onShowAssistant  = [this] { showAssistant(); };
+    if (auto* settings = audioEngine.getUserSettings())
+        ModelManagerWindow::turnedOn = settings->getBoolValue (ModelManagerWindow::turnedOnKey, false);
+    offerRefract();
     inspector.onAnalyseClip = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
     audioEngine.knownClipTempo = [this] (tracktion::WaveAudioClip& clip)
     {
@@ -858,7 +875,12 @@ MainComponent::MainComponent()
         closeEmbeddedPianoRoll();
 
         embeddedClip = &clip;
-        attachEmbeddedClipListener (clip);
+        embeddedClipWatch = std::make_unique<PianoRollClipWatch> (clip, [this]
+        {
+            closeEmbeddedPianoRoll();
+            bottomPanel = BottomPanel::Mixer;
+            resized();
+        });
         embeddedPianoRoll = std::make_unique<PianoRollEditor> (clip, audioEngine.getEdit(), projectData, audioEngine);
         embeddedPianoRoll->setFollowPlayback (timeline.isFollowingPlayback());
         addAndMakeVisible (*embeddedPianoRoll);
@@ -931,6 +953,7 @@ MainComponent::~MainComponent()
     pluginOverviewWindow = nullptr;
     closeAllPianoRolls();
     mixerWindow = nullptr;
+    assistantWindow = nullptr;
     detachFromObservedEditState();
     projectData.getProjectTree().removeListener (this);
     audioEngine.removeListener (this);
@@ -1086,9 +1109,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     }
     if (km.matches ("clip.delete", key))
     {
-        timeline.clearSelectedClip();
-        for (auto* track : selected)
-            audioEngine.deleteTrack (track);
+        timeline.deleteTracks (selected);
         syncInspectorToTrack (nullptr);
         timeline.repaint();
         mixer.repaint();
@@ -1622,6 +1643,26 @@ void MainComponent::suggestLoopTempo (tracktion::WaveAudioClip* clip)
         });
 }
 
+void MainComponent::offerRefract()
+{
+    const bool on = ModelManagerWindow::runtimeProblem().isEmpty();
+    timeline.localAIInstalled = on;
+    if (menuBar.assistantOffered == on)
+        return;
+
+    menuBar.assistantOffered = on;
+    if (on)
+    {
+        browser.setAssistant (&assistantPanel);
+    }
+    else
+    {
+        assistant.stop();
+        dockAssistant();
+        browser.removeAssistant();
+    }
+}
+
 void MainComponent::showModelManager()
 {
     if (modelManagerWindow == nullptr)
@@ -1632,6 +1673,15 @@ void MainComponent::showModelManager()
                 if (safe != nullptr)
                     safe->modelManagerWindow = nullptr;
             });
+        },
+        [this] (bool on)
+        {
+            if (auto* settings = audioEngine.getUserSettings())
+            {
+                settings->setValue (ModelManagerWindow::turnedOnKey, on);
+                settings->saveIfNeeded();
+            }
+            offerRefract();
         });
 
     modelManagerWindow->toFront (true);
@@ -2944,6 +2994,54 @@ public:
     }
 };
 
+class MainComponent::AssistantWindow : public Aerion::PanelWindow
+{
+public:
+    explicit AssistantWindow (MainComponent& mc)
+        : PanelWindow (juce::String ("Refract") + Theme::productTitleSuffix(),
+                       mc.audioEngine.getUserSettings(), "assistant.window")
+    {
+        setContentNonOwned (&mc.assistantPanel, false);
+        setResizeLimits (300, 320, 2000, 4000);
+        onClose = [&mc] { mc.dockAssistant(); };
+        onUnhandledKey = [&mc] (const juce::KeyPress& key) { return mc.keyPressedInPanelWindow (key); };
+        place (420, 620);
+    }
+};
+
+void MainComponent::showAssistant()
+{
+    if (assistantWindow != nullptr)
+    {
+        assistantWindow->bringForward();
+        return;
+    }
+    if (browserToggle.collapsed && menuBar.onToggleBrowser)
+        menuBar.onToggleBrowser();
+    browser.showAssistant();
+    assistantPanel.focusInput();
+}
+
+void MainComponent::detachAssistant()
+{
+    if (assistantWindow != nullptr) return;
+    browser.setAssistant (nullptr);
+    assistantPanel.setDetached (true);
+    assistantPanel.setVisible (true);
+    assistantWindow = std::make_unique<AssistantWindow> (*this);
+    assistantPanel.focusInput();
+}
+
+void MainComponent::dockAssistant()
+{
+    if (assistantWindow == nullptr) return;
+    assistantWindow->clearContentComponent();
+    assistantWindow.reset();
+    assistantPanel.setDetached (false);
+    browser.setAssistant (&assistantPanel);
+    browser.showAssistant();
+}
+
 void MainComponent::bringMixerWindowForward()
 {
     if (mixerWindow != nullptr)
@@ -3353,26 +3451,8 @@ void MainComponent::valueTreePropertyChanged (juce::ValueTree& v, const juce::Id
     }
 }
 
-void MainComponent::attachEmbeddedClipListener (tracktion::MidiClip& clip)
-{
-    detachEmbeddedClipListener();
-    embeddedClipState = clip.state;
-    embeddedClipState.addListener (this);
-}
-
-void MainComponent::detachEmbeddedClipListener()
-{
-    if (embeddedClipState.isValid())
-    {
-        embeddedClipState.removeListener (this);
-        embeddedClipState = {};
-    }
-}
-
 void MainComponent::closeEmbeddedPianoRoll()
 {
-    detachEmbeddedClipListener();
-
     if (embeddedPianoRoll != nullptr)
     {
         removeChildComponent (embeddedPianoRoll.get());
@@ -3380,6 +3460,7 @@ void MainComponent::closeEmbeddedPianoRoll()
     }
 
     embeddedClip = nullptr;
+    embeddedClipWatch.reset();   // last: it keeps the clip and its track alive
 }
 
 PianoRollWindow* MainComponent::findPianoRollWindow (const tracktion::MidiClip& clip) const
@@ -3448,18 +3529,4 @@ void MainComponent::trackColoursChanged()
         pluginOverviewWindow->getRack().repaint();
 }
 
-void MainComponent::valueTreeParentChanged (juce::ValueTree& tree)
-{
-    // Embedded PianoRollEditor holds a raw MidiClip&. Close it synchronously while
-    // the clip object is still alive — the same pattern as PianoRollWindow.
-    if (embeddedPianoRoll == nullptr || tree != embeddedClipState)
-        return;
-
-    if (embeddedClipState.getParent().isValid())
-        return;
-
-    closeEmbeddedPianoRoll();
-    bottomPanel = BottomPanel::Mixer;
-    resized();
-}
 

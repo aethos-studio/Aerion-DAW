@@ -607,6 +607,7 @@ void AudioEngineManager::removeMasterTap()
 AudioEngineManager::~AudioEngineManager()
 {
     closing.store (true);
+    activeMeasurement = nullptr;   // it renders with this engine
     cancelActiveFreezeJobs();
 
     // Clear crash detection sentinel: this session is terminating cleanly
@@ -1436,28 +1437,37 @@ void AudioEngineManager::assignMissingTrackColours()
     if (edit == nullptr)
         return;
 
+    // Folders differ from each other and from the default colour.
     int uses[Theme::numTrackColours] = {};
-    juce::Array<te::Track*> missing;
+    const auto tracks = getMixerTracks();   // top to bottom, a folder before what is in it
 
-    for (auto* t : getMixerTracks())
+    for (auto* t : tracks)
+        if (dynamic_cast<te::FolderTrack*> (t) != nullptr)
+            for (int i = 1; i < Theme::numTrackColours; ++i)
+                if (Theme::trackPalette[i].colour == t->getColour())
+                    ++uses[i];
+
+    auto following = Theme::trackPalette[0].colour;   // what a track takes here
+
+    for (auto* t : tracks)
     {
-        const auto own = t->getColour();
-        if (own.isTransparent())
+        auto* folder = dynamic_cast<te::FolderTrack*> (t);
+        auto* parent = t->getParentFolderTrack();
+
+        if (t->getColour().isTransparent())
         {
-            missing.add (t);
-            continue;
+            auto colour = parent != nullptr ? getTrackColour (parent) : following;
+            if (folder != nullptr)
+            {
+                const auto pick = std::min_element (std::begin (uses) + 1, std::end (uses));
+                ++*pick;
+                colour = Theme::trackPalette[std::distance (std::begin (uses), pick)].colour;
+            }
+            t->state.setProperty (te::IDs::colour, juce::VariantConverter<juce::Colour>::toVar (colour), nullptr);
         }
-        for (int i = 0; i < Theme::numTrackColours; ++i)
-            if (Theme::trackPalette[i].colour == own)
-                ++uses[i];
-    }
 
-    for (auto* t : missing)
-    {
-        const int pick = (int) std::distance (std::begin (uses), std::min_element (std::begin (uses), std::end (uses)));
-        ++uses[pick];
-        t->state.setProperty (te::IDs::colour,
-                              juce::VariantConverter<juce::Colour>::toVar (Theme::trackPalette[pick].colour), nullptr);
+        if (folder != nullptr && parent == nullptr)
+            following = getTrackColour (folder);
     }
 }
 
@@ -2142,18 +2152,75 @@ te::FolderTrack* AudioEngineManager::groupTracks (const juce::Array<te::Track*>&
 
 void AudioEngineManager::deleteTrack (te::Track* t)
 {
-    if (t == nullptr)
+    deleteTracks ({ t });
+}
+
+void AudioEngineManager::deleteTracks (const juce::Array<te::Track*>& tracks)
+{
+    if (edit == nullptr)
         return;
 
-    const auto itemID = t->itemID;
-    const auto id = itemID.toString();
-    edit->deleteTrack (t);
-    armedTracks.remove (id);
-    inputDeviceMap.remove (id);
-    midiInputDeviceMap.remove (id);
-    monitorModeMap.remove (id);
-    freezingTracks.remove (id);
-    trackMeters.erase (itemID);
+    auto isInside = [] (te::Track* t, const juce::Array<te::Track*>& list)
+    {
+        for (te::Track* p = t->getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
+            if (list.contains (p))
+                return true;
+        return false;
+    };
+
+    // All that goes: the given tracks and everything in their folders. Held, as
+    // deleting a folder deletes the tracks in it.
+    juce::Array<te::Track::Ptr> roots, doomed;
+    juce::Array<te::Track*> staying;
+    for (auto* t : te::getAllTracks (*edit))
+    {
+        const bool given = tracks.contains (t) && t != edit->getMasterTrack();
+        const bool inside = isInside (t, tracks);
+        if (given && ! inside)  roots.add (t);
+        if (given || inside)    doomed.add (t);
+        else                    staying.add (t);
+    }
+    if (roots.isEmpty())
+        return;
+
+    edit->getUndoManager().beginNewTransaction (roots.size() > 1 ? "Delete Tracks" : "Delete Track");
+
+    juce::Array<int> deletedBuses;
+    for (auto& t : doomed)
+        for (auto* p : t->pluginList)
+        {
+            if (p->windowState != nullptr)
+                p->windowState->closeWindowExplicitly();
+            if (auto* ret = dynamic_cast<te::AuxReturnPlugin*> (p))
+                deletedBuses.addIfNotAlreadyThere (ret->busNumber.get());
+        }
+
+    for (auto& t : roots)
+        edit->deleteTrack (t.get());
+
+    // Sends to a bus that is gone would play into nothing, and would feed the
+    // next bus that is given the same number.
+    for (auto* t : staying)
+        for (auto* p : t->pluginList)
+            if (auto* ret = dynamic_cast<te::AuxReturnPlugin*> (p))
+                deletedBuses.removeAllInstancesOf (ret->busNumber.get());
+
+    for (auto* t : staying)
+        for (auto* p : t->pluginList.getPlugins())
+            if (auto* send = dynamic_cast<te::AuxSendPlugin*> (p))
+                if (deletedBuses.contains (send->getBusNumber()))
+                    send->deleteFromParent();
+
+    for (auto& t : doomed)
+    {
+        const auto id = t->itemID.toString();
+        armedTracks.remove (id);
+        inputDeviceMap.remove (id);
+        midiInputDeviceMap.remove (id);
+        monitorModeMap.remove (id);
+        freezingTracks.remove (id);
+        trackMeters.erase (t->itemID);
+    }
     broadcastChange();
 }
 
@@ -3263,16 +3330,60 @@ void AudioEngineManager::ensureVolumeRange (te::Track* track)
     if (track == nullptr) return;
 
     if (auto* vp = getAutomationParam (track, AutomationParamKind::Volume))
+        extendVolumeRange (*vp);
+}
+
+void AudioEngineManager::extendVolumeRange (te::AutomatableParameter& volume)
+{
+    // Tracktion defaults to 0..1 (= 0..+6 dB). Extend upper bound to kMaxVolumeDb.
+    const float nativeMax = std::exp ((kMaxVolumeDb - 6.0f) / 20.0f);
+    if (volume.valueRange.end < nativeMax)
     {
-        // Tracktion defaults to 0..1 (= 0..+6 dB). Extend upper bound to kMaxVolumeDb.
-        const float nativeMax = std::exp ((kMaxVolumeDb - 6.0f) / 20.0f);
-        if (vp->valueRange.end < nativeMax)
-        {
-            float currentVal = vp->getCurrentValue();
-            const_cast<juce::NormalisableRange<float>&> (vp->valueRange).end = nativeMax;
-            vp->setParameter (currentVal, juce::sendNotification);
-        }
+        const float currentVal = volume.getCurrentValue();
+        const_cast<juce::NormalisableRange<float>&> (volume.valueRange).end = nativeMax;
+        volume.setParameter (currentVal, juce::sendNotification);
     }
+}
+
+std::unique_ptr<te::Edit> AudioEngineManager::loadEdit (te::Engine& engine, const juce::ValueTree& state, te::Edit::EditRole role)
+{
+    // Tracktion makes each fader with its own range and cuts the saved level to
+    // it, in the state as well: levels above +6 dB are noted first.
+    std::map<juce::String, float> loud;
+    float loudMaster = 0.0f;
+    std::function<void (const juce::ValueTree&)> note = [&] (const juce::ValueTree& v)
+    {
+        if (v.hasType (te::IDs::PLUGIN) && v[te::IDs::type].toString() == te::VolumeAndPanPlugin::xmlTypeName && (float) v[te::IDs::volume] > 1.0f)
+        {
+            if (v.getParent().hasType (te::IDs::MASTERVOLUME))
+                loudMaster = v[te::IDs::volume];
+            else
+                loud[v[te::IDs::id].toString()] = v[te::IDs::volume];
+        }
+        for (const auto& child : v)
+            note (child);
+    };
+    note (state);
+
+    auto e = te::loadEditFromState (engine, state, role);
+    if (e == nullptr)
+        return e;
+
+    auto restore = [] (te::VolumeAndPanPlugin& fader, float level)
+    {
+        extendVolumeRange (*fader.volParam);
+        if (level > 1.0f)
+            fader.volParam->setParameter (level, juce::sendNotification);
+    };
+    for (auto* track : te::getAllTracks (*e))
+        for (auto* fader : track->pluginList.getPluginsOfType<te::VolumeAndPanPlugin>())
+        {
+            const auto level = loud.find (fader->itemID.toString());
+            restore (*fader, level != loud.end() ? level->second : 0.0f);
+        }
+    if (auto master = e->getMasterVolumePlugin())
+        restore (*master, loudMaster);
+    return e;
 }
 
 void AudioEngineManager::toggleTrackSolo (te::Track* t)
@@ -4081,7 +4192,7 @@ te::Track* AudioEngineManager::insertTrackTemplate (const juce::File& file, te::
     auto newTrack = edit->insertTrack (insertPoint, state, nullptr);
 
     for (auto* track : te::getAllTracks (*edit))
-        fixPluginOrder (track);   // a template saved before v0.6.0
+        fixPluginOrder (track);   // a template saved before v0.5.6
     syncFolderRouting();
     broadcastChange();
     return newTrack.get();
@@ -4134,7 +4245,7 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
 
         auto vt = juce::ValueTree::fromXml (*editXml);
         releaseEditResources();
-        edit = te::loadEditFromState (engine, vt, te::Edit::forEditing);
+        edit = loadEdit (engine, vt, te::Edit::forEditing);
         ++editGeneration;
         attachEditListenerToCurrentEdit();
 

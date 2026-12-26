@@ -15,6 +15,7 @@
 #include "UI/UiScale.h"
 #include "Updates/Updater.h"
 #include "Views/ConvertToMidiDialog.h"
+#include "Views/AssistantPanel.h"
 
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
@@ -50,7 +51,6 @@ public:
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override {}
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override {}
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override {}
-    void valueTreeParentChanged (juce::ValueTree&) override;
 
 private:
     /** F6: moves keyboard focus to the next of toolbar, Timeline, Mixer and transport. */
@@ -272,6 +272,16 @@ private:
     Inspector  inspector { audioEngine, projectData };
     Browser    browser   { audioEngine };
 
+    // The assistant: a tab of the Browser, or a window of its own. Offered only
+    // with Refract installed.
+    class AssistantWindow;
+    Aerion::Assistant::Session assistant { audioEngine, audioEngine.getUserSettings() };
+    AssistantPanel assistantPanel { assistant };
+    std::unique_ptr<AssistantWindow> assistantWindow;
+    void showAssistant();
+    void detachAssistant();
+    void dockAssistant();
+
     Timeline   timeline  { audioEngine, projectData };
     Mixer      mixer     { audioEngine, projectData };
     Transport  transport { audioEngine, projectData };
@@ -292,9 +302,7 @@ private:
     BottomPanel bottomPanel = BottomPanel::Mixer;
     std::unique_ptr<PianoRollEditor> embeddedPianoRoll;
     tracktion::MidiClip* embeddedClip = nullptr;
-    juce::ValueTree embeddedClipState; // listened for parent-change so we can close before UAF
-    void attachEmbeddedClipListener (tracktion::MidiClip& clip);
-    void detachEmbeddedClipListener();
+    std::unique_ptr<PianoRollClipWatch> embeddedClipWatch;   // closes the editor when its clip is deleted
     void closeEmbeddedPianoRoll();
     // Piano Rolls in their own windows, one per clip at most.
     std::vector<std::unique_ptr<PianoRollWindow>> pianoRollWindows;
@@ -394,6 +402,8 @@ private:
     void showSyncWindow();
     std::unique_ptr<ModelManagerWindow> modelManagerWindow;
     void showModelManager();
+    /** Shows Refract's tools where they belong, or takes them away. */
+    void offerRefract();
     // Analyse > Detect Tempo / Detect Key (action: "clip.detectTempo" / "clip.detectKey")
     void analyseClip (tracktion::Clip& clip, const juce::String& action);
     void analyseSelectedClip (const juce::String& action);

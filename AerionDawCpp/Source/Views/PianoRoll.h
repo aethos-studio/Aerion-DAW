@@ -54,6 +54,8 @@ public:
     {
         const double beat = midiClip.getContentBeatAtTime (tracktion::TimePosition::fromSeconds (seconds)).inBeats();
 
+        updateTransportButtons (playing);
+
         const bool jumped = ! followWasPlaying
                          || seconds < followLastSeconds - 0.001
                          || seconds > followLastSeconds + 0.5;
@@ -97,6 +99,30 @@ public:
             repaintPlayheadStrip (playheadX);
         }
     }
+
+    /** STOP lights up briefly whenever playback stops, and when it is pressed;
+        PLAY and REC follow the engine, whatever started or stopped it. */
+    void updateTransportButtons (bool playing)
+    {
+        const bool recording = audioEngine.isRecording();
+        if (shownPlaying && ! playing)
+            flashStop();
+        const bool stopLit = isStopLit();
+
+        if (playing != shownPlaying || recording != shownRecording || stopLit != shownStopLit)
+        {
+            shownPlaying   = playing;
+            shownRecording = recording;
+            shownStopLit   = stopLit;
+            repaint (0, 0, getWidth(), kToolbarH);
+        }
+    }
+
+    void flashStop()         { stopLitAtMs = juce::Time::getMillisecondCounter(); stopWasLit = true; }
+    bool isStopLit() const   { return stopWasLit && juce::Time::getMillisecondCounter() - stopLitAtMs < 250; }
+
+    bool shownPlaying = false, shownRecording = false, shownStopLit = false, stopWasLit = false;
+    juce::uint32 stopLitAtMs = 0;
 
     /** The playhead is drawn over the cached layer (paintPlayhead), so moving
         it redraws the strips from cached pixels without running paint(). */
@@ -725,7 +751,7 @@ public:
         // Transport button clicks (toolbar)
         if (e.y < kToolbarH && e.x >= kKeyW)
         {
-            if (prStopBounds.contains (e.getPosition()))      { audioEngine.stop();   repaint(); return; }
+            if (prStopBounds.contains (e.getPosition()))      { audioEngine.stop(); flashStop(); shownStopLit = true; repaint(); return; }
             if (prPlayBounds.contains (e.getPosition()))      { if (audioEngine.isPlaying()) audioEngine.stop();
                                                                  else audioEngine.play();     repaint(); return; }
             if (prRecBounds.contains (e.getPosition()))       { audioEngine.record(); repaint(); return; }
@@ -1562,7 +1588,7 @@ private:
         bool playing   = audioEngine.isPlaying();
         bool recording = audioEngine.isRecording();
 
-        ::drawPill (g, prStopBounds, "STOP", false,     Theme::active);
+        ::drawPill (g, prStopBounds, "STOP", isStopLit(), Theme::active);
         ::drawPill (g, prPlayBounds, "PLAY", playing,   Theme::active);
         ::drawPill (g, prRecBounds,  "REC",  recording, Theme::recordRed);
 
@@ -1755,6 +1781,60 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollEditor)
 };
 
+/** Tells an open Piano Roll that its clip is gone: deleted itself, or with its
+    track or folder. Moving the track also takes it out of the project for a
+    moment, so that is looked at once the move is over. */
+class PianoRollClipWatch : private juce::ValueTree::Listener,
+                           private juce::AsyncUpdater
+{
+public:
+    /** `onGone` may delete this object. */
+    PianoRollClipWatch (tracktion::MidiClip& c, std::function<void()> gone)
+        : clip (&c), track (c.getTrack()), editState (c.edit.state), state (c.state), onGone (std::move (gone))
+    {
+        state.addListener (this);
+    }
+
+    ~PianoRollClipWatch() override
+    {
+        cancelPendingUpdate();
+        state.removeListener (this);
+    }
+
+private:
+    void valueTreeParentChanged (juce::ValueTree& tree) override
+    {
+        if (tree != state)
+            return;
+        if (state.getParent().isValid())
+            triggerAsyncUpdate();
+        else
+            tellOwner();   // now, while the clip object is still valid
+    }
+
+    void handleAsyncUpdate() override
+    {
+        if (state.isAChildOf (editState))
+            track = clip->getTrack();
+        else
+            tellOwner();
+    }
+
+    void tellOwner()
+    {
+        auto callback = onGone;
+        callback();
+    }
+
+    // Held until the owner has closed its editor, which refers to both.
+    tracktion::Clip::Ptr clip;
+    tracktion::Track::Ptr track;
+    juce::ValueTree editState, state;
+    std::function<void()> onGone;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollClipWatch)
+};
+
 /** A clip's Piano Roll in its own window. MainComponent owns it and deletes
     it when `onClose` asks, when its clip goes, and with the project. */
 class PianoRollWindow : public Aerion::PanelWindow,
@@ -1799,15 +1879,14 @@ private:
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override {}
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override {}
 
-    void valueTreeParentChanged (juce::ValueTree& tree) override
+    void clipGone()
     {
-        if (closing || tree != clipState || clipState.getParent().isValid())
+        if (closing)
             return;
 
         closing = true;
 
-        // Release the editor while Tracktion's MidiClip is still alive. Once the
-        // state-removal callback returns, the editor's MidiClip reference may dangle.
+        // Release the editor while the clip and its track are still alive.
         clearContentComponent();
         editor.reset();
         setVisible (false);
@@ -1833,6 +1912,7 @@ private:
     juce::ValueTree clipState;
     tracktion::MidiClip* midiClip = nullptr;
     AudioEngineManager& audioEngine;
+    PianoRollClipWatch clipWatch { *midiClip, [this] { clipGone(); } };
     std::unique_ptr<PianoRollEditor> editor;
     bool closing = false;
     bool followPlayback = true;

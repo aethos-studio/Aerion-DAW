@@ -221,6 +221,27 @@ public:
             engine.deleteTrack (track);
         }
 
+        beginTest ("faders above +6 dB keep their level in a saved project");
+        {
+            const juce::TemporaryFile project (".aerion");
+            AudioEngineManager engine;
+            auto* track = engine.addAudioTrack();
+            engine.setTrackVolumeDb (track, 12.0f);
+            engine.setTrackVolumeDb (engine.getMasterTrack(), 9.0f);
+            const auto id = track->itemID.toString();
+            engine.saveProject (project.getFile());
+            engine.loadProject (project.getFile());
+            auto* again = engine.findTrackById (id);
+            expect (again != nullptr);
+            for (auto [t, db] : { std::pair (again, 12.0f), std::pair (static_cast<tracktion::Track*> (engine.getMasterTrack()), 9.0f) })
+            {
+                expectWithinAbsoluteError (engine.getTrackVolumeDb (t), db, 0.05f);
+                // As playback does, which cuts a value outside the range.
+                auto* p = engine.getAutomationParam (t, AudioEngineManager::AutomationParamKind::Volume);
+                expect (p->getValueRange().contains (p->getCurrentValue()));
+            }
+        }
+
         beginTest ("mix snapshots capture and restore fader state");
         {
             auto* track = engine.addAudioTrack();
@@ -1817,19 +1838,40 @@ public:
             engine.deleteTrack (other);
         }
 
-        beginTest ("Track colours: given on add, different, kept on move and delete, undoable");
+        beginTest ("Track colours: shared until a folder, then the folder's; kept on move and delete, undoable");
         {
             juce::Array<tracktion::Track*> added;
             for (int i = 0; i < 4; ++i)
                 added.add (engine.addAudioTrack());
 
-            juce::Array<juce::Colour> colours;
             for (auto* t : added)
             {
-                expect (! t->getColour().isTransparent(), "a new track has a colour of its own");
-                colours.addIfNotAlreadyThere (engine.getTrackColour (t));
+                expect (! t->getColour().isTransparent(), "a new track's colour is stored with it");
+                expect (engine.getTrackColour (t) == engine.getTrackColour (added[0]), "no folder yet: one colour");
             }
-            expectEquals (colours.size(), 4, "neighbouring tracks differ");
+
+            auto* folderA = engine.addFolderTrack();
+            auto* afterA  = engine.addMidiTrack();
+            auto* folderB = engine.addFolderTrack();
+            auto* afterB  = engine.addAudioTrack();
+            const auto colourA = engine.getTrackColour (folderA), colourB = engine.getTrackColour (folderB);
+            expect (colourA != engine.getTrackColour (added[0]) && colourB != colourA
+                        && colourB != engine.getTrackColour (added[0]), "each folder has its own colour");
+            expect (engine.getTrackColour (afterA) == colourA && engine.getTrackColour (afterB) == colourB,
+                    "a track added after a folder takes its colour");
+            engine.setTrackColour ({ folderB }, juce::Colour (0xff654321));
+            auto* afterChange = engine.addAudioTrack();
+            expect (engine.getTrackColour (afterChange) == juce::Colour (0xff654321), "also a colour the user picked");
+            expect (engine.getTrackColour (afterB) == colourB, "existing tracks keep theirs");
+
+            // Inside the first folder, though the second is nearer the end.
+            engine.moveTrackAfter (afterB, nullptr, folderA);
+            expect (engine.getTrackColour (afterB) == colourB, "moving into a folder keeps the colour");
+            afterB->state.removeProperty (tracktion::IDs::colour, nullptr);
+            engine.assignMissingTrackColours();
+            expect (engine.getTrackColour (afterB) == colourA, "a new track in a folder takes that folder's colour");
+            for (tracktion::Track* t : std::initializer_list<tracktion::Track*> { afterB, afterChange, afterA, folderA, folderB })
+                engine.deleteTrack (t);
 
             const auto last = engine.getTrackColour (added[3]);
             engine.moveTrackAfter (added[3], added[0], nullptr);
@@ -1851,6 +1893,48 @@ public:
             expect (engine.getTrackColour (engine.getMasterTrack()) == Theme::masterColour);
             for (auto* t : { added[0], added[2], added[3] })
                 engine.deleteTrack (t);
+        }
+
+        beginTest ("Deleting tracks takes what belongs to them, in one undo step");
+        {
+            namespace te = tracktion;
+            const int before = te::getAllTracks (engine.getEdit()).size();
+            auto* source = engine.addAudioTrack();
+            engine.addSendToNewBus (source);
+            auto* bus = engine.getMixerTracks().getLast();
+            auto countSends = [&]
+            {
+                int n = 0;
+                for (auto* p : source->pluginList)
+                    n += dynamic_cast<te::AuxSendPlugin*> (p) != nullptr ? 1 : 0;
+                return n;
+            };
+            expectEquals (countSends(), 1);
+            engine.deleteTrack (bus);
+            expectEquals (countSends(), 0, "the send goes with its bus");
+            engine.undo();
+            expectEquals (countSends(), 1, "undo brings both back");
+            expectEquals (te::getAllTracks (engine.getEdit()).size(), before + 2);
+
+            auto* folder = engine.addFolderTrack();
+            auto* inside = engine.addMidiTrack();
+            engine.moveTrackAfter (inside, nullptr, folder);
+            engine.setTrackArmed (inside, true);
+            const auto insideID = inside->itemID.toString(), folderID = folder->itemID.toString();   // undo makes new objects
+            engine.deleteTracks ({ folder, inside, nullptr });   // the folder takes `inside` with it
+            expect (engine.findTrackById (insideID) == nullptr);
+            expectEquals (te::getAllTracks (engine.getEdit()).size(), before + 2);
+            engine.undo();
+            expect (engine.findTrackById (insideID) != nullptr, "one undo restores the folder and its track");
+            expectEquals (te::getAllTracks (engine.getEdit()).size(), before + 4);
+
+            juce::Array<te::Track*> all;
+            for (auto* t : engine.getMixerTracks())
+                if (t == source || t->itemID.toString() == folderID || t->itemID.toString() == insideID
+                    || t->pluginList.findFirstPluginOfType<te::AuxReturnPlugin>() != nullptr)
+                    all.add (t);
+            engine.deleteTracks (all);
+            expectEquals (te::getAllTracks (engine.getEdit()).size(), before);
         }
 
         beginTest ("track HPF and LPF are real filters, off at 20 Hz and 20 kHz");

@@ -1,0 +1,874 @@
+#include "AssistantTools.h"
+#include "../AudioEngine.h"
+#include "../ProjectData.h"
+#include "MixMeasurement.h"
+
+namespace te = tracktion;
+
+namespace Aerion::Assistant
+{
+    namespace
+    {
+        juce::var object (std::initializer_list<std::pair<const char*, juce::var>> members)
+        {
+            auto* o = new juce::DynamicObject();
+            for (auto& [name, value] : members)
+                o->setProperty (name, value);
+            return o;
+        }
+
+        // JSON rather than C++ objects: this is what the AI reads, so it should be easy to read here too.
+        constexpr const char* kTools = R"JSON([
+{"name":"get_project","title":"Read the project","description":"The open project: tempo, time signature, key, playback, loop, and every track with its id, type, colour, level, pan, mute, solo, clips and plugins. The master has the id \"master\".","readOnly":true,
+ "properties":{}},
+{"name":"add_track","title":"Add a track","description":"Adds a track at the end of the project and returns its id.",
+ "properties":{"type":{"type":"string","enum":["audio","midi","folder"]},"name":{"type":"string"}},"required":["type"]},
+{"name":"update_track","title":"Change a track","description":"Changes the given settings of one track and leaves the rest. Only volume_db and pan apply to the master.",
+ "properties":{"track_id":{"type":"string"},"name":{"type":"string"},"colour":{"type":"string","description":"Hex RGB, e.g. #3b8ad9"},"volume_db":{"type":"number","description":"0 is unity gain, 6 the highest you may set"},"pan":{"type":"number","minimum":-1,"maximum":1},"mute":{"type":"boolean"},"solo":{"type":"boolean"}},"required":["track_id"]},
+{"name":"move_track_to_folder","title":"Move a track into a folder","description":"Moves a track to the end of a folder track, or out to the top level when folder_id is left out.",
+ "properties":{"track_id":{"type":"string"},"folder_id":{"type":"string"}},"required":["track_id"]},
+{"name":"delete_tracks","title":"Delete tracks","description":"Deletes tracks with their clips and plugins; a folder takes the tracks in it along. The user is asked first.","destructive":true,
+ "properties":{"track_ids":{"type":"array","items":{"type":"string"},"minItems":1}},"required":["track_ids"]},
+{"name":"update_clip","title":"Change a clip","description":"Renames, mutes or moves one clip.",
+ "properties":{"clip_id":{"type":"string"},"name":{"type":"string"},"mute":{"type":"boolean"},"start_seconds":{"type":"number","minimum":0}},"required":["clip_id"]},
+{"name":"delete_clips","title":"Delete clips","description":"Deletes clips from the timeline; audio files stay on disk. The user is asked first.","destructive":true,
+ "properties":{"clip_ids":{"type":"array","items":{"type":"string"},"minItems":1}},"required":["clip_ids"]},
+{"name":"create_midi_clip","title":"Write a MIDI clip","description":"Adds a clip with the given notes to a MIDI track: a melody, bassline, chords, drums. A beat is one note of the time signature's lower number, counted from 0; get_project gives beats_per_bar.",
+ "properties":{"track_id":{"type":"string"},"name":{"type":"string"},"start_beat":{"type":"number","minimum":0,"description":"Where the clip starts in the song"},"length_beats":{"type":"number"},"notes":{"type":"array","maxItems":2000,"items":{"type":"object","properties":{"pitch":{"type":"integer","minimum":0,"maximum":127,"description":"60 is middle C"},"start_beat":{"type":"number","minimum":0,"description":"From the start of the clip"},"length_beats":{"type":"number"},"velocity":{"type":"integer","minimum":1,"maximum":127,"description":"100 when left out"}},"required":["pitch","start_beat","length_beats"],"additionalProperties":false}}},"required":["track_id","start_beat","length_beats","notes"]},
+{"name":"get_notes","title":"Read the notes of a clip","description":"The notes of a MIDI clip, in the form create_midi_clip takes.","readOnly":true,
+ "properties":{"clip_id":{"type":"string"}},"required":["clip_id"]},
+{"name":"edit_notes","title":"Change the notes of a clip","description":"Adds notes to a MIDI clip, or replaces all of its notes with the given ones.",
+ "properties":{"clip_id":{"type":"string"},"mode":{"type":"string","enum":["add","replace"]},"notes":{"type":"array","maxItems":2000,"items":{"type":"object","properties":{"pitch":{"type":"integer","minimum":0,"maximum":127,"description":"60 is middle C"},"start_beat":{"type":"number","minimum":0,"description":"From the start of the clip"},"length_beats":{"type":"number"},"velocity":{"type":"integer","minimum":1,"maximum":127,"description":"100 when left out"}},"required":["pitch","start_beat","length_beats"],"additionalProperties":false}}},"required":["clip_id","mode","notes"]},
+{"name":"set_song","title":"Set tempo, time signature or key","description":"Changes the given ones and leaves the rest. Tempo and time signature are those at the start of the song.",
+ "properties":{"tempo_bpm":{"type":"number","minimum":20,"maximum":999},"time_signature":{"type":"string","description":"e.g. 6/8"},"key":{"type":"string","description":"e.g. C, F#m, Bb"}}},
+{"name":"transport","title":"Play, stop or move the playhead","description":"Never records. start_seconds and end_seconds set the loop with action \"loop\".",
+ "properties":{"action":{"type":"string","enum":["play","stop","locate","loop","loop_off"]},"seconds":{"type":"number","minimum":0,"description":"For locate"},"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","minimum":0}},"required":["action"]},
+{"name":"add_marker","title":"Add a marker","description":"Adds a named marker to the timeline, such as Verse or Chorus.",
+ "properties":{"name":{"type":"string"},"seconds":{"type":"number","minimum":0}},"required":["name","seconds"]},
+{"name":"find_plugins","title":"Find installed plugins","description":"The installed plugins whose name, maker or category contains the text; all of them for an empty text. At most 100.","readOnly":true,
+ "properties":{"text":{"type":"string"}}},
+{"name":"add_plugin","title":"Add a plugin","description":"Adds an installed plugin after the ones on the track, before its fader. Give the plugin_id from find_plugins.",
+ "properties":{"track_id":{"type":"string"},"plugin_id":{"type":"string"}},"required":["track_id","plugin_id"]},
+{"name":"get_plugin_parameters","title":"Read a plugin's parameters","description":"The parameters of a plugin on a track with their index, name, shown value, and position from 0 to 1. Large plugins have hundreds: narrow them with text. automated means the song moves it, so a setting will not last.","readOnly":true,
+ "properties":{"plugin_id":{"type":"string","description":"The id from get_project"},"text":{"type":"string","description":"Only parameters whose name contains this"}},"required":["plugin_id"]},
+{"name":"set_plugin","title":"Set a plugin","description":"Sets one or more parameters of a plugin together, or bypasses it. Give each parameter either value, as the plugin shows it (\"-18 dB\", \"2.5 kHz\", \"4:1\", \"Bell\"), or position from 0 to 1. Nothing changes if one of them cannot be set. Returns each one before and after.",
+ "properties":{"plugin_id":{"type":"string"},"changes":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"parameter_index":{"type":"integer","minimum":0},"value":{"type":"string"},"position":{"type":"number","minimum":0,"maximum":1}},"required":["parameter_index"],"additionalProperties":false}},"bypass":{"type":"boolean"}},"required":["plugin_id"]},
+{"name":"measure_mix","title":"Measure the sound","description":"Renders a part of the song in the background, unheard, and measures the whole mix: loudness (LUFS), true peak, crest factor, stereo, and how the energy is spread over the frequency bands, in dB relative to the whole. With track_ids also each of those tracks alone, after its plugins and fader but before folder and master. Muted tracks are silent; solo is ignored. Pick a part where everything that matters plays, such as a chorus.","readOnly":true,
+ "properties":{"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","description":"At most 60 seconds after the start"},"track_ids":{"type":"array","maxItems":24,"items":{"type":"string"},"description":"Audio and MIDI tracks"}},"required":["start_seconds","end_seconds"]},
+{"name":"undo","title":"Undo","description":"Takes back the last edit in Aerion, whoever made it.",
+ "properties":{}}
+])JSON";
+
+        double rounded (double v)   { return std::round (v * 1000.0) / 1000.0; }
+
+        juce::String toJson (const juce::var& v)
+        {
+            return juce::JSON::toString (v, juce::JSON::FormatOptions().withSpacing (juce::JSON::Spacing::singleLine).withMaxDecimalPlaces (5));
+        }
+
+        struct Problem { juce::String text; };
+
+        /** The tools' work. A Problem thrown here is the answer the AI gets. */
+        struct Runner
+        {
+            AudioEngineManager& engine;
+            const juce::var& args;
+
+            bool has (const char* name) const           { return ! args[name].isVoid() && ! args[name].isUndefined(); }
+            juce::String text (const char* name) const   { return args[name].toString().trim(); }
+
+            double number (const char* name) const
+            {
+                const auto v = args[name];
+                if (! (v.isDouble() || v.isInt() || v.isInt64()) || ! std::isfinite ((double) v))
+                    throw Problem { juce::String (name) + " must be a number." };
+                return v;
+            }
+
+            bool flag (const char* name) const
+            {
+                if (! args[name].isBool())
+                    throw Problem { juce::String (name) + " must be true or false." };
+                return args[name];
+            }
+
+            void begin (const juce::String& what) const   { engine.getUndoManager().beginNewTransaction ("Refract: " + what); }
+
+            te::Track& track (const juce::String& id) const
+            {
+                auto* t = id == "master" ? static_cast<te::Track*> (engine.getMasterTrack()) : engine.findTrackById (id);
+                if (t == nullptr)
+                    throw Problem { "There is no track with the id " + id + ". get_project lists them." };
+                return *t;
+            }
+
+            te::Clip& clip (const juce::String& id) const
+            {
+                for (auto* t : engine.getAudioTracks())
+                    for (auto* c : t->getClips())
+                        if (c->itemID.toString() == id)
+                        {
+                            if (engine.isTrackFrozen (t) || engine.isTrackFreezing (t))
+                                throw Problem { "The track of this clip is frozen. It has to be unfrozen in Aerion first." };
+                            return *c;
+                        }
+                throw Problem { "There is no clip with the id " + id + ". get_project lists them." };
+            }
+
+            te::Plugin& plugin() const
+            {
+                auto tracks = engine.getMixerTracks();
+                tracks.add (engine.getMasterTrack());
+                for (auto* t : tracks)
+                    for (auto* p : AudioEngineManager::getInsertDevices (t))
+                        if (p->itemID.toString() == text ("plugin_id"))
+                            return *p;
+                throw Problem { "There is no plugin with this id on a track. get_project lists them." };
+            }
+
+            juce::StringArray ids (const char* name) const
+            {
+                juce::StringArray out;
+                if (auto* list = args[name].getArray())
+                    for (auto& v : *list)
+                        out.addIfNotAlreadyThere (v.toString());
+                if (out.isEmpty())
+                    throw Problem { juce::String (name) + " must list at least one id." };
+                return out;
+            }
+
+            juce::var describe (te::Track& t) const
+            {
+                const bool master = &t == engine.getMasterTrack();
+                auto* folder = dynamic_cast<te::FolderTrack*> (&t);
+                auto* audio = dynamic_cast<te::AudioTrack*> (&t);
+
+                juce::Array<juce::var> plugins;
+                for (auto* p : AudioEngineManager::getInsertDevices (&t))
+                    plugins.add (object ({ { "id", p->itemID.toString() }, { "name", p->getName() }, { "bypassed", ! p->isEnabled() } }));
+
+                auto out = object ({ { "id", master ? juce::String ("master") : t.itemID.toString() },
+                                     { "name", master ? juce::String ("Master") : t.getName() },
+                                     { "type", master ? "master" : folder != nullptr ? "folder"
+                                                     : (bool) t.state[IDs::isMidiTrack] ? "midi" : "audio" },
+                                     { "volume_db", rounded (engine.getTrackVolumeDb (&t)) },
+                                     { "pan", rounded (engine.getTrackPan (&t)) },
+                                     { "plugins", plugins } });
+                auto* o = out.getDynamicObject();
+                if (master)
+                    return out;
+
+                o->setProperty ("colour", "#" + engine.getTrackColour (&t).toDisplayString (false).toLowerCase());
+                o->setProperty ("mute", t.isMuted (false));
+                o->setProperty ("solo", t.isSolo (false));
+                if (auto* parent = t.getParentFolderTrack())
+                    o->setProperty ("folder_id", parent->itemID.toString());
+                if (audio != nullptr)
+                {
+                    if (engine.isTrackFrozen (audio))
+                        o->setProperty ("frozen", true);
+                    juce::Array<juce::var> clips;
+                    for (auto* c : audio->getClips())
+                        clips.add (object ({ { "id", c->itemID.toString() }, { "name", c->getName() },
+                                             { "type", dynamic_cast<te::MidiClip*> (c) != nullptr ? "midi" : "audio" },
+                                             { "start_seconds", rounded (c->getPosition().getStart().inSeconds()) },
+                                             { "end_seconds", rounded (c->getPosition().getEnd().inSeconds()) },
+                                             { "start_beat", rounded (c->getStartBeat().inBeats()) },
+                                             { "length_beats", rounded (c->getLengthInBeats().inBeats()) },
+                                             { "mute", c->isMuted() } }));
+                    o->setProperty ("clips", clips);
+                    if ((bool) t.state[IDs::isMidiTrack])
+                    {
+                        bool instrument = false;
+                        for (auto* p : AudioEngineManager::getInsertDevices (&t))
+                            instrument = instrument || p->isSynth();
+                        o->setProperty ("has_instrument", instrument);   // silent without one
+                    }
+                }
+                return out;
+            }
+
+            juce::var project() const
+            {
+                juce::Array<juce::var> tracks;
+                for (auto* t : engine.getMixerTracks())
+                    tracks.add (describe (*t));
+                if (auto* master = engine.getMasterTrack())
+                    tracks.add (describe (*master));
+
+                const auto loop = engine.getEdit().getTransport().getLoopRange();
+                return object ({ { "tempo_bpm", rounded (engine.getTempoBpm (0)) },
+                                 { "tempo_changes", juce::jmax (0, engine.getNumTempos() - 1) },
+                                 { "time_signature", engine.getTimeSigAtIndex (0) },
+                                 { "beats_per_bar", engine.getTimeSigAtIndex (0).getIntValue() },
+                                 { "key", AudioEngineManager::getKeyName (engine.getProjectKey()) },
+                                 { "length_seconds", rounded (engine.getEdit().getLength().inSeconds()) },
+                                 { "playing", engine.isPlaying() }, { "recording", engine.isRecording() },
+                                 { "playhead_seconds", rounded (engine.getTransportPosition()) },
+                                 { "loop", object ({ { "on", engine.isLooping() }, { "start_seconds", rounded (loop.getStart().inSeconds()) },
+                                                     { "end_seconds", rounded (loop.getEnd().inSeconds()) } }) },
+                                 { "tracks", tracks } });
+            }
+
+            juce::var addTrack() const
+            {
+                const auto type = text ("type");
+                if (type != "audio" && type != "midi" && type != "folder")
+                    throw Problem { "type must be audio, midi or folder." };
+                begin ("Add Track");
+                te::Track* t = type == "audio" ? static_cast<te::Track*> (engine.addAudioTrack())
+                             : type == "midi"  ? static_cast<te::Track*> (engine.addMidiTrack())
+                                               : static_cast<te::Track*> (engine.addFolderTrack());
+                if (t == nullptr)
+                    throw Problem { "The track could not be added." };
+                if (text ("name").isNotEmpty())
+                    t->setName (text ("name"));
+                return describe (*t);
+            }
+
+            juce::var updateTrack() const
+            {
+                auto& t = track (text ("track_id"));
+                const bool master = &t == engine.getMasterTrack();
+                if (master && (has ("name") || has ("colour") || has ("mute") || has ("solo")))
+                    throw Problem { "Only volume_db and pan can be changed on the master." };
+
+                // Everything is checked before anything changes.
+                const auto hex = text ("colour").trimCharactersAtStart ("#");
+                if (has ("colour") && (hex.length() != 6 || ! hex.containsOnly ("0123456789abcdefABCDEF")))
+                    throw Problem { "colour must be a hex colour such as #3b8ad9." };
+                const double volume = has ("volume_db") ? number ("volume_db") : 0.0, pan = has ("pan") ? number ("pan") : 0.0;
+                if (volume > 6.0)   // the faders go to +30 dB, which nobody should get without their own hand on them
+                    throw Problem { "volume_db can be 6 at most." };
+                const bool mute = has ("mute") && flag ("mute"), solo = has ("solo") && flag ("solo");
+
+                const auto before = object ({ { "volume_db", rounded (engine.getTrackVolumeDb (&t)) }, { "pan", rounded (engine.getTrackPan (&t)) } });
+                begin ("Change Track");
+                if (text ("name").isNotEmpty())                    t.setName (text ("name"));
+                if (has ("colour"))                                engine.setTrackColour ({ &t }, juce::Colour::fromString ("ff" + hex), false);
+                if (has ("mute") && mute != t.isMuted (false))     engine.toggleTrackMute (&t);
+                if (has ("solo") && solo != t.isSolo (false))      engine.toggleTrackSolo (&t);
+                if (has ("volume_db"))                             engine.setTrackVolumeDb (&t, (float) volume);
+                if (has ("pan"))                                   engine.setTrackPan (&t, (float) pan);
+                return object ({ { "before", before }, { "track", describe (t) } });
+            }
+
+            juce::var moveTrack() const
+            {
+                auto& t = track (text ("track_id"));
+                te::FolderTrack* folder = nullptr;
+                if (has ("folder_id") && (folder = dynamic_cast<te::FolderTrack*> (&track (text ("folder_id")))) == nullptr)
+                    throw Problem { "folder_id is not a folder track." };
+                if (&t == engine.getMasterTrack() || &t == folder || (folder != nullptr && folder->isAChildOf (t)))
+                    throw Problem { "This track cannot go there." };
+
+                te::Track* last = folder == nullptr ? t.getParentFolderTrack() : nullptr;
+                if (folder != nullptr)
+                    for (auto* child : folder->getAllAudioSubTracks (false))
+                        if (child != &t)
+                            last = child;
+                if (folder == nullptr && last == nullptr)
+                    return describe (t);   // at the top level already
+                begin ("Move Track");
+                engine.moveTrackAfter (&t, last, folder);
+                engine.syncFolderRouting();
+                return describe (t);
+            }
+
+            juce::var updateClip() const
+            {
+                auto& c = clip (text ("clip_id"));
+                const bool mute = has ("mute") && flag ("mute");
+                const double start = has ("start_seconds") ? juce::jmax (0.0, number ("start_seconds")) : 0.0;
+                begin ("Change Clip");
+                if (text ("name").isNotEmpty())  c.setName (text ("name"));
+                if (has ("mute"))                c.setMuted (mute);
+                if (has ("start_seconds"))       c.setStart (te::TimePosition::fromSeconds (start), false, true);
+                return object ({ { "name", c.getName() }, { "mute", c.isMuted() },
+                                 { "start_seconds", rounded (c.getPosition().getStart().inSeconds()) },
+                                 { "end_seconds", rounded (c.getPosition().getEnd().inSeconds()) } });
+            }
+
+            //==================================================================
+            struct Note { int pitch, velocity; double start, length; };
+
+            /** The notes given, checked before anything changes; ends are cut at the clip's. */
+            std::vector<Note> notes (double clipLength) const
+            {
+                const auto* list = args["notes"].getArray();
+                if (list == nullptr || list->size() > 2000)
+                    throw Problem { "notes must be a list of at most 2000 notes." };
+
+                std::vector<Note> out;
+                for (auto& v : *list)
+                {
+                    const Runner note { engine, v };
+                    const double pitch = note.number ("pitch"), start = note.number ("start_beat"), length = note.number ("length_beats");
+                    const double velocity = note.has ("velocity") ? note.number ("velocity") : 100.0;
+                    const auto which = "Note " + juce::String ((int) out.size() + 1) + ": ";
+                    if (pitch < 0 || pitch > 127 || velocity < 1 || velocity > 127)
+                        throw Problem { which + "pitch must be from 0 to 127 and velocity from 1 to 127." };
+                    if (length <= 0.0 || start < 0.0 || start >= clipLength)
+                        throw Problem { which + "it must start inside the clip, which is " + juce::String (clipLength) + " beats long, and have a length." };
+                    out.push_back ({ juce::roundToInt (pitch), juce::roundToInt (velocity), start, juce::jmin (length, clipLength - start) });
+                }
+                return out;
+            }
+
+            te::MidiClip& midiClip() const
+            {
+                if (auto* m = dynamic_cast<te::MidiClip*> (&clip (text ("clip_id"))))
+                    return *m;
+                throw Problem { "This is an audio clip. It has no notes." };
+            }
+
+            /** Note times are kept from where the clip's content starts, which trimming its left edge moves. */
+            static double contentOffset (te::MidiClip& c)   { return c.getOffsetInBeats().inBeats(); }
+
+            void write (te::MidiClip& c, const std::vector<Note>& list) const
+            {
+                const double offset = contentOffset (c);
+                for (auto& n : list)
+                    c.getSequence().addNote (n.pitch, te::BeatPosition::fromBeats (n.start + offset), te::BeatDuration::fromBeats (n.length),
+                                             n.velocity, 0, &engine.getUndoManager());
+            }
+
+            juce::var createMidiClip() const
+            {
+                auto* t = dynamic_cast<te::AudioTrack*> (&track (text ("track_id")));
+                if (t == nullptr || ! (bool) t->state[IDs::isMidiTrack])
+                    throw Problem { "Notes need a MIDI track. add_track can add one." };
+                if (engine.isTrackFrozen (t) || engine.isTrackFreezing (t))
+                    throw Problem { "This track is frozen. It has to be unfrozen in Aerion first." };
+
+                const double start = number ("start_beat"), length = number ("length_beats");
+                if (start < 0.0 || length <= 0.0 || start + length > 20000.0)
+                    throw Problem { "The clip needs a start_beat from 0 and a length_beats above 0." };
+                const auto list = notes (length);
+
+                for (auto* c : t->getClips())
+                    if (c->getStartBeat().inBeats() < start + length - 0.001 && c->getEndBeat().inBeats() > start + 0.001)
+                        throw Problem { "The clip " + c->getName() + " (id " + c->itemID.toString() + ") is already there. "
+                                        "Use another place or track, or change that clip with edit_notes." };
+
+                auto& tempo = engine.getEdit().tempoSequence;
+                begin ("Write MIDI Clip");
+                const auto name = text ("name").isNotEmpty() ? text ("name") : t->getName();
+                auto c = t->insertMIDIClip (name, { tempo.toTime (te::BeatPosition::fromBeats (start)),
+                                                    tempo.toTime (te::BeatPosition::fromBeats (start + length)) }, nullptr);
+                if (c == nullptr)
+                    throw Problem { "The clip could not be added." };
+                write (*c, list);
+                return object ({ { "clip_id", c->itemID.toString() }, { "notes", (int) list.size() }, { "track", describe (*t) } });
+            }
+
+            juce::var getNotes() const
+            {
+                auto& c = midiClip();
+                const double offset = contentOffset (c), length = c.getLengthInBeats().inBeats();
+                juce::Array<juce::var> out;
+                int hidden = 0;
+                for (auto* n : c.getSequence().getNotes())
+                {
+                    const double start = n->getStartBeat().inBeats() - offset;
+                    if (start < -0.001 || start >= length || out.size() >= 2000)
+                        ++hidden;
+                    else
+                        out.add (object ({ { "pitch", n->getNoteNumber() }, { "start_beat", rounded (start) },
+                                           { "length_beats", rounded (n->getLengthBeats().inBeats()) }, { "velocity", n->getVelocity() } }));
+                }
+                return object ({ { "name", c.getName() }, { "length_beats", rounded (length) }, { "notes", out }, { "notes_not_listed", hidden } });
+            }
+
+            juce::var editNotes() const
+            {
+                auto& c = midiClip();
+                const auto mode = text ("mode");
+                if (mode != "add" && mode != "replace")
+                    throw Problem { "mode must be add or replace." };
+                const auto list = notes (c.getLengthInBeats().inBeats());
+                begin ("Change Notes");
+                if (mode == "replace")
+                    c.getSequence().removeAllNotes (&engine.getUndoManager());
+                write (c, list);
+                return object ({ { "clip", c.getName() }, { "notes_now", c.getSequence().getNumNotes() } });
+            }
+
+            juce::var setSong() const
+            {
+                const double bpm = has ("tempo_bpm") ? number ("tempo_bpm") : 0.0;
+                if (has ("tempo_bpm") && (bpm < 20.0 || bpm > 999.0))
+                    throw Problem { "tempo_bpm must be from 20 to 999." };
+
+                const auto sig = juce::StringArray::fromTokens (text ("time_signature"), "/", {});
+                const int beats = sig[0].getIntValue(), unit = sig[1].getIntValue();
+                if (has ("time_signature") && (sig.size() != 2 || beats < 1 || beats > 32 || ! juce::isPowerOfTwo (unit) || unit < 1 || unit > 32))
+                    throw Problem { "time_signature must look like 4/4 or 6/8." };
+
+                AudioEngineManager::ProjectKey key;
+                if (has ("key"))
+                {
+                    auto name = text ("key");
+                    key.minor = name.endsWith ("m") || name.endsWithIgnoreCase (" minor");
+                    static constexpr int roots[] = { 9, 11, 0, 2, 4, 5, 7 };   // A to G
+                    const int letter = (int) juce::CharacterFunctions::toUpperCase (name[0]) - 'A';
+                    if (letter < 0 || letter > 6)
+                        throw Problem { "key must look like C, F#m or Bb." };
+                    key.root = (roots[letter] + (name[1] == '#' ? 1 : name[1] == 'b' ? 11 : 0)) % 12;
+                }
+
+                begin ("Set Song");
+                if (has ("tempo_bpm"))       engine.setTempo (bpm);
+                if (has ("time_signature"))  engine.setTimeSig (beats, unit);
+                if (has ("key"))             engine.setProjectKey (key);
+                return object ({ { "tempo_bpm", rounded (engine.getTempoBpm (0)) }, { "time_signature", engine.getTimeSigAtIndex (0) },
+                                 { "key", AudioEngineManager::getKeyName (engine.getProjectKey()) } });
+            }
+
+            juce::var transport() const
+            {
+                if (engine.isRecording())
+                    throw Problem { "Aerion is recording, so the transport is left alone." };
+                const auto action = text ("action");
+                if (action == "play")         engine.play();
+                else if (action == "stop")    engine.stop();
+                else if (action == "locate")  engine.setTransportPosition (juce::jmax (0.0, number ("seconds")));
+                else if (action == "loop")
+                {
+                    if (has ("start_seconds") || has ("end_seconds"))
+                    {
+                        const double start = juce::jmax (0.0, number ("start_seconds")), end = number ("end_seconds");
+                        if (end < start + 0.05)
+                            throw Problem { "end_seconds must be after start_seconds." };
+                        engine.getEdit().getTransport().setLoopRange ({ te::TimePosition::fromSeconds (start), te::TimePosition::fromSeconds (end) });
+                    }
+                    if (! engine.isLooping())
+                        engine.toggleLoop();
+                }
+                else if (action == "loop_off")
+                {
+                    if (engine.isLooping())
+                        engine.toggleLoop();
+                }
+                else
+                    throw Problem { "action must be play, stop, locate, loop or loop_off." };
+                return object ({ { "playing", engine.isPlaying() }, { "playhead_seconds", rounded (engine.getTransportPosition()) },
+                                 { "loop", engine.isLooping() } });
+            }
+
+            juce::var addMarker() const
+            {
+                const double at = juce::jmax (0.0, number ("seconds"));
+                if (text ("name").isEmpty())
+                    throw Problem { "The marker needs a name." };
+                auto* markers = engine.getEdit().getMarkerTrack();
+                if (markers == nullptr)
+                    throw Problem { "This project has no marker track." };
+                begin ("Add Marker");
+                markers->insertNewClip (te::TrackItem::Type::marker, text ("name"),
+                                        { te::TimePosition::fromSeconds (at), te::TimePosition::fromSeconds (at + 1.0) }, nullptr);
+                return object ({ { "added", text ("name") }, { "seconds", rounded (at) } });
+            }
+
+            juce::var findPlugins() const
+            {
+                juce::Array<juce::var> found;
+                int total = 0;
+                for (auto& d : engine.getEngine().getPluginManager().knownPluginList.getTypes())
+                    if (text ("text").isEmpty() || (d.name + " " + d.manufacturerName + " " + d.category).containsIgnoreCase (text ("text")))
+                        if (++total <= 100)
+                            found.add (object ({ { "plugin_id", d.createIdentifierString() }, { "name", d.name }, { "maker", d.manufacturerName },
+                                                 { "category", d.category }, { "format", d.pluginFormatName }, { "instrument", d.isInstrument } }));
+                return object ({ { "found", total }, { "plugins", found } });
+            }
+
+            juce::var addPlugin() const
+            {
+                auto& t = track (text ("track_id"));
+                if (auto* at = dynamic_cast<te::AudioTrack*> (&t); at != nullptr && (engine.isTrackFrozen (at) || engine.isTrackFreezing (at)))
+                    throw Problem { "This track is frozen. It has to be unfrozen in Aerion first." };
+                for (auto& d : engine.getEngine().getPluginManager().knownPluginList.getTypes())
+                    if (d.createIdentifierString() == text ("plugin_id"))
+                    {
+                        begin ("Add Plugin");
+                        if (engine.addPluginToTrack (&t, d) == nullptr)
+                            throw Problem { d.name + " could not be loaded." };
+                        return describe (t);
+                    }
+                throw Problem { "No installed plugin has this id. find_plugins lists them." };
+            }
+
+            static juce::var shown (te::AutomatableParameter& p)
+            {
+                return object ({ { "shows", p.getCurrentValueAsStringWithLabel() },
+                                 { "position", std::round (p.getCurrentNormalisedValue() * 1.0e5) / 1.0e5 } });
+            }
+
+            juce::var parameters() const
+            {
+                juce::Array<juce::var> out;
+                int index = 0, matches = 0;
+                for (auto* p : plugin().getAutomatableParameters())
+                {
+                    if ((text ("text").isEmpty() || p->getParameterName().containsIgnoreCase (text ("text"))) && ++matches <= 300)
+                    {
+                        auto v = shown (*p);
+                        v.getDynamicObject()->setProperty ("index", index);
+                        v.getDynamicObject()->setProperty ("name", p->getParameterName());
+                        if (p->hasAutomationPoints())
+                            v.getDynamicObject()->setProperty ("automated", true);
+                        out.add (v);
+                    }
+                    ++index;
+                }
+                return object ({ { "matching", matches }, { "parameters", out } });
+            }
+
+            juce::var setPlugin() const
+            {
+                auto& p = plugin();
+                if (auto* t = dynamic_cast<te::AudioTrack*> (p.getOwnerTrack()); t != nullptr && (engine.isTrackFrozen (t) || engine.isTrackFreezing (t)))
+                    throw Problem { "This track is frozen. It has to be unfrozen in Aerion first." };
+
+                struct Change { te::AutomatableParameter* parameter; float position; };
+                std::vector<Change> changes;
+                const auto all = p.getAutomatableParameters();
+                const auto& wanted = args["changes"];
+                if (has ("changes") && ! wanted.isArray())
+                    throw Problem { "changes must be a list." };
+                for (int i = 0; i < juce::jmin (64, wanted.size()); ++i)
+                {
+                    const Runner one { engine, wanted[i] };
+                    const double index = one.number ("parameter_index");
+                    if (index < 0 || index >= all.size())
+                        throw Problem { "There is no parameter " + juce::String (index) + ". get_plugin_parameters lists them." };
+                    auto& param = *all[(int) index];
+                    if (one.has ("value") == one.has ("position"))
+                        throw Problem { param.getParameterName() + ": give either value or position." };
+
+                    if (one.has ("value"))
+                    {
+                        const auto found = findParameterValue ([&param] (float at)
+                        {
+                            const auto t = param.valueToString (param.valueRange.convertFrom0to1 (at)), label = param.getLabel();
+                            return label.isEmpty() || t.endsWith (label) ? t : t + " " + label;
+                        }, one.text ("value"));
+                        if (! found.matches)
+                            throw Problem { param.getParameterName() + " cannot be set to \"" + one.text ("value") + "\". "
+                                            + (found.closest.isNotEmpty() ? "The closest it shows is \"" + found.closest + "\"; it goes " : juce::String ("It goes "))
+                                            + "from \"" + found.lowest + "\" to \"" + found.highest + "\". Nothing was changed." };
+                        changes.push_back ({ &param, found.position });
+                    }
+                    else
+                    {
+                        const double position = one.number ("position");
+                        if (position < 0.0 || position > 1.0)
+                            throw Problem { param.getParameterName() + ": position must be from 0 to 1." };
+                        changes.push_back ({ &param, (float) position });
+                    }
+                }
+                if (changes.empty() && ! has ("bypass"))
+                    throw Problem { "Give changes or bypass." };
+                const bool bypass = has ("bypass") && flag ("bypass");
+
+                auto out = object ({ { "plugin", p.getName() } });
+                if (has ("bypass"))
+                {
+                    begin ("Bypass Plugin");
+                    engine.setPluginBypassed (&p, bypass);
+                }
+                out.getDynamicObject()->setProperty ("bypassed", ! p.isEnabled());
+
+                juce::Array<juce::var> before, report;
+                for (auto& c : changes)
+                    before.add (shown (*c.parameter));
+                for (auto& c : changes)
+                    c.parameter->setNormalisedParameter (c.position, juce::sendNotification);
+                for (size_t i = 0; i < changes.size(); ++i)   // read last: one parameter can move another
+                {
+                    auto& param = *changes[i].parameter;
+                    auto v = object ({ { "name", param.getParameterName() }, { "before", before[(int) i] }, { "now", shown (param) } });
+                    if (param.hasAutomationPoints())
+                        v.getDynamicObject()->setProperty ("automated", true);
+                    report.add (v);
+                }
+                out.getDynamicObject()->setProperty ("parameters", report);
+                return out;
+            }
+
+            //==================================================================
+            static juce::var describe (const MixStats& s)
+            {
+                if (s.silent)
+                    return object ({ { "silent", true } });
+                auto db = [] (double v)   { return std::round (v * 10.0) / 10.0; };
+                static constexpr const char* names[] = { "sub_20_60", "bass_60_250", "low_mid_250_500", "mid_500_2k", "high_mid_2k_6k", "high_6k_20k" };
+                auto* bands = new juce::DynamicObject();
+                for (int b = 0; b < MixStats::kBands; ++b)
+                    bands->setProperty (names[b], db (s.bandDb[b]));
+                return object ({ { "lufs", db (s.lufs) }, { "loudest_3s_lufs", db (s.loudestLufs) }, { "true_peak_db", db (s.truePeakDb) },
+                                 { "crest_db", db (s.crestDb) }, { "stereo_correlation", std::round (s.correlation * 100.0) / 100.0 },
+                                 { "side_to_mid_db", db (s.widthDb) }, { "bands_db", juce::var (bands) } });
+            }
+
+            void measure (Reply done) const
+            {
+                const double start = number ("start_seconds"), end = number ("end_seconds");
+                if (start < 0.0 || end < start + 0.5 || end > start + 60.5)
+                    throw Problem { "The part must be from half a second to 60 seconds long." };
+                if (engine.isRecording())
+                    throw Problem { "Aerion is recording. Measure when that is done." };
+
+                std::vector<int> targets { -1 };
+                juce::StringArray trackIds, names;
+                if (has ("track_ids") && args["track_ids"].size() > 0)
+                {
+                    const auto all = te::getAllTracks (engine.getEdit());
+                    trackIds = ids ("track_ids");
+                    if (trackIds.size() > 24)
+                        throw Problem { "At most 24 tracks at once." };
+                    for (auto& id : trackIds)
+                    {
+                        auto* t = dynamic_cast<te::AudioTrack*> (&track (id));
+                        if (t == nullptr || ! all.contains (t))
+                            throw Problem { "Only audio and MIDI tracks can be measured alone. " + id + " is neither." };
+                        targets.push_back (all.indexOf (t));
+                        names.add (t->getName());
+                    }
+                }
+
+                measureMix (engine, targets, start, end, [trackIds, names, done] (const Measured& m)
+                {
+                    if (m.error.isNotEmpty() || m.stats.empty())
+                        return done ({ "The measurement failed: " + m.error, true });
+                    juce::Array<juce::var> tracks;
+                    for (int i = 0; i < trackIds.size(); ++i)
+                    {
+                        auto v = describe (m.stats[(size_t) i + 1]);
+                        v.getDynamicObject()->setProperty ("track_id", trackIds[i]);
+                        v.getDynamicObject()->setProperty ("name", names[i]);
+                        tracks.add (v);
+                    }
+                    done ({ toJson (object ({ { "mix", describe (m.stats[0]) }, { "tracks", tracks } })), false });
+                });
+            }
+
+            juce::var undo() const
+            {
+                auto& um = engine.getUndoManager();
+                if (! um.canUndo())
+                    throw Problem { "There is nothing to undo." };
+                const auto what = um.getUndoDescription();
+                engine.undo();
+                return object ({ { "undone", what.isEmpty() ? juce::String ("the last edit") : what } });
+            }
+        };
+    }
+
+    namespace
+    {
+        /** "2.5 kHz" is 2500, "1.2 s" is 1200 (ms), "4:1" is 4; empty without a number. */
+        std::optional<double> numberIn (const juce::String& shown)
+        {
+            const auto t = shown.trim().replaceCharacter (0x2212, '-').replaceCharacter (',', '.').toLowerCase();
+            auto start = t.indexOfAnyOf ("0123456789");
+            if (start < 0)
+                return {};
+            if (start > 0 && t[start - 1] == '.')   // ".5"
+                --start;
+            const auto digits = t.substring (start).initialSectionContainingOnly ("0123456789.");
+            const auto lead = t.substring (0, start).trimEnd();
+            double v = digits.getDoubleValue();
+            if (lead.endsWithChar ('-'))
+                v = -v;
+            const auto unit = t.substring (start + digits.length()).trim();
+            if (unit.startsWith ("k"))                                                      v *= 1000.0;
+            else if (unit == "s" || unit.startsWith ("s ") || unit.startsWith ("sec"))      v *= 1000.0;
+            return v;
+        }
+    }
+
+    ValueSearch findParameterValue (const std::function<juce::String (float)>& show, const juce::String& wantedText)
+    {
+        constexpr int steps = 200;
+        ValueSearch out;
+        const auto wanted = wantedText.trim();
+        const auto target = numberIn (wanted);
+        juce::StringArray texts;
+        for (int i = 0; i <= steps; ++i)
+            texts.add (show ((float) i / steps).trim());
+        out.lowest = texts[0];
+        out.highest = texts[steps];
+
+        // As written: "Bell", "On", "-inf dB". In the middle of the positions that show it.
+        for (int i = 0; i <= steps; ++i)
+            if (texts[i].equalsIgnoreCase (wanted))
+            {
+                int last = i;
+                while (last < steps && texts[last + 1] == texts[i])
+                    ++last;
+                // At an end of the range, the end itself.
+                out.position = i == 0 ? 0.0f : last == steps ? 1.0f : (float) (i + last) / (2.0f * steps);
+                out.closest = texts[i];
+                out.matches = true;
+                return out;
+            }
+        if (! target)
+            return out;
+
+        double best = std::numeric_limits<double>::max();
+        auto consider = [&] (float at, const juce::String& t)
+        {
+            if (const auto v = numberIn (t); v && std::abs (*v - *target) < best)
+            {
+                best = std::abs (*v - *target);
+                out.position = at;
+                out.closest = t;
+            }
+        };
+        for (int i = 0; i <= steps; ++i)
+            consider ((float) i / steps, texts[i]);
+
+        // Between the two steps around it, halving.
+        for (int i = 0; i < steps; ++i)
+        {
+            const auto a = numberIn (texts[i]), b = numberIn (texts[i + 1]);
+            if (! a || ! b || (*a - *target) * (*b - *target) > 0.0)
+                continue;
+            float low = (float) i / steps, high = (float) (i + 1) / steps;
+            const bool rising = *b >= *a;
+            for (int n = 0; n < 16; ++n)
+            {
+                const float middle = (low + high) * 0.5f;
+                const auto t = show (middle).trim();
+                const auto v = numberIn (t);
+                if (! v)
+                    break;
+                consider (middle, t);
+                ((*v < *target) == rising ? low : high) = middle;
+            }
+            break;
+        }
+        out.matches = best <= juce::jmax (0.011, std::abs (*target) * 0.02);
+        return out;
+    }
+
+    const juce::Array<Tool>& tools()
+    {
+        static const auto list = []
+        {
+            juce::Array<Tool> out;
+            const auto parsed = juce::JSON::parse (kTools);
+            jassert (parsed.isArray());
+            if (auto* all = parsed.getArray())
+                for (auto& t : *all)
+                {
+                    auto schema = object ({ { "type", "object" }, { "properties", t["properties"] }, { "additionalProperties", false } });
+                    if (t.hasProperty ("required"))
+                        schema.getDynamicObject()->setProperty ("required", t["required"]);
+                    out.add ({ t["name"], t["title"], t["description"], schema, (bool) t.getProperty ("readOnly", false) });
+                }
+            return out;
+        }();
+        return list;
+    }
+
+    const Tool* findTool (const juce::String& name)
+    {
+        for (auto& t : tools())
+            if (t.name == name)
+                return &t;
+        return nullptr;
+    }
+
+    void runTool (AudioEngineManager& engine, const juce::String& name, const juce::var& arguments, const Confirm& confirm, Reply done)
+    {
+        const Runner run { engine, arguments };
+        auto answer = [] (const juce::var& v) { return ToolResult { toJson (v), false }; };
+
+        try
+        {
+            if (const auto* tool = findTool (name); tool != nullptr && ! tool->readOnly && engine.isRecording())
+                throw Problem { "Aerion is recording, so the project is left alone until that is done." };
+
+            if (name == "delete_tracks" || name == "delete_clips")
+            {
+                const bool tracks = name == "delete_tracks";
+                const auto ids = run.ids (tracks ? "track_ids" : "clip_ids");
+                juce::StringArray names;
+                for (auto& id : ids)
+                {
+                    if (id == "master")
+                        throw Problem { "The master cannot be deleted." };
+                    names.add (tracks ? run.track (id).getName() : run.clip (id).getName());
+                }
+
+                auto list = names;
+                if (list.size() > 12)
+                {
+                    list.removeRange (12, list.size());
+                    list.add ("and " + juce::String (names.size() - 12) + " more");
+                }
+                const auto what = juce::String (names.size()) + (tracks ? " track" : " clip") + (names.size() == 1 ? "" : "s");
+                confirm ("Delete " + what + "?", "Refract wants to delete:\n\n" + list.joinIntoString ("\n") + "\n\nYou can undo this.", "Delete",
+                         [&engine, ids, tracks, answer, done, what] (bool yes)
+                {
+                    if (! yes)
+                        return done ({ "The user said no. Nothing was deleted.", true });
+                    try
+                    {
+                        // Looked up again: the project may have changed while the question was open.
+                        const juce::var none;
+                        const Runner again { engine, none };
+                        if (tracks)
+                        {
+                            juce::Array<te::Track*> doomed;
+                            for (auto& id : ids)
+                                doomed.add (&again.track (id));
+                            engine.deleteTracks (doomed);
+                        }
+                        else
+                        {
+                            juce::Array<te::Clip*> doomed;
+                            for (auto& id : ids)
+                                doomed.add (&again.clip (id));
+                            again.begin ("Delete Clips");
+                            for (auto* c : doomed)
+                                c->removeFromParent();
+                        }
+                        done (answer (object ({ { "deleted", what } })));
+                    }
+                    catch (const Problem& p) { done ({ p.text, true }); }
+                });
+                return;
+            }
+
+            if (name == "measure_mix")
+                return run.measure (done);   // a copy: a Problem is answered below
+
+            juce::var result;
+            if (name == "get_project")                 result = run.project();
+            else if (name == "add_track")              result = run.addTrack();
+            else if (name == "update_track")           result = run.updateTrack();
+            else if (name == "move_track_to_folder")   result = run.moveTrack();
+            else if (name == "update_clip")            result = run.updateClip();
+            else if (name == "create_midi_clip")       result = run.createMidiClip();
+            else if (name == "get_notes")              result = run.getNotes();
+            else if (name == "edit_notes")             result = run.editNotes();
+            else if (name == "set_song")               result = run.setSong();
+            else if (name == "transport")              result = run.transport();
+            else if (name == "add_marker")             result = run.addMarker();
+            else if (name == "find_plugins")           result = run.findPlugins();
+            else if (name == "add_plugin")             result = run.addPlugin();
+            else if (name == "get_plugin_parameters")  result = run.parameters();
+            else if (name == "set_plugin")             result = run.setPlugin();
+            else if (name == "undo")                   result = run.undo();
+            else throw Problem { "Unknown tool: " + name };
+            done (answer (result));
+        }
+        catch (const Problem& p)
+        {
+            done ({ p.text, true });
+        }
+    }
+}

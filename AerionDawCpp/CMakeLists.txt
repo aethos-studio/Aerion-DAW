@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 # AERION_PACKAGE_VERSION. The update check, About dialog, crash reports,
 # installers, the exe's file version and the macOS bundle all follow it, so they
 # cannot disagree. A local build, with no tag, uses AERION_DEFAULT_VERSION.
-set(AERION_DEFAULT_VERSION 0.5.5)
+set(AERION_DEFAULT_VERSION 0.5.6)
 set(AERION_PACKAGE_VERSION "" CACHE STRING
     "Version of a release build: the release tag without its leading v; empty for a local build (AERION_DEFAULT_VERSION)")
 if (AERION_PACKAGE_VERSION)
@@ -346,6 +346,16 @@ target_sources(AerionDaw PRIVATE
     Source/AI/ClipStems.h
     Source/AI/ClipStems.cpp
     Source/Views/ModelManagerWindow.h
+    Source/Assistant/AssistantTools.h
+    Source/Assistant/AssistantTools.cpp
+    Source/Assistant/MixMeasurement.cpp
+    Source/Assistant/KeyStore.h
+    Source/Assistant/KeyStore.cpp
+    Source/Assistant/Conversation.h
+    Source/Assistant/Conversation.cpp
+    Source/Assistant/Assistant.h
+    Source/Assistant/Assistant.cpp
+    Source/Views/AssistantPanel.h
     Source/Views/SyncWindow.h
     Source/Views/ConvertToMidiDialog.h
     Source/Export/MixdownExportDialog.h
@@ -607,6 +617,12 @@ if (AERION_BUILD_TESTS)
         Source/Updates/Downloader.h
         Source/Updates/Downloader.cpp
         Source/Tests/LocalAITests.cpp
+        Source/Tests/AssistantTests.cpp
+        Source/Assistant/AssistantTools.cpp
+        Source/Assistant/MixMeasurement.cpp
+        Source/Assistant/KeyStore.cpp
+        Source/Assistant/Conversation.cpp
+        Source/Assistant/Assistant.cpp
         Source/Tests/AudioAnalysisTests.cpp
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
@@ -658,6 +674,12 @@ if (AERION_BUILD_TESTS)
 
     target_sources(AerionBench PRIVATE
         Source/Tests/PaintBenchmark.cpp
+        Source/Tests/MessagePump.cpp
+        Source/Assistant/AssistantTools.cpp
+        Source/Assistant/MixMeasurement.cpp
+        Source/Assistant/KeyStore.cpp
+        Source/Assistant/Conversation.cpp
+        Source/Assistant/Assistant.cpp
         Source/Tests/AudioBenchmark.cpp
         Source/Tests/BenchBaseline.h
         Source/ProjectData.cpp
@@ -895,8 +917,8 @@ if (WIN32)
         DESCRIPTION "The DAW itself. Tempo, key and chord detection are part of it."
         REQUIRED)
     cpack_add_component(local_ai
-        DISPLAY_NAME "Refract"   # Aerion's local AI tools; AerionComponents.nsh finds the section by this name
-        DESCRIPTION "Convert to MIDI and Separate Stems, with machine-learning models that run only on this computer and only when you use them (about 170 MB). Your audio never leaves it."
+        DISPLAY_NAME "Refract"   # Aerion's AI tools; AerionComponents.nsh finds the section by this name
+        DESCRIPTION "Convert to MIDI and Separate Stems, which run only on this computer (about 170 MB), and the Refract chat, which goes online with your own API key. Off until you use them. Your audio never leaves this computer."
         DISABLED)
     cpack_add_component(plugins_aetheris
         DISPLAY_NAME "Aetheris Plugin Suite"   # longer names are cut off in the list

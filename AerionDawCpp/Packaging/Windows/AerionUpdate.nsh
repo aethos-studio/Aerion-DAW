@@ -1,12 +1,14 @@
 ; Options for updates started by Aerion itself (Source/Updates/UpdateChecker.cpp).
 ;
 ; Aerion runs the installer as
-;   <installer> /S [/RELAUNCH] [/DESKTOP] /D=<the folder Aerion runs from>
+;   <installer> /S [/RELAUNCH] [/DESKTOP] /REFRACT|/NOREFRACT /D=<the folder Aerion runs from>
 ; /S and /D= are NSIS's own (silent, install folder; /D= must come last).
 ;   /RELAUNCH  open Aerion again once the files are in place (Restart Now).
 ;   /DESKTOP   keep the desktop shortcut. A silent install takes the defaults of
 ;              the Install Options page, where the shortcut is off, and the old
 ;              version's uninstaller has just removed the shortcut it had.
+;   /REFRACT, /NOREFRACT   install the Refract component or leave it out, as
+;              chosen in Aerion's update window (AerionComponents.nsh).
 ;
 ; CPack puts this file at the top level of the script (CPACK_NSIS_DEFINES), so
 ; it only defines functions. The install section calls AerionReadUpdateOptions

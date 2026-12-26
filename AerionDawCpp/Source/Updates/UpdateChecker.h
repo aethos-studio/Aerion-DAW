@@ -121,6 +121,7 @@ namespace Updates
         juce::File app;                    // Windows: the folder of the exe; macOS: the .app bundle
         bool canUpdateInPlace = false;     // installed by the installer (Windows), or a bundle Aerion may replace (macOS)
         bool hasDesktopShortcut = false;   // Windows: an "Aerion DAW" shortcut on a desktop
+        bool hasRefract = false;           // Windows: the optional Refract component is installed
     };
 
     /** This running copy. */
@@ -142,8 +143,16 @@ namespace Updates
     inline bool installsQuietly (InstallMethod m)   { return m != InstallMethod::interactiveInstaller; }
 
     /** Command-line arguments for a silent Windows install into `installFolder`.
-        /D= must come last and stay unquoted (NSIS reads the rest of the line). */
-    juce::String silentInstallerArguments (const juce::File& installFolder, bool relaunch, bool desktopShortcut);
+        /D= must come last and stay unquoted (NSIS reads the rest of the line).
+        Refract is always named, with or without, so the installer never
+        falls back on what it remembers from an earlier install. */
+    juce::String silentInstallerArguments (const juce::File& installFolder, bool relaunch, bool desktopShortcut, bool refract);
+
+    /** Windows: whether the next update installs Refract. What is installed now,
+        until the user chooses otherwise in the update window (message thread;
+        kept until Aerion closes, which is when an update installs). */
+    bool updateIncludesRefract();
+    void setUpdateIncludesRefract (bool);
 
     /** The shell script that replaces the macOS bundle once Aerion has quit:
         sh <script> <pid> <zip> <installed .app> <1 to open it afterwards>. */

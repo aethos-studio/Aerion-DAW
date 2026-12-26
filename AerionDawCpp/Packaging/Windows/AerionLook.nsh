@@ -16,7 +16,7 @@
 ; CPack's script uses Modern UI 1, which hands these texts to InstallOptions in an
 ; INI file: a line break is written \r\n, not $\r$\n, which would end the text.
 !define MUI_WELCOMEPAGE_TITLE "Welcome to Aerion DAW ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs Aerion DAW ${VERSION} by Aethos Studio on this computer.\r\n\r\nTempo, key and chord detection are built in. Refract (Convert to MIDI and Separate Stems, with machine-learning models) is optional: tick it on the Components page if you want it. It runs only on this computer, and your audio never leaves it.\r\n\r\nClose Aerion before you continue if it is open.\r\n\r\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This installs Aerion DAW ${VERSION} by Aethos Studio on this computer.\r\n\r\nTempo, key and chord detection are built in. Refract (Convert to MIDI, Separate Stems and a chat that works in your project) is optional: tick it on the Components page if you want it. Your audio never leaves this computer.\r\n\r\nClose Aerion before you continue if it is open.\r\n\r\nClick Next to continue."
 
 !define MUI_COMPONENTSPAGE_TEXT_DESCRIPTION_INFO "Select a component to see what it adds."
 

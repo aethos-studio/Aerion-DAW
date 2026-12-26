@@ -105,7 +105,9 @@ public:
     juce::Colour getTrackColour (tracktion::Track*) const;
     /** One undo step for all of `tracks`; pass false to add to the last one. */
     void setTrackColour (const juce::Array<tracktion::Track*>& tracks, juce::Colour, bool newUndoStep = true);
-    /** Gives tracks without a colour the least used one of Theme::trackPalette.
+    /** Colours the tracks that have none. A folder gets a colour of its own; a
+        track takes the colour of the folder it is in, or else of the nearest
+        folder above it. Before the first folder all tracks share one colour.
         Not undoable by itself: undoing "add track" removes the track with it. */
     void assignMissingTrackColours();
     
@@ -187,6 +189,9 @@ public:
     tracktion::FolderTrack* addFolderTrack();
     tracktion::FolderTrack* groupTracks (const juce::Array<tracktion::Track*>& tracks);
     void deleteTrack (tracktion::Track*);
+    /** Deletes tracks with all that belongs to them (what is in a folder, open
+        plugin windows, sends to a deleted bus) as one undo step. */
+    void deleteTracks (const juce::Array<tracktion::Track*>&);
 
     // Move track after `preceding` within `folder` (nullptr = top level).
     // preceding = nullptr means insert as first child/top-level item.
@@ -354,7 +359,7 @@ public:
     /** Puts a track's plugins in the order the signal needs: the insert
         devices before the fader and meter, and Aerion's own EQ, filters and
         sends after an instrument. The order of the insert devices is kept.
-        Projects saved before v0.6.0 have them after the fader, where the fader
+        Projects saved before v0.5.6 have them after the fader, where the fader
         and meter of an instrument track do nothing. Returns true if it moved any. */
     bool fixPluginOrder (tracktion::Track* track);
 
@@ -704,6 +709,10 @@ public:
     void  setTrackVolumeDb (tracktion::Track* track, float db);
     float getTrackVolumeDb (tracktion::Track* track);
     void  ensureVolumeRange (tracktion::Track* track);
+    /** Loads an Edit, also a copy to render, with its fader levels above +6 dB,
+        which te::loadEditFromState cuts to +6 dB. */
+    static std::unique_ptr<tracktion::Edit> loadEdit (tracktion::Engine&, const juce::ValueTree& state, tracktion::Edit::EditRole);
+    static void extendVolumeRange (tracktion::AutomatableParameter& volume);
 
     // Moving an automated volume or pan by hand bypasses its automation curve
     // (kept in the project) until the user re-enables it.
@@ -930,6 +939,12 @@ private:
     std::map<juce::String, std::shared_ptr<MixdownExportJob>> activeFreezeJobs;
     std::map<juce::String, MixdownExportJob::Listener*> activeFreezeListeners;
     uint64_t editGeneration = 0;
+
+public:
+    /** The assistant's running measurement (Assistant/MixMeasurement.h); null ends it. */
+    std::shared_ptr<void> activeMeasurement;
+
+private:
 
     std::atomic<bool> closing { false };
     bool audioDevicesConnected = false;
