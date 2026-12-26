@@ -12,9 +12,9 @@
 
 ## What Aerion is today
 
-Aerion is a **working alpha DAW**, not a demo shell. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–6 — editing, mixing, recording, project workflow, polish & stability, and complete core — are complete in **v0.5.5 Alpha**. Aerion works with your own instrument and effect plugins; it doesn't ship built-in ones.
+Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–6 — editing, mixing, recording, project workflow, polish & stability, and complete core — are complete in **v0.5.5 Alpha**. Aerion works with your own instrument and effect plugins; it doesn't ship built-in ones.
 
-Milestone 7 adds **local AI and audio analysis**: tempo, key and chord detection, audio-to-MIDI and stem separation. **Aerion's AI pledge:** every AI feature runs on your computer and only when you ask for it. **Refract**, Aerion's local AI tools (Convert to MIDI and Separate Stems), is opt-in: the Windows installer offers it as a component you tick (on macOS it is always included). Its models come in the installer, so nothing is downloaded and your audio never leaves your computer. No generative music, no credits or subscription, no background CPU use when idle. Cloud project sync is still scaffolding only.
+Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, audio-to-MIDI and stem separation. **Aerion's AI pledge:** every AI feature runs on your computer and only when you ask for it. **Refract**, Aerion's local AI tools (Convert to MIDI and Separate Stems), is opt-in: the Windows installer offers it as a component you tick (on macOS it is always included). Its models come in the installer, so nothing is downloaded and your audio never leaves your computer. No generative music, no credits or subscription, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
 ---
 
