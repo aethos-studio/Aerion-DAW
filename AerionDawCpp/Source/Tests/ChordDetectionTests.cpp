@@ -374,6 +374,46 @@ public:
         expectEquals (chordMarkers(), juce::String());
         expectEquals (mt->getClips().size(), 1);
 
+        beginTest ("Chord lane: add, rename, move a change, delete and clear, one undo each");
+        {
+            engine.writeChordMarkers (range, first);
+            const auto before = chordMarkers();
+            auto undoRestores = [&] { engine.getUndoManager().undo(); expectEquals (chordMarkers(), before); };
+
+            engine.renameChord (*engine.getChords()[0], " Cmaj7 ");
+            expectEquals (engine.getChords()[0]->getName(), juce::String ("Cmaj7"));
+            undoRestores();
+
+            // Dragging the change to G: C ends where G now starts, and G still ends at 4 s.
+            engine.getUndoManager().beginNewTransaction();
+            engine.setChordStart (*engine.getChords()[1], 2.5);
+            engine.setChordStart (*engine.getChords()[1], 3.0);
+            expectWithinAbsoluteError (engine.getChords()[0]->getPosition().getEnd().inSeconds(), 3.0, 1.0e-6);
+            expectWithinAbsoluteError (engine.getChords()[1]->getPosition().getStart().inSeconds(), 3.0, 1.0e-6);
+            expectWithinAbsoluteError (engine.getChords()[1]->getPosition().getEnd().inSeconds(), 4.0, 1.0e-6);
+            engine.setChordStart (*engine.getChords()[1], 99.0);
+            expect (engine.getChords()[1]->getPosition().getLength().inSeconds() > 0.0, "it cannot pass its own end");
+            undoRestores();
+            expectWithinAbsoluteError (engine.getChords()[0]->getPosition().getEnd().inSeconds(), 2.0, 1.0e-6);
+
+            // Added inside C: C is cut short, and the new one stops at G.
+            auto* added = engine.addChord (1.0, 3.0, "Em");
+            expect (added != nullptr);
+            if (added != nullptr)
+                expectWithinAbsoluteError (added->getPosition().getEnd().inSeconds(), 2.0, 1.0e-6);
+            expectWithinAbsoluteError (engine.getChords()[0]->getPosition().getEnd().inSeconds(), 1.0, 1.0e-6);
+            undoRestores();
+
+            engine.deleteChord (*engine.getChords()[2]);
+            expectEquals ((int) engine.getChords().size(), 3);
+            undoRestores();
+
+            engine.clearChords();
+            expectEquals (mt->getClips().size(), 1, "only the user's Verse marker is left");
+            undoRestores();
+            engine.clearChords();
+        }
+
         beginTest ("Detect Chords on a MIDI clip reads its notes where they play");
         {
             auto* track = engine.addMidiTrack();

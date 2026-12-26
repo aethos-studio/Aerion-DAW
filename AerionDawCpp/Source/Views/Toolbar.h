@@ -5,7 +5,10 @@
 #include "ViewShared.h"
 
 //==============================================================================
-// Top toolbar  -  tools on the left, view modes + snap on the right.
+// Top toolbar. Controls sit in groups by what they are for (tools, recording,
+// grid, playback), each with its name under its icon; settings with more than
+// two values are drop-downs that show the current one. Whatever is on is
+// filled. The panel buttons are at the two ends.
 class DAWToolbar : public juce::Component,
                    public juce::TooltipClient
 {
@@ -15,21 +18,34 @@ public:
         switch (computeToolbarHoverZone (hoverPos))
         {
             case 1:  return inspectorVisible ? "Hide Inspector" : "Show Inspector";
-            case 2:  return "Select tool";
-            case 3:  return "Razor / split tool";
-            case 4:  return "Comp / takes tool";
+            case 2:  return "Select tool: select, move and trim clips";
+            case 3:  return "Split tool: click a clip to cut it there";
+            case 4:  return "Comp tool: choose between overlapping takes";
             case 5:  return punchEnabled ? "Punch in/out (on)" : "Punch in/out (off)";
             case 6:  return pdcEnabled   ? "Plugin delay compensation (on)"
                                          : "Plugin delay compensation (off)";
             case 7:  return browserVisible ? "Hide Browser" : "Show Browser";
-            case 8:  return metronomeEnabled ? "Metronome (on) - Right-click for settings"
-                                             : "Metronome (off) - Right-click for settings";
+            case 8:  return metronomeEnabled ? "Metronome (on)" : "Metronome (off)";
+            case 15: return "Metronome settings";
+            case 17: return canUndo ? "Undo" + (undoName.isNotEmpty() ? " " + undoName : juce::String()) : juce::String ("Nothing to undo");
+            case 18: return canRedo ? "Redo" + (redoName.isNotEmpty() ? " " + redoName : juce::String()) : juce::String ("Nothing to redo");
+            case 19: return "Draw tool: drag on a MIDI track for a clip, or in an automation lane for a curve";
+            case 20: return "Erase tool: click or drag over clips to delete them";
+            case 21: return "Mute tool: click or drag over clips to mute them";
+            case 22: return "Quantize: move the selected notes, or the notes of the selected MIDI clips, onto the step";
+            case 23: return "The step Quantize uses: " + (quantizeInterval > 0.0 ? Aerion::Grid::nameOf (quantizeInterval)
+                                                                                 : juce::String ("the grid"));
+            case 24: return rippleEdit ? "Ripple edit (on): later clips on the track follow when you move, trim or delete one"
+                                       : "Ripple edit (off)";
+            case 25: return automationShown ? "Hide all automation lanes" : "Show all automation lanes";
+            case 26: return "Zoom to the whole project";
+            case 27: return "Zoom to the loop range";
             case 9:  return countInBars > 0
                          ? juce::String::formatted ("Count-in: %d bar%s", countInBars, countInBars == 1 ? "" : "s")
                          : juce::String ("Count-in: off");
-            case 10: return (snapEnabled ? juce::String ("Snap: ") + getSnapIntervalText (snapInterval)
-                                         : juce::String ("Snap: off"))
-                          + " - Click to toggle, right-click for interval";
+            case 10: return snapEnabled ? "Snap to grid (on)" : "Snap to grid (off)";
+            case 16: return snapAdaptive ? "Grid: adaptive, now " + getSnapIntervalText (snapInterval) + " in the Timeline"
+                                         : juce::String ("Grid: the step clips and notes snap to");
             case 11: return autoCrossfadeEnabled ? "Auto-crossfade (on)" : "Auto-crossfade (off)";
             case 12: return followPlayback ? "Follow playback (on): the view keeps the playhead in sight"
                                            : "Follow playback (off)";
@@ -38,6 +54,8 @@ public:
             default: return {};
         }
     }
+
+    static constexpr int kHeight = 42;
 
     std::function<void()> onToggleSnap;
     std::function<void()> onStopMidiLearn;
@@ -53,6 +71,31 @@ public:
     std::function<void()> onToggleAutoCrossfade;
     std::function<void()> onToggleFollowPlayback;
     std::function<void()> onUpdateNoticeClicked;
+    std::function<void()> onUndo, onRedo, onQuantize, onToggleRipple, onToggleAutomation, onZoomToProject, onZoomToLoop;
+    std::function<void()> onAdaptiveGridChosen;
+    std::function<void(double)> onQuantizeIntervalChanged;   // 0: the grid
+
+    /** What Undo and Redo would do now; repaints only on a change. */
+    void setUndoState (bool undo, bool redo, const juce::String& undoText, const juce::String& redoText)
+    {
+        if (undo == canUndo && redo == canRedo && undoText == undoName && redoText == redoName)
+            return;
+        canUndo = undo;       canRedo = redo;
+        undoName = undoText;  redoName = redoText;
+        repaint();
+    }
+
+    void setAutomationShown (bool shown)
+    {
+        if (std::exchange (automationShown, shown) != shown)
+            repaint();
+    }
+
+    void setRippleEdit (bool on)
+    {
+        if (std::exchange (rippleEdit, on) != on)
+            repaint();
+    }
 
     /** The update notice ("UPDATE READY", "UPDATED TO 0.5.5"); empty hides it. */
     void setUpdateNotice (const juce::String& text, const juce::String& tooltip)
@@ -82,6 +125,11 @@ public:
     bool followPlayback = false;
     bool snapEnabled = true;
     double snapInterval = 1.0;
+    bool   snapAdaptive = false;
+    double quantizeInterval = 0.0;   // 0: the grid
+    bool   rippleEdit = false, automationShown = false;
+    bool   canUndo = false, canRedo = false;
+    juce::String undoName, redoName;
     bool inspectorVisible = true;
     bool browserVisible = true;
     bool metronomeEnabled = false;
@@ -107,6 +155,16 @@ public:
         iconBrowser   = load (BinaryData::aerion_browser_svg,   BinaryData::aerion_browser_svgSize);
         iconXfade     = load (BinaryData::aerion_xfade_svg,     BinaryData::aerion_xfade_svgSize);
         iconFollow    = load (BinaryData::aerion_follow_svg,    BinaryData::aerion_follow_svgSize);
+        iconUndo       = load (BinaryData::aerion_undo_svg,      BinaryData::aerion_undo_svgSize);
+        iconRedo       = load (BinaryData::aerion_redo_svg,      BinaryData::aerion_redo_svgSize);
+        iconDraw       = load (BinaryData::aerion_draw_svg,      BinaryData::aerion_draw_svgSize);
+        iconErase      = load (BinaryData::aerion_erase_svg,     BinaryData::aerion_erase_svgSize);
+        iconMute       = load (BinaryData::aerion_mute_tool_svg, BinaryData::aerion_mute_tool_svgSize);
+        iconQuantize   = load (BinaryData::aerion_quantize_svg,  BinaryData::aerion_quantize_svgSize);
+        iconRipple     = load (BinaryData::aerion_ripple_svg,    BinaryData::aerion_ripple_svgSize);
+        iconAutomation = load (BinaryData::aerion_auto_svg,      BinaryData::aerion_auto_svgSize);
+        iconZoomSong   = load (BinaryData::aerion_zoom_song_svg, BinaryData::aerion_zoom_song_svgSize);
+        iconZoomLoop   = load (BinaryData::aerion_zoom_loop_svg, BinaryData::aerion_zoom_loop_svgSize);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
 
         setTitle ("Toolbar");
@@ -115,41 +173,121 @@ public:
 
     void resized() override
     {
-        const int btnY = 6, btnS = 28, W = getWidth();
+        const int W = getWidth();
+        groups.clearQuick();
 
-        inspectorBtn = { 8,       btnY, btnS, btnS };
-        selectBounds = { 52,      btnY, btnS, btnS };
-        razorBounds  = { 84,      btnY, btnS, btnS };
-        compBounds   = { 116,     btnY, btnS, btnS };
-        punchBtn     = { 160,     btnY, btnS, btnS };
-        pdcBtn       = { 192,     btnY, btnS, btnS };
-        followBtn    = { 236,     btnY, btnS, btnS };
-        learnPill    = { 274,     btnY + 4, 56, btnS - 8 };
-        browserBtn   = { W - 36,  btnY, btnS, btnS };
-        clickBtn     = { W - 86,  btnY, btnS, btnS };
-        countInBtn   = { W - 118, btnY, btnS, btnS };
-        snapBounds   = { W - 164, btnY, btnS, btnS };
-        xfadeBounds  = { W - 196, btnY, btnS, btnS };
+        // Three sections: the Inspector and undo on the left, tools and what you
+        // set while working in the centre of the window, the rest on the right.
+        // In each, groups of square icon buttons at an even pitch, with the
+        // drop-down lists beside the buttons they belong to.
+        struct Item { juce::Rectangle<int>* bounds; int listWidth = 0; };   // 0: a button
+        struct Group { std::vector<Item> items; int hideOrder = 0; };       // 1 goes first; 0 never
+        using Section = std::vector<Group>;
+        const Section left   { { { { &inspectorBtn } } }, { { { &undoBtn }, { &redoBtn } }, 3 } };
+        const Section centre { { { { &selectBounds }, { &razorBounds }, { &compBounds }, { &drawBtn }, { &eraseBtn }, { &muteBtn } } },
+                               { { { &quantizeListBtn, 76 }, { &quantizeBtn }, { &gridBtn, 78 }, { &snapBounds } } },
+                               { { { &followBtn }, { &xfadeBounds }, { &rippleBtn }, { &automationBtn } } },
+                               { { { &punchBtn }, { &clickBtn }, { &countInBtn, 74 } } } };
+        const Section right  { { { { &zoomSongBtn }, { &zoomLoopBtn } }, 1 }, { { { &pdcBtn } }, 2 }, { { { &browserBtn } } } };
 
-        // The update notice sits left of the right-hand group, sized to its
-        // text, and only where it clears the left-hand buttons.
+        // Narrow windows close everything up in steps, then drop the groups
+        // that are also in the menus.
+        struct Metrics { int button, buttonGap, groupGap, edge; float lists; int hidden; };
+        static constexpr Metrics sizes[] = { { 28, 3, 14, 12, 1.0f, 0 }, { 26, 2, 9, 8, 0.92f, 0 }, { 24, 1, 5, 5, 0.84f, 0 },
+                                             { 24, 1, 5, 5, 0.84f, 1 },  { 24, 1, 5, 5, 0.84f, 2 }, { 24, 1, 5, 5, 0.84f, 3 } };
+        Metrics m = sizes[0];
+        auto isHidden   = [&] (const Group& group) { return group.hideOrder > 0 && group.hideOrder <= m.hidden; };
+        auto itemWidth  = [&] (const Item& item) { return item.listWidth > 0 ? juce::roundToInt ((float) item.listWidth * m.lists) : m.button; };
+        auto groupWidth = [&] (const Group& group)
+        {
+            int w = 2 * kWellPad - m.buttonGap;
+            for (auto& item : group.items)
+                w += itemWidth (item) + m.buttonGap;
+            return w;
+        };
+        auto sectionWidth = [&] (const Section& section)
+        {
+            int w = -m.groupGap;
+            for (auto& group : section)
+                if (! isHidden (group))
+                    w += groupWidth (group) + m.groupGap;
+            return w;
+        };
+        auto place = [&] (const Section& section, int x)
+        {
+            for (auto& group : section)
+            {
+                if (isHidden (group))
+                {
+                    for (auto& item : group.items)
+                        *item.bounds = {};
+                    continue;
+                }
+                groups.add ({ x, kWellY, groupWidth (group), kWellH });
+                int bx = x + kWellPad;
+                for (auto& item : group.items)
+                {
+                    *item.bounds = { bx, kWellY + kWellPad, itemWidth (item), kButton };
+                    bx += itemWidth (item) + m.buttonGap;
+                }
+                x += groupWidth (group) + m.groupGap;
+            }
+        };
+
+        // Room for the notices between the centre and the right-hand section.
+        auto pillWidth = [] (const juce::String& text)
+        {
+            return text.isEmpty() ? 0 : juce::roundToInt (juce::TextLayout::getStringWidth (noticeFont(), text)) + 24;
+        };
+        const int notices = (midiLearnOn ? 64 : 0) + (updateNotice.isEmpty() ? 0 : pillWidth (updateNotice) + 8)
+                              + (hint.isEmpty() ? 0 : pillWidth (hint) + 8);
+        const int noticeSpace = juce::jmin (notices, 260);
+        for (auto& size : sizes)
+        {
+            m = size;
+            if (2 * m.edge + sectionWidth (left) + sectionWidth (centre) + sectionWidth (right) + 2 * m.groupGap + noticeSpace <= W)
+                break;
+        }
+
+        // Centred in the window, giving way to the sides and to the notices.
+        const int leftEnd    = m.edge + sectionWidth (left);
+        const int centreW    = sectionWidth (centre);
+        const int rightStart = juce::jmax (leftEnd + centreW + 2 * m.groupGap, W - m.edge - sectionWidth (right));
+        const int lowest     = leftEnd + m.groupGap;
+        const int highest    = rightStart - m.groupGap - centreW;
+        const int centreX    = juce::jlimit (lowest, highest,
+                                             juce::jmin ((W - centreW) / 2, highest - (notices > 0 ? notices + 8 : 0)));
+        place (left, m.edge);
+        place (centre, centreX);
+        place (right, rightStart);
+        const int noticeGap = juce::jmin (kGroupGap, m.groupGap);
+
+        // The corner of the metronome button opens its settings.
+        clickMenuBtn = clickBtn.withTrimmedLeft (clickBtn.getWidth() - 12).withTrimmedTop (kButton - 12);
+        // Notices go between the centre and the right-hand section.
+        const int noticeLeft = centreX + centreW + noticeGap;
+        learnPill = { noticeLeft, (kHeight - 20) / 2, 56, 20 };
+
+        // The update notice sits left of the right-hand section, sized to its
+        // text, and only where it clears the centre buttons.
         updatePill = {};
         if (updateNotice.isNotEmpty())
         {
             const int pillW = juce::roundToInt (juce::TextLayout::getStringWidth (noticeFont(), updateNotice)) + 24;
-            const juce::Rectangle<int> pill { xfadeBounds.getX() - 14 - pillW, btnY + 4, pillW, btnS - 8 };
-            if (pill.getX() > learnPill.getRight() + 12)
+            const juce::Rectangle<int> pill { rightStart - noticeGap - pillW, (kHeight - 22) / 2, pillW, 22 };
+            const int hintW = hint.isEmpty() ? 0 : pillWidth (hint) + 8;   // a running job's Cancel goes first
+            if (pill.getX() - hintW > (midiLearnOn ? learnPill.getRight() : learnPill.getX()) - 2)
                 updatePill = pill;
         }
 
-        // A hint sits left of the update notice (or of the right-hand group).
+        // A hint sits left of the update notice (or of the right-hand section).
         hintPill = {};
         if (hint.isNotEmpty())
         {
-            const int right = updatePill.isEmpty() ? xfadeBounds.getX() - 14 : updatePill.getX() - 8;
+            const int right = updatePill.isEmpty() ? rightStart - noticeGap : updatePill.getX() - 8;
             const int pillW = juce::roundToInt (juce::TextLayout::getStringWidth (noticeFont(), hint)) + 24;
-            const juce::Rectangle<int> pill { right - pillW, btnY + 4, pillW, btnS - 8 };
-            if (pill.getX() > learnPill.getRight() + 12)
+            const juce::Rectangle<int> pill { right - pillW, (kHeight - 22) / 2, pillW, 22 };
+            if (pill.getX() > (midiLearnOn ? learnPill.getRight() : learnPill.getX()) - 2)
                 hintPill = pill;
         }
 
@@ -166,14 +304,40 @@ public:
             return c;
         };
 
+        // A drop-down says its setting's current value in its name.
+        auto dropDown = [this] (const juce::String& id, const juce::String& title, juce::Rectangle<int> r)
+        {
+            Accessibility::Control c;
+            c.id = id;
+            c.title = title;
+            c.role = Accessibility::Role::button;
+            c.bounds = r;
+            c.press = [this, centre = r.getCentre()] { Accessibility::clickAt (*this, centre); };
+            return c;
+        };
+
         std::vector<Accessibility::Control> controls {
                         toggle ("inspector", "Inspector",                   inspectorBtn, [this] { return inspectorVisible; }),
+                        dropDown ("undo",    "Undo", undoBtn),
+                        dropDown ("redo",    "Redo", redoBtn),
                         toggle ("select",    "Select tool",                 selectBounds, [this] { return activeTool == EditTool::select; }),
                         toggle ("razor",     "Razor tool",                  razorBounds,  [this] { return activeTool == EditTool::razor; }),
                         toggle ("comp",      "Comp tool",                   compBounds,   [this] { return activeTool == EditTool::comp; }),
+                        toggle ("draw",      "Draw tool",                   drawBtn,      [this] { return activeTool == EditTool::draw; }),
+                        toggle ("erase",     "Erase tool",                  eraseBtn,     [this] { return activeTool == EditTool::erase; }),
+                        toggle ("muteTool",  "Mute tool",                   muteBtn,      [this] { return activeTool == EditTool::mute; }),
+                        dropDown ("quantizeStep", "Quantize step", quantizeListBtn),
+                        dropDown ("quantize", "Quantize", quantizeBtn),
+                        dropDown ("grid",    "Grid", gridBtn),
+                        toggle ("snap",      "Snap to grid",                snapBounds,   [this] { return snapEnabled; }),
+                        toggle ("follow",    "Follow playback",             followBtn,    [this] { return followPlayback; }),
+                        toggle ("xfade",     "Auto-crossfade",              xfadeBounds,  [this] { return autoCrossfadeEnabled; }),
+                        toggle ("ripple",    "Ripple edit",                 rippleBtn,     [this] { return rippleEdit; }),
+                        toggle ("automation", "Show all automation",        automationBtn, [this] { return automationShown; }),
                         toggle ("punch",     "Punch in and out",            punchBtn,     [this] { return punchEnabled; }),
-                        toggle ("pdc",       "Plugin delay compensation",   pdcBtn,       [this] { return pdcEnabled; }),
-                        toggle ("follow",    "Follow playback",             followBtn,    [this] { return followPlayback; }) };
+                        toggle ("metronome", "Metronome",                   clickBtn,     [this] { return metronomeEnabled; }),
+                        dropDown ("metronomeSettings", "Metronome settings", clickMenuBtn),
+                        dropDown ("countin", "Count-in", countInBtn) };
 
         if (! updatePill.isEmpty())
         {
@@ -197,13 +361,13 @@ public:
             controls.push_back (c);
         }
 
-        for (auto c : { toggle ("xfade",     "Auto-crossfade",              xfadeBounds,  [this] { return autoCrossfadeEnabled; }),
-                        toggle ("snap",      "Snap to grid",                snapBounds,   [this] { return snapEnabled; }),
-                        toggle ("countin",   "Count-in",                    countInBtn,   [this] { return countInBars > 0; }),
-                        toggle ("metronome", "Metronome",                   clickBtn,     [this] { return metronomeEnabled; }),
-                        toggle ("browser",   "Browser",                     browserBtn,   [this] { return browserVisible; }) })
-            controls.push_back (c);
+        controls.push_back (dropDown ("zoomProject", "Zoom to project", zoomSongBtn));
+        controls.push_back (dropDown ("zoomLoop", "Zoom to loop range", zoomLoopBtn));
+        controls.push_back (toggle ("pdc",       "Plugin delay compensation",   pdcBtn,       [this] { return pdcEnabled; }));
+        controls.push_back (toggle ("browser", "Browser", browserBtn, [this] { return browserVisible; }));
 
+        // Groups a narrow window leaves out.
+        std::erase_if (controls, [] (auto& control) { return control.bounds.isEmpty(); });
         proxies.sync (controls);
     }
 
@@ -216,33 +380,50 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (Theme::bgBase);
+        g.fillAll (Theme::surface);   // flat and lighter than the groups, so each stands apart
         g.setColour (Theme::border.withAlpha (0.6f));
-        g.drawLine (0.0f, (float)(getHeight() - 1), (float)getWidth(), (float)(getHeight() - 1));
+        g.fillRect (0, getHeight() - 1, getWidth(), 1);
 
-        const int btnY = 6, btnS = 28, h = getHeight();
+        for (auto& well : groups)
+        {
+            g.setColour (Theme::bgPanel);
+            g.fillRoundedRectangle (well.toFloat(), 6.0f);
+            g.setColour (Theme::textMuted.withAlpha (0.28f));
+            g.drawRoundedRectangle (well.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        }
 
-        // -- Left side ---------------------------------------------------------
-        // Group 1: Inspector toggle
-        drawIconBtn (g, inspectorBtn, iconInspector.get(), inspectorVisible);
+        drawButton (g, undoBtn, iconUndo.get(), false, Theme::active, canUndo);
+        drawButton (g, redoBtn, iconRedo.get(), false, Theme::active, canRedo);
 
-        drawDivider (g, 44, btnY, h - btnY);
+        drawButton (g, selectBounds, iconSelect.get(), activeTool == EditTool::select);
+        drawButton (g, razorBounds,  iconCut.get(),    activeTool == EditTool::razor);
+        drawButton (g, compBounds,   iconComp.get(),   activeTool == EditTool::comp);
 
-        // Group 2: Edit tools
-        drawIconBtn (g, selectBounds, iconSelect.get(), activeTool == EditTool::select);
-        drawIconBtn (g, razorBounds,  iconCut.get(),    activeTool == EditTool::razor);
-        drawIconBtn (g, compBounds,   iconComp.get(),   activeTool == EditTool::comp);
+        drawButton (g, drawBtn,      iconDraw.get(),   activeTool == EditTool::draw);
+        drawButton (g, eraseBtn,     iconErase.get(),  activeTool == EditTool::erase);
+        drawButton (g, muteBtn,      iconMute.get(),   activeTool == EditTool::mute);
 
-        drawDivider (g, 152, btnY, h - btnY);
+        drawDropDown (g, quantizeListBtn, "Quantize", quantizeInterval > 0.0 ? Aerion::Grid::nameOf (quantizeInterval) : "Grid", true);
+        drawButton (g, quantizeBtn, iconQuantize.get(), false);
+        drawDropDown (g, gridBtn, "Grid", snapAdaptive ? juce::String ("Adaptive") : getSnapIntervalText (snapInterval), snapEnabled);
+        drawButton (g, snapBounds, iconMagnet.get(), snapEnabled);
 
-        // Group 3: Recording setup
-        drawIconBtn (g, punchBtn, iconPunch.get(), punchEnabled, Theme::recordRed);
-        drawIconBtn (g, pdcBtn,   iconPdc.get(),   pdcEnabled);
+        drawButton (g, followBtn,   iconFollow.get(), followPlayback);
+        drawButton (g, xfadeBounds, iconXfade.get(),  autoCrossfadeEnabled);
+        drawButton (g, rippleBtn,     iconRipple.get(),     rippleEdit, Theme::trackPalette[9].colour);
+        drawButton (g, automationBtn, iconAutomation.get(), automationShown);
 
-        drawDivider (g, 228, btnY, h - btnY);
+        drawButton (g, punchBtn, iconPunch.get(),     punchEnabled, Theme::recordRed);
+        drawButton (g, clickBtn, iconMetronome.get(), metronomeEnabled);
+        drawMenuCorner (g);
+        drawDropDown (g, countInBtn, "Count-in", countInText (countInBars), countInBars > 0);
 
-        // Group 3b: Follow playback
-        drawIconBtn (g, followBtn, iconFollow.get(), followPlayback);
+        drawButton (g, zoomSongBtn, iconZoomSong.get(), false);
+        drawButton (g, zoomLoopBtn, iconZoomLoop.get(), false);
+        drawButton (g, pdcBtn, iconPdc.get(), pdcEnabled);
+
+        drawButton (g, inspectorBtn, iconInspector.get(), inspectorVisible);
+        drawButton (g, browserBtn,   iconBrowser.get(),   browserVisible);
 
         // MIDI learn waiting for a controller.
         if (midiLearnOn)
@@ -283,40 +464,16 @@ public:
             g.drawText (hint, hintPill, juce::Justification::centred, false);
         }
 
-        // -- Right side --------------------------------------------------------
-        const int W = getWidth();
+    }
 
-        // Group 6: Browser toggle (far right)
-        drawIconBtn (g, browserBtn, iconBrowser.get(), browserVisible);
-
-        drawDivider (g, W - 50, btnY, h - btnY);
-
-        // Group 5: Metronome + CountIn
-        drawIconBtn (g, clickBtn,   iconMetronome.get(), metronomeEnabled);
-        drawIconBtn (g, countInBtn, iconCountIn.get(),   countInBars > 0, Theme::active, true);
-
-        const char* countLabels[] = { "OFF", "1", "2" };
-        drawIconLabel (g, countInBtn, countLabels[countInBars], countInBars > 0);
-
-        drawDivider (g, W - 132, btnY, h - btnY);
-
-        // Group 4: Snap (magnet with the interval below it)
-        drawIconBtn (g, snapBounds, iconMagnet.get(), snapEnabled, Theme::active, true);
-        drawIconLabel (g, snapBounds, getSnapIntervalText (snapInterval), snapEnabled);
-
-        // Group 4b: Auto-crossfade (left of Snap)
-        drawIconBtn (g, xfadeBounds, iconXfade.get(), autoCrossfadeEnabled, Theme::active);
+    static juce::String countInText (int bars)
+    {
+        return bars <= 0 ? "Off" : bars == 1 ? "1 bar" : juce::String (bars) + " bars";
     }
 
     static juce::String getSnapIntervalText (double interval)
     {
-        if (interval >= 4.0)   return "Bar";
-        if (interval >= 2.0)   return "1/2";
-        if (interval >= 1.0)   return "1/4";
-        if (interval >= 0.5)   return "1/8";
-        if (interval >= 0.25)  return "1/16";
-        if (interval >= 0.125) return "1/32";
-        return "1/64";
+        return Aerion::Grid::nameOf (interval);
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -350,6 +507,33 @@ public:
         if (hintPill.contains (e.getPosition()))
         {
             clickHint();
+            return;
+        }
+
+        const std::pair<const juce::Rectangle<int>&, const std::function<void()>&> actions[] = {
+            { undoBtn, onUndo }, { redoBtn, onRedo }, { quantizeBtn, onQuantize }, { rippleBtn, onToggleRipple },
+            { automationBtn, onToggleAutomation }, { zoomSongBtn, onZoomToProject }, { zoomLoopBtn, onZoomToLoop } };
+        for (auto& [bounds, action] : actions)
+            if (bounds.contains (e.getPosition()))
+            {
+                if (action) action();
+                return;
+            }
+
+        const std::pair<const juce::Rectangle<int>&, EditTool> newTools[] = {
+            { drawBtn, EditTool::draw }, { eraseBtn, EditTool::erase }, { muteBtn, EditTool::mute } };
+        for (auto& [bounds, tool] : newTools)
+            if (bounds.contains (e.getPosition()))
+            {
+                activeTool = tool;
+                repaint();
+                if (onToolChanged) onToolChanged (activeTool);
+                return;
+            }
+
+        if (quantizeListBtn.contains (e.getPosition()))
+        {
+            showQuantizeMenu();
             return;
         }
 
@@ -399,6 +583,11 @@ public:
             if (onToolChanged) onToolChanged (activeTool);
             return;
         }
+        if (clickMenuBtn.contains (e.getPosition()))
+        {
+            if (onShowMetronomeSettings) onShowMetronomeSettings();
+            return;
+        }
         if (clickBtn.contains (e.getPosition())) {
             if (e.mods.isRightButtonDown())
             {
@@ -424,40 +613,73 @@ public:
             if (onPdcChanged) onPdcChanged (pdcEnabled);
             return;
         }
-        if (countInBtn.contains (e.getPosition())) {
-            countInBars = (countInBars + 1) % 3;
-            repaint();
-            if (onCountInChanged) onCountInChanged (countInBars);
+        if (countInBtn.contains (e.getPosition()))
+        {
+            juce::PopupMenu m;
+            for (int bars = 0; bars <= 2; ++bars)
+                m.addItem (1 + bars, countInText (bars), true, countInBars == bars);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (countInBtn)),
+                [safe = juce::Component::SafePointer<DAWToolbar> (this)] (int result)
+                {
+                    if (result == 0 || safe == nullptr) return;
+                    safe->countInBars = result - 1;
+                    safe->repaint();
+                    if (safe->onCountInChanged) safe->onCountInChanged (safe->countInBars);
+                });
             return;
         }
-        if (snapBounds.contains (e.getPosition())) {
-            if (e.mods.isPopupMenu())
-            {
-                juce::PopupMenu m;
-                m.addItem (1, "Bar",  true, juce::approximatelyEqual (snapInterval, 4.0));
-                m.addItem (2, "1/2",  true, juce::approximatelyEqual (snapInterval, 2.0));
-                m.addItem (3, "1/4",  true, juce::approximatelyEqual (snapInterval, 1.0));
-                m.addItem (4, "1/8",  true, juce::approximatelyEqual (snapInterval, 0.5));
-                m.addItem (5, "1/16", true, juce::approximatelyEqual (snapInterval, 0.25));
-                m.addItem (6, "1/32", true, juce::approximatelyEqual (snapInterval, 0.125));
-                m.addItem (7, "1/64", true, juce::approximatelyEqual (snapInterval, 0.0625));
-
-                m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (snapBounds)),
-                    [this] (int result) {
-                        if (result == 0) return;
-                        double intervals[] = { 0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125, 0.0625 };
-                        snapInterval = intervals[result];
-                        if (onSnapIntervalChanged) onSnapIntervalChanged (snapInterval);
-                        repaint();
-                    });
-            }
-            else
-            {
-                snapEnabled = !snapEnabled;
-                repaint();
-                if (onToggleSnap) onToggleSnap();
-            }
+        if (gridBtn.contains (e.getPosition()) || (snapBounds.contains (e.getPosition()) && e.mods.isPopupMenu()))
+        {
+            showGridMenu();
+            return;
         }
+        if (snapBounds.contains (e.getPosition()))
+        {
+            snapEnabled = ! snapEnabled;
+            repaint();
+            if (onToggleSnap) onToggleSnap();
+        }
+    }
+
+    void showGridMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Adaptive (follows the zoom)", true, snapAdaptive);
+        m.addSeparator();
+        Aerion::Grid::addTo (m, 10, snapAdaptive ? -1.0 : snapInterval);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (gridBtn)),
+            [safe = juce::Component::SafePointer<DAWToolbar> (this)] (int result)
+            {
+                if (result == 0 || safe == nullptr) return;
+                if (result == 1)
+                {
+                    if (safe->onAdaptiveGridChosen) safe->onAdaptiveGridChosen();
+                }
+                else if (const double step = Aerion::Grid::stepForId (result, 10); step > 0.0)
+                {
+                    safe->snapInterval = step;
+                    if (safe->onSnapIntervalChanged) safe->onSnapIntervalChanged (step);
+                }
+                safe->repaint();
+            });
+    }
+
+    void showQuantizeMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Same as the Grid", true, quantizeInterval <= 0.0);
+        m.addSeparator();
+        Aerion::Grid::addTo (m, 10, quantizeInterval, false);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (quantizeListBtn)),
+            [safe = juce::Component::SafePointer<DAWToolbar> (this)] (int result)
+            {
+                if (result == 0 || safe == nullptr) return;
+                safe->quantizeInterval = Aerion::Grid::stepForId (result, 10);
+                if (safe->onQuantizeIntervalChanged) safe->onQuantizeIntervalChanged (safe->quantizeInterval);
+                safe->repaint();
+            });
     }
 
     juce::Rectangle<int> getClickBtnBounds() const { return clickBtn; }
@@ -466,11 +688,17 @@ private:
     // Icon drawables
     std::unique_ptr<juce::Drawable> iconInspector, iconSelect, iconCut, iconComp;
     std::unique_ptr<juce::Drawable> iconPunch, iconPdc;
+    std::unique_ptr<juce::Drawable> iconUndo, iconRedo, iconDraw, iconErase, iconMute, iconQuantize;
+    std::unique_ptr<juce::Drawable> iconRipple, iconAutomation, iconZoomSong, iconZoomLoop;
     std::unique_ptr<juce::Drawable> iconMagnet, iconMetronome, iconCountIn, iconBrowser, iconXfade, iconFollow;
 
     // Hit-test rectangles (laid out in resized, read in mouseDown)
     juce::Rectangle<int> snapBounds, selectBounds, razorBounds, compBounds;
     juce::Rectangle<int> inspectorBtn, browserBtn, clickBtn, punchBtn, pdcBtn, countInBtn;
+    juce::Rectangle<int> clickMenuBtn, gridBtn;
+    juce::Rectangle<int> undoBtn, redoBtn, drawBtn, eraseBtn, muteBtn, quantizeListBtn, quantizeBtn;
+    juce::Rectangle<int> rippleBtn, automationBtn, zoomSongBtn, zoomLoopBtn;
+    juce::Array<juce::Rectangle<int>> groups;   // the wells behind the controls
     juce::Rectangle<int> xfadeBounds, followBtn, learnPill, updatePill, hintPill;
 
     juce::String updateNotice, updateNoticeTooltip;
@@ -493,74 +721,81 @@ private:
     juce::Point<int> hoverPos { -1, -1 };
     int hoverZoneId = -1;
 
-    /** Which toolbar control is under p (same geometry as paint). 0 = none. */
+    /** Which toolbar control is under p. 0 = none. */
     int computeToolbarHoverZone (juce::Point<int> p) const
     {
-        const int btnY = 6, btnS = 28;
-        const int W = getWidth();
-        if (W < 200) return 0;
+        const std::pair<const juce::Rectangle<int>&, int> zones[] = {
+            { clickMenuBtn, 15 }, { updatePill, 13 }, { hintPill, 14 }, { inspectorBtn, 1 }, { selectBounds, 2 }, { razorBounds, 3 },
+            { compBounds, 4 }, { punchBtn, 5 }, { pdcBtn, 6 }, { browserBtn, 7 }, { clickBtn, 8 }, { countInBtn, 9 },
+            { snapBounds, 10 }, { xfadeBounds, 11 }, { followBtn, 12 }, { gridBtn, 16 },
+            { undoBtn, 17 }, { redoBtn, 18 }, { drawBtn, 19 }, { eraseBtn, 20 }, { muteBtn, 21 }, { quantizeBtn, 22 },
+            { quantizeListBtn, 23 }, { rippleBtn, 24 }, { automationBtn, 25 }, { zoomSongBtn, 26 }, { zoomLoopBtn, 27 } };
 
-        if (updatePill.contains (p)) return 13;
-        if (hintPill.contains (p))   return 14;
-
-        if (juce::Rectangle<int> (8,   btnY, btnS, btnS).contains (p)) return 1;
-        if (juce::Rectangle<int> (52,  btnY, btnS, btnS).contains (p)) return 2;
-        if (juce::Rectangle<int> (84,  btnY, btnS, btnS).contains (p)) return 3;
-        if (juce::Rectangle<int> (116, btnY, btnS, btnS).contains (p)) return 4;
-        if (juce::Rectangle<int> (160, btnY, btnS, btnS).contains (p)) return 5;
-        if (juce::Rectangle<int> (192, btnY, btnS, btnS).contains (p)) return 6;
-        if (juce::Rectangle<int> (236, btnY, btnS, btnS).contains (p)) return 12;
-        if (juce::Rectangle<int> (W - 36,  btnY, btnS, btnS).contains (p)) return 7;
-        if (juce::Rectangle<int> (W - 86,  btnY, btnS, btnS).contains (p)) return 8;
-        if (juce::Rectangle<int> (W - 118, btnY, btnS, btnS).contains (p)) return 9;
-        if (juce::Rectangle<int> (W - 164, btnY, btnS, btnS).contains (p)) return 10;
-        if (juce::Rectangle<int> (W - 196, btnY, btnS, btnS).contains (p)) return 11;
+        for (auto& [bounds, zone] : zones)
+            if (bounds.contains (p))
+                return zone;
         return 0;
     }
 
-    /** `labelBelow` leaves the bottom of the button free for a state label
-        (count-in bars), so the icon sits above it instead of under it. */
-    void drawIconBtn (juce::Graphics& g, juce::Rectangle<int> b,
-                      juce::Drawable* icon, bool active,
-                      juce::Colour activeColour = Theme::active,
-                      bool labelBelow = false) const
+    static constexpr int kButton = 28, kGroupGap = 14;
+    static constexpr int kWellPad = 3, kWellH = kButton + 2 * kWellPad, kWellY = (kHeight - 1 - kWellH) / 2;
+
+    void drawBackdrop (juce::Graphics& g, juce::Rectangle<float> r, bool on, bool over, juce::Colour onColour) const
     {
-        bool hov = b.contains (hoverPos);
-        auto bf = b.toFloat();
-        g.setColour (active ? activeColour.withAlpha (0.2f)
-                            : hov ? Theme::surface.brighter (0.08f) : Theme::surface);
-        g.fillRoundedRectangle (bf, 4.0f);
-        g.setColour (active ? activeColour
-                            : hov ? Theme::border.brighter (0.3f) : Theme::border);
-        g.drawRoundedRectangle (bf, 4.0f, 1.0f);
-
-        if (icon != nullptr)
+        if (on)
         {
-            auto area = bf.reduced (4.0f);
-            if (labelBelow)
-                area = area.withTrimmedBottom (kIconLabelH - 2.0f);
-
-            Icons::draw (g, *icon, area, Icons::inkFor (active, false, activeColour));
+            g.setColour (over ? onColour.brighter (0.12f) : onColour);
+            g.fillRoundedRectangle (r, 5.0f);
+        }
+        else if (over)
+        {
+            g.setColour (Theme::surface.brighter (0.12f));
+            g.fillRoundedRectangle (r, 5.0f);
         }
     }
 
-    // Height of the state label under a toolbar icon (count-in, snap interval).
-    static constexpr float kIconLabelH = 9.0f;
-
-    /** The state label inside the bottom of a button drawn with `labelBelow`,
-        kept clear of the border. */
-    static void drawIconLabel (juce::Graphics& g, juce::Rectangle<int> b,
-                               const juce::String& text, bool active)
+    /** An icon over its name; filled when on. */
+    void drawButton (juce::Graphics& g, juce::Rectangle<int> b, juce::Drawable* icon, bool on,
+                     juce::Colour onColour = Theme::active, bool enabled = true) const
     {
-        g.setColour (active ? Theme::active : Theme::textMuted.withAlpha (0.6f));
-        g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-        g.drawText (text, b.getX() + 1, b.getBottom() - (int) kIconLabelH - 2,
-                    b.getWidth() - 2, (int) kIconLabelH, juce::Justification::centred);
+        if (b.isEmpty())
+            return;
+        const bool over = enabled && b.contains (hoverPos);
+        drawBackdrop (g, b.toFloat(), on, over, onColour);
+        if (icon != nullptr)
+            Icons::draw (g, *icon, b.withSizeKeepingCentre (20, 20).toFloat(),
+                         on ? juce::Colours::white : Theme::textMain.withAlpha (! enabled ? 0.3f : over ? 1.0f : 0.8f));
     }
 
-    static void drawDivider (juce::Graphics& g, int x, int y, int h)
+    /** The small triangle in the metronome button's corner: settings behind it. */
+    void drawMenuCorner (juce::Graphics& g) const
     {
-        g.setColour (Theme::border);
-        g.drawLine ((float)x, (float)(y + 4), (float)x, (float)(y + h - 4), 1.0f);
+        const auto corner = clickBtn.toFloat().getBottomRight().translated (-3.0f, -3.0f);
+        juce::Path p;
+        p.addTriangle (corner, corner.translated (-6.0f, 0.0f), corner.translated (0.0f, -6.0f));
+        g.setColour (Theme::textMain.withAlpha (clickMenuBtn.contains (hoverPos) ? 1.0f : 0.6f));
+        g.fillPath (p);
+    }
+
+    /** A setting: its name over its value, with a triangle; bright while it applies. */
+    void drawDropDown (juce::Graphics& g, juce::Rectangle<int> b, const char* name, const juce::String& value, bool on) const
+    {
+        const bool over = b.contains (hoverPos);
+        drawBackdrop (g, b.toFloat(), false, over, Theme::active);
+
+        auto area = b.withTrimmedLeft (4).withTrimmedRight (16);
+        const auto top = area.removeFromTop (area.getHeight() / 2);
+        g.setColour (Theme::textMuted);
+        g.setFont (Theme::uiSize (9.0f));
+        g.drawText (name, top.translated (0, 1), juce::Justification::centred, false);
+        g.setColour (on ? Theme::textMain : Theme::textMuted);
+        g.setFont (Theme::uiSize (10.0f));
+        g.drawText (value, area.translated (0, -1), juce::Justification::centred, false);
+
+        const juce::Point<float> c ((float) b.getRight() - 10.0f, (float) area.getCentreY() - 1.0f);
+        juce::Path p;
+        p.addTriangle (c.translated (-3.5f, -2.0f), c.translated (3.5f, -2.0f), c.translated (0.0f, 2.5f));
+        g.setColour (over ? Theme::textMain : Theme::textMuted);
+        g.fillPath (p);
     }
 };

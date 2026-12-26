@@ -112,6 +112,11 @@ private:
     /** Splits the selected clip at the playhead, or with no clip selected,
         every clip under the playhead on the selected tracks. */
     void splitClipsAtPlayhead();
+    void setGrid (double interval, bool adaptive);
+    void toggleRippleEdit();
+    void nudgeOrTrimClip (bool trim, double direction);
+    void quantizeSelection();
+    void showHintFor (const juce::String& text, const juce::String& tooltip);
     void copySelectedClips();
     void cutSelectedClips();
     void pasteClipsAtPlayhead();
@@ -291,6 +296,16 @@ private:
     void attachEmbeddedClipListener (tracktion::MidiClip& clip);
     void detachEmbeddedClipListener();
     void closeEmbeddedPianoRoll();
+    // Piano Rolls in their own windows, one per clip at most.
+    std::vector<std::unique_ptr<PianoRollWindow>> pianoRollWindows;
+    PianoRollWindow* findPianoRollWindow (const tracktion::MidiClip& clip) const;
+    void openPianoRollWindow (tracktion::MidiClip& clip);
+    void closePianoRollWindow (PianoRollWindow* window, bool dock);
+    /** The embedded editor and every Piano Roll window: before the project goes. */
+    void closeAllPianoRolls();
+    /** Shortcuts pressed in the Mixer, Piano Roll or Plugin Overview window. */
+    bool keyPressedInPanelWindow (const juce::KeyPress& key);
+    void trackColoursChanged();
     juce::TextButton tabMixer     { "MIXER" };
     juce::TextButton tabPianoRoll { "PIANO ROLL" };
     juce::TextButton tabInserts   { "INSERTS" };
@@ -369,6 +384,7 @@ private:
     AERION_PROFILE_REPORTER (profileReporter);
 
     class MixerWindow;
+    void bringMixerWindowForward();
     std::unique_ptr<MixerWindow> mixerWindow;
     std::unique_ptr<MidiMappingsWindow> midiMappingsWindow;
     void showMidiMappings();

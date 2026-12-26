@@ -95,6 +95,19 @@ public:
     juce::Array<tracktion::AudioTrack*> getAudioTracks();
     juce::Array<tracktion::Track*>      getTopLevelTracks();
     juce::Array<tracktion::Track*>      getMixerTracks();
+
+    /** The track with this itemID, or nullptr. */
+    tracktion::Track* findTrackById (const juce::String& id) const;
+
+    /** The track's own colour, the same in every view. Every track is given
+        one when it is added (or when an older project is opened), so it stays
+        with the track when tracks are moved or deleted. */
+    juce::Colour getTrackColour (tracktion::Track*) const;
+    /** One undo step for all of `tracks`; pass false to add to the last one. */
+    void setTrackColour (const juce::Array<tracktion::Track*>& tracks, juce::Colour, bool newUndoStep = true);
+    /** Gives tracks without a colour the least used one of Theme::trackPalette.
+        Not undoable by itself: undoing "add track" removes the track with it. */
+    void assignMissingTrackColours();
     
     void syncFolderRouting();
 
@@ -157,6 +170,20 @@ public:
         moves onto it. One undo step. Returns the number of markers written. */
     struct ChordMarker { double start = 0.0, end = 0.0; juce::String name; };
     int writeChordMarkers (tracktion::TimeRange range, const std::vector<ChordMarker>& chords, bool snapToBeats = true);
+
+    // The chord lane. Each edit is one undo step.
+    /** The song's chords, in time order. */
+    std::vector<tracktion::MarkerClip*> getChords() const;
+    tracktion::MarkerClip* findChord (tracktion::EditItemID) const;
+    /** Adds a chord from `start` to `end`, or to the next chord if that is
+        sooner; one it starts inside is cut short there. */
+    tracktion::MarkerClip* addChord (double start, double end, const juce::String& name);
+    void renameChord (tracktion::MarkerClip&, const juce::String& name);
+    void deleteChord (tracktion::MarkerClip&);
+    void clearChords();
+    /** Moves where a chord starts, with the end of the one before it if they
+        touch. Between those two only. The caller begins the undo step. */
+    void setChordStart (tracktion::MarkerClip&, double start);
     tracktion::FolderTrack* addFolderTrack();
     tracktion::FolderTrack* groupTracks (const juce::Array<tracktion::Track*>& tracks);
     void deleteTrack (tracktion::Track*);
@@ -255,6 +282,19 @@ public:
     // and time offsets across tracks, and copies/cuts the automation under each
     // clip when Automation Follows Clips is on.
     bool copyClips (const juce::Array<tracktion::Clip*>& clips);
+
+    /** Moves the notes of the MIDI clips among `clips` to the nearest multiple of
+        `stepBeats` in the song, keeping their lengths. One undo step.
+        Returns how many notes there were. */
+    int quantizeMidiClips (const juce::Array<tracktion::Clip*>& clips, double stepBeats);
+
+    /** Ripple edit, on one track: moves the clips that start at or after `from`
+        by `beats`, with the automation over them (when automation follows
+        clips). Markers, tempo and other tracks stay. */
+    void rippleShift (tracktion::ClipTrack&, tracktion::TimePosition from, double beats, const tracktion::Clip* except = nullptr);
+    /** Deletes clips and closes the gaps they leave, track by track. A gap that
+        another clip still plays in stays open. The caller begins the undo step. */
+    void rippleDelete (const juce::Array<tracktion::Clip*>& clips);
     bool cutClips (const juce::Array<tracktion::Clip*>& clips);
     bool hasCopiedClips() const noexcept { return ! clipClipboard.empty(); }
     juce::Array<tracktion::Clip*> pasteClips (tracktion::Track* startTrack, double startTimeSecs);
@@ -310,6 +350,13 @@ public:
         the track's quick filters). */
     static bool isInsertDevice (tracktion::Plugin* plugin);
     static juce::Array<tracktion::Plugin*> getInsertDevices (tracktion::Track* track);
+
+    /** Puts a track's plugins in the order the signal needs: the insert
+        devices before the fader and meter, and Aerion's own EQ, filters and
+        sends after an instrument. The order of the insert devices is kept.
+        Projects saved before v0.6.0 have them after the fader, where the fader
+        and meter of an instrument track do nothing. Returns true if it moved any. */
+    bool fixPluginOrder (tracktion::Track* track);
 
     /** A scanned plugin by PluginDescription::createIdentifierString(), as drag and drop carries it. */
     std::optional<juce::PluginDescription> findDevice (const juce::String& identifier);
@@ -844,7 +891,6 @@ private:
     juce::String clickOutputName;      // user setting; empty = main output
     bool clickOutputLoaded = false;
     void syncControlSurfaceBindings();
-    tracktion::Track* findTrackById (const juce::String& id) const;
     void cancelActiveFreezeJobs();
 
     std::map<uint64_t, std::unique_ptr<tracktion::SmartThumbnail>> thumbnails;

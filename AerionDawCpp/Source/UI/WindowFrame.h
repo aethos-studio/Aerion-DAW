@@ -10,4 +10,11 @@ namespace Aerion::WindowFrame
     /** No system border at all (maximised), or one in `colour` (windowed).
         Call whenever the window is shown, resized or maximised. */
     void setSystemBorder (juce::Component& window, bool show, juce::Colour colour);
+
+    /** From now on, gives every title bar that Windows draws in this process
+        these colours: the windows plugins open themselves (preset managers,
+        dialogs) and the system's file dialogs. Windows with a title bar of
+        Aerion's own are left alone. On Windows 10 the bar is dark instead. */
+    void startColouringSystemTitleBars (juce::Colour background, juce::Colour text, juce::Colour border);
+    void stopColouringSystemTitleBars();
 }

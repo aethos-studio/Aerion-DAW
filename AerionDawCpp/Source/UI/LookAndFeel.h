@@ -162,53 +162,70 @@ public:
         idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + 12 + 22 + 12 + 24;
     }
 
-    // Custom button for window decorations
+    /** Minimise, Maximise / Restore and Close: flat, as tall as the title bar,
+        with a thin glyph and a fill under the mouse (red for Close). */
     class WindowButton : public juce::Button
     {
     public:
-        WindowButton (const juce::String& name, juce::Colour c) : juce::Button (name), color (c) {}
-        void paintButton (juce::Graphics& g, bool isMouseOver, bool isMouseDown) override
+        enum class Kind { minimise, maximise, close };
+
+        WindowButton (const juce::String& name, Kind k) : juce::Button (name), kind (k)
         {
-            // Use precise integer coordinates for maximum crispness
-            auto b = getLocalBounds().toFloat().reduced (0.5f);   // the outline stays inside
-            auto c = color;
-            if (isMouseDown)      c = c.darker (0.3f);
-            else if (isMouseOver) c = c.brighter (0.1f);
+            setTooltip (name);
+            setWantsKeyboardFocus (false);
+        }
 
-            // Subtle, sharp circle
-            g.setColour (c.withAlpha (isMouseOver ? 0.95f : 0.75f));
-            g.fillEllipse (b);
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            const bool closing = kind == Kind::close;
+            if (over || down)
+            {
+                g.setColour (closing ? Theme::recordRed.withMultipliedBrightness (down ? 0.8f : 1.0f)
+                                     : juce::Colours::white.withAlpha (down ? 0.14f : 0.09f));
+                g.fillRect (getLocalBounds());
+            }
 
-            // Hairline outline
-            g.setColour (c.brighter (0.3f).withAlpha (0.4f));
-            g.drawEllipse (b, 1.0f);
+            auto* window = findParentComponentOfClass<juce::ResizableWindow>();
+            const bool active = window == nullptr || window->isActiveWindow();
+            g.setColour (closing && over ? juce::Colours::white
+                                         : (over ? Theme::textMain : Theme::textMuted).withMultipliedAlpha (active || over ? 1.0f : 0.6f));
 
-            // Modern, pixel-perfect icons
-            g.setColour (Theme::bgBase.withAlpha (0.9f));
-            auto iconArea = b.reduced (b.getWidth() * 0.32f);
-            const float thickness = 1.0f; // Hairline thickness for elegance
-
-            if (getName() == "close") {
-                g.drawLine (iconArea.getX(), iconArea.getY(), iconArea.getRight(), iconArea.getBottom(), thickness);
-                g.drawLine (iconArea.getRight(), iconArea.getY(), iconArea.getX(), iconArea.getBottom(), thickness);
-            } else if (getName() == "min") {
-                g.drawLine (iconArea.getX(), iconArea.getCentreY(), iconArea.getRight(), iconArea.getCentreY(), thickness);
-            } else { // max
-                g.drawRect (iconArea, thickness);
+            // On whole pixels, so the straight glyphs stay crisp.
+            const auto icon = getLocalBounds().withSizeKeepingCentre (10, 10).toFloat();
+            if (kind == Kind::close)
+            {
+                g.drawLine ({ icon.getTopLeft(), icon.getBottomRight() }, 1.2f);
+                g.drawLine ({ icon.getTopRight(), icon.getBottomLeft() }, 1.2f);
+            }
+            else if (kind == Kind::minimise)
+            {
+                g.fillRect (icon.getX(), icon.getY() + 5.0f, 10.0f, 1.0f);
+            }
+            else if (window != nullptr && window->isFullScreen())   // Restore: two windows
+            {
+                g.drawRect (icon.withTrimmedTop (2.0f).withTrimmedRight (2.0f), 1.0f);
+                g.fillRect (icon.getX() + 2.0f, icon.getY(), 8.0f, 1.0f);
+                g.fillRect (icon.getRight() - 1.0f, icon.getY(), 1.0f, 8.0f);
+            }
+            else
+            {
+                g.drawRect (icon, 1.0f);
             }
         }
+
     private:
-        juce::Colour color;
+        Kind kind;
     };
 
     juce::Button* createDocumentWindowButton (int buttonType) override
     {
+        using Kind = WindowButton::Kind;
         if (buttonType == juce::DocumentWindow::closeButton)
-            return new WindowButton ("close", Theme::accent); // Arctic Blue
+            return new WindowButton ("Close", Kind::close);
         if (buttonType == juce::DocumentWindow::minimiseButton)
-            return new WindowButton ("min", Theme::textMuted); // Steel Gray
+            return new WindowButton ("Minimise", Kind::minimise);
         if (buttonType == juce::DocumentWindow::maximiseButton)
-            return new WindowButton ("max", Theme::trackColours[3]); // Silver
+            return new WindowButton ("Maximise", Kind::maximise);
         return nullptr;
     }
 
@@ -218,26 +235,15 @@ public:
                                         juce::Button* closeButton,
                                         bool positionOnLeft) override
     {
-        // Make buttons significantly smaller and more compact (14x14 instead of default ~24x24)
-        const int size = 14;
-        const int gap = 8;
-        // 14 px from the edge: clear of the corner Windows 11 rounds on every
-        // top-level window (8 px at 100 %), at any display scale.
-        const int edge = 14;
-        int curX = positionOnLeft ? x + edge : x + w - size - edge;
-        const int curY = y + (h - size) / 2;
+        const int buttonW = juce::jmax (36, juce::roundToInt ((float) h * 1.4f));
+        int curX = positionOnLeft ? x : x + w - buttonW;
 
-        juce::Button* buttons[] = { closeButton, maximiseButton, minimiseButton };
-        if (positionOnLeft) std::reverse (std::begin (buttons), std::end (buttons));
-
-        for (auto* b : buttons)
-        {
+        for (auto* b : { closeButton, maximiseButton, minimiseButton })
             if (b != nullptr)
             {
-                b->setBounds (curX, curY, size, size);
-                curX += positionOnLeft ? (size + gap) : -(size + gap);
+                b->setBounds (curX, y, buttonW, h);
+                curX += positionOnLeft ? buttonW : -buttonW;
             }
-        }
     }
 
     juce::Font getTextButtonFont (juce::TextButton& b, int buttonHeight) override

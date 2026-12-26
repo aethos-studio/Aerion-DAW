@@ -218,6 +218,7 @@ public:
            #else
             setUsingNativeTitleBar (false);
            #endif
+            Aerion::WindowFrame::startColouringSystemTitleBars (Theme::bgPanel, Theme::textMain, Theme::border);
             setContentOwned (new MainComponent(), true);
             juce::Logger::writeToLog ("Startup: MainComponent attached in "
                                       + juce::String (juce::Time::getMillisecondCounterHiRes() - startMs, 1)
@@ -240,6 +241,8 @@ public:
             // onFinished callback in initialise().
             setVisible (false);
         }
+
+        ~MainWindow() override   { Aerion::WindowFrame::stopColouringSystemTitleBars(); }
 
         void closeButtonPressed() override
         {

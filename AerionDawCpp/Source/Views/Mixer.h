@@ -6,12 +6,14 @@
 #include "InsertRack.h"
 
 //==============================================================================
-// Reaper-style mixer: each strip has a clickable inserts list, a functional pan
-// knob, M/S buttons, a fader with dB readout and meter. Detachable to a floating
-// window via the header pop-out button.
+// The console: each strip has a name plate in its track's colour, pan, M / S /
+// MONO, a fader between two meters, and its inserts. Strips that do not fit
+// scroll sideways while the master stays in place on the right. Detachable to
+// its own window via the header's POP OUT button.
 class Mixer : public juce::Component,
               public juce::DragAndDropTarget,
               public juce::ValueTree::Listener,
+              private juce::ScrollBar::Listener,
               private juce::AsyncUpdater
 {
     // Per-strip hit areas recorded while painting, reused by mouse handling
@@ -22,7 +24,7 @@ class Mixer : public juce::Component,
         bool isMaster = false;
         juce::Rectangle<int> stripBounds;
         juce::Rectangle<int> muteBtn, soloBtn, panArea, faderArea, peakReadoutArea;
-        juce::Rectangle<int> monoBtn, fxBtn, infoBtn;
+        juce::Rectangle<int> monoBtn, fxBtn;
         juce::Rectangle<int> loudnessArea;   // master only: short-term LUFS
         juce::Array<InsertRowHitAreas> insertRowHits;
 
@@ -30,22 +32,30 @@ class Mixer : public juce::Component,
         // tell when automation has moved them and the whole strip needs a repaint.
         float paintedVolumeDb = 0.0f;
         float paintedPan      = 0.0f;
+
+        /** Moves every area sideways with the strip, when the console scrolls. */
+        void translate (int dx)
+        {
+            for (auto* a : { &stripBounds, &muteBtn, &soloBtn, &panArea, &faderArea, &peakReadoutArea,
+                             &monoBtn, &fxBtn, &loudnessArea })
+                a->translate (dx, 0);
+            for (auto& i : insertRowHits)
+                for (auto* a : { &i.row, &i.dragHandle, &i.bypassBtn, &i.labelArea })
+                    a->translate (dx, 0);
+        }
     };
 
 public:
-    static constexpr int kStripW        = 118;
-    static constexpr int kInsertColW    = 24;
+    static constexpr int kStripW        = 146;
     static constexpr int kFolderSubmixExtraW = 8;
-    static constexpr int kHeaderH       = 28;
-    static constexpr int kColorBandH    = 4;
-    static constexpr int kNameH         = 20;
-    static constexpr int kPanAreaH      = 36;   // rotary knob row
-    static constexpr int kPanKnobSize   = 28;   // knob diameter
-    static constexpr int kSideBtnColW   = 34;   // right button column width
-    static constexpr int kSideBtnH      = 20;   // height per side button
-    static constexpr int kSideBtnGap    = 4;    // gap between buttons
-    static constexpr float kSideBtnTopFraction = 0.08f; // buttons start this far down the strip body
-    static constexpr int kBottomH       = 16;   // peak-hold label
+    static constexpr int kHeaderH       = 30;
+    static constexpr int kNameH         = 24;   // the coloured name plate
+    static constexpr int kPanAreaH      = 42;   // rotary knob row
+    static constexpr int kPanKnobSize   = 34;   // knob diameter
+    static constexpr int kButtonH       = 20;   // M / S / MONO
+    static constexpr int kInsertColW    = 50;
+    static constexpr int kInsertSlotH   = 17;
+    static constexpr int kMargin        = 12;   // around the row of strips
     static constexpr int kStripGap      = 6;
     static constexpr int kMasterGap     = 18;
     // How far a strip's drawing reaches past its bounds (submix outline).
@@ -70,6 +80,47 @@ public:
         setTitle ("Mixer");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
         setWantsKeyboardFocus (true);
+        setOpaque (true);   // meters repaint often; nothing underneath needs to
+
+        scrollBar.setAutoHide (true);
+        scrollBar.addListener (this);
+        addChildComponent (scrollBar);
+    }
+
+    /** The strip outlined as the selected track. Compared, never used. */
+    void setSelectedTrack (const tracktion::Track* t)
+    {
+        if (t != selectedTrack)
+        {
+            selectedTrack = t;
+            repaint();
+        }
+    }
+
+    void resized() override   { updateScrollRange(); }
+
+    /** How far the track strips are scrolled, in pixels. */
+    int getScrollX() const noexcept   { return scrollX; }
+
+    /** Scrolls just enough to bring `track`'s strip into view. */
+    void ensureTrackVisible (const tracktion::Track* track)
+    {
+        const auto view = stripsViewport();
+        for (auto& strip : layoutStrips())
+            if (strip.track == track && ! strip.isMaster)
+            {
+                if (strip.bounds.getX() < view.getX())
+                    setScrollX (scrollX - (view.getX() - strip.bounds.getX()));
+                else if (strip.bounds.getRight() > view.getRight())
+                    setScrollX (scrollX + strip.bounds.getRight() - view.getRight());
+                return;
+            }
+    }
+
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
+    {
+        const float delta = std::abs (wheel.deltaX) > std::abs (wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
+        setScrollX (scrollX - juce::roundToInt (delta * 240.0f));
     }
 
     //==========================================================================
@@ -96,6 +147,7 @@ public:
     ~Mixer() override
     {
         cancelPendingUpdate();
+        scrollBar.removeListener (this);
         projectData.getProjectTree().removeListener (this);
     }
 
@@ -167,6 +219,7 @@ public:
 
         index = juce::jlimit (0, stripHits.size() - 1, index + (left ? -1 : 1));
         auto* next = stripHits.getReference (index).track;
+        ensureTrackVisible (next);
 
         if (auto* p = proxies.find (controlId (next, kind)))
             p->grabKeyboardFocus();
@@ -193,6 +246,7 @@ public:
             return body;
 
         juce::RectangleList<int> region;
+        const auto view = stripsViewport();
         auto tracks  = audioEngine.getMixerTracks();
         auto* master = audioEngine.getMasterTrack();
 
@@ -207,13 +261,22 @@ public:
                    ! juce::exactlyEqual (audioEngine.getTrackVolumeDb (hit.track), hit.paintedVolumeDb)
                 || ! juce::exactlyEqual (audioEngine.getTrackPan (hit.track), hit.paintedPan);
 
+            // Strips scrolled out of sight cost nothing.
+            const auto visible = hit.isMaster ? getLocalBounds() : view;
+            if (! visible.intersects (hit.stripBounds))
+                continue;
+
+            juce::RectangleList<int> live;
             if (automationMoved)
-                region.add (hit.stripBounds.expanded (kStripPaintMargin));
+                live.add (hit.stripBounds.expanded (kStripPaintMargin));
             else
-                region.add (faderLiveAreas (hit.faderArea));
+                live = faderLiveAreas (hit.faderArea);
 
             if (! hit.loudnessArea.isEmpty())
-                region.add (hit.loudnessArea);
+                live.add (hit.loudnessArea);
+
+            live.clipTo (visible);
+            region.add (live);
         }
 
         return region;
@@ -222,6 +285,9 @@ public:
     /** Called by MainComponent's timer while playing or recording. */
     void repaintStripMetersArea()
     {
+        if (! isShowing())
+            return;
+
         for (auto& r : getPlaybackRepaintRegion())
             repaint (r);
     }
@@ -235,30 +301,37 @@ public:
     {
         AERION_PROFILE_SCOPE ("Mixer::paint");
 
-        Theme::fillBackgroundGradient (g, getLocalBounds());
+        g.fillAll (Theme::bgBase);
 
         // Header strip. The detach button's bounds are needed for hit-testing
         // even when the header is outside the repainted area.
         const auto header = getLocalBounds().removeFromTop (kHeaderH);
-        detachBtn = header.withLeft (header.getRight() - 72).reduced (4, 4);
+        detachBtn = header.withLeft (header.getRight() - 84).reduced (6, 6);
 
-        if (g.clipRegionIntersects (header.withHeight (kHeaderH + 1)))
+        if (g.clipRegionIntersects (header))
         {
-            Theme::fillVerticalGradient (g, header, Theme::bgPanel.brighter (0.08f), Theme::bgPanel.darker (0.06f));
-            g.setColour(Theme::border);
-            g.drawLine(0.0f, (float)kHeaderH, (float)getWidth(), (float)kHeaderH);
-            g.setColour(Theme::active);
-            g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-            g.drawText("MIXER", 16, 0, 100, kHeaderH, juce::Justification::centredLeft);
+            Theme::fillVerticalGradient (g, header, Theme::surface, Theme::bgPanel);
+            g.setColour (Theme::border.withAlpha (0.7f));
+            g.fillRect (header.withTop (header.getBottom() - 1));
+            g.setColour (Theme::textMain);
+            g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold).withExtraKerningFactor (0.12f));
+            g.drawText ("MIXER", 16, 0, 100, kHeaderH, juce::Justification::centredLeft);
+
+            const int numTracks = audioEngine.getMixerTracks().size();
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (9.0f));
+            g.drawText (juce::String (numTracks) + (numTracks == 1 ? " track" : " tracks"),
+                        88, 0, 120, kHeaderH, juce::Justification::centredLeft);
 
             // Detach / dock button.
-            g.setColour(Theme::surface);
-            g.fillRoundedRectangle(detachBtn.toFloat(), 3.0f);
-            g.setColour(Theme::active);
-            g.drawRoundedRectangle(detachBtn.toFloat(), 3.0f, 1.0f);
-            g.setColour(Theme::active);
-            g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-            g.drawText(detached ? juce::String("DOCK") : juce::String("POP OUT"), detachBtn, juce::Justification::centred);
+            const auto pill = detachBtn.toFloat();
+            g.setColour (Theme::bgBase.withAlpha (0.6f));
+            g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+            g.setColour (Theme::accent.withAlpha (0.7f));
+            g.drawRoundedRectangle (pill.reduced (0.5f), pill.getHeight() * 0.5f, 1.0f);
+            g.setColour (Theme::accent);
+            g.setFont (Theme::uiSize (8.5f).withStyle (juce::Font::bold));
+            g.drawText (detached ? "DOCK" : "POP OUT", detachBtn, juce::Justification::centred);
         }
 
         auto tracks = audioEngine.getMixerTracks();
@@ -278,28 +351,20 @@ public:
         juce::Array<StripHit> previousHits;
         previousHits.swapWith (stripHits);
 
-        int x = 12;
-        int y = kHeaderH + 8;
-        int h = stripsBottom() - y - 12;
+        const auto view = stripsViewport();
 
-        for (int i = 0; i <= tracks.size(); ++i)
+        for (auto& strip : layoutStrips())
         {
-            bool isMaster = (i == tracks.size());
-            tracktion::Track* track = isMaster ? audioEngine.getMasterTrack() : tracks[i];
-            juce::Colour tColor = isMaster ? Theme::meterRed : Theme::colourForTrack(i);
-            int stripW = kStripW + kInsertColW;
-            if (auto* f = dynamic_cast<tracktion::FolderTrack*> (track))
-                if (audioEngine.isFolderSubmix (f))
-                    stripW += kFolderSubmixExtraW;
-
-            const juce::Rectangle<int> stripBounds (x, y, stripW, h);
-
             const StripHit* previous = nullptr;
             for (auto& p : previousHits)
-                if (p.track == track && p.stripBounds == stripBounds)
+                if (p.track == strip.track && p.stripBounds == strip.bounds)
                     previous = &p;
 
-            if (previous != nullptr && ! g.clipRegionIntersects (stripBounds.expanded (kStripPaintMargin)))
+            const auto paintBounds = strip.bounds.expanded (kStripPaintMargin)
+                                                 .getIntersection (strip.isMaster ? getLocalBounds() : view.expanded (kStripPaintMargin, 0));
+
+            // Off-screen strips are laid out all the same, for keyboard and screen readers.
+            if (previous != nullptr && (paintBounds.isEmpty() || ! g.clipRegionIntersects (paintBounds)))
             {
                 stripHits.add (*previous);
             }
@@ -309,13 +374,17 @@ public:
                 // Narrowing it to this strip keeps each fill from walking the
                 // whole list, which the software renderer pays for per shape.
                 juce::Graphics::ScopedSaveState state (g);
-                g.reduceClipRegion (stripBounds.expanded (kStripPaintMargin));
-                paintStrip (g, stripBounds, track, tColor, isMaster, previous);
+                g.reduceClipRegion (paintBounds);
+                paintStrip (g, strip.bounds, strip.track, audioEngine.getTrackColour (strip.track), strip.isMaster, previous);
             }
+        }
 
-            x += stripW + kStripGap;
-            if (isMaster) break;
-            if (i == tracks.size() - 1) x += kMasterGap;
+        // The strips slide under the master: a soft edge where they do.
+        if (maxScrollX() > 0)
+        {
+            const auto edge = juce::Rectangle<int> (view.getRight() + kStripPaintMargin, view.getY(), 1, view.getHeight());
+            g.setColour (Theme::border);
+            g.fillRect (edge);
         }
 
         scheduleProxySyncIfLayoutChanged();
@@ -341,59 +410,74 @@ public:
 
         auto* folder = dynamic_cast<tracktion::FolderTrack*>(track);
 
-        // Background panel
-        g.setColour (folder != nullptr ? Theme::bgPanel.darker (0.1f) : Theme::bgPanel);
-        g.fillRoundedRectangle (cb.toFloat(), 4.0f);
-        g.setColour (Theme::border);
-        g.drawRoundedRectangle (cb.toFloat(), 4.0f, 1.0f);
+        // The card: dark, with a glow of the track's colour under the name plate.
+        const bool selected = track == selectedTrack;
+        const auto card = cb.toFloat();
+        const auto base = folder != nullptr ? Theme::bgPanel.darker (0.15f) : Theme::bgPanel;
+        g.setColour (base.interpolatedWith (tColor, selected ? 0.10f : 0.035f));
+        g.fillRoundedRectangle (card, 6.0f);
+
+        if (! Theme::lightweightUi())
+            if (const auto glow = cb.withTrimmedTop (kNameH).withHeight (70).reduced (1, 0); needsPaint (glow))
+            {
+                g.setGradientFill (juce::ColourGradient (tColor.withAlpha (0.20f), 0.0f, (float) glow.getY(),
+                                                         tColor.withAlpha (0.0f),  0.0f, (float) glow.getBottom(), false));
+                g.fillRect (glow);
+            }
+
+        g.setColour (selected ? tColor.brighter (0.25f) : Theme::border.withAlpha (0.8f));
+        g.drawRoundedRectangle (card.reduced (0.5f), 6.0f, selected ? 1.6f : 1.0f);
         if (folder != nullptr && audioEngine.isFolderSubmix (folder))
         {
             g.setColour (tColor.withAlpha (0.95f));
-            g.drawRoundedRectangle (cb.toFloat().expanded (0.75f), 5.0f, 1.5f);
+            g.drawRoundedRectangle (card.expanded (0.75f), 6.5f, 1.5f);
         }
 
-        auto inner = cb.reduced (4);
-
-        auto colourBand = inner.removeFromTop (kColorBandH);
-        inner.removeFromTop (2);
+        auto inner = cb;
         auto nameArea = inner.removeFromTop (kNameH);
-        inner.removeFromTop (2);
 
-        if (needsPaint (colourBand.getUnion (nameArea)))
+        if (needsPaint (nameArea))
         {
-            // Color band
-            g.setColour (tColor);
-            g.fillRoundedRectangle (colourBand.toFloat(), 2.0f);
+            // The name plate, in the track's colour: rounded above, square below.
+            juce::Path plate;
+            const auto pr = nameArea.toFloat().reduced (0.5f, 0.0f).withTrimmedTop (0.5f);
+            plate.addRoundedRectangle (pr.getX(), pr.getY(), pr.getWidth(), pr.getHeight(), 6.0f, 6.0f, true, true, false, false);
+            g.setGradientFill (juce::ColourGradient (tColor.brighter (0.10f), 0.0f, pr.getY(),
+                                                     tColor.darker (0.14f), 0.0f, pr.getBottom(), false));
+            g.fillPath (plate);
 
-            // Track name
-            g.setColour (Theme::textMain);
-            g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
-            juce::String name = isMaster ? juce::String ("MASTER") : track->getName();
+            const auto ink = Theme::textOn (tColor);
+            auto text = nameArea.reduced (8, 0);
+            g.setColour (ink);
             if (folder != nullptr)
             {
-                auto iconR = nameArea.removeFromLeft (16).reduced (2);
-                g.setColour (Theme::textMuted);
+                const auto icon = text.removeFromLeft (16).withSizeKeepingCentre (12, 10).withX (nameArea.getX() + 8).toFloat();
                 juce::Path p;
-                p.addRoundedRectangle (iconR.getX(), iconR.getY() + 2, iconR.getWidth(), iconR.getHeight() - 4, 1.0f);
-                p.addRectangle (iconR.getX(), iconR.getY(), 6, 4);
+                p.addRoundedRectangle (icon.getX(), icon.getY() + 2.0f, icon.getWidth(), icon.getHeight() - 2.0f, 1.5f);
+                p.addRoundedRectangle (icon.getX(), icon.getY(), 6.0f, 4.0f, 1.0f);
                 g.fillPath (p);
-                g.setColour (Theme::textMain);
             }
-            g.drawText (name, nameArea, juce::Justification::centred);
+            g.setFont (Theme::uiSize (10.5f).withStyle (juce::Font::bold));
+            g.drawText (isMaster ? juce::String ("MASTER") : track->getName(), text,
+                        folder != nullptr ? juce::Justification::centredLeft : juce::Justification::centred, true);
         }
 
-        auto stripBody = inner;
-        auto rightCol = stripBody.removeFromRight (kSideBtnColW);
-        rightCol.removeFromTop (juce::roundToInt (rightCol.getHeight() * kSideBtnTopFraction));
-        stripBody.removeFromRight (2);
+        inner = inner.reduced (7, 0).withTrimmedBottom (6);
+        inner.removeFromTop (6);
+        auto panArea = inner.removeFromTop (kPanAreaH);
+        inner.removeFromTop (4);
+        const auto buttonRow = inner.removeFromTop (kButtonH);
+        inner.removeFromTop (8);
 
+        auto stripBody = inner;
         auto insertCol = stripBody.removeFromRight (kInsertColW);
-        stripBody.removeFromRight (2);
+        stripBody.removeFromRight (4);
 
         // The master's short-term loudness, under its inserts (Window > Loudness Meter has the rest).
         if (isMaster)
         {
-            hit.loudnessArea = insertCol.removeFromBottom (28);
+            hit.loudnessArea = insertCol.removeFromBottom (32);
+            insertCol.removeFromBottom (4);
             if (needsPaint (hit.loudnessArea))
                 paintMasterLoudness (g, hit.loudnessArea);
         }
@@ -402,50 +486,44 @@ public:
         const float volumeDb = audioEngine.getTrackVolumeDb (track);
 
         // Pan knob row
-        auto panArea = stripBody.removeFromTop (kPanAreaH);
         hit.panArea = panArea;
         const bool panPainted = needsPaint (panArea);
 
         if (panPainted)
         {
-            drawPanKnob (g, panArea, pan);
+            drawPanKnob (g, panArea, pan, tColor);
 
-            // dB gain readout to the right of the knob
-            int lx = panArea.getX() + kPanKnobSize + 5;
-            g.setColour (Theme::textMuted.withAlpha (0.8f));
-            g.setFont (Theme::uiSize (9.5f));
-            g.drawText (juce::String::formatted ("%.2fdB", volumeDb),
-                        juce::Rectangle<int> (lx, panArea.getBottom() - 12,
-                                              panArea.getRight() - lx, 12),
+            // Level, under the pan position.
+            const auto readouts = panArea.withTrimmedLeft (kPanKnobSize + 10);
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (9.0f));
+            g.drawText (juce::String::formatted ("%+.1f dB", volumeDb), readouts.withTop (readouts.getCentreY() + 1).withHeight (16),
                         juce::Justification::centredLeft, false);
         }
-        stripBody.removeFromTop (2);
 
-        // Right-side button column
-        if (needsPaint (rightCol))
+        // M / S / MONO
         {
-            juce::Rectangle<int> btnHits[5];
-            drawSideButtonColumn (g, rightCol, track, audioEngine, btnHits);
-            hit.muteBtn  = btnHits[0];
-            hit.soloBtn  = btnHits[1];
-            hit.monoBtn  = btnHits[2];
-            hit.fxBtn    = btnHits[3];
-            hit.infoBtn  = btnHits[4];
-        }
-        else
-        {
-            hit.muteBtn = previous->muteBtn;
-            hit.soloBtn = previous->soloBtn;
-            hit.monoBtn = previous->monoBtn;
-            hit.fxBtn   = previous->fxBtn;
-            hit.infoBtn = previous->infoBtn;
+            auto row = buttonRow;
+            const int w = (row.getWidth() - 8) / 7;
+            hit.muteBtn = row.removeFromLeft (w * 2);
+            row.removeFromLeft (4);
+            hit.soloBtn = row.removeFromLeft (w * 2);
+            row.removeFromLeft (4);
+            hit.monoBtn = row;
+
+            if (needsPaint (buttonRow))
+            {
+                paintLetterButton (g, hit.muteBtn, "M", track->isMuted (false), Theme::meterYellow);
+                paintLetterButton (g, hit.soloBtn, "S", track->isSolo (false), Theme::accent);
+                paintLetterButton (g, hit.monoBtn, "MONO", audioEngine.getTrackMono (track), Theme::active.brighter (0.2f));
+            }
         }
 
         // Fader + dual meters (fills remaining inner zone)
-        auto faderZone = stripBody.withTrimmedBottom (kBottomH);
+        auto faderZone = stripBody;
         hit.faderArea = faderZone;
         // The fader cap overhangs the top of the zone by up to 14 px near +6 dB,
-        // into the pan row, so a repaint there must redraw the cap too.
+        // into the button row, so a repaint there must redraw the cap too.
         const bool faderPainted = needsPaint (faderZone.withTop (faderZone.getY() - 16));
 
         if (faderPainted)
@@ -484,23 +562,38 @@ public:
         if (insertCol.getWidth() > 0 && ! needsPaint (insertCol))
         {
             hit.insertRowHits = previous->insertRowHits;
+            hit.fxBtn = previous->fxBtn;
         }
         else if (insertCol.getWidth() > 0)
         {
             auto externals = AudioEngineManager::getInsertDevices (track);
 
             int slotY = insertCol.getY();
-            const int slotH = 16;
-            const int slotGap = 2;
+            const int slotH = kInsertSlotH;
+            const int slotGap = 3;
 
             for (auto* ep : externals)
             {
-                if (slotY + slotH > insertCol.getBottom())
+                // The last slot that fits is kept for "+ FX".
+                if (slotY + 2 * slotH + slotGap > insertCol.getBottom())
                     break;
 
                 juce::Rectangle<int> slot (insertCol.getX(), slotY, insertCol.getWidth(), slotH);
                 hit.insertRowHits.add (paintCompactInsertSlot (g, slot, *ep, audioEngine));
                 slotY += slotH + slotGap;
+            }
+
+            if (slotY + slotH <= insertCol.getBottom())
+            {
+                hit.fxBtn = { insertCol.getX(), slotY, insertCol.getWidth(), slotH };
+                const auto slot = hit.fxBtn.toFloat().reduced (0.5f);
+                g.setColour (Theme::surface.withAlpha (0.55f));
+                g.fillRoundedRectangle (slot, 4.0f);
+                g.setColour (Theme::border);
+                g.drawRoundedRectangle (slot, 4.0f, 1.0f);
+                g.setColour (Theme::textMuted);
+                g.setFont (Theme::uiSize (8.5f).withStyle (juce::Font::bold));
+                g.drawText ("+ FX", hit.fxBtn, juce::Justification::centred, false);
             }
 
             if (insertDragTrack == track && insertDragState.dropPreviewY >= 0 && ! hit.insertRowHits.isEmpty())
@@ -550,92 +643,52 @@ public:
                         rows, juce::Justification::centred, false);
         }
 
-        static void drawPanKnob (juce::Graphics& g, juce::Rectangle<int> b, float pan)
+        static void drawPanKnob (juce::Graphics& g, juce::Rectangle<int> b, float pan, juce::Colour colour)
         {
-            int   kd = kPanKnobSize;
-            int   kx = b.getX() + 2;
-            int   ky = b.getY() + (b.getHeight() - kd) / 2;
-            float cx = kx + kd / 2.0f;
-            float cy = ky + kd / 2.0f;
-            float r  = kd / 2.0f - 2.0f;
+            const float p = juce::jlimit (-1.0f, 1.0f, pan);
+            const juce::Rectangle<float> knob ((float) b.getX() + 1.0f, (float) b.getY() + (float) (b.getHeight() - kPanKnobSize) * 0.5f,
+                                               (float) kPanKnobSize, (float) kPanKnobSize);
+            const auto c = knob.getCentre();
+            const float r = (float) kPanKnobSize * 0.5f - 2.0f;
 
-            // JUCE arc: 0 = 12 o'clock, clockwise positive
-            const float kStart = juce::MathConstants<float>::pi * 1.1667f; // ~7 o'clock
-            const float kEnd   = juce::MathConstants<float>::pi * 2.8333f; // ~5 o'clock
-            float t     = (juce::jlimit (-1.0f, 1.0f, pan) + 1.0f) / 2.0f;
-            float angle = kStart + t * (kEnd - kStart);
+            // JUCE arcs: 0 = 12 o'clock, clockwise positive. 150 degrees each way.
+            const float sweep = juce::MathConstants<float>::pi * 0.8333f;
+            const float angle = p * sweep;
+            const juce::PathStrokeType stroke (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
-            // Groove arc
             juce::Path groove;
-            groove.addArc (cx - r, cy - r, r * 2.0f, r * 2.0f, kStart, kEnd, true);
+            groove.addCentredArc (c.x, c.y, r, r, 0.0f, -sweep, sweep, true);
             g.setColour (juce::Colours::black.withAlpha (0.55f));
-            g.strokePath (groove, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved,
-                                                         juce::PathStrokeType::rounded));
+            g.strokePath (groove, stroke);
 
-            // Value arc from 12 o'clock to current angle
-            float mid  = kStart + 0.5f * (kEnd - kStart);
-            float arcA = juce::jmin (mid, angle);
-            float arcB = juce::jmax (mid, angle);
-            if (arcB - arcA > 0.01f)
+            // From the centre to the pan position, in the track's colour.
+            if (std::abs (angle) > 0.01f)
             {
-                juce::Path fill;
-                fill.addArc (cx - r, cy - r, r * 2.0f, r * 2.0f, arcA, arcB, true);
-                g.setColour (Theme::active);
-                g.strokePath (fill, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved,
-                                                           juce::PathStrokeType::rounded));
+                juce::Path value;
+                value.addCentredArc (c.x, c.y, r, r, 0.0f, juce::jmin (0.0f, angle), juce::jmax (0.0f, angle), true);
+                g.setColour (colour.brighter (0.25f));
+                g.strokePath (value, stroke);
             }
 
-            // Knob body
-            float br = r - 2.5f;
-            g.setColour (Theme::surface.brighter (0.15f));
-            g.fillEllipse (cx - br, cy - br, br * 2.0f, br * 2.0f);
-            g.setColour (Theme::border);
-            g.drawEllipse (cx - br, cy - br, br * 2.0f, br * 2.0f, 1.0f);
+            const auto face = juce::Rectangle<float> (2.0f * (r - 4.0f), 2.0f * (r - 4.0f)).withCentre (c);
+            g.setGradientFill (juce::ColourGradient (Theme::surface.brighter (0.35f), 0.0f, face.getY(),
+                                                     Theme::surface.darker (0.25f), 0.0f, face.getBottom(), false));
+            g.fillEllipse (face);
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.drawEllipse (face, 1.0f);
 
-            // Pointer line
-            float px = cx + (br - 2.0f) * std::sin (angle);
-            float py = cy - (br - 2.0f) * std::cos (angle);
-            g.setColour (Theme::textMain.withAlpha (0.9f));
-            g.drawLine (cx, cy, px, py, 1.5f);
+            const float tip = r - 5.5f;
+            g.setColour (Theme::textMain);
+            g.drawLine ({ c.getPointOnCircumference (tip * 0.35f, angle), c.getPointOnCircumference (tip, angle) }, 2.0f);
 
-            // Label to the right of the knob
-            float p = juce::jlimit (-1.0f, 1.0f, pan);
-            juce::String label = juce::approximatelyEqual (p, 0.0f)
-                ? juce::String ("center")
-                : juce::String::formatted (p < 0 ? "L%d" : "R%d",
-                                           (int) std::round (std::abs (p) * 100.0f));
-            int lx = kx + kd + 3;
-            g.setColour (Theme::textMuted);
-            g.setFont (Theme::uiSize (9.5f).withStyle (juce::Font::bold));
-            g.drawText (label, juce::Rectangle<int> (lx, ky, b.getRight() - lx, kd),
-                        juce::Justification::centredLeft, false);
+            const auto label = juce::approximatelyEqual (p, 0.0f)
+                ? juce::String ("Centre")
+                : (p < 0 ? "L " : "R ") + juce::String (juce::roundToInt (std::abs (p) * 100.0f));
+            const auto readouts = b.withTrimmedLeft (kPanKnobSize + 10);
+            g.setColour (Theme::textMain);
+            g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
+            g.drawText (label, readouts.withBottom (readouts.getCentreY() + 1).withTrimmedTop (4), juce::Justification::centredLeft, false);
         }
-
-        // btns[0]=M, [1]=S, [2]=MONO, [3]=FX, [4]=i
-        static void drawSideButtonColumn (juce::Graphics& g, juce::Rectangle<int> col,
-                                          tracktion::Track* track,
-                                          AudioEngineManager& audioEngine,
-                                          juce::Rectangle<int> (&btns)[5])
-        {
-            const char* labels[5] = { "M", "S", "MONO", "FX", "i" };
-            bool states[5] = {
-                track->isMuted (false),
-                track->isSolo  (false),
-                audioEngine.getTrackMono (track),
-                false, false
-            };
-            juce::Colour colours[5] = {
-                Theme::meterYellow, Theme::accent, Theme::active, Theme::active, Theme::textMuted
-            };
-            auto cursor = col;
-            for (int i = 0; i < 5; ++i)
-            {
-                btns[i] = cursor.removeFromTop (kSideBtnH);
-                cursor.removeFromTop (kSideBtnGap);
-                paintLetterButton (g, btns[i], labels[i], states[i], colours[i]);
-            }
-        }
-
 
         static constexpr int kMidiLearnMenuId = 40;   // 40..43
 
@@ -692,6 +745,8 @@ public:
             snaps.addItem (200, "Save New Snapshot...");
 
             m.addSubMenu ("Snapshots", snaps);
+            if (t != audioEngine.getMasterTrack())
+                TrackColourMenu::addTo (m, audioEngine, t);
 
             m.addSeparator();
             if (t != audioEngine.getMasterTrack())
@@ -699,8 +754,11 @@ public:
             m.addItem (3, "Reset Peak");
 
             m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
-                [this, t] (int result)
+                [this, t, screenPos] (int result)
                 {
+                    if (TrackColourMenu::handle (result, audioEngine, t, { t }, { screenPos.x, screenPos.y, 1, 1 }))
+                        return;
+
                     if (handleMidiLearnMenuResult (result, audioEngine, t, kMidiLearnMenuId))
                         return;
 
@@ -754,24 +812,24 @@ public:
                 return;
             }
 
+            // One strip at most: strips scrolled under the master are not hit.
+            auto* under = hitAt (e.getPosition());
+            if (under == nullptr)
+                return;
+
             if (e.mods.isPopupMenu())
             {
-                for (auto& hit : stripHits)
-                    if (hit.stripBounds.contains (e.getPosition()))
-                    {
-                        if (! handleInsertRowMouseDown (e, hit.insertRowHits, audioEngine, hit.track,
-                                                        insertDragState, [this] { repaint(); }))
-                            showTrackContextMenu (hit.track, e.getScreenPosition());
-                        return;
-                    }
+                if (! handleInsertRowMouseDown (e, under->insertRowHits, audioEngine, under->track,
+                                                insertDragState, [this] { repaint(); }))
+                    showTrackContextMenu (under->track, e.getScreenPosition());
+                return;
             }
 
-            for (auto& hit : stripHits)
-                if (hit.stripBounds.contains (e.getPosition()) && onStripSelected)
-                    onStripSelected (hit.track);
+            if (onStripSelected)
+                onStripSelected (under->track);
 
-            for (auto& hit : stripHits)
             {
+                auto& hit = *under;
                 if (hit.muteBtn.contains (e.getPosition()))  { audioEngine.toggleTrackMute (hit.track); repaint(); return; }
                 if (hit.soloBtn.contains (e.getPosition()))  { audioEngine.toggleTrackSolo (hit.track); repaint(); return; }
 
@@ -791,12 +849,6 @@ public:
                         repaint();
                     });
                     return;
-                }
-
-                if (hit.infoBtn.contains (e.getPosition()))
-                {
-                    audioEngine.clearTrackMaxPeak (hit.track);
-                    repaint(); return;
                 }
 
                 if (hit.peakReadoutArea.contains (e.getPosition()))
@@ -858,7 +910,9 @@ public:
         {
             float delta = (dragStartY - e.y) / 100.0f; // up = right, down = left
             audioEngine.setTrackPan(activePanTrack, juce::jlimit(-1.0f, 1.0f, panAtDragStart + delta));
-            repaint();
+            for (auto& hit : stripHits)
+                if (hit.track == activePanTrack)
+                    repaint (hit.stripBounds.expanded (kStripPaintMargin));
             return;
         }
 
@@ -866,8 +920,11 @@ public:
         {
             for (auto& hit : stripHits)
                 if (hit.track == activeFaderTrack)
-                { faderDrag.drag (audioEngine, hit.faderArea, e.y); break; }
-            repaint();
+                {
+                    faderDrag.drag (audioEngine, hit.faderArea, e.y);
+                    repaint (hit.stripBounds.expanded (kStripPaintMargin));
+                    break;
+                }
         }
     }
 
@@ -917,8 +974,9 @@ public:
 
     void mouseDoubleClick(const juce::MouseEvent& e) override
     {
-        for (auto& hit : stripHits)
+        if (auto* under = hitAt (e.getPosition()))
         {
+            auto& hit = *under;
             if (hit.faderArea.contains (e.getPosition()))
             {
                 audioEngine.setTrackVolumeDb (hit.track, 0.0f);
@@ -938,6 +996,97 @@ public:
 private:
     AudioEngineManager& audioEngine;
     ProjectData& projectData;
+
+    //==========================================================================
+    // Layout. The master follows the last strip while everything fits, and is
+    // pinned to the right edge, with the strips scrolling beside it, otherwise.
+    struct Strip { tracktion::Track* track = nullptr; juce::Rectangle<int> bounds; bool isMaster = false; };
+
+    int stripWidth (tracktion::Track* track)
+    {
+        auto* f = dynamic_cast<tracktion::FolderTrack*> (track);
+        return kStripW + (f != nullptr && audioEngine.isFolderSubmix (f) ? kFolderSubmixExtraW : 0);
+    }
+
+    int stripsWidth()
+    {
+        int w = 0;
+        for (auto* t : audioEngine.getMixerTracks())
+            w += (w > 0 ? kStripGap : 0) + stripWidth (t);
+        return w;
+    }
+
+    int maxScrollX()   { return juce::jmax (0, stripsWidth() - stripsViewport().getWidth()); }
+
+    /** Where track strips can be seen: everything left of the master's place. */
+    juce::Rectangle<int> stripsViewport() const
+    {
+        return { kMargin, kHeaderH + 8 - kStripPaintMargin,
+                 juce::jmax (0, getWidth() - 2 * kMargin - kStripW - kMasterGap),
+                 juce::jmax (0, stripsBottom() - kHeaderH - 8 - kMargin + 2 * kStripPaintMargin) };
+    }
+
+    juce::Array<Strip> layoutStrips()
+    {
+        juce::Array<Strip> strips;
+        const int y = kHeaderH + 8;
+        const int h = stripsBottom() - y - kMargin;
+        int x = kMargin - scrollX;
+
+        for (auto* t : audioEngine.getMixerTracks())
+        {
+            const int w = stripWidth (t);
+            strips.add ({ t, { x, y, w, h }, false });
+            x += w + kStripGap;
+        }
+
+        const int pinned = getWidth() - kMargin - kStripW;
+        strips.add ({ audioEngine.getMasterTrack(), { juce::jmax (kMargin, juce::jmin (x - kStripGap + kMasterGap, pinned)), y, kStripW, h }, true });
+        return strips;
+    }
+
+    StripHit* hitAt (juce::Point<int> pos)
+    {
+        const auto view = stripsViewport();
+        for (auto& hit : stripHits)
+            if (hit.stripBounds.contains (pos) && (hit.isMaster || view.contains (pos)))
+                return &hit;
+        return nullptr;
+    }
+
+    void setScrollX (int x)
+    {
+        x = juce::jlimit (0, maxScrollX(), x);
+        if (x == scrollX)
+            return;
+
+        // Move last paint's areas along, so they are right before the next one.
+        for (auto& hit : stripHits)
+            if (! hit.isMaster)
+                hit.translate (scrollX - x);
+
+        scrollX = x;
+        scrollBar.setCurrentRangeStart ((double) x, juce::dontSendNotification);
+        repaint();
+    }
+
+    /** After a resize, or when tracks came or went. */
+    void updateScrollRange()
+    {
+        const auto view = stripsViewport();
+        const int most = maxScrollX();
+        scrollBar.setBounds (view.getX(), getHeight() - 10, view.getWidth(), 7);
+        scrollBar.setRangeLimits (0.0, (double) (view.getWidth() + most), juce::dontSendNotification);
+        scrollBar.setCurrentRange ((double) juce::jmin (scrollX, most), (double) view.getWidth(), juce::dontSendNotification);
+        scrollBar.setVisible (most > 0);
+        setScrollX (scrollX);
+    }
+
+    void scrollBarMoved (juce::ScrollBar*, double start) override   { setScrollX (juce::roundToInt (start)); }
+
+    juce::ScrollBar          scrollBar { false };
+    int                      scrollX = 0;
+    const tracktion::Track*  selectedTrack = nullptr;
 
     juce::Rectangle<int>     detachBtn, rackBtn;
     bool                     rackShown = false;
@@ -979,7 +1128,7 @@ private:
             h = mix (h, (juce::int64) (juce::pointer_sized_int) hit.track);
             h = mix (h, hit.track->getName().hashCode());
 
-            for (auto r : { hit.faderArea, hit.panArea, hit.muteBtn, hit.soloBtn, hit.monoBtn, hit.fxBtn, hit.infoBtn })
+            for (auto r : { hit.faderArea, hit.panArea, hit.muteBtn, hit.soloBtn, hit.monoBtn, hit.fxBtn, hit.peakReadoutArea })
                 h = mixRect (h, r);
         }
 
@@ -995,6 +1144,7 @@ private:
     void handleAsyncUpdate() override
     {
         syncedLayout = layoutSignature();
+        updateScrollRange();
         std::vector<Accessibility::Control> controls;
 
         Accessibility::Control detach;
@@ -1009,16 +1159,25 @@ private:
             auto* t = hit.track;
             const juce::String name = hit.isMaster ? juce::String ("Master") : t->getName();
 
-            auto button = [&] (const juce::String& kind, const juce::String& title, juce::Rectangle<int> r,
-                               std::function<bool()> isOn)
+            auto button = [&] (const juce::String& kind, const juce::String& title,
+                               juce::Rectangle<int> StripHit::* area, std::function<bool()> isOn)
             {
                 Accessibility::Control c;
                 c.id = controlId (t, kind);
                 c.title = title;
                 c.role = isOn != nullptr ? Accessibility::Role::toggle : Accessibility::Role::button;
-                c.bounds = r;
+                c.bounds = hit.*area;
                 c.isOn = std::move (isOn);
-                c.press = [this, centre = r.getCentre()] { Accessibility::clickAt (*this, centre); };
+                c.press = [this, t, area]
+                {
+                    ensureTrackVisible (t);   // which moves the areas
+                    for (auto& h : stripHits)
+                        if (h.track == t)
+                        {
+                            Accessibility::clickAt (*this, (h.*area).getCentre());
+                            return;
+                        }
+                };
                 return c;
             };
 
@@ -1051,11 +1210,11 @@ private:
 
             controls.push_back (fader);
             controls.push_back (pan);
-            controls.push_back (button ("mute", "Mute " + name, hit.muteBtn, [t] { return t->isMuted (false); }));
-            controls.push_back (button ("solo", "Solo " + name, hit.soloBtn, [t] { return t->isSolo (false); }));
-            controls.push_back (button ("mono", "Mono " + name, hit.monoBtn, [this, t] { return audioEngine.getTrackMono (t); }));
-            controls.push_back (button ("fx", "Add plugin to " + name, hit.fxBtn, nullptr));
-            controls.push_back (button ("peak", "Reset peak, " + name, hit.infoBtn, nullptr));
+            controls.push_back (button ("mute", "Mute " + name, &StripHit::muteBtn, [t] { return t->isMuted (false); }));
+            controls.push_back (button ("solo", "Solo " + name, &StripHit::soloBtn, [t] { return t->isSolo (false); }));
+            controls.push_back (button ("mono", "Mono " + name, &StripHit::monoBtn, [this, t] { return audioEngine.getTrackMono (t); }));
+            controls.push_back (button ("fx", "Add plugin to " + name, &StripHit::fxBtn, nullptr));
+            controls.push_back (button ("peak", "Reset peak, " + name, &StripHit::peakReadoutArea, nullptr));
         }
 
         // Controls whose button column was not laid out yet have no area.
@@ -1115,25 +1274,9 @@ private:
 
     tracktion::Track* getStripTrackAt (juce::Point<int> pos)
     {
-        auto tracks = audioEngine.getMixerTracks();
-        int x = 12;
-        int y = kHeaderH + 8;
-        int h = stripsBottom() - y - 12;
-        for (int i = 0; i <= tracks.size(); ++i)
-        {
-            const bool isMaster = (i == tracks.size());
-            auto* track = isMaster ? audioEngine.getMasterTrack() : tracks[i];
-            int stripW = kStripW + kInsertColW;
-            if (auto* f = dynamic_cast<tracktion::FolderTrack*> (track))
-                if (audioEngine.isFolderSubmix (f))
-                    stripW += kFolderSubmixExtraW;
-            juce::Rectangle<int> strip (x, y, stripW, h);
-            if (strip.contains (pos))
-                return track;
-            x += stripW + kStripGap;
-            if (! isMaster && i == tracks.size() - 1) x += kMasterGap;
-            if (isMaster) break;
-        }
+        for (auto& strip : layoutStrips())
+            if (strip.bounds.contains (pos) && (strip.isMaster || stripsViewport().contains (pos)))
+                return strip.track;
         return nullptr;
     }
 };

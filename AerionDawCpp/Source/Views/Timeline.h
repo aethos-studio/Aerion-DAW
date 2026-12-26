@@ -16,6 +16,7 @@ class Timeline : public juce::Component,
                  public juce::ScrollBar::Listener,
                  public juce::ValueTree::Listener,
                  public AudioEngineManager::Listener,
+                 public juce::TooltipClient,
                  private juce::AsyncUpdater
 {
 public:
@@ -27,10 +28,12 @@ public:
     static constexpr float kClipPaintMargin = 3.0f;
     static constexpr int kRulerSigH        = 18;  // time signature flags
     static constexpr int kRulerBeatH       = 24;  // bar.beat labels + ticks
+    static constexpr int kLoopBarH         = 7;   // the loop range, along the top of the bar numbers
     static constexpr int kRulerBotH        = 24;  // tempo lane + clock-time labels
     static constexpr int kRulerLaneLabelW  = 72; // left gutter for SIG / TEMPO lane labels
     static constexpr int kRulerTopH        = kRulerSigH + kRulerBeatH;
     static constexpr int kRulerH           = kRulerTopH + kRulerBotH;
+    static constexpr int kChordLaneH       = 24;  // under the ruler, while the song has chords
     static constexpr int kRulerContentX    = kHeaderWidth + kRulerLaneLabelW;
     static constexpr int kHeaderBarH  = 32;
     static constexpr int kTrackH      = 80;    // default lane height; the full header fits
@@ -56,6 +59,7 @@ public:
     std::function<void(tracktion::Track*)> onTrackSelected;
     std::function<void(tracktion::Clip*)>  onClipSelected;
     std::function<void(juce::Array<tracktion::Track*>)> onSelectionChanged;
+    std::function<void()> onToggleLoop;
     std::function<void()> onAddTrack;
     std::function<void()> onAddMidiTrack;
     std::function<void()> onAddFolder;
@@ -267,10 +271,108 @@ public:
 
         audioEngine.getUndoManager().beginNewTransaction ("Delete Clips");
         clearSelectedClip();
-        for (auto* c : editable)
-            c->removeFromParent();
+        if (rippleEdit)
+            audioEngine.rippleDelete (editable);
+        else
+            for (auto* c : editable)
+                c->removeFromParent();
         repaint();
         return true;
+    }
+
+    /** Ripple Edit: deleting, moving or trimming a clip takes the later clips on
+        its track along. Off in every new session, as it moves clips out of view. */
+    bool rippleEdit = false;
+
+    /** After a clip on `track` went from `before` to where it is now: moves the
+        later clips on that track the same way. Part of the edit's undo step. */
+    void rippleAfterMove (tracktion::Clip& clip, tracktion::Track* track, tracktion::TimeRange before)
+    {
+        auto* from = dynamic_cast<tracktion::ClipTrack*> (track);
+        if (! rippleEdit || from == nullptr)
+            return;
+        // Dropped on another track, it leaves a gap to close.
+        if (clip.getTrack() != track)
+            audioEngine.rippleShift (*from, before.getEnd(), beatsBetween (before.getEnd(), before.getStart()));
+        else
+            audioEngine.rippleShift (*from, before.getEnd(), beatsBetween (before.getStart(), clip.getPosition().getStart()), &clip);
+    }
+
+    /** The same after a trim. Trimming the start keeps the clip where it began. */
+    void rippleAfterTrim (tracktion::Clip& clip, tracktion::TimeRange before)
+    {
+        auto* track = clip.getClipTrack();
+        if (! rippleEdit || track == nullptr)
+            return;
+        const auto now = clip.getPosition();
+        if (now.getStart() != before.getStart())
+            audioEngine.rippleShift (*track, juce::jmin (now.getStart(), before.getStart()),
+                                     beatsBetween (now.getStart(), before.getStart()));
+        else
+            audioEngine.rippleShift (*track, before.getEnd(), beatsBetween (before.getEnd(), now.getEnd()), &clip);
+    }
+
+    double beatsBetween (tracktion::TimePosition a, tracktion::TimePosition b) const
+    {
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        return (ts.toBeats (b) - ts.toBeats (a)).inBeats();
+    }
+
+    /** Tracks that can have automation lanes. */
+    juce::Array<tracktion::Track*> getAutomatableTracks() const
+    {
+        juce::Array<tracktion::Track*> tracks;
+        for (auto* t : tracktion::getAllTracks (audioEngine.getEdit()))
+            if (dynamic_cast<tracktion::AudioTrack*> (t) != nullptr)
+                tracks.add (t);
+        return tracks;
+    }
+
+    bool isAnyAutomationShown() const
+    {
+        for (auto* t : getAutomatableTracks())
+            if (AutomationLanes::isShown (*t))
+                return true;
+        return false;
+    }
+
+    /** Hides every automation lane; or, with none showing, shows those of all
+        automated tracks. With no automation yet: a Volume lane on the selected
+        tracks, or on all of them. */
+    void toggleAllAutomation()
+    {
+        const auto tracks = getAutomatableTracks();
+        if (isAnyAutomationShown())
+        {
+            for (auto* t : tracks)
+                AutomationLanes::setShown (*t, false);
+            automationLanesChanged();
+            return;
+        }
+
+        juce::Array<tracktion::Track*> show;
+        for (auto* t : tracks)
+            if (! AutomationLanes::get (*t).empty() || ! audioEngine.getAutomatedParamKeys (t).isEmpty())
+                show.add (t);
+        if (show.isEmpty())
+            for (auto* t : getSelectedTracks())
+                if (tracks.contains (t))
+                    show.add (t);
+        for (auto* t : show.isEmpty() ? tracks : show)
+            showAutomatedParameters (*t);
+    }
+
+    /** With the adaptive grid, sets the step for the current zoom. */
+    void syncAdaptiveGrid()
+    {
+        auto& tree = projectData.getProjectTree();
+        if (! (bool) tree.getProperty (IDs::snapAdaptive, false))
+            return;
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        const double beat = ts.toBeats (tracktion::TimePosition::fromSeconds (juce::jmax (0.0, getStartTime()))).inBeats();
+        const double step = Aerion::Grid::adaptiveStep (pxPerBeatAt (ts, beat));
+        if (! Aerion::Grid::same (step, (double) tree.getProperty (IDs::snapInterval, 1.0)))
+            tree.setProperty (IDs::snapInterval, step, nullptr);
     }
 
     void clearSelectedClip()
@@ -307,13 +409,19 @@ public:
             return juce::MouseCursor::UpDownLeftRightResizeCursor;
         if (resizeTrack != nullptr || hoverResizeTrack != nullptr)
             return juce::MouseCursor::UpDownResizeCursor;
-        if (activeTool == EditTool::razor)
+        if (hoverDragMode == DragMode::loopStart || hoverDragMode == DragMode::loopEnd)
+            return juce::MouseCursor::LeftRightResizeCursor;
+        if (hoverDragMode == DragMode::loopMove)
+            return juce::MouseCursor::DraggingHandCursor;
+        if (activeTool == EditTool::razor || activeTool == EditTool::draw)
             return juce::MouseCursor::CrosshairCursor;
+        if (activeTool == EditTool::erase || activeTool == EditTool::mute)
+            return juce::MouseCursor::PointingHandCursor;
         if (hoverDragMode == DragMode::trimLeft || hoverDragMode == DragMode::trimRight)
             return juce::MouseCursor::LeftRightResizeCursor;
         if (hoverDragMode == DragMode::fadeLeft || hoverDragMode == DragMode::fadeRight)
             return juce::MouseCursor::LeftRightResizeCursor;
-        if (hoverDragMode == DragMode::warpMarker)
+        if (hoverDragMode == DragMode::warpMarker || hoverDragMode == DragMode::chordEdge)
             return juce::MouseCursor::LeftRightResizeCursor;
         if (hoverDragMode == DragMode::clipGainPoint)
             return juce::MouseCursor::PointingHandCursor;
@@ -362,8 +470,8 @@ public:
         {
             lastMouseX = e.x;
 
-            auto newHover = DragMode::none;
-            if (e.x >= kHeaderWidth && e.y >= kRulerH && e.y < laneBottom() && e.x < getWidth() - kVScrollW)
+            auto newHover = getChordEdgeAt (e.getPosition()) != nullptr ? DragMode::chordEdge : getLoopPartAt (e.getPosition());
+            if (e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom() && e.x < getWidth() - kVScrollW)
             {
                 if (auto* clip = getClipAt (e.getPosition()))
                     if (! isClipTrackFrozenOrFreezing (audioEngine, clip))
@@ -391,9 +499,9 @@ public:
         else
         {
             lastMouseX = e.x;
-            if (hoverDragMode != DragMode::none)
+            if (const auto part = getLoopPartAt (e.getPosition()); hoverDragMode != part)
             {
-                hoverDragMode = DragMode::none;
+                hoverDragMode = part;
                 setMouseCursor (getMouseCursor());
             }
         }
@@ -413,6 +521,17 @@ public:
 
     void commitRulerValueEdit()
     {
+        if (rulerValueEditor.isVisible() && editingChord.isValid())
+        {
+            auto* chord = audioEngine.findChord (std::exchange (editingChord, tracktion::EditItemID()));
+            const auto name = rulerValueEditor.getText();
+            cancelRulerValueEdit();
+            if (chord != nullptr)
+                audioEngine.renameChord (*chord, name);
+            repaint();
+            return;
+        }
+
         if (! rulerValueEditor.isVisible())
             return;
 
@@ -441,6 +560,7 @@ public:
     void cancelRulerValueEdit()
     {
         rulerValueEditor.setVisible (false);
+        editingChord = {};
         editingTempoIndex = -1;
         editingTimeSigIndex = -1;
     }
@@ -477,9 +597,11 @@ public:
         rulerValueEditor.selectAll();
     }
 
-    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, marker, tempoNode, timeSigNode };
+    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge };
     DragMode dragMode = DragMode::none;
     DragMode hoverDragMode = DragMode::none;
+    double loopGrabOffset = 0.0;    // from the loop range's start to the mouse, in seconds
+    bool paintedLooping = false;
 
     // Track resize by dragging a lane's bottom edge in the header column.
     // hoverResizeTrack is only compared, never dereferenced.
@@ -500,6 +622,8 @@ public:
         return getLaneEdgeTrackAt (pos);
     }
     tracktion::MarkerClip* draggingMarker = nullptr;
+    bool chordLaneShown = false;                      // see syncChordLane
+    tracktion::EditItemID draggingChord, editingChord;
     double dragOffset = 0;
     double dragStartVal = 0;
     tracktion::TimeRange clipMoveStartRange;          // a clip move's start: automation follows it
@@ -523,7 +647,7 @@ public:
         int rowTopInComp = 0;
         for (auto& row : const_cast<Timeline*> (this)->getVisibleRows())
             if (row.track == clip.getTrack())
-                { rowTopInComp = kRulerH + row.y - scrollY; break; }
+                { rowTopInComp = rulerH() + row.y - scrollY; break; }
 
         const float clipTopY = (float) rowTopInComp - 1.0f;   // clipBodyArea's top
         const bool onFadeInDot  = (pos.x >= clipX                && pos.x <= clipX + hSize
@@ -739,7 +863,7 @@ public:
         {
             if (row.track != nullptr && audioEngine.isTrackArmed (row.track))
             {
-                repaint (0, kRulerH + row.y - scrollY - 1, getWidth(), row.height + 1);   // - 1: clip frames on the separator above
+                repaint (0, rulerH() + row.y - scrollY - 1, getWidth(), row.height + 1);   // - 1: clip frames on the separator above
                 repaintedAny = true;
             }
         }
@@ -767,12 +891,254 @@ public:
         return totalH;
     }
 
-    int laneTop()    const { return kRulerH; }
+    /** The ruler's height: its three rows, and the chord lane while it shows. */
+    int rulerH()     const { return kRulerH + (chordLaneShown ? kChordLaneH : 0); }
+    int laneTop()    const { return rulerH(); }
     int laneBottom() const { return getHeight() - kFooterH; }
 
     juce::Rectangle<int> tempoLaneArea() const
     {
         return { kHeaderWidth, kRulerTopH, juce::jmax (0, getWidth() - kHeaderWidth - kVScrollW), kRulerBotH };
+    }
+
+    // -- Loop bar -------------------------------------------------------------
+
+    /** The loop range's bar, along the top of the bar numbers. */
+    juce::Rectangle<float> loopBarArea() const
+    {
+        const auto range = audioEngine.getEdit().getTransport().getLoopRange();
+        const float x0 = timeToX (range.getStart().inSeconds()), x1 = timeToX (range.getEnd().inSeconds());
+        return { x0, (float) kRulerSigH + 1.0f, juce::jmax (0.0f, x1 - x0), (float) kLoopBarH };
+    }
+
+    /** What a press at `p` takes hold of: an end of the loop range, all of it, or nothing. */
+    DragMode getLoopPartAt (juce::Point<int> p) const
+    {
+        const auto bar = loopBarArea();
+        if (! beatRulerArea().contains (p) || (float) p.y > bar.getBottom() + 2.0f || bar.getWidth() <= 0.0f)
+            return DragMode::none;
+
+        // A short range keeps a middle to hold: its ends are grabbed from outside too.
+        const float x = (float) p.x, inside = juce::jmin (8.0f, bar.getWidth() / 3.0f);
+        if (x > bar.getX() - 6.0f && x < bar.getX() + inside)
+            return DragMode::loopStart;
+        if (x > bar.getRight() - inside && x < bar.getRight() + 6.0f)
+            return DragMode::loopEnd;
+        return x >= bar.getX() && x <= bar.getRight() ? DragMode::loopMove : DragMode::none;
+    }
+
+    void drawLoopBar (juce::Graphics& g)
+    {
+        const auto bar = loopBarArea();
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (beatRulerArea());
+
+        const bool on = audioEngine.getEdit().getTransport().looping;
+        const auto colour = on ? Theme::active : Theme::textMuted.withAlpha (0.45f);
+        g.setColour (colour);
+        g.fillRoundedRectangle (bar, 2.0f);
+        for (const float x : { bar.getX(), bar.getRight() - 1.0f })
+            g.fillRect (x, bar.getY(), 1.0f, (float) (kRulerTopH - kRulerSigH) - 1.0f);
+
+        // The grips on its ends.
+        if (bar.getWidth() >= 18.0f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (on ? 0.95f : 0.6f));
+            for (const float x : { bar.getX() + 3.0f, bar.getRight() - 4.0f })
+                g.fillRect (x, bar.getY() + 1.5f, 1.0f, bar.getHeight() - 3.0f);
+        }
+    }
+
+    juce::String getTooltip() override
+    {
+        if (getLoopPartAt (getMouseXYRelative()) == DragMode::none)
+            return {};
+        return juce::String ("Loop range (") + (audioEngine.isLooping() ? "on" : "off")
+                 + "). Drag an end to change it or the middle to move it; double-click turns Loop on or off.";
+    }
+
+    // -- Chord lane -----------------------------------------------------------
+
+    juce::Rectangle<int> chordLaneArea() const
+    {
+        return { kHeaderWidth, kRulerH, juce::jmax (0, getWidth() - kHeaderWidth - kVScrollW),
+                 chordLaneShown ? kChordLaneH : 0 };
+    }
+
+    /** Shows the lane once the song has a chord, and hides it with the last one. */
+    void syncChordLane()
+    {
+        const bool wanted = ! audioEngine.getChords().empty();
+        if (wanted == chordLaneShown)
+            return;
+        chordLaneShown = wanted;
+        resized();
+        repaint();
+    }
+
+    /** A chord's block, up to the next chord. */
+    juce::Rectangle<float> chordBounds (const std::vector<tracktion::MarkerClip*>& chords, size_t i) const
+    {
+        const float x0 = timeToX (chords[i]->getPosition().getStart().inSeconds());
+        float x1 = timeToX (chords[i]->getPosition().getEnd().inSeconds());
+        if (i + 1 < chords.size())
+            x1 = juce::jmin (x1, timeToX (chords[i + 1]->getPosition().getStart().inSeconds()));
+        const auto area = chordLaneArea().toFloat();
+        return { x0, area.getY() + 2.0f, juce::jmax (1.0f, x1 - x0), area.getHeight() - 5.0f };
+    }
+
+    tracktion::MarkerClip* getChordAt (juce::Point<int> p) const
+    {
+        if (! chordLaneArea().contains (p))
+            return nullptr;
+        const auto chords = audioEngine.getChords();
+        for (size_t i = 0; i < chords.size(); ++i)
+            if (const auto b = chordBounds (chords, i); (float) p.x >= b.getX() && (float) p.x < b.getRight())
+                return chords[i];
+        return nullptr;
+    }
+
+    /** The chord whose left edge is under `p`, for dragging the change. */
+    tracktion::MarkerClip* getChordEdgeAt (juce::Point<int> p) const
+    {
+        if (! chordLaneArea().contains (p))
+            return nullptr;
+        const auto chords = audioEngine.getChords();
+        for (size_t i = 0; i < chords.size(); ++i)
+        {
+            const auto b = chordBounds (chords, i);
+            if ((float) p.x >= b.getX() - 4.0f && (float) p.x <= b.getX() + juce::jmin (4.0f, b.getWidth() * 0.4f))
+                return chords[i];
+        }
+        return nullptr;
+    }
+
+    /** The same root has the same colour throughout the song. */
+    static juce::Colour chordColour (const juce::String& name)
+    {
+        static constexpr int fromA[] = { 9, 11, 0, 2, 4, 5, 7 };
+        const auto letter = juce::CharacterFunctions::toUpperCase (name[0]);
+        if (letter < 'A' || letter > 'G')
+            return Theme::textMuted;
+        int root = fromA[(int) (letter - 'A')];
+        if (name[1] == '#')  root += 1;
+        if (name[1] == 'b')  root += 11;
+        return Theme::trackPalette[root % 12].colour;
+    }
+
+    void drawChordLane (juce::Graphics& g)
+    {
+        const auto area = chordLaneArea();
+        if (area.isEmpty() || ! g.clipRegionIntersects (area.withLeft (0)))
+            return;
+
+        g.setColour (Theme::textMuted);
+        g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+        g.drawText ("CHORDS", area.withX (0).withWidth (kHeaderWidth - 12), juce::Justification::centredRight, false);
+
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (area);
+        g.setColour (Theme::bgBase.withAlpha (0.6f));
+        g.fillRect (area);
+
+        const auto font = Theme::uiSize (10.0f).withStyle (juce::Font::bold);
+        g.setFont (font);
+        const auto chords = audioEngine.getChords();
+        for (size_t i = 0; i < chords.size(); ++i)
+        {
+            const auto b = chordBounds (chords, i);
+            if (b.getRight() < (float) area.getX())   continue;
+            if (b.getX() > (float) area.getRight())   break;
+
+            const auto name = chords[i]->getName();
+            const auto colour = chordColour (name);
+            const auto block = b.withTrimmedRight (b.getWidth() > 4.0f ? 1.0f : 0.0f);
+            const float corner = juce::jmin (3.0f, block.getWidth() * 0.5f);
+            g.setColour (Theme::bgBase.interpolatedWith (colour, 0.45f));
+            g.fillRoundedRectangle (block, corner);
+            g.setColour (colour);
+            g.fillRect (block.withWidth (juce::jmin (2.0f, block.getWidth())));
+
+            // The name stays readable while the chord's start is scrolled off.
+            const auto text = block.withLeft (juce::jmax (block.getX(), (float) area.getX())).reduced (6.0f, 0.0f);
+            if (font.getStringWidthFloat (name) <= text.getWidth())
+            {
+                g.setColour (Theme::textMain);
+                g.drawText (name, text, juce::Justification::centredLeft, false);
+            }
+        }
+    }
+
+    double snapTime (double t) const
+    {
+        if (! snapEnabled || snapInterval <= 0.0)
+            return t;
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        const double beat = ts.toBeats (tracktion::TimePosition::fromSeconds (t)).inBeats();
+        return ts.toTime (tracktion::BeatPosition::fromBeats (std::round (beat / snapInterval) * snapInterval)).inSeconds();
+    }
+
+    void beginChordEdit (tracktion::MarkerClip& chord)
+    {
+        const auto chords = audioEngine.getChords();
+        const auto it = std::find (chords.begin(), chords.end(), &chord);
+        if (it == chords.end())
+            return;
+
+        trackNameEditor.setVisible (false);
+        cancelRulerValueEdit();
+        editingChord = chord.itemID;
+        const auto b = chordBounds (chords, (size_t) std::distance (chords.begin(), it)).getSmallestIntegerContainer();
+        const int x = juce::jmax (kHeaderWidth, b.getX());
+        rulerValueEditor.setInputRestrictions (24);
+        rulerValueEditor.setText (chord.getName(), false);
+        rulerValueEditor.setBounds (x, b.getY() - 1, juce::jlimit (64, 120, b.getRight() - x), b.getHeight() + 2);
+        rulerValueEditor.setVisible (true);
+        rulerValueEditor.grabKeyboardFocus();
+        rulerValueEditor.selectAll();
+    }
+
+    /** Double-click in the lane: rename the chord there, or add one for a bar. */
+    void editOrAddChordAt (juce::Point<int> p)
+    {
+        auto* chord = getChordAt (p);
+        if (chord == nullptr)
+        {
+            auto& ts = audioEngine.getEdit().tempoSequence;
+            const double start = snapTime (juce::jmax (0.0, xToTime ((float) p.x)));
+            const auto beat = ts.toBeats (tracktion::TimePosition::fromSeconds (start));
+            const int beatsPerBar = juce::jmax (1, (int) ts.getTimeSigAt (tracktion::TimePosition::fromSeconds (start)).numerator);
+            chord = audioEngine.addChord (start, ts.toTime (beat + tracktion::BeatDuration::fromBeats (beatsPerBar)).inSeconds(), "C");
+        }
+        if (chord != nullptr)
+            beginChordEdit (*chord);
+        repaint();
+    }
+
+    void showChordMenu (tracktion::MarkerClip* chord)
+    {
+        juce::PopupMenu menu;
+        if (chord != nullptr)
+        {
+            menu.addSectionHeader (chord->getName());
+            menu.addItem (1, "Rename...");
+            menu.addItem (2, "Delete Chord");
+            menu.addSeparator();
+        }
+        menu.addItem (3, "Clear All Chords");
+        const auto id = chord != nullptr ? chord->itemID : tracktion::EditItemID();
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+            [safe = juce::Component::SafePointer<Timeline> (this), id] (int result)
+            {
+                if (safe == nullptr || result == 0)
+                    return;
+                auto* target = safe->audioEngine.findChord (id);
+                if (result == 1 && target != nullptr)   safe->beginChordEdit (*target);
+                if (result == 2 && target != nullptr)   safe->audioEngine.deleteChord (*target);
+                if (result == 3)                        safe->audioEngine.clearChords();
+                safe->syncChordLane();
+                safe->repaint();
+            });
     }
 
     juce::Rectangle<int> beatRulerArea() const
@@ -1197,7 +1563,7 @@ public:
         if (rulerTimecode == shouldShow)
             return;
         rulerTimecode = shouldShow;
-        repaint (kHeaderWidth, 0, getWidth() - kHeaderWidth, kRulerH);
+        repaint (kHeaderWidth, 0, getWidth() - kHeaderWidth, rulerH());
     }
 
     bool rulerShowsTimecode() const noexcept   { return rulerTimecode; }
@@ -1210,6 +1576,10 @@ public:
         is back in view or jumps. */
     void followPlayhead (double seconds, bool playing)
     {
+        syncChordLane();   // undo, redo and opening a project change it too
+        syncAdaptiveGrid();
+        if (const bool on = audioEngine.isLooping(); std::exchange (paintedLooping, on) != on)
+            repaint (0, 0, getWidth(), rulerH());
         const bool jumped = ! followWasPlaying
                          || seconds < followLastSeconds - 0.001
                          || seconds > followLastSeconds + 0.5;
@@ -1280,7 +1650,7 @@ public:
 
         if (recording || wasRecordingAutomation)
             for (auto& row : getVisibleRows())
-                for (auto& lane : getAutoLaneLayouts (row.track, kRulerH + row.y - scrollY))
+                for (auto& lane : getAutoLaneLayouts (row.track, rulerH() + row.y - scrollY))
                     if (lane.top + lane.height > laneTop() && lane.top < laneBottom())
                         repaint (getAutomationCurveArea (lane).getIntersection ({ 0, laneTop(), getWidth(), laneBottom() - laneTop() }));
 
@@ -1339,7 +1709,7 @@ public:
 
         if (dx != 0)
         {
-            layer->invalidateOnly ({ kHeaderWidth, 0, getWidth() - kHeaderWidth, kRulerH });
+            layer->invalidateOnly ({ kHeaderWidth, 0, getWidth() - kHeaderWidth, rulerH() });
             // Automation lanes mark the current value at the right edge: redraw
             // the edge, and the place the moved pixels carried the old mark to.
             const juce::Rectangle<int> valueMarks (lanes.getRight() - 4, lanes.getY(), 4, lanes.getHeight());
@@ -1504,17 +1874,17 @@ public:
         g.fillRect (kHeaderWidth - 1, 0, 1, kHeaderBarH);
 
         drawHeaderButton(g, addTrackBtn,     "+ Audio", Theme::accent);
-        drawHeaderButton(g, addMidiTrackBtn, "+ MIDI",  Theme::trackColours[3]);
+        drawHeaderButton(g, addMidiTrackBtn, "+ MIDI",  Theme::masterColour);
         drawHeaderButton(g, addFolderBtn,    "+ Folder", Theme::active);
         AERION_PROFILE_SECTION_END (chromeZone);
 
         AERION_PROFILE_SECTION (rulerZone, "Timeline.ruler");
 
         // Ruler (right of header bar)
-        Theme::fillVerticalGradient (g, { kHeaderWidth, 0, getWidth() - kHeaderWidth, kRulerH },
+        Theme::fillVerticalGradient (g, { kHeaderWidth, 0, getWidth() - kHeaderWidth, rulerH() },
                                      Theme::bgPanel.brighter (0.09f), Theme::bgPanel.darker (0.06f));
         g.setColour(Theme::border);
-        g.fillRect (0, kRulerH - 1, getWidth(), 1);
+        g.fillRect (0, rulerH() - 1, getWidth(), 1);
         g.drawLine((float)kHeaderWidth, 0.0f, (float)getWidth(), 0.0f);
 
         auto& transport = audioEngine.getEdit().getTransport();
@@ -1522,93 +1892,17 @@ public:
         float loopX0 = timeToX (loopRange.getStart().inSeconds());
         float loopX1 = timeToX (loopRange.getEnd().inSeconds());
 
-        // Draw Loop Range
-        if (loopX1 > kHeaderWidth)
+        // The loop range through all rows of the ruler; its bar is drawn last.
+        if (const float from = juce::jmax ((float) kHeaderWidth, loopX0), to = juce::jmin ((float) (getWidth() - kVScrollW), loopX1); to > from)
         {
-            float drawX0 = juce::jmax ((float) kHeaderWidth, loopX0);
-            float drawX1 = juce::jmin ((float) (getWidth() - kVScrollW), loopX1);
-            if (drawX1 > drawX0)
-            {
-                g.setColour (Theme::active.withAlpha (0.15f));
-                g.fillRect (drawX0, 0.0f, drawX1 - drawX0, (float) kRulerH);
-                g.setColour (Theme::active.withAlpha (0.4f));
-                g.drawHorizontalLine (0, drawX0, drawX1);
-                g.drawHorizontalLine (kRulerH - 1, drawX0, drawX1);
-                
-                // Handles
-                g.setColour (Theme::active);
-                if (loopX0 >= kHeaderWidth) {
-                    juce::Path p;
-                    p.addTriangle (loopX0, 0, loopX0 + 6, 0, loopX0, 8);
-                    g.fillPath (p);
-                    g.drawVerticalLine ((int) loopX0, 0.0f, (float) kRulerH);
-                }
-                if (loopX1 >= kHeaderWidth && loopX1 < getWidth() - kVScrollW) {
-                    juce::Path p;
-                    p.addTriangle (loopX1, 0, loopX1 - 6, 0, loopX1, 8);
-                    g.fillPath (p);
-                    g.drawVerticalLine ((int) loopX1, 0.0f, (float) kRulerH);
-                }
-            }
+            const bool on = transport.looping;
+            g.setColour (Theme::active.withAlpha (on ? 0.16f : 0.05f));
+            g.fillRect (from, 0.0f, to - from, (float) rulerH());
         }
 
         // Draw Markers
         if (auto* mt = audioEngine.getEdit().getMarkerTrack())
         {
-            std::vector<float> sigFlagXs;   // non-root time signature flags in the SIG row
-            for (int i = 0; i < audioEngine.getNumTimeSigs(); ++i)
-                if (const double beat = audioEngine.getTimeSigStartBeat (i); beat > 0.0001)
-                    sigFlagXs.push_back (timeToX (audioEngine.getEdit().tempoSequence.toTime (
-                                                      tracktion::BeatPosition::fromBeats (beat)).inSeconds()) + 4.0f);
-
-            // Detect Chords markers, in time order: a tab and a line for each, and
-            // the name where it fits before the next chord. Zoomed out, only the
-            // tabs show: a subset of names would misread the progression.
-            {
-                std::vector<tracktion::MarkerClip*> chords;
-                for (auto* clip : mt->getClips())
-                    if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip))
-                        if ((bool) marker->state.getProperty (IDs::chordMarker, false))
-                            chords.push_back (marker);
-                std::sort (chords.begin(), chords.end(), [] (auto* x, auto* y)
-                           { return x->getPosition().getStart() < y->getPosition().getStart(); });
-
-                const auto font = Theme::uiSize (9.0f).withStyle (juce::Font::bold);
-                const float left = (float) (kHeaderWidth + kRulerLaneLabelW + 4);   // past the SIG label column
-                float lastLabelEnd = -1.0e9f;
-                for (size_t ci = 0; ci < chords.size(); ++ci)
-                {
-                    auto* marker = chords[ci];
-                    const float mx = timeToX (marker->getPosition().getStart().inSeconds());
-                    if (mx >= getWidth() - kVScrollW)
-                        break;
-                    if (mx >= kHeaderWidth)
-                    {
-                        g.setColour (Theme::textMain.withAlpha (0.55f));
-                        g.fillRect (mx, 3.0f, 2.0f, 12.0f);
-                        g.setColour (Theme::textMuted.withAlpha (0.35f));
-                        g.fillRect (mx + 0.5f, 15.0f, 1.0f, (float) (kRulerTopH - 15));
-                    }
-                    float endX = timeToX (marker->getPosition().getEnd().inSeconds());
-                    if (ci + 1 < chords.size())
-                        endX = juce::jmin (endX, timeToX (chords[ci + 1]->getPosition().getStart().inSeconds()));
-                    if (endX <= left)
-                        continue;
-                    float labelX = juce::jmax (mx + 5.0f, left);
-                    for (float sx : sigFlagXs)            // step past a time signature flag
-                        if (labelX + 4.0f > sx && labelX < sx + 36.0f)
-                            labelX = sx + 40.0f;
-                    const auto name = marker->getName();
-                    const float w = font.getStringWidthFloat (name) + 2.0f;
-                    if (labelX < lastLabelEnd + 4.0f || labelX + w > endX - 3.0f || labelX + w > getWidth() - kVScrollW)
-                        continue;
-                    g.setColour (Theme::textMain);
-                    g.setFont (font);
-                    g.drawText (name, juce::Rectangle<float> (labelX, 3.0f, w, 12.0f), juce::Justification::left, false);
-                    lastLabelEnd = labelX + w;
-                }
-            }
-
             for (auto* clip : mt->getClips())
             {
                 if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip))
@@ -1617,7 +1911,7 @@ public:
                     if (mx >= kHeaderWidth && mx < getWidth() - kVScrollW)
                     {
                         if ((bool) marker->state.getProperty (IDs::chordMarker, false))
-                            continue;   // drawn above
+                            continue;   // drawn in the chord lane
 
                         g.setColour (Theme::accent.withAlpha (0.85f));
                         g.fillRoundedRectangle (mx, (float) kRulerSigH + 2.0f, 10.0f, 10.0f, 2.0f); // Flag
@@ -1754,6 +2048,8 @@ public:
 
         drawTimeSigLane (g);
         drawTempoLane (g);
+        drawChordLane (g);
+        drawLoopBar (g);
         AERION_PROFILE_SECTION_END (rulerZone);
 
         auto top = audioEngine.getTopLevelTracks();
@@ -1805,7 +2101,7 @@ public:
                 g.setColour (Theme::textMuted);
                 g.setFont (Theme::uiSize (13.0f));
                 g.drawText ("No tracks yet. Click  + Track  to begin.",
-                            0, kRulerH, getWidth(), 60, juce::Justification::centred);
+                            0, rulerH(), getWidth(), 60, juce::Justification::centred);
             }
 
             if (dragging)
@@ -1813,9 +2109,9 @@ public:
                 if (dropDetachToTopLevel)
                 {
                     g.setColour (Theme::accent.withAlpha (0.22f));
-                    g.fillRect (0, kRulerH, 14, laneBottom() - kRulerH);
+                    g.fillRect (0, rulerH(), 14, laneBottom() - rulerH());
                     g.setColour (Theme::active.withAlpha (0.85f));
-                    g.drawVerticalLine (14, (float) kRulerH, (float) laneBottom());
+                    g.drawVerticalLine (14, (float) rulerH(), (float) laneBottom());
                 }
                 else if (dropFolderTarget != nullptr)
                 {
@@ -1823,7 +2119,7 @@ public:
                     {
                         if (row.track == dropFolderTarget)
                         {
-                            int ry = kRulerH + row.y - scrollY;
+                            int ry = rulerH() + row.y - scrollY;
                             g.setColour (Theme::active.withAlpha (0.18f));
                             g.fillRect (0, ry, getWidth() - kVScrollW, row.height);
                             g.setColour (Theme::active);
@@ -1849,7 +2145,7 @@ public:
                 if (fileDragTargetRowIdx >= 0 && fileDragTargetRowIdx < rows.size())
                 {
                     auto& row = rows.getReference (fileDragTargetRowIdx);
-                    int ry = kRulerH + row.y - scrollY;
+                    int ry = rulerH() + row.y - scrollY;
 
                     // Row highlight
                     g.setColour (Theme::active.withAlpha (0.12f));
@@ -1874,7 +2170,7 @@ public:
                     // New-track zone: draw accent line below last track + ghost shape
                     int lineY = rows.isEmpty()
                                     ? laneTop() + 4
-                                    : kRulerH + rows.getLast().y + rows.getLast().height - scrollY + 2;
+                                    : rulerH() + rows.getLast().y + rows.getLast().height - scrollY + 2;
                     g.setColour (Theme::active.withAlpha (0.85f));
                     g.fillRect (kHeaderWidth, lineY, getWidth() - kHeaderWidth - kVScrollW, 2);
 
@@ -1893,7 +2189,7 @@ public:
                 if (pluginDragTargetRow < rows.size())
                 {
                     auto& row = rows.getReference (pluginDragTargetRow);
-                    int ry = kRulerH + row.y - scrollY;
+                    int ry = rulerH() + row.y - scrollY;
                     // The whole lane takes the drop, header and clips alike.
                     const auto lane = juce::Rectangle<int> (0, ry, getWidth() - kVScrollW, row.height).toFloat().reduced (1.5f);
                     g.setColour (Theme::accent.withAlpha (0.07f));
@@ -1934,7 +2230,7 @@ public:
             const float drawX = razorLineX (lastMouseX);
 
             g.setColour (Theme::accent.withAlpha (0.6f));
-            g.drawLine (drawX, (float) kRulerH, drawX, (float) (getHeight() - kFooterH), 1.0f);
+            g.drawLine (drawX, (float) rulerH(), drawX, (float) (getHeight() - kFooterH), 1.0f);
         }
 
         // Draw the tooltip after all other drawing is done
@@ -2396,7 +2692,7 @@ public:
         if (pos.x < 0 || pos.x >= kHeaderWidth || pos.y < laneTop() || pos.y >= laneBottom())
             return nullptr;
 
-        const int targetY = pos.y - kRulerH + scrollY;
+        const int targetY = pos.y - rulerH() + scrollY;
         for (auto& row : getVisibleRows())
         {
             if (row.y > targetY + kResizeGrabH)
@@ -2455,7 +2751,7 @@ public:
         if (pos.x < 0 || pos.x >= kHeaderWidth || pos.y < laneTop() || pos.y >= laneBottom())
             return nullptr;
 
-        const int targetY = pos.y - kRulerH + scrollY;
+        const int targetY = pos.y - rulerH() + scrollY;
         for (auto& row : getVisibleRows())
         {
             const int edge = row.y + getLaneHeight (row.track);
@@ -2605,13 +2901,16 @@ public:
         // more there than with the software renderer. clipRegionIntersects tests
         // each invalidated rectangle, not their combined bounding box.
 
-        juce::Colour tColor = Theme::colourForTrack(topIndex);
+        const juce::Colour tColor = audioEngine.getTrackColour (track);
         bool isSel = selectedIds.contains(track->itemID.toString());
         const bool isAuto = AutomationLanes::isShown (*track);
 
         // Lane bg
         g.setColour((topIndex % 2 == 1 ? Theme::bgPanel.withAlpha(0.2f) : juce::Colours::transparentBlack));
         g.fillRect(kHeaderWidth, y, getWidth() - kHeaderWidth, rowH);
+        // A breath of the track's colour across the whole row.
+        g.setColour (tColor.withAlpha (folder != nullptr ? 0.12f : 0.06f));
+        g.fillRect (kHeaderWidth, y, getWidth() - kHeaderWidth, rowH);
         // Separators fill the row's last pixel row, one crisp line that clip
         // frames and the header's edge share.
         g.setColour(Theme::border.withAlpha(0.3f));
@@ -2624,13 +2923,15 @@ public:
             AERION_PROFILE_SCOPE ("Timeline.rowHeader");
             g.setColour(isSel ? Theme::surface : Theme::bgPanel);
             g.fillRect(hb);
+            g.setColour (tColor.withAlpha (isSel ? 0.26f : folder != nullptr ? 0.16f : 0.10f));
+            g.fillRect (hb);
             g.setColour(Theme::border);
             g.fillRect (0, y + rowH - 1, kHeaderWidth, 1);
             g.fillRect (kHeaderWidth - 1, y, 1, rowH);
 
             g.setColour(tColor);
             const bool submixFolder = folder != nullptr && audioEngine.isFolderSubmix (folder);
-            const float barW = submixFolder ? 3.0f : 4.0f;
+            const float barW = isSel ? 7.0f : 5.0f;
             g.fillRect((float)indent, (float)y, barW, (float)rowH);
 
             g.setColour(Theme::textMain);
@@ -2852,7 +3153,7 @@ public:
                             const double effectiveSpeed = recThumb != nullptr ? 1.0 : getEffectiveWaveSpeed (*wave);
                             const double sourceLen = reversed ? tracktion::AudioFile (audioEngine.getEngine(), wave->getOriginalFile()).getLength()
                                                               : 0.0;
-                            if (entry.width != fullW || entry.height != h || entry.software != softwareCtx
+                            if (entry.colour != tColor || entry.width != fullW || entry.height != h || entry.software != softwareCtx
                                 || ! juce::approximatelyEqual (entry.scale, scale)
                                 || ! juce::approximatelyEqual (entry.pxPerSec, pxPerSec)
                                 || ! juce::approximatelyEqual (entry.offset, offset)
@@ -2872,6 +3173,7 @@ public:
                                 entry.offset        = offset;
                                 entry.clipLen       = clipLen;
                                 entry.width         = fullW;
+                                entry.colour        = tColor;
                                 entry.height        = h;
                                 entry.software      = softwareCtx;
                                 entry.scale         = scale;
@@ -2962,12 +3264,10 @@ public:
                                     };
                                     const float thicken = (float) juce::jmax (1, juce::roundToInt (scale));
 
-                                    // Dark background so the waveform is always readable
-                                    // regardless of clip colour, then white waveform on top.
-                                    ig.setColour (juce::Colours::black);
-                                    ig.fillAll();
-
-                                    ig.setColour (juce::Colours::white.withAlpha (1.0f));
+                                    // The track's colour, dark behind and light in front,
+                                    // so the waveform reads the same in every colour.
+                                    ig.fillAll (waveBackground (tColor));
+                                    ig.setColour (tColor.interpolatedWith (juce::Colours::white, 0.62f));
                                     drawWave();
                                     {
                                         juce::Graphics::ScopedSaveState ss (ig);
@@ -3887,7 +4187,7 @@ public:
 
     bool handleAutomationMouseDown (const juce::MouseEvent& e)
     {
-        const int targetY = e.y - kRulerH + scrollY;
+        const int targetY = e.y - rulerH() + scrollY;
 
         for (auto& row : getVisibleRows())
         {
@@ -3895,7 +4195,7 @@ public:
                 continue;
 
             auto* track = row.track;
-            for (auto& lane : getAutoLaneLayouts (track, kRulerH + row.y - scrollY))
+            for (auto& lane : getAutoLaneLayouts (track, rulerH() + row.y - scrollY))
             {
                 if (e.y < lane.top || e.y >= lane.top + lane.height)
                     continue;
@@ -3939,6 +4239,24 @@ public:
                         repaint();
                     }
                     return true;
+                }
+
+                if (activeTool == EditTool::erase)
+                {
+                    if (hit >= 0)
+                    {
+                        audioEngine.getUndoManager().beginNewTransaction ("Erase Automation Point");
+                        curve.removePoint (hit);
+                        repaint();
+                    }
+                    return true;
+                }
+
+                if (activeTool == EditTool::draw)
+                {
+                    audioEngine.getUndoManager().beginNewTransaction ("Draw Automation");
+                    drawingAutomation = true;
+                    drawLastX = e.x;
                 }
 
                 if (hit < 0)
@@ -4003,7 +4321,7 @@ public:
         if (activeTool == EditTool::comp)
         {
             auto rows = getVisibleRows();
-            int targetY = e.y - kRulerH + scrollY;
+            int targetY = e.y - rulerH() + scrollY;
             for (auto& row : rows)
             {
                 if (targetY >= row.y && targetY < row.y + row.height)
@@ -4022,7 +4340,7 @@ public:
 
                             float laneH = (float) (getLaneHeight (row.track) - 10) / (float) juce::jmax (1, laneEndTimes.size());
                             float clipY = (float) row.y + 5.0f + (float) laneIdx * laneH;
-                            float screenY = (float) kRulerH + clipY - (float) scrollY;
+                            float screenY = (float) rulerH() + clipY - (float) scrollY;
                             juce::Rectangle<float> cb (timeToX (startT), screenY, (float) (endT - startT) * pxPerSec, laneH - 2.0f);
                             
                             if (cb.contains (e.position.toFloat()))
@@ -4050,7 +4368,29 @@ public:
         }
 
         // Ruler -> seek / loop / markers
-        if (e.y < kRulerH) {
+        if (e.y < rulerH()) {
+            if (chordLaneArea().contains (e.getPosition()))
+            {
+                if (e.mods.isPopupMenu())
+                {
+                    showChordMenu (getChordAt (e.getPosition()));
+                }
+                else if (auto* edge = getChordEdgeAt (e.getPosition()))
+                {
+                    audioEngine.getEdit().getUndoManager().beginNewTransaction ("Move Chord");
+                    draggingChord = edge->itemID;
+                    dragMode = DragMode::chordEdge;
+                }
+                else
+                {
+                    auto* chord = getChordAt (e.getPosition());
+                    audioEngine.setTransportPosition (chord != nullptr ? chord->getPosition().getStart().inSeconds()
+                                                                       : juce::jmax (0.0, xToTime ((float) e.x)));
+                    repaint();
+                }
+                return;
+            }
+
             if (tempoLaneArea().contains (e.getPosition()))
             {
                 const int tempoIndex = getTempoNodeAt (e.getPosition());
@@ -4108,16 +4448,23 @@ public:
 
             auto& transport = audioEngine.getEdit().getTransport();
             auto loopRange = transport.getLoopRange();
-            float x0 = timeToX (loopRange.getStart().inSeconds());
-            float x1 = timeToX (loopRange.getEnd().inSeconds());
 
-            // Hit test markers first (they are on top)
+            if (const auto part = getLoopPartAt (e.getPosition()); part != DragMode::none && ! e.mods.isPopupMenu()
+                                                                   && ! e.mods.isAltDown() && ! e.mods.isShiftDown())
+            {
+                dragMode = part;
+                loopGrabOffset = xToTime ((float) e.x) - loopRange.getStart().inSeconds();
+                return;
+            }
+
+            // Markers come before the rest of the ruler (they are on top)
             if (auto* mt = audioEngine.getEdit().getMarkerTrack())
             {
                 auto clips = mt->getClips();
                 for (auto* clip : clips)
                 {
-                    if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip))
+                    if (auto* marker = dynamic_cast<tracktion::MarkerClip*> (clip);
+                        marker != nullptr && ! (bool) marker->state.getProperty (IDs::chordMarker, false))
                     {
                         float mx = timeToX (marker->getPosition().getStart().inSeconds());
                         if (std::abs (e.x - mx) < 10.0f) {
@@ -4132,15 +4479,6 @@ public:
                         }
                     }
                 }
-            }
-
-            if (std::abs (e.x - x0) < 8.0f) {
-                dragMode = DragMode::loopStart;
-                return;
-            }
-            if (std::abs (e.x - x1) < 8.0f) {
-                dragMode = DragMode::loopEnd;
-                return;
             }
 
             if (e.mods.isAltDown()) {
@@ -4166,7 +4504,7 @@ public:
                         double sb = std::round (b.inBeats() / snapInterval) * snapInterval;
                         t = ts.toTime (tracktion::BeatPosition::fromBeats (sb)).inSeconds();
                     }
-                    juce::String name = juce::String ("Marker ") + juce::String (mt->getClips().size() + 1);
+                    juce::String name = juce::String ("Marker ") + juce::String (mt->getClips().size() - (int) audioEngine.getChords().size() + 1);
                     mt->insertNewClip (tracktion::TrackItem::Type::marker, name, { tracktion::TimePosition::fromSeconds (t), tracktion::TimePosition::fromSeconds (t + 1.0) }, nullptr);
                     repaint();
                 }
@@ -4186,7 +4524,7 @@ public:
 
         if (e.x < kHeaderWidth)
         {
-            int targetY = e.y - kRulerH + scrollY;
+            int targetY = e.y - rulerH() + scrollY;
             auto rows = getVisibleRows();
             
             for (int i = 0; i < rows.size(); ++i)
@@ -4194,7 +4532,7 @@ public:
                 auto& row = rows.getReference (i);
                 if (targetY >= row.y && targetY < row.y + row.height)
                 {
-                    const int rowTop = kRulerH + row.y - scrollY;
+                    const int rowTop = rulerH() + row.y - scrollY;
                     const auto layout = getHeaderLayout (rowTop, getLaneHeight (row.track), row.indent);
                     auto* clickedTrack = row.track;
                     auto* folder = dynamic_cast<tracktion::FolderTrack*> (row.track);
@@ -4314,6 +4652,30 @@ public:
             return;
         }
 
+        if (! e.mods.isPopupMenu())
+        {
+            if (activeTool == EditTool::erase || activeTool == EditTool::mute)
+            {
+                if (auto* clip = getClipAt (e.getPosition()))
+                {
+                    const bool erase = activeTool == EditTool::erase;
+                    audioEngine.getUndoManager().beginNewTransaction (erase ? "Erase Clips" : "Mute Clips");
+                    muteToolState = ! clip->isMuted();
+                    applyClipTool (e.getPosition());
+                    // Dragging goes on to the next clips; not while rippling, where
+                    // the next clip slides under the mouse by itself.
+                    toolGesture = ! (erase && rippleEdit);
+                }
+                return;
+            }
+
+            if (activeTool == EditTool::draw && getClipAt (e.getPosition()) == nullptr)
+            {
+                beginDrawingClip (e.getPosition());
+                return;
+            }
+        }
+
         if (auto* clickedWave = dynamic_cast<tracktion::WaveAudioClip*> (getClipAt (e.getPosition()));
             clickedWave != nullptr
             && ! e.mods.isCommandDown()
@@ -4401,9 +4763,9 @@ public:
                 return;
             }
 
-            if (audioEngine.hasCopiedClips() && e.x >= kHeaderWidth && e.y >= kRulerH && e.y < laneBottom())
+            if (audioEngine.hasCopiedClips() && e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom())
             {
-                const int targetY = e.y - kRulerH + scrollY;
+                const int targetY = e.y - rulerH() + scrollY;
                 for (const auto& row : getVisibleRows())
                 {
                     if (targetY >= row.y && targetY < row.y + row.height)
@@ -4493,6 +4855,106 @@ public:
         {
             dragMode = DragMode::none;
         }
+    }
+
+    // -- Draw, Erase and Mute tools -------------------------------------------
+
+    /** Erase or Mute: applies to the clip under the mouse. */
+    void applyClipTool (juce::Point<int> p)
+    {
+        auto* clip = getClipAt (p);
+        if (clip == nullptr || isClipTrackFrozenOrFreezing (audioEngine, clip))
+            return;
+
+        if (activeTool == EditTool::mute)
+        {
+            if (clip->isMuted() != muteToolState)
+                clip->setMuted (muteToolState);
+        }
+        else
+        {
+            if (isClipSelected (clip))
+                clearSelectedClip();
+            if (rippleEdit)
+                audioEngine.rippleDelete ({ clip });
+            else
+                clip->removeFromParent();
+        }
+        repaint();
+    }
+
+    /** Draw, on an empty part of a MIDI track: a new clip, sized by dragging,
+        or a bar long after a click. */
+    void beginDrawingClip (juce::Point<int> p)
+    {
+        dragMode = DragMode::none;
+        const int targetY = p.y - rulerH() + scrollY;
+        for (auto& row : getVisibleRows())
+        {
+            auto* track = dynamic_cast<tracktion::AudioTrack*> (row.track);
+            if (targetY < row.y || targetY >= row.y + getLaneHeight (row.track) || track == nullptr
+                || ! (bool) track->state.getProperty (IDs::isMidiTrack, false)
+                || audioEngine.isTrackFrozen (track) || audioEngine.isTrackFreezing (track))
+                continue;
+
+            auto& ts = audioEngine.getEdit().tempoSequence;
+            const double step = drawStep();
+            const double raw  = ts.toBeats (tracktion::TimePosition::fromSeconds (juce::jmax (0.0, xToTime ((float) p.x)))).inBeats();
+            const auto start  = tracktion::BeatPosition::fromBeats (snapEnabled ? std::floor (raw / step + 1.0e-6) * step : raw);
+            const tracktion::TimeRange range (ts.toTime (start), ts.toTime (start + tracktion::BeatDuration::fromBeats (step)));
+
+            audioEngine.getUndoManager().beginNewTransaction ("Draw MIDI Clip");
+            if (auto clip = track->insertMIDIClip (range, nullptr))
+            {
+                setSelectedClip (clip.get(), false);
+                clipMoveStartRange = range;
+                clipMoveStartTrack = track;
+                drawingClip = true;
+                drawLastX = p.x;
+                dragMode = DragMode::trimRight;
+            }
+            repaint();
+            return;
+        }
+    }
+
+    double drawStep() const   { return snapEnabled && snapInterval > 0.0 ? snapInterval : 0.25; }
+
+    /** A click with Draw makes a bar, up to the next clip. */
+    void finishDrawingClip (int x)
+    {
+        if (selectedClip == nullptr || std::abs (x - drawLastX) >= 4)
+            return;
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        const auto start = selectedClip->getPosition().getStart();
+        auto end = ts.toTime (ts.toBeats (start) + tracktion::BeatDuration::fromBeats (
+                                  (double) juce::jmax (1, (int) ts.getTimeSigAt (start).numerator)));
+        if (auto* track = selectedClip->getClipTrack())
+            for (auto* other : track->getClips())
+                if (other != selectedClip && other->getPosition().getStart() > start)
+                    end = juce::jmin (end, other->getPosition().getStart());
+        selectedClip->setLength (end - start, true);
+    }
+
+    /** Draw, in an automation lane: the curve follows the mouse, replacing the
+        points it passes. */
+    void drawAutomationTo (juce::Point<int> p)
+    {
+        if (std::abs (p.x - drawLastX) < 4)
+            return;
+        auto& curve = draggingParam->getCurve();
+        const double from = juce::jmax (0.0, xToTime ((float) drawLastX));
+        const double to   = juce::jmax (0.0, xToTime ((float) p.x));
+        const double low  = to > from ? from + 1.0e-4 : to - 1.0e-4;
+        const double high = to > from ? to + 1.0e-4   : from - 1.0e-4;
+        for (int i = curve.getNumPoints(); --i >= 0;)
+            if (const double t = curve.getPointTime (i).inSeconds(); t > low && t < high)
+                curve.removePoint (i);
+        curve.addPoint (tracktion::TimePosition::fromSeconds (to),
+                        yToValue (draggingParam, (float) juce::jlimit (draggingCurveArea.getY(), draggingCurveArea.getBottom(), p.y),
+                                  draggingCurveArea), 0.0f);
+        drawLastX = p.x;
+        repaint();
     }
 
     void showAudioClipContextMenu (tracktion::WaveAudioClip& clip, juce::Point<int> screenPos)
@@ -4862,12 +5324,21 @@ public:
             m.addSeparator();
         }
 
+        TrackColourMenu::addTo (m, audioEngine, track);
         m.addItem (12, "Save Track as Template...");
         m.addSeparator();
         m.addItem (2, "Delete Track");
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
-            [this, track, parentFolder, folders] (int chosen) {
+            [this, track, parentFolder, folders, screenPos] (int chosen) {
+                // A selected track takes the whole selection with it.
+                juce::Array<tracktion::Track*> toColour { track };
+                if (selectedIds.contains (track->itemID.toString()))
+                    for (auto* t : getSelectedTracks())
+                        toColour.addIfNotAlreadyThere (t);
+                if (TrackColourMenu::handle (chosen, audioEngine, track, toColour, { screenPos.x, screenPos.y, 1, 1 }))
+                    return;
+
                 if (chosen == 12)
                 {
                     if (onSaveTrackAsTemplate) onSaveTrackAsTemplate (track);
@@ -4986,6 +5457,18 @@ public:
         lastMouseX = e.x;
         snapEnabled  = (bool)   projectData.getProjectTree().getProperty (IDs::snapEnabled,  true);
         snapInterval = (double) projectData.getProjectTree().getProperty (IDs::snapInterval, 1.0);
+        if (toolGesture)
+        {
+            applyClipTool (e.getPosition());
+            return;
+        }
+
+        if (drawingAutomation && draggingParam != nullptr)
+        {
+            drawAutomationTo (e.getPosition());
+            return;
+        }
+
         if (automationGestureActive && draggingParam != nullptr && draggingPointIdx >= 0)
         {
             auto& curve = draggingParam->getCurve();
@@ -5042,7 +5525,7 @@ public:
         }
         if (dragging && dragSourceTrack != nullptr)
         {
-            int virtualY = e.y - kRulerH + scrollY;
+            int virtualY = e.y - rulerH() + scrollY;
             auto rows = getVisibleRows();
 
             dropInsertBeforeRowIdx = rows.size();  // default: after all rows
@@ -5099,11 +5582,11 @@ public:
                 if (rows.isEmpty())
                     dropPreviewY = laneTop();
                 else if (dropInsertBeforeRowIdx == 0)
-                    dropPreviewY = kRulerH + rows[0].y - scrollY;
+                    dropPreviewY = rulerH() + rows[0].y - scrollY;
                 else if (dropInsertBeforeRowIdx >= rows.size())
-                    dropPreviewY = kRulerH + rows.getLast().y + rows.getLast().height - scrollY;
+                    dropPreviewY = rulerH() + rows.getLast().y + rows.getLast().height - scrollY;
                 else
-                    dropPreviewY = kRulerH + rows[dropInsertBeforeRowIdx].y - scrollY;
+                    dropPreviewY = rulerH() + rows[dropInsertBeforeRowIdx].y - scrollY;
             }
             else
             {
@@ -5113,10 +5596,25 @@ public:
             repaint();
             return;
         }
+        if (dragMode == DragMode::loopMove)
+        {
+            if (! e.mouseWasDraggedSinceMouseDown())
+                return;
+            // As long in beats as it was, so it stays on the grid across tempo changes.
+            auto& ts = audioEngine.getEdit().tempoSequence;
+            auto& transport = audioEngine.getEdit().getTransport();
+            const auto range = transport.getLoopRange();
+            const auto beats = ts.toBeats (range.getEnd()) - ts.toBeats (range.getStart());
+            const auto start = tracktion::TimePosition::fromSeconds (juce::jmax (0.0, snapTime (juce::jmax (0.0, xToTime ((float) e.x) - loopGrabOffset))));
+            transport.setLoopRange ({ start, ts.toTime (ts.toBeats (start) + beats) });
+            repaint();
+            return;
+        }
+
         if (dragMode == DragMode::loopStart || dragMode == DragMode::loopEnd)
         {
             auto& transport = audioEngine.getEdit().getTransport();
-            double t = xToTime ((float) e.x);
+            double t = juce::jmax (0.0, xToTime ((float) e.x));
             if (snapEnabled) {
                 auto& ts = audioEngine.getEdit().tempoSequence;
                 auto b = ts.toBeats (tracktion::TimePosition::fromSeconds (t));
@@ -5128,6 +5626,14 @@ public:
                 transport.setLoopRange ({ tracktion::TimePosition::fromSeconds (juce::jmin (t, range.getEnd().inSeconds() - 0.1)), range.getEnd() });
             else
                 transport.setLoopRange ({ range.getStart(), tracktion::TimePosition::fromSeconds (juce::jmax (t, range.getStart().inSeconds() + 0.1)) });
+            repaint();
+            return;
+        }
+
+        if (dragMode == DragMode::chordEdge)
+        {
+            if (auto* chord = audioEngine.findChord (draggingChord))
+                audioEngine.setChordStart (*chord, snapTime (juce::jmax (0.0, xToTime ((float) e.x))));
             repaint();
             return;
         }
@@ -5360,6 +5866,12 @@ public:
                     newEnd = ts.toTime (tracktion::BeatPosition::fromBeats (snappedBeats)).inSeconds();
                 }
                 double newLen = juce::jmax(0.01, newEnd - start.inSeconds());
+                if (drawingClip)
+                {
+                    // Never shorter than the step it began with.
+                    auto& ts = audioEngine.getEdit().tempoSequence;
+                    newLen = juce::jmax (newLen, (ts.toTime (ts.toBeats (start) + tracktion::BeatDuration::fromBeats (drawStep())) - start).inSeconds());
+                }
                 selectedClip->setLength(tracktion::TimeDuration::fromSeconds(newLen), true);
             }
 
@@ -5420,9 +5932,12 @@ public:
             return;
         }
 
+        toolGesture = false;
+
         if (automationGestureActive)
         {
             automationGestureActive = false;
+            drawingAutomation = false;
             draggingParam    = nullptr;
             draggingPointIdx = -1;
             repaint();
@@ -5494,9 +6009,9 @@ public:
 
         if (selectedClip && dragMode == DragMode::move)
         {
-            if (e.x >= kHeaderWidth && e.y >= kRulerH && e.y < laneBottom())
+            if (e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom())
             {
-                const int targetY = e.y - kRulerH + scrollY;
+                const int targetY = e.y - rulerH() + scrollY;
                 auto rows = getVisibleRows();
                 for (auto& row : rows)
                 {
@@ -5512,12 +6027,28 @@ public:
                 }
             }
 
-            // The automation under the clip goes where the clip went.
+            // The automation under the clip goes where the clip went. Rippling
+            // to the right, the later clips make room for it first.
             auto* endTrack = selectedClip->getTrack();
+            const bool later = endTrack == clipMoveStartTrack.get()
+                                && selectedClip->getPosition().getStart() > clipMoveStartRange.getStart();
+            if (later)
+                rippleAfterMove (*selectedClip, clipMoveStartTrack.get(), clipMoveStartRange);
             if (clipMoveStartTrack != nullptr && endTrack != nullptr && audioEngine.isAutomationFollowingClips())
                 audioEngine.moveClipAutomation (*clipMoveStartTrack, clipMoveStartRange, *endTrack,
                                                 selectedClip->getPosition().getStart() - clipMoveStartRange.getStart());
+            if (! later)
+                rippleAfterMove (*selectedClip, clipMoveStartTrack.get(), clipMoveStartRange);
         }
+        else if (selectedClip && drawingClip)
+        {
+            finishDrawingClip (e.x);
+        }
+        else if (selectedClip && (dragMode == DragMode::trimLeft || dragMode == DragMode::trimRight))
+        {
+            rippleAfterTrim (*selectedClip, clipMoveStartRange);
+        }
+        drawingClip = false;
         clipMoveStartTrack = nullptr;
 
         // Auto-crossfade any overlaps created by move/trim operations.
@@ -5557,8 +6088,21 @@ public:
             return;
         }
 
-        if (e.y < kRulerH)
+        if (e.y < rulerH())
         {
+            if (getLoopPartAt (e.getPosition()) != DragMode::none)
+            {
+                if (onToggleLoop) onToggleLoop();
+                repaint (0, 0, getWidth(), rulerH());
+                return;
+            }
+
+            if (chordLaneArea().contains (e.getPosition()))
+            {
+                editOrAddChordAt (e.getPosition());
+                return;
+            }
+
             if (tempoLaneArea().contains (e.getPosition()))
             {
                 if (const int labelIndex = getTempoBpmLabelAt (e.getPosition()); labelIndex >= 0)
@@ -5606,13 +6150,13 @@ public:
 
         if (e.x < kHeaderWidth)
         {
-            const int targetY = e.y - kRulerH + scrollY;
+            const int targetY = e.y - rulerH() + scrollY;
             auto rows = getVisibleRows();
             for (auto& row : rows)
             {
                 if (targetY >= row.y && targetY < row.y + row.height)
                 {
-                    const int top = kRulerH + row.y - scrollY;
+                    const int top = rulerH() + row.y - scrollY;
                     const auto hl = getHeaderLayout (top, getLaneHeight (row.track), row.indent);
                     const auto p = e.getPosition();
                     for (auto b : { hl.chevron, hl.submixBadge, hl.m, hl.s, hl.r, hl.a, hl.fx, hl.mode })
@@ -5627,7 +6171,7 @@ public:
 
                     trackBeingRenamed = row.track;
                     trackNameEditor.setText (trackBeingRenamed->getName(), false);
-                    const int rowTop = kRulerH + row.y - scrollY;
+                    const int rowTop = rulerH() + row.y - scrollY;
                     const int laneH = getLaneHeight (row.track);
                     if (laneH < kMinTrackH)
                         trackNameEditor.setBounds (getHeaderLayout (rowTop, laneH, row.indent).name.withX (8).expanded (0, 2));
@@ -5642,7 +6186,7 @@ public:
             return;
         }
 
-        const int targetY = e.y - kRulerH + scrollY;
+        const int targetY = e.y - rulerH() + scrollY;
         auto rows = getVisibleRows();
         for (int rIdx = 0; rIdx < rows.size(); ++rIdx)
         {
@@ -5765,7 +6309,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
         // Zoom over the ruler, or with Ctrl held (Cmd on macOS).
-        if ((e.y < kRulerH && e.x >= kHeaderWidth) || e.mods.isCommandDown())
+        if ((e.y < rulerH() && e.x >= kHeaderWidth) || e.mods.isCommandDown())
         {
             zoomAround ((float) e.x, 1.0 + wheel.deltaY * 0.1);
             return;
@@ -5889,8 +6433,8 @@ private:
 
     tracktion::Clip* getClipAt(juce::Point<int> p)
     {
-        if (p.x < kHeaderWidth || p.y < kRulerH || p.y >= laneBottom()) return nullptr;
-        const int targetY = p.y - kRulerH + scrollY;
+        if (p.x < kHeaderWidth || p.y < rulerH() || p.y >= laneBottom()) return nullptr;
+        const int targetY = p.y - rulerH() + scrollY;
         auto rows = getVisibleRows();
         for (int rIdx = 0; rIdx < rows.size(); ++rIdx)
         {
@@ -5932,6 +6476,9 @@ private:
     float automationDragStartVal = 0.0f;
     int   automationDragStartY   = 0;
     bool automationGestureActive = false;
+    bool toolGesture = false, muteToolState = false;   // Erase or Mute, dragging over clips
+    bool drawingClip = false, drawingAutomation = false;
+    int  drawLastX = 0;
     tracktion::EditItemID draggingGainEnvClipID;
     int   draggingGainEnvPointIdx = -1;
     float gainEnvDragStartDb      = 0.0f;
@@ -6103,6 +6650,7 @@ private:
 
     struct WaveformCacheEntry {
         std::map<int, juce::Image> tiles;      // tile index -> image
+        juce::Colour  colour;                  // the track's, baked into the tiles
         double        pxPerSec      = 0.0;
         double        offset        = 0.0;     // clip offset into the source, seconds
         double        clipLen       = 0.0;
@@ -6121,6 +6669,11 @@ private:
 
     // -- Private helpers ------------------------------------------------------
 
+    static juce::Colour waveBackground (juce::Colour track)
+    {
+        return Theme::bgBase.interpolatedWith (track, 0.24f);
+    }
+
     void updateFileDragState (int x, int y)
     {
         // Time position (snapped to beat grid if snap is on)
@@ -6135,7 +6688,7 @@ private:
         fileDragSnappedTime = juce::jmax (0.0, rawTime);
 
         // Which track row is under the cursor?
-        const int virtualY = y - kRulerH + scrollY;
+        const int virtualY = y - rulerH() + scrollY;
         auto rows = getVisibleRows();
         fileDragTargetRowIdx = -1;
         for (int i = 0; i < rows.size(); ++i)
@@ -6168,12 +6721,12 @@ private:
     void updatePluginDragTarget (int x, int y)
     {
         // Anywhere on a track's row: its header or its clips.
-        if (x < 0 || y < kRulerH || y >= laneBottom())
+        if (x < 0 || y < rulerH() || y >= laneBottom())
         {
             pluginDragTargetRow = -1;
             return;
         }
-        const int virtualY = y - kRulerH + scrollY;
+        const int virtualY = y - rulerH() + scrollY;
         auto rows = getVisibleRows();
         pluginDragTargetRow = -1;
         for (int i = 0; i < rows.size(); ++i)

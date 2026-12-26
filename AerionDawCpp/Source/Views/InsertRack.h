@@ -19,6 +19,7 @@
 // shown, so a slot is either shown whole or not at all.
 
 #include "ViewShared.h"
+#include "../UI/PanelWindow.h"
 #include <map>
 #include <set>
 
@@ -855,9 +856,7 @@ private:
     void updateTrackColour (tracktion::Track* track)
     {
         if (track != nullptr)
-            trackColour = track == audioEngine.getMasterTrack()
-                            ? Theme::meterRed
-                            : Theme::colourForTrack (juce::jmax (0, audioEngine.getMixerTracks().indexOf (track)));
+            trackColour = audioEngine.getTrackColour (track);
     }
 
     void scrollBarMoved (juce::ScrollBar*, double start) override
@@ -1877,53 +1876,23 @@ private:
 //==============================================================================
 /** The plugin overview on its own: the chosen track's inserts in a window
     the user sizes; resizable plugins follow the window's size. */
-class PluginOverviewWindow : public juce::DocumentWindow
+class PluginOverviewWindow : public Aerion::PanelWindow
 {
 public:
-    static constexpr const char* kBoundsSettingKey = "pluginOverview.bounds";
-
-    PluginOverviewWindow (AudioEngineManager& ae, std::function<void()> onClosed)
-        : DocumentWindow ("Plugin Overview", Theme::bgBase, DocumentWindow::closeButton),
-          audioEngine (ae),
-          closed (std::move (onClosed)),
+    explicit PluginOverviewWindow (AudioEngineManager& ae)
+        : PanelWindow ("Plugin Overview", ae.getUserSettings(), "pluginOverview.bounds"),
           rack (std::make_unique<InsertRack> (ae, true))
     {
-        setUsingNativeTitleBar (false);
-        setTitleBarHeight (28);
-        setColour (DocumentWindow::textColourId, Theme::textMain);
         setContentNonOwned (rack.get(), false);
-        setResizable (true, false);
-        setResizeLimits (InsertRack::kMinW, InsertRack::kPreferredH + 28, 4000, 3000);
-
-        juce::Rectangle<int> saved;
-        if (auto* s = audioEngine.getUserSettings())
-            saved = juce::Rectangle<int>::fromString (s->getValue (kBoundsSettingKey));
-
-        if (saved.getWidth() >= InsertRack::kMinW && juce::Desktop::getInstance().getDisplays().getDisplayForRect (saved) != nullptr)
-            setBounds (saved);
-        else
-            centreWithSize (900, 560);
-
-        setVisible (true);
+        setResizeLimits (InsertRack::kMinW, InsertRack::kPreferredH + kTitleBarH, 8000, 6000);
+        place (900, 560);
     }
 
-    ~PluginOverviewWindow() override
-    {
-        if (auto* s = audioEngine.getUserSettings())
-            s->setValue (kBoundsSettingKey, getBounds().toString());
-        clearContentComponent();
-    }
+    ~PluginOverviewWindow() override   { clearContentComponent(); }
 
     InsertRack& getRack() noexcept   { return *rack; }
 
-    void closeButtonPressed() override
-    {
-        if (closed) closed();   // the owner deletes this window
-    }
-
 private:
-    AudioEngineManager& audioEngine;
-    std::function<void()> closed;
     std::unique_ptr<InsertRack> rack;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginOverviewWindow)

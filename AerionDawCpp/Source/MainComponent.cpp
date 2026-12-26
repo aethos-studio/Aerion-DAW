@@ -86,7 +86,7 @@ MainComponent::MainComponent()
     {
         if (insertBarDetached && pluginOverviewWindow != nullptr)
         {
-            if (shown) pluginOverviewWindow->toFront (true);
+            if (shown) pluginOverviewWindow->bringForward();
             else       dockInsertBar (false);
             return;
         }
@@ -156,8 +156,22 @@ MainComponent::MainComponent()
         projectData.getProjectTree().setProperty (IDs::snapEnabled, ! (bool)projectData.getProjectTree().getProperty (IDs::snapEnabled), nullptr);
     };
 
-    toolbar.onSnapIntervalChanged = [this] (double interval) {
-        projectData.getProjectTree().setProperty (IDs::snapInterval, interval, nullptr);
+    toolbar.onSnapIntervalChanged = [this] (double interval) { setGrid (interval, false); };
+    toolbar.onAdaptiveGridChosen  = [this] { setGrid (0.0, true); };
+    toolbar.onQuantizeIntervalChanged = [this] (double interval)
+    {
+        projectData.getProjectTree().setProperty (IDs::quantizeInterval, interval, nullptr);
+    };
+    toolbar.onQuantize         = [this] { quantizeSelection(); };
+    toolbar.onUndo             = [this] { audioEngine.undo(); };
+    toolbar.onRedo             = [this] { audioEngine.redo(); };
+    toolbar.onToggleRipple     = [this] { toggleRippleEdit(); };
+    toolbar.onToggleAutomation = [this] { timeline.toggleAllAutomation(); };
+    toolbar.onZoomToProject    = [this] { timeline.fitProject(); };
+    toolbar.onZoomToLoop       = [this]
+    {
+        if (! timeline.zoomToLoopRange())
+            showHintFor ("NO LOOP RANGE", "Alt-click the ruler and drag to make a loop range first.");
     };
 
     toolbar.onToggleAutoCrossfade = [this]
@@ -179,9 +193,7 @@ MainComponent::MainComponent()
         juce::CallOutBox::launchAsynchronously (std::move (popup), bounds, this);
     };
 
-    toolbar.onToolChanged = [this] (EditTool t) {
-        timeline.activeTool = t;
-    };
+    toolbar.onToolChanged = [this] (EditTool t) { setActiveTool (t); };
 
     toolbar.onPunchChanged   = [this] (bool on)   { audioEngine.setPunchEnabled (on); };
     toolbar.onPdcChanged     = [this] (bool on)   { audioEngine.setLatencyCompensationEnabled (on); };
@@ -221,6 +233,7 @@ MainComponent::MainComponent()
     audioEngine.onMidiLearnChanged = [this]
     {
         toolbar.midiLearnOn = audioEngine.isMidiLearnActive();
+        toolbar.resized();   // its pill and the notices share the room
         toolbar.repaint();
         syncMenuBarState();
         mixer.repaint();
@@ -263,7 +276,7 @@ MainComponent::MainComponent()
     {
         auto doOpen = [this, f]()
         {
-            closeEmbeddedPianoRoll();
+            closeAllPianoRolls();
             timeline.clearSelectedClip();
             detachFromObservedEditState();
             audioEngine.loadProject (f, &projectData);
@@ -342,9 +355,8 @@ MainComponent::MainComponent()
         projectData.getProjectTree().setProperty (IDs::snapEnabled,
             ! (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled), nullptr);
     };
-    menuBar.onSnapIntervalChanged = [this] (double v) {
-        projectData.getProjectTree().setProperty (IDs::snapInterval, v, nullptr);
-    };
+    menuBar.onSnapIntervalChanged = [this] (double v) { setGrid (v, false); };
+    menuBar.onAdaptiveGridChosen  = [this] { setGrid (0.0, true); };
     menuBar.onCountInChanged = [this] (int bars) {
         audioEngine.setCountInMode (bars);
         syncToolbarFromEngine();
@@ -376,68 +388,10 @@ MainComponent::MainComponent()
         if (! sel.isEmpty()) { audioEngine.toggleTrackSolo (sel[0]); timeline.repaint(); }
     };
 
-    menuBar.onNudgeLeft  = [this] {
-        if (auto* clip = timeline.selectedClip)
-        {
-            if (isClipTrackFrozenOrFreezing (audioEngine, clip))
-                return;
-
-            double iv = (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled)
-                        ? (double) projectData.getProjectTree().getProperty (IDs::snapInterval) : 0.1;
-            auto& ts = audioEngine.getEdit().tempoSequence;
-            auto b = ts.toBeats (clip->getPosition().getStart());
-            clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, b.inBeats() - iv))), false, true);
-            timeline.repaint();
-        }
-    };
-    menuBar.onNudgeRight = [this] {
-        if (auto* clip = timeline.selectedClip)
-        {
-            if (isClipTrackFrozenOrFreezing (audioEngine, clip))
-                return;
-
-            double iv = (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled)
-                        ? (double) projectData.getProjectTree().getProperty (IDs::snapInterval) : 0.1;
-            auto& ts = audioEngine.getEdit().tempoSequence;
-            auto b = ts.toBeats (clip->getPosition().getStart());
-            clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (b.inBeats() + iv)), false, true);
-            timeline.repaint();
-        }
-    };
-    menuBar.onTrimLeft   = [this] {
-        if (auto* clip = timeline.selectedClip)
-        {
-            if (isClipTrackFrozenOrFreezing (audioEngine, clip))
-                return;
-
-            double iv = (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled)
-                        ? (double) projectData.getProjectTree().getProperty (IDs::snapInterval) : 0.1;
-            auto& ts  = audioEngine.getEdit().tempoSequence;
-            auto start = clip->getPosition().getStart();
-            auto bStart = ts.toBeats (start);
-            auto bEnd   = ts.toBeats (clip->getPosition().getEnd());
-            auto newEnd = tracktion::BeatPosition::fromBeats (juce::jmax (bStart.inBeats() + 0.01, bEnd.inBeats() - iv));
-            clip->setLength (ts.toTime (newEnd) - start, true);
-            timeline.repaint();
-        }
-    };
-    menuBar.onTrimRight  = [this] {
-        if (auto* clip = timeline.selectedClip)
-        {
-            if (isClipTrackFrozenOrFreezing (audioEngine, clip))
-                return;
-
-            double iv = (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled)
-                        ? (double) projectData.getProjectTree().getProperty (IDs::snapInterval) : 0.1;
-            auto& ts  = audioEngine.getEdit().tempoSequence;
-            auto start = clip->getPosition().getStart();
-            auto bStart = ts.toBeats (start);
-            auto bEnd   = ts.toBeats (clip->getPosition().getEnd());
-            auto newEnd = tracktion::BeatPosition::fromBeats (juce::jmax (bStart.inBeats() + 0.01, bEnd.inBeats() + iv));
-            clip->setLength (ts.toTime (newEnd) - start, true);
-            timeline.repaint();
-        }
-    };
+    menuBar.onNudgeLeft  = [this] { nudgeOrTrimClip (false, -1.0); };
+    menuBar.onNudgeRight = [this] { nudgeOrTrimClip (false,  1.0); };
+    menuBar.onTrimLeft   = [this] { nudgeOrTrimClip (true,  -1.0); };
+    menuBar.onTrimRight  = [this] { nudgeOrTrimClip (true,   1.0); };
     menuBar.onDeleteEvent = [this] {
         timeline.deleteSelectedClips();
         syncMenuBarState();
@@ -496,6 +450,7 @@ MainComponent::MainComponent()
         else if (id == "view.zoomToLoop")      timeline.zoomToLoopRange();
     };
     menuBar.onToggleLoop  = [this] { audioEngine.toggleLoop(); transport.repaint(); };
+    timeline.onToggleLoop = [this] { audioEngine.toggleLoop(); transport.repaint(); syncMenuBarState(); };
     menuBar.onTogglePunch = [this] {
         audioEngine.setPunchEnabled (! audioEngine.isPunchEnabled());
         syncToolbarFromEngine();
@@ -766,7 +721,7 @@ MainComponent::MainComponent()
             {
                 if (restore)
                 {
-                    closeEmbeddedPianoRoll();
+                    closeAllPianoRolls();
                     timeline.clearSelectedClip();
                     detachFromObservedEditState();
                     audioEngine.loadProject(audioEngine.getRecoveryFile(), &projectData);
@@ -836,7 +791,7 @@ MainComponent::MainComponent()
     tabInserts.onClick = [this]
     {
         if (insertBarDetached && pluginOverviewWindow != nullptr)
-            pluginOverviewWindow->toFront (true);   // detached: bring its window forward
+            pluginOverviewWindow->bringForward();   // detached: bring its window forward
         else
             setInsertBarShown (! insertBarShown);
     };
@@ -844,6 +799,13 @@ MainComponent::MainComponent()
     // The shown tab clicked again folds the panel away, leaving the insert bar.
     auto showPanel = [this] (BottomPanel panel)
     {
+        // The Mixer in its own window: its tab brings that forward.
+        if (panel == BottomPanel::Mixer && mixerWindow != nullptr)
+        {
+            bringMixerWindowForward();
+            return;
+        }
+
         bottomPanelCollapsed = bottomPanel == panel && ! bottomPanelCollapsed;
         bottomPanel = panel;
         resized();
@@ -876,6 +838,13 @@ MainComponent::MainComponent()
     // MIDI clip double-click callback for embedded editor
     timeline.onMidiClipDoubleClicked = [this] (tracktion::MidiClip& clip)
     {
+        // Already open in its own window: bring that forward.
+        if (auto* window = findPianoRollWindow (clip))
+        {
+            window->bringForward();
+            return;
+        }
+
         // Same clip already embedded — just switch to it
         if (embeddedPianoRoll != nullptr && embeddedClip == &clip)
         {
@@ -898,20 +867,20 @@ MainComponent::MainComponent()
         // Defer destruction via callAsync: the callback fires from inside the
         // editor's own button-click handler, so we must not destroy the editor
         // synchronously while it is still on the call stack.
-        embeddedPianoRoll->onDetachRequested = [this] {
-            auto* clipPtr = embeddedClip;
-            juce::MessageManager::callAsync ([this, clipPtr]
+        embeddedPianoRoll->setDetachHandler ([this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
             {
-                closeEmbeddedPianoRoll();
-                bottomPanel = BottomPanel::Mixer;
-                resized();
-                if (clipPtr != nullptr)
-                {
-                    auto* win = new PianoRollWindow (*clipPtr, audioEngine.getEdit(), projectData, audioEngine);
-                    (void) win;
-                }
+                // The clip may have been deleted, and the editor with it, since the click.
+                if (safe == nullptr || safe->embeddedPianoRoll == nullptr || safe->embeddedClip == nullptr)
+                    return;
+                auto& clipToShow = *safe->embeddedClip;
+                safe->openPianoRollWindow (clipToShow);
+                safe->closeEmbeddedPianoRoll();
+                safe->bottomPanel = BottomPanel::Mixer;
+                safe->resized();
             });
-        };
+        });
 
         bottomPanel = BottomPanel::PianoRoll;
         resized();
@@ -960,7 +929,8 @@ MainComponent::~MainComponent()
     convertToMidiDialog = nullptr;
     loudnessWindow = nullptr;
     pluginOverviewWindow = nullptr;
-    closeEmbeddedPianoRoll();
+    closeAllPianoRolls();
+    mixerWindow = nullptr;
     detachFromObservedEditState();
     projectData.getProjectTree().removeListener (this);
     audioEngine.removeListener (this);
@@ -1026,39 +996,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     const bool nudgeR = km.matches ("clip.nudgeRight", key);
     const bool trimL  = km.matches ("clip.trimLeft",   key);
     const bool trimR  = km.matches ("clip.trimRight",  key);
-    if (nudgeL || nudgeR || trimL || trimR)
+    if ((nudgeL || nudgeR || trimL || trimR) && timeline.selectedClip != nullptr)
     {
-        if (auto* clip = timeline.selectedClip)
-        {
-            if (isClipTrackFrozenOrFreezing (audioEngine, clip))
-                return true;
-
-            double interval = projectData.getProjectTree().getProperty (IDs::snapInterval);
-            if (! (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled))
-                interval = 0.1; // small nudge if snap is off
-
-            double delta = (nudgeL || trimL) ? -interval : interval;
-
-            auto& ts = audioEngine.getEdit().tempoSequence;
-            if (trimL || trimR)
-            {
-                // Nudge length (trim right)
-                auto start = clip->getPosition().getStart();
-                auto end = clip->getPosition().getEnd();
-                auto bStart = ts.toBeats (start);
-                auto bEnd = ts.toBeats (end);
-                auto newBEnd = tracktion::BeatPosition::fromBeats (juce::jmax (bStart.inBeats() + 0.01, bEnd.inBeats() + delta));
-                clip->setLength (ts.toTime (newBEnd) - start, true);
-            }
-            else
-            {
-                // Nudge position
-                auto b = ts.toBeats (clip->getPosition().getStart());
-                clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, b.inBeats() + delta))), false, true);
-            }
-            timeline.repaint();
-            return true;
-        }
+        nudgeOrTrimClip (trimL || trimR, nudgeL || trimL ? -1.0 : 1.0);
+        return true;
     }
 
     if (km.matches ("transport.follow", key)) { setFollowPlayback (! timeline.isFollowingPlayback()); return true; }
@@ -1080,6 +1021,12 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
     if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
     if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
     if (km.matches ("tool.comp",   key)) { setActiveTool (EditTool::comp);   return true; }
+    if (km.matches ("tool.draw",   key)) { setActiveTool (EditTool::draw);   return true; }
+    if (km.matches ("tool.erase",  key)) { setActiveTool (EditTool::erase);  return true; }
+    if (km.matches ("tool.mute",   key)) { setActiveTool (EditTool::mute);   return true; }
+    if (km.matches ("edit.ripple", key))     { toggleRippleEdit();  return true; }
+    if (km.matches ("clip.quantize", key))   { quantizeSelection(); return true; }
+    if (km.matches ("view.automation", key)) { timeline.toggleAllAutomation(); return true; }
 
     for (auto& zoom : DAWMenuBar::kZoomActions)
         if (km.matches (zoom.id, key)) { menuBar.onViewAction (zoom.id); return true; }
@@ -1153,7 +1100,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
 
 void MainComponent::doCreateNewProject()
 {
-    closeEmbeddedPianoRoll();
+    closeAllPianoRolls();
     timeline.clearSelectedClip();
     detachFromObservedEditState();
     audioEngine.createNewProject();
@@ -1202,7 +1149,7 @@ void MainComponent::openTemplate (const juce::File& templateFile)
     if (! templateFile.existsAsFile())
         return;
 
-    closeEmbeddedPianoRoll();
+    closeAllPianoRolls();
     timeline.clearSelectedClip();
     detachFromObservedEditState();
     audioEngine.loadProject (templateFile, &projectData);
@@ -1522,12 +1469,13 @@ void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& re
         for (const auto& c : result.placedChords)
             markers.push_back ({ c.start, c.end, c.name });
         const int written = audioEngine.writeChordMarkers (clip->getEditTimeRange(), markers);
+        timeline.syncChordLane();
         timeline.repaint();
 
-        // Zoomed out, the names do not fit and only the tabs show: say what happened.
-        const auto text = "CHORDS: " + juce::String (written) + (written == 1 ? " MARKER" : " MARKERS");
-        toolbar.setHint (text, "Detect Chords wrote " + juce::String (written) + " chord markers in the top row of the ruler. "
-                               "Zoom in to read every name. Click to hide this.",
+        // Zoomed out, the names may not fit their blocks: say what happened.
+        const auto text = juce::String (written) + (written == 1 ? " CHORD ADDED" : " CHORDS ADDED");
+        toolbar.setHint (text, "The chords are in the CHORDS lane under the ruler. Zoom in to read every name. "
+                               "Double-click a chord to rename it. Click to hide this.",
                          [] {});
         juce::Timer::callAfterDelay (8000, [safe = juce::Component::SafePointer<MainComponent> (this), text]
         {
@@ -1730,15 +1678,10 @@ void MainComponent::showPluginOverview()
         // The docked bar hides first, so each plugin's window moves to the new one.
         resized();
 
-        pluginOverviewWindow = std::make_unique<PluginOverviewWindow> (audioEngine, [this]
-        {
-            // Closed: back to how the bar was before it was detached.
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
-            {
-                if (safe != nullptr)
-                    safe->dockInsertBar (safe->insertBarShownBeforeDetach);
-            });
-        });
+        pluginOverviewWindow = std::make_unique<PluginOverviewWindow> (audioEngine);
+        // Closed: back to how the bar was before it was detached.
+        pluginOverviewWindow->onClose = [this] { dockInsertBar (insertBarShownBeforeDetach); };
+        pluginOverviewWindow->onUnhandledKey = [this] (const juce::KeyPress& key) { return keyPressedInPanelWindow (key); };
         pluginOverviewWindow->getRack().onDock = [this]
         {
             juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
@@ -1750,7 +1693,7 @@ void MainComponent::showPluginOverview()
     }
 
     pluginOverviewWindow->getRack().setTrack (inspector.selectedTrack);
-    pluginOverviewWindow->toFront (true);
+    pluginOverviewWindow->bringForward();
 }
 
 void MainComponent::dockInsertBar (bool show)
@@ -2007,6 +1950,7 @@ void MainComponent::detachFromObservedEditState()
 void MainComponent::attachToCurrentEditState()
 {
     detachFromObservedEditState();
+    audioEngine.assignMissingTrackColours();   // projects from before tracks had colours
     observedEditState = audioEngine.getEdit().state;
     observedEditState.addListener (this);
     loadInsertBarHeight();
@@ -2033,6 +1977,7 @@ void MainComponent::syncInspectorToTrack (tracktion::Track* track)
 
     // The insert bar and the Plugin Overview window follow the selected track.
     insertBar.setTrack (track);
+    mixer.setSelectedTrack (track);
     if (pluginOverviewWindow != nullptr)
         pluginOverviewWindow->getRack().setTrack (track);
     transport.repaint();
@@ -2065,6 +2010,99 @@ void MainComponent::setActiveTool (EditTool tool)
     timeline.activeTool = tool;
     toolbar.repaint();
     timeline.repaint();
+}
+
+void MainComponent::setGrid (double interval, bool adaptive)
+{
+    auto& tree = projectData.getProjectTree();
+    tree.setProperty (IDs::snapAdaptive, adaptive, nullptr);
+    if (adaptive)
+        timeline.syncAdaptiveGrid();
+    else
+        tree.setProperty (IDs::snapInterval, interval, nullptr);
+    syncMenuBarState();
+}
+
+void MainComponent::toggleRippleEdit()
+{
+    timeline.rippleEdit = ! timeline.rippleEdit;
+    toolbar.setRippleEdit (timeline.rippleEdit);
+}
+
+/** Moves the selected clip by a grid step, or its end when `trim` is set. */
+void MainComponent::nudgeOrTrimClip (bool trim, double direction)
+{
+    auto* clip = timeline.selectedClip;
+    if (clip == nullptr || isClipTrackFrozenOrFreezing (audioEngine, clip))
+        return;
+
+    auto& tree = projectData.getProjectTree();
+    const double delta = direction * ((bool) tree.getProperty (IDs::snapEnabled)
+                                          ? (double) tree.getProperty (IDs::snapInterval) : 0.1);   // small steps with snap off
+    auto& ts = audioEngine.getEdit().tempoSequence;
+    const auto before = clip->getPosition().time;
+    const double start = ts.toBeats (before.getStart()).inBeats();
+    const double end   = ts.toBeats (before.getEnd()).inBeats();
+
+    if (trim)
+    {
+        clip->setLength (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (start + 0.01, end + delta))) - before.getStart(), true);
+        timeline.rippleAfterTrim (*clip, before);
+    }
+    else
+    {
+        clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, start + delta))), false, true);
+        timeline.rippleAfterMove (*clip, clip->getTrack(), before);
+    }
+    timeline.repaint();
+}
+
+/** The toolbar's Quantize: the notes selected in an open Piano Roll, or else
+    all notes of the selected MIDI clips. */
+void MainComponent::quantizeSelection()
+{
+    auto& tree = projectData.getProjectTree();
+    const double chosen = tree.getProperty (IDs::quantizeInterval, 0.0);
+
+    auto tryEditor = [&] (PianoRollEditor* editor)
+    {
+        if (editor == nullptr || ! editor->isShowing() || ! editor->hasSelectedNotes())
+            return false;
+        editor->quantizeStarts (chosen > 0.0 ? chosen : editor->getSnapInterval());
+        return true;
+    };
+    for (auto& window : pianoRollWindows)
+        if (window != nullptr && window->isActiveWindow() && tryEditor (window->getEditor()))
+            return;
+    if (tryEditor (embeddedPianoRoll.get()))
+        return;
+    for (auto& window : pianoRollWindows)
+        if (window != nullptr && tryEditor (window->getEditor()))
+            return;
+
+    juce::Array<tracktion::Clip*> clips;
+    for (auto* clip : timeline.getSelectedClips())
+        if (! isClipTrackFrozenOrFreezing (audioEngine, clip))
+            clips.add (clip);
+    const double step  = chosen > 0.0 ? chosen : (double) tree.getProperty (IDs::snapInterval, 1.0);
+    const int    notes = audioEngine.quantizeMidiClips (clips, step);
+    timeline.repaint();
+    if (notes > 0)
+        showHintFor (juce::String (notes) + (notes == 1 ? " NOTE" : " NOTES") + " QUANTIZED TO " + Aerion::Grid::nameOf (step).toUpperCase(),
+                     "Undo puts them back. Click to hide this.");
+    else
+        showHintFor ("NOTHING TO QUANTIZE", "Select notes in the Piano Roll, or a MIDI clip in the Timeline, first.");
+}
+
+/** A notice in the toolbar that goes away by itself. */
+void MainComponent::showHintFor (const juce::String& text, const juce::String& tooltip)
+{
+    toolbar.setHint (text, tooltip, [] {});
+    juce::Timer::callAfterDelay (5000, [safe = juce::Component::SafePointer<MainComponent> (this), text]
+    {
+        if (safe != nullptr && safe->toolbar.getHint() == text)
+            safe->toolbar.setHint ({}, {}, nullptr);
+    });
 }
 
 void MainComponent::splitClipsAtPlayhead()
@@ -2106,7 +2144,9 @@ void MainComponent::copySelectedClips()
 
 void MainComponent::cutSelectedClips()
 {
-    if (audioEngine.cutClips (timeline.getSelectedClips()))
+    const auto clips = timeline.getSelectedClips();
+    if (timeline.rippleEdit ? audioEngine.copyClips (clips) && timeline.deleteSelectedClips()
+                            : audioEngine.cutClips (clips))
     {
         timeline.clearSelectedClip();
         timeline.repaint();
@@ -2150,7 +2190,8 @@ void MainComponent::duplicateSelectedClips()
 void MainComponent::syncMenuBarState()
 {
     menuBar.snapEnabled      = (bool)   projectData.getProjectTree().getProperty (IDs::snapEnabled);
-    menuBar.snapInterval     = (double) projectData.getProjectTree().getProperty (IDs::snapInterval, 0.25);
+    menuBar.snapInterval     = (double) projectData.getProjectTree().getProperty (IDs::snapInterval, 1.0);
+    menuBar.snapAdaptive     = (bool)   projectData.getProjectTree().getProperty (IDs::snapAdaptive, false);
     menuBar.autoCrossfadeOn  = (bool)   projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true);
     menuBar.autoCrossfadeMaxMs = (int)  projectData.getProjectTree().getProperty (IDs::autoCrossfadeMaxMs, 120);
     menuBar.automationFollowsClipsOn = audioEngine.isAutomationFollowingClips();
@@ -2209,7 +2250,7 @@ void MainComponent::doOpenProjectChooser()
                               auto file = fc.getResult();
                               if (file.existsAsFile())
                               {
-                                  closeEmbeddedPianoRoll();
+                                  closeAllPianoRolls();
                                   timeline.clearSelectedClip();
                                   detachFromObservedEditState();
                                   audioEngine.loadProject (file, &projectData);
@@ -2668,6 +2709,11 @@ void MainComponent::onDisplayFrame (double nowSec)
 
     lastMeterFrameSec = nowSec;
     timeline.updateAutomationRecording();
+    {
+        auto& um = audioEngine.getUndoManager();
+        toolbar.setUndoState (um.canUndo(), um.canRedo(), um.getUndoDescription(), um.getRedoDescription());
+        toolbar.setAutomationShown (timeline.isAnyAutomationShown());
+    }
 
     // Keep meters running briefly after the transport stops so they fall back
     // to silence instead of freezing at their last level.
@@ -2738,7 +2784,7 @@ void MainComponent::resized()
 
     // On macOS the menus are in the system menu bar (see the constructor).
     menuBar.setBounds  (bounds.removeFromTop (menuBar.inMacMenuBar ? 0 : 28));
-    toolbar.setBounds  (bounds.removeFromTop (40));
+    toolbar.setBounds  (bounds.removeFromTop (DAWToolbar::kHeight));
     transport.setBounds(bounds.removeFromBottom (60));
 
     // Inspector (left panel)  -  collapses to zero width, toggle strip stays visible
@@ -2883,32 +2929,39 @@ void MainComponent::resized()
 }
 
 //==============================================================================
-class MainComponent::MixerWindow : public juce::DocumentWindow
+class MainComponent::MixerWindow : public Aerion::PanelWindow
 {
 public:
-    MixerWindow (MainComponent& mc)
-        : DocumentWindow (juce::String ("Mixer") + Theme::productTitleSuffix(), Theme::bgPanel,
-                          juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton),
-          owner (mc)
+    explicit MixerWindow (MainComponent& mc)
+        : PanelWindow (juce::String ("Mixer") + Theme::productTitleSuffix(),
+                       mc.audioEngine.getUserSettings(), "mixer.window")
     {
-        setUsingNativeTitleBar (false);
-        setTitleBarHeight (28);
-        setColour (juce::DocumentWindow::textColourId, Theme::textMain);
-        setResizable (true, true);
         setContentNonOwned (&mc.mixer, false);
-        centreWithSize (1100, 460);
-        setVisible (true);
+        setResizeLimits (420, 260, 8000, 6000);
+        onClose = [&mc] { mc.reattachMixer(); };
+        onUnhandledKey = [&mc] (const juce::KeyPress& key) { return mc.keyPressedInPanelWindow (key); };
+        place (1100, 520);
     }
-
-    void closeButtonPressed() override { owner.reattachMixer(); }
-
-private:
-    MainComponent& owner;
 };
+
+void MainComponent::bringMixerWindowForward()
+{
+    if (mixerWindow != nullptr)
+        mixerWindow->bringForward();
+}
+
+bool MainComponent::keyPressedInPanelWindow (const juce::KeyPress& key)
+{
+    // Delete would act on the clip or track selected in the main window,
+    // which may not even be in sight from here.
+    return ! audioEngine.getKeymap().matches ("clip.delete", key) && keyPressed (key, nullptr);
+}
 
 void MainComponent::detachMixer()
 {
     if (mixerWindow != nullptr) return;
+    if (bottomPanel == BottomPanel::Mixer)
+        bottomPanelCollapsed = false;
     removeChildComponent (&mixer);
     mixer.detached = true;
     mixerWindow = std::make_unique<MixerWindow> (*this);
@@ -3232,6 +3285,16 @@ void MainComponent::valueTreePropertyChanged (juce::ValueTree& v, const juce::Id
         toolbar.snapInterval = v.getProperty (i);
         toolbar.repaint();
     }
+    else if (i == IDs::snapAdaptive)
+    {
+        toolbar.snapAdaptive = (bool) v.getProperty (i);
+        toolbar.repaint();
+    }
+    else if (i == IDs::quantizeInterval)
+    {
+        toolbar.quantizeInterval = v.getProperty (i);
+        toolbar.repaint();
+    }
     else if (i == IDs::autoCrossfadeEnabled)
     {
         toolbar.autoCrossfadeEnabled = (bool) v.getProperty (i);
@@ -3258,6 +3321,8 @@ void MainComponent::valueTreePropertyChanged (juce::ValueTree& v, const juce::Id
         // tracks ProjectData does not mirror.
         if (i == tracktion::IDs::name)
             mixer.repaint();
+        else if (i == tracktion::IDs::colour)
+            trackColoursChanged();
     }
     else if (v.hasType (tracktion::IDs::PLUGIN))
     {
@@ -3315,6 +3380,72 @@ void MainComponent::closeEmbeddedPianoRoll()
     }
 
     embeddedClip = nullptr;
+}
+
+PianoRollWindow* MainComponent::findPianoRollWindow (const tracktion::MidiClip& clip) const
+{
+    for (auto& w : pianoRollWindows)
+        if (w->getClip() == &clip)
+            return w.get();
+    return nullptr;
+}
+
+void MainComponent::openPianoRollWindow (tracktion::MidiClip& clip)
+{
+    if (auto* open = findPianoRollWindow (clip))
+    {
+        open->bringForward();
+        return;
+    }
+
+    auto window = std::make_unique<PianoRollWindow> (clip, audioEngine.getEdit(), projectData, audioEngine);
+    auto* w = window.get();
+    w->onClose = [this, w] { closePianoRollWindow (w, false); };
+    w->onUnhandledKey = [this] (const juce::KeyPress& key) { return keyPressedInPanelWindow (key); };
+    w->getEditor()->setDetachHandler ([this, safeWindow = juce::Component::SafePointer<PianoRollWindow> (w)]
+    {
+        // Later: this runs inside the editor's own button click.
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), safeWindow]
+        {
+            if (safe != nullptr && safeWindow != nullptr)
+                safe->closePianoRollWindow (safeWindow.getComponent(), true);
+        });
+    });
+    pianoRollWindows.push_back (std::move (window));
+}
+
+void MainComponent::closePianoRollWindow (PianoRollWindow* window, bool dock)
+{
+    auto it = std::find_if (pianoRollWindows.begin(), pianoRollWindows.end(),
+                            [window] (auto& w) { return w.get() == window; });
+    if (it == pianoRollWindows.end())
+        return;
+
+    auto* clip = window->getClip();
+    tracktion::Clip::Ptr keepAlive (clip);
+    pianoRollWindows.erase (it);
+
+    if (dock && clip != nullptr && timeline.onMidiClipDoubleClicked)
+    {
+        bottomPanelCollapsed = false;
+        timeline.onMidiClipDoubleClicked (*clip);
+    }
+}
+
+void MainComponent::closeAllPianoRolls()
+{
+    closeEmbeddedPianoRoll();
+    pianoRollWindows.clear();
+}
+
+void MainComponent::trackColoursChanged()
+{
+    timeline.repaint();
+    mixer.repaint();
+    inspector.repaint();
+    insertBar.repaint();
+    if (pluginOverviewWindow != nullptr)
+        pluginOverviewWindow->getRack().repaint();
 }
 
 void MainComponent::valueTreeParentChanged (juce::ValueTree& tree)

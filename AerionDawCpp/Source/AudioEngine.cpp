@@ -532,6 +532,7 @@ AudioEngineManager::AudioEngineManager()
     // message so the main window can show and pump events while the OS loads ASIO/WASAPI.
     setupInitialEdit();
     applyDefaultMidiMappings (nullptr);
+    assignMissingTrackColours();
     markEditSaved();   // the user's default mappings are not an edit
     juce::Logger::writeToLog ("Startup: AudioEngineManager setupInitialEdit completed in "
                               + juce::String (juce::Time::getMillisecondCounterHiRes() - ctorStartMs, 1)
@@ -675,6 +676,85 @@ void AudioEngineManager::releaseEditResources()
 }
 
 //==============================================================================
+// Moves a plugin already in `list` to just before `next`, or behind the last
+// plugin. (PluginList::insertPlugin works out the place before it takes the
+// plugin out, so there a plugin moved down lands one place too far.)
+static void movePluginBefore (te::PluginList& list, te::Plugin& plugin, te::Plugin* next)
+{
+    if (&plugin == next)
+        return;
+
+    const te::Plugin::Ptr keepAlive (&plugin);
+    auto parent = list.state;
+    auto state  = plugin.state;
+    parent.removeChild (state, nullptr);
+
+    int index = -1;
+    if (next != nullptr)
+        index = parent.indexOf (next->state);
+    else
+        for (int i = 0; i < parent.getNumChildren(); ++i)
+            if (parent.getChild (i).hasType (te::IDs::PLUGIN))
+                index = i + 1;
+    parent.addChild (state, index, nullptr);
+}
+
+// The track's fader or meter, whichever comes first: insert devices go before it.
+static te::Plugin* firstFaderPlugin (te::Track& track)
+{
+    for (auto* p : track.pluginList)
+        if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr || dynamic_cast<te::LevelMeterPlugin*> (p) != nullptr
+            || dynamic_cast<te::VCAPlugin*> (p) != nullptr)
+            return p;
+    return nullptr;
+}
+
+// Where Aerion's own EQ, filters and sends start: after an instrument, as they
+// would get silence before it.
+static int indexAfterInstruments (te::Track& track)
+{
+    for (int i = track.pluginList.size(); --i >= 0;)
+        if (track.pluginList[i]->isSynth())
+            return i + 1;
+    return 0;
+}
+
+bool AudioEngineManager::fixPluginOrder (te::Track* track)
+{
+    if (track == nullptr)
+        return false;
+    if (auto* at = dynamic_cast<te::AudioTrack*> (track))
+        if (isTrackFrozen (at) || isTrackFreezing (at))
+            return false;
+
+    auto& list = track->pluginList;
+    bool moved = false;
+
+    if (auto* fader = firstFaderPlugin (*track))
+    {
+        juce::Array<te::Plugin*> late;
+        for (int i = list.indexOf (fader) + 1; i < list.size(); ++i)
+            if (isInsertDevice (list[i]) || list[i]->isSynth())
+                late.add (list[i]);
+        for (auto* p : late)
+            movePluginBefore (list, *p, fader);
+        moved = ! late.isEmpty();
+    }
+
+    const int afterInstruments = indexAfterInstruments (*track);
+    juce::Array<te::Plugin*> early;
+    for (int i = 0; i < afterInstruments; ++i)
+        if (auto* p = list[i])
+            if (dynamic_cast<te::EqualiserPlugin*> (p) != nullptr || dynamic_cast<te::LowPassPlugin*> (p) != nullptr
+                || dynamic_cast<te::AuxSendPlugin*> (p) != nullptr)
+                early.add (p);
+    auto* next = list[afterInstruments];
+    for (auto* p : early)
+        movePluginBefore (list, *p, next);
+
+    return moved || ! early.isEmpty();
+}
+
 static te::EqualiserPlugin* getOrCreateUtilityEQ (te::Track* track, te::Edit& edit)
 {
     if (track == nullptr) return nullptr;
@@ -689,11 +769,7 @@ static te::EqualiserPlugin* getOrCreateUtilityEQ (te::Track* track, te::Edit& ed
         auto p = edit.getPluginCache().createNewPlugin (te::EqualiserPlugin::xmlTypeName, {});
         if (p != nullptr)
         {
-            int index = 0;
-            while (index < track->pluginList.size() && track->pluginList[index]->isSynth())
-                ++index;
-
-            track->pluginList.insertPlugin (p, index, nullptr);
+            track->pluginList.insertPlugin (p, indexAfterInstruments (*track), nullptr);
             return dynamic_cast<te::EqualiserPlugin*> (p.get());
         }
     }
@@ -737,9 +813,7 @@ static te::LowPassPlugin* getOrCreateTrackFilter (te::Track* track, te::Edit& ed
     f->mode = highPass ? "highpass" : "lowpass";
 
     // At the front, after an instrument; the high-pass before the low-pass.
-    int index = 0;
-    while (index < track->pluginList.size() && track->pluginList[index]->isSynth())
-        ++index;
+    int index = indexAfterInstruments (*track);
     if (! highPass && findTrackFilter (track, true) != nullptr)
         index = track->pluginList.indexOf (findTrackFilter (track, true)) + 1;
 
@@ -859,7 +933,7 @@ void AudioEngineManager::addSendToNewBus (te::Track* track)
     {
         send->busNumber = busNum;
         send->setGainDb (-6.0f);
-        track->pluginList.insertPlugin (sendPlug, 0, nullptr);
+        track->pluginList.insertPlugin (sendPlug, indexAfterInstruments (*track), nullptr);
     }
 }
 
@@ -1334,6 +1408,59 @@ juce::Array<te::Track*> AudioEngineManager::getMixerTracks()
     return result;
 }
 
+juce::Colour AudioEngineManager::getTrackColour (te::Track* track) const
+{
+    if (track == nullptr)
+        return Theme::textMuted;
+    if (edit != nullptr && track == edit->getMasterTrack())
+        return Theme::masterColour;
+
+    const auto own = track->getColour();
+    return own.isTransparent() ? Theme::trackPalette[0].colour : own.withAlpha (1.0f);
+}
+
+void AudioEngineManager::setTrackColour (const juce::Array<te::Track*>& tracks, juce::Colour colour, bool newUndoStep)
+{
+    if (edit == nullptr || tracks.isEmpty())
+        return;
+
+    if (newUndoStep)
+        edit->getUndoManager().beginNewTransaction ("Track Colour");
+    for (auto* t : tracks)
+        if (t != nullptr && t != edit->getMasterTrack())
+            t->setColour (colour.withAlpha (1.0f));
+}
+
+void AudioEngineManager::assignMissingTrackColours()
+{
+    if (edit == nullptr)
+        return;
+
+    int uses[Theme::numTrackColours] = {};
+    juce::Array<te::Track*> missing;
+
+    for (auto* t : getMixerTracks())
+    {
+        const auto own = t->getColour();
+        if (own.isTransparent())
+        {
+            missing.add (t);
+            continue;
+        }
+        for (int i = 0; i < Theme::numTrackColours; ++i)
+            if (Theme::trackPalette[i].colour == own)
+                ++uses[i];
+    }
+
+    for (auto* t : missing)
+    {
+        const int pick = (int) std::distance (std::begin (uses), std::min_element (std::begin (uses), std::end (uses)));
+        ++uses[pick];
+        t->state.setProperty (te::IDs::colour,
+                              juce::VariantConverter<juce::Colour>::toVar (Theme::trackPalette[pick].colour), nullptr);
+    }
+}
+
 void AudioEngineManager::syncFolderRouting()
 {
     // Ensure all tracks inside a folder are routed to that folder if it's a submix.
@@ -1768,6 +1895,222 @@ int AudioEngineManager::writeChordMarkers (te::TimeRange range, const std::vecto
     return written;
 }
 
+int AudioEngineManager::quantizeMidiClips (const juce::Array<te::Clip*>& clips, double stepBeats)
+{
+    if (edit == nullptr || stepBeats <= 0.0)
+        return 0;
+
+    auto& um = edit->getUndoManager();
+    int count = 0;
+    for (auto* clip : clips)
+    {
+        auto* midi = dynamic_cast<te::MidiClip*> (clip);
+        if (midi == nullptr || midi->getSequence().getNumNotes() == 0)
+            continue;
+        if (count == 0)
+            um.beginNewTransaction ("Quantize Notes");
+
+        // Notes are placed from the clip's content start, which need not be on
+        // the grid: snap where they play in the song.
+        const double origin = midi->getContentStartBeat().inBeats();
+        const juce::Array<te::MidiNote*> notes (midi->getSequence().getNotes());   // a copy: moving re-sorts the list
+        for (auto* n : notes)
+        {
+            double start = std::round ((origin + n->getStartBeat().inBeats()) / stepBeats) * stepBeats - origin;
+            while (start < 0.0)
+                start += stepBeats;
+            n->setStartAndLength (te::BeatPosition::fromBeats (start), n->getLengthBeats(), &um);
+            ++count;
+        }
+    }
+    if (count > 0)
+        broadcastChange();
+    return count;
+}
+
+void AudioEngineManager::rippleShift (te::ClipTrack& track, te::TimePosition from, double beats, const te::Clip* except)
+{
+    if (edit == nullptr || std::abs (beats) < 1.0e-6)
+        return;
+
+    auto& ts = edit->tempoSequence;
+    juce::Array<te::Clip*> later;
+    te::TimeRange span;
+    for (auto* c : track.getClips())
+    {
+        const auto pos = c->getPosition();
+        if (c == except || pos.getStart().inSeconds() < from.inSeconds() - 0.001)
+            continue;
+        span = later.isEmpty() ? pos.time : span.getUnionWith (pos.time);
+        later.add (c);
+    }
+    if (later.isEmpty())
+        return;
+
+    auto moved = [&] (te::TimePosition t)
+    {
+        return ts.toTime (te::BeatPosition::fromBeats (juce::jmax (0.0, ts.toBeats (t).inBeats() + beats)));
+    };
+    const auto offset = moved (span.getStart()) - span.getStart();
+
+    for (auto* c : later)
+        c->setStart (moved (c->getPosition().getStart()), false, true);
+    if (isAutomationFollowingClips())
+        moveClipAutomation (track, span, track, offset);
+}
+
+void AudioEngineManager::rippleDelete (const juce::Array<te::Clip*>& clips)
+{
+    if (edit == nullptr)
+        return;
+
+    std::map<te::ClipTrack*, std::vector<te::TimeRange>> gaps;
+    for (auto* c : clips)
+        if (auto* track = c->getClipTrack())
+            gaps[track].push_back (c->getPosition().time);
+    for (auto* c : clips)
+        c->removeFromParent();
+
+    for (auto& [track, ranges] : gaps)
+    {
+        std::sort (ranges.begin(), ranges.end(), [] (auto& a, auto& b) { return a.getStart() < b.getStart(); });
+        std::vector<te::TimeRange> merged;
+        for (auto& r : ranges)
+        {
+            if (! merged.empty() && r.getStart() <= merged.back().getEnd())
+                merged.back() = merged.back().getUnionWith (r);
+            else
+                merged.push_back (r);
+        }
+
+        // From the last gap to the first, so the earlier ones stay where they are.
+        for (auto it = merged.rbegin(); it != merged.rend(); ++it)
+        {
+            const bool stillPlays = std::any_of (track->getClips().begin(), track->getClips().end(), [&] (auto* c)
+            {
+                const auto p = c->getPosition();
+                return p.getStart().inSeconds() < it->getEnd().inSeconds() - 0.001
+                    && p.getEnd().inSeconds() > it->getStart().inSeconds() + 0.001;
+            });
+            if (! stillPlays)
+                rippleShift (*track, it->getEnd(), edit->tempoSequence.toBeats (it->getStart()).inBeats()
+                                                     - edit->tempoSequence.toBeats (it->getEnd()).inBeats());
+        }
+    }
+    broadcastChange();
+}
+
+std::vector<te::MarkerClip*> AudioEngineManager::getChords() const
+{
+    std::vector<te::MarkerClip*> chords;
+    if (edit != nullptr)
+        if (auto* mt = edit->getMarkerTrack())
+            for (auto* c : mt->getClips())
+                if (auto* marker = dynamic_cast<te::MarkerClip*> (c))
+                    if ((bool) marker->state.getProperty (IDs::chordMarker, false))
+                        chords.push_back (marker);
+    std::sort (chords.begin(), chords.end(), [] (auto* a, auto* b)
+               { return a->getPosition().getStart() < b->getPosition().getStart(); });
+    return chords;
+}
+
+te::MarkerClip* AudioEngineManager::findChord (te::EditItemID id) const
+{
+    for (auto* chord : getChords())
+        if (chord->itemID == id)
+            return chord;
+    return nullptr;
+}
+
+te::MarkerClip* AudioEngineManager::addChord (double start, double end, const juce::String& name)
+{
+    if (edit == nullptr)
+        return nullptr;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Add Chord");
+    edit->ensureMarkerTrack();
+    auto* mt = edit->getMarkerTrack();
+    if (mt == nullptr)
+        return nullptr;
+
+    start = juce::jmax (0.0, start);
+    for (auto* other : getChords())
+    {
+        const double a = other->getPosition().getStart().inSeconds(), b = other->getPosition().getEnd().inSeconds();
+        if (a > start + 0.001)
+            end = juce::jmin (end, a);
+        else if (b > start && a < start - 0.001)
+            other->setEnd (te::TimePosition::fromSeconds (start), false);
+    }
+    if (end - start < 0.01)
+        return nullptr;
+
+    auto clip = mt->insertNewClip (te::TrackItem::Type::marker, name,
+                                   { te::TimePosition::fromSeconds (start), te::TimePosition::fromSeconds (end) }, nullptr);
+    if (clip != nullptr)
+        clip->state.setProperty (IDs::chordMarker, true, &um);
+    broadcastChange();
+    return dynamic_cast<te::MarkerClip*> (clip);
+}
+
+void AudioEngineManager::renameChord (te::MarkerClip& chord, const juce::String& name)
+{
+    if (name.trim().isEmpty() || name.trim() == chord.getName())
+        return;
+    edit->getUndoManager().beginNewTransaction ("Rename Chord");
+    chord.setName (name.trim());
+    broadcastChange();
+}
+
+void AudioEngineManager::deleteChord (te::MarkerClip& chord)
+{
+    edit->getUndoManager().beginNewTransaction ("Delete Chord");
+    chord.removeFromParent();
+    broadcastChange();
+}
+
+void AudioEngineManager::clearChords()
+{
+    const auto chords = getChords();
+    if (chords.empty())
+        return;
+    edit->getUndoManager().beginNewTransaction ("Clear Chords");
+    for (auto* chord : chords)
+        chord->removeFromParent();
+    broadcastChange();
+}
+
+void AudioEngineManager::setChordStart (te::MarkerClip& chord, double start)
+{
+    constexpr double kShortest = 0.05;
+    const auto pos = chord.getPosition();
+    te::MarkerClip* previous = nullptr;
+    for (auto* other : getChords())
+        if (other != &chord && other->getPosition().getStart() < pos.getStart())
+            previous = other;
+
+    double low = 0.0;
+    bool touching = false;
+    if (previous != nullptr)
+    {
+        const double gap = (pos.getStart() - previous->getPosition().getEnd()).inSeconds();
+        touching = gap < 0.01;
+        low = touching ? previous->getPosition().getStart().inSeconds() + kShortest
+                       : previous->getPosition().getEnd().inSeconds();
+    }
+    const double high = pos.getEnd().inSeconds() - kShortest;
+    if (high <= low)
+        return;
+
+    const auto t = te::TimePosition::fromSeconds (juce::jlimit (low, high, start));
+    if (t == pos.getStart())
+        return;
+    chord.setStart (t, false, false);
+    if (touching)
+        previous->setEnd (t, false);
+}
+
 te::FolderTrack* AudioEngineManager::addFolderTrack()
 {
     auto f = edit->insertNewFolderTrack (te::TrackInsertPoint::getEndOfTracks (*edit), nullptr, false);
@@ -1775,6 +2118,7 @@ te::FolderTrack* AudioEngineManager::addFolderTrack()
         // Tracktion may insert Volume/Meter by default, which makes isSubmixFolder() true immediately.
         // Force organisational (VCA-style) folder until the user chooses Convert to Submix.
         setFolderSubmix (f.get(), false);
+    assignMissingTrackColours();
     return f.get();
 }
 
@@ -1792,6 +2136,7 @@ te::FolderTrack* AudioEngineManager::groupTracks (const juce::Array<te::Track*>&
             edit->moveTrack (t, te::TrackInsertPoint (folder.get(), nullptr));
 
     setFolderSubmix (folder.get(), false);
+    assignMissingTrackColours();
     return folder.get();
 }
 
@@ -2106,14 +2451,11 @@ void AudioEngineManager::moveInsertDevice (te::Track* track, te::Plugin* plugin,
     externals.remove (currentExternalIndex);
     externals.insert (newExternalIndex, plugin);
 
-    int targetListIndex = track->pluginList.size();
-    const int followingExternalIndex = newExternalIndex + 1;
-
-    if (followingExternalIndex < externals.size())
-        targetListIndex = track->pluginList.indexOf (externals[followingExternalIndex]);
-
-    te::Plugin::Ptr pluginPtr (plugin);
-    track->pluginList.insertPlugin (pluginPtr, targetListIndex, nullptr);
+    // Last in the list still means before the fader.
+    const int following = newExternalIndex + 1;
+    movePluginBefore (track->pluginList, *plugin, following < externals.size() ? externals[following]
+                                                                               : firstFaderPlugin (*track));
+    fixPluginOrder (track);
     broadcastChange();
 }
 
@@ -3572,6 +3914,10 @@ void AudioEngineManager::saveProject (const juce::File& file, class ProjectData*
             .getProperty(IDs::snapEnabled,  true));
         settings->setAttribute("snapInterval", (double) projectData->getProjectTree()
             .getProperty(IDs::snapInterval, 1.0));
+        settings->setAttribute("snapAdaptive", (int) (bool) projectData->getProjectTree()
+            .getProperty(IDs::snapAdaptive, false));
+        settings->setAttribute("quantizeInterval", (double) projectData->getProjectTree()
+            .getProperty(IDs::quantizeInterval, 0.0));
         root->addChildElement(settings.release());
     }
 
@@ -3734,6 +4080,8 @@ te::Track* AudioEngineManager::insertTrackTemplate (const juce::File& file, te::
                                : te::TrackInsertPoint (after->getParentTrack(), after);
     auto newTrack = edit->insertTrack (insertPoint, state, nullptr);
 
+    for (auto* track : te::getAllTracks (*edit))
+        fixPluginOrder (track);   // a template saved before v0.6.0
     syncFolderRouting();
     broadcastChange();
     return newTrack.get();
@@ -3805,6 +4153,12 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
             }
         }
 
+        int reordered = 0;
+        for (auto* track : te::getAllTracks (*edit))
+            reordered += fixPluginOrder (track) ? 1 : 0;
+        if (reordered > 0)
+            juce::Logger::writeToLog ("Project: moved plugins before the fader on " + juce::String (reordered) + " track(s)");
+
         applyRestoredRuntimeStateToEdit();
 
         // Collect missing audio files
@@ -3836,6 +4190,10 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
                     IDs::snapEnabled,  settingsElem->getBoolAttribute("snapEnabled",  true),  nullptr);
                 projectData->getProjectTree().setProperty(
                     IDs::snapInterval, settingsElem->getDoubleAttribute("snapInterval", 1.0), nullptr);
+                projectData->getProjectTree().setProperty(
+                    IDs::snapAdaptive, settingsElem->getBoolAttribute("snapAdaptive", false), nullptr);
+                projectData->getProjectTree().setProperty(
+                    IDs::quantizeInterval, settingsElem->getDoubleAttribute("quantizeInterval", 0.0), nullptr);
             }
         }
 
@@ -4978,6 +5336,7 @@ void AudioEngineManager::unfreezeTrack (te::AudioTrack* track)
     // The public insert path rejects frozen tracks; unfreeze is the controlled
     // transition back to editable source clips.
     track->state.setProperty(IDs::frozen, false, nullptr);
+    fixPluginOrder (track);   // loading left it as it was frozen
 
     // Re-insert original clips from preFreeze state
     for (int i = 0; i < preFreeze.getNumChildren(); ++i)
@@ -5161,6 +5520,7 @@ void AudioEngineManager::broadcastStatusChange()
 
 void AudioEngineManager::broadcastChange()
 {
+    assignMissingTrackColours();   // whatever just added tracks
     listeners.call ([] (Listener& l) { l.editStateChanged(); });
 }
 
@@ -5546,7 +5906,9 @@ tracktion::Plugin::Ptr AudioEngineManager::addPluginToTrack (te::Track* track, c
     auto p = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
     if (p != nullptr)
     {
-        track->pluginList.insertPlugin (p, track->pluginList.size(), nullptr);
+        auto* fader = firstFaderPlugin (*track);
+        track->pluginList.insertPlugin (p, fader != nullptr ? track->pluginList.indexOf (fader) : track->pluginList.size(), nullptr);
+        fixPluginOrder (track);   // the EQ and sends, if this is an instrument
         p->setEnabled (true);
         p->setProcessingEnabled (true);
         // Every view showing this track (Inspector, Mixer, Timeline) refreshes,

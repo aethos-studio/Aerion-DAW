@@ -5,6 +5,13 @@
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
 
+int runTitleBarCheck();   // TitleBarCheck.cpp
+
+#if JUCE_WINDOWS
+// JUCE's own message pump; runDispatchLoopUntil is compiled out of this build.
+namespace juce::detail { bool dispatchNextMessageOnSystemQueue (bool returnIfNoPendingMessages); }
+#endif
+
 //==============================================================================
 // Headless paint benchmark (Milestone 5).
 //
@@ -100,7 +107,24 @@ namespace
         return fallback;
     }
 
-    /** Writes a short silent wav so clips reference a real file on disk and the
+   #if JUCE_WINDOWS
+    /** Runs the message loop until `done` says so, at most `maxMs`. */
+    template <typename Done>
+    bool pumpUntil (Done&& done, int maxMs)
+    {
+        const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) maxMs;
+        while (! done())
+        {
+            if (juce::Time::getMillisecondCounter() > end)
+                return false;
+            if (! juce::detail::dispatchNextMessageOnSystemQueue (true))
+                juce::Thread::sleep (2);
+        }
+        return true;
+    }
+   #endif
+
+    /** Writes a short quiet wav so clips reference a real file on disk and the
         waveform/thumbnail paths behave like they do in the app. */
     juce::File createScratchAudioFile (double seconds)
     {
@@ -741,6 +765,53 @@ int main (int argc, char* argv[])
     int startupFailures = 0;
     if (args.contains ("--verify"))
     {
+       #if JUCE_WINDOWS
+        // A real panel window: maximise, minimise, close, and come back as it was.
+        // Before the loop below: this pumps messages itself, which must not
+        // happen inside a timer callback.
+        {
+            juce::PropertiesFile::Options options;
+            options.millisecondsBeforeSaving = -1;
+            const auto file = juce::File::createTempFile (".settings");
+            juce::PropertiesFile settings (file, options);
+
+            bool maximised = false, minimised = false, restored = false, closed = false, remembered = false, buttons = false;
+            {
+                auto window = std::make_unique<Aerion::PanelWindow> ("Bench", &settings, "bench.window");
+                window->place (640, 360);
+                buttons = window->getMinimiseButton() != nullptr && window->getMaximiseButton() != nullptr
+                            && window->getCloseButton() != nullptr;
+                window->onClose = [&] { window.reset(); closed = true; };
+
+                window->setMinimised (true);
+                minimised = pumpUntil ([&] { return window->isMinimised(); }, 2000);
+                window->bringForward();
+                restored = pumpUntil ([&] { return ! window->isMinimised(); }, 2000);
+                // JUCE disables these while the window is not the active one, which
+                // Windows may not let a test make it; a real click activates it first.
+                window->getMaximiseButton()->setEnabled (true);
+                window->getMaximiseButton()->triggerClick();
+                maximised = pumpUntil ([&] { return window->isFullScreen(); }, 2000);
+                window->getCloseButton()->setEnabled (true);
+                window->getCloseButton()->triggerClick();
+                pumpUntil ([&] { return closed; }, 2000);
+            }
+            {
+                Aerion::PanelWindow again ("Bench", &settings, "bench.window");
+                again.place (640, 360);
+                remembered = pumpUntil ([&] { return again.isFullScreen(); }, 2000);
+            }
+            file.deleteFile();
+            const bool ok = buttons && maximised && minimised && restored && closed && remembered;
+            if (! ok)
+                std::cout << "  panel window: min " << minimised << ", restore " << restored << ", max " << maximised
+                          << ", close " << closed << ", reopens maximised " << remembered << std::endl;
+            std::cout << "  " << juce::String ("panel window buttons").paddedRight (' ', 40) << (ok ? "ok" : "FAILED") << std::endl;
+            startupFailures += ok ? 0 : 1;
+        }
+        startupFailures += runTitleBarCheck();
+       #endif
+
         juce::Timer::callAfterDelay (2000, [&audioEngine, &startupFailures]
         {
             auto check = [&startupFailures, &audioEngine] (const juce::String& name, bool ok)
@@ -968,6 +1039,23 @@ int main (int argc, char* argv[])
                 return ok;
             };
 
+            // The plugin search: every word must match, in name or maker.
+            {
+                juce::Array<juce::PluginDescription> plugins;
+                for (auto [name, maker] : { std::pair { "Plate Reverb", "Zeta" }, { "Hall Reverb", "Alpha" }, { "Delay", "Alpha" } })
+                {
+                    juce::PluginDescription d;
+                    d.name = name; d.manufacturerName = maker;
+                    plugins.add (d);
+                }
+                const auto reverbs = Browser::filterPlugins (plugins, " REVERB ");
+                const auto one = Browser::filterPlugins (plugins, "alpha rev");
+                check ("plugin search", Browser::filterPlugins (plugins, {}).size() == 3
+                                          && reverbs.size() == 2 && reverbs[0].name == "Hall Reverb"
+                                          && one.size() == 1 && Browser::filterPlugins (plugins, "zeta delay").isEmpty(),
+                       juce::String (reverbs.size()) + " of 3 for 'reverb'");
+            }
+
             mixer.repaint();
             { juce::Image img (juce::Image::ARGB, mixer.getWidth(), mixer.getHeight(), true); juce::Graphics g (img); mixer.paintEntireComponent (g, false); }
             mixer.syncAccessibleControlsNow();
@@ -1149,15 +1237,33 @@ int main (int argc, char* argv[])
 
         DAWMenuBar menuBar;
         DAWToolbar toolbar;
+        for (int w : { 760, 1000, 1280, 1920 })
+        {
+            toolbar.setBounds (0, 0, w, DAWToolbar::kHeight);
+            writeSnapshot (toolbar, 1.0f, dir.getChildFile ("toolbar_w" + juce::String (w) + ".png"));
+        }
         AboutDialog about;
         Inspector inspector (audioEngine, projectData);
         inspector.setBounds (0, 0, 240, 360);
         Transport transport (audioEngine, projectData);
         menuBar.setBounds (0, 0, 1400, 28);
-        toolbar.setBounds (0, 0, 1400, 40);
+        toolbar.setBounds (0, 0, 1400, DAWToolbar::kHeight);
         transport.setBounds (0, 0, 1400, 60);
         timeline.setBounds (0, 0, 1100, 420);
         mixer.setBounds (0, 0, 1100, 320);
+
+       #if JUCE_WINDOWS
+        // Waveforms load through the message loop: ask for them, then wait.
+        {
+            juce::Image warmUp (juce::Image::RGB, 1100, 420, true, juce::SoftwareImageType());
+            { juce::Graphics g (warmUp); timeline.paintEntireComponent (g, false); }
+            auto* first = tracks.isEmpty() || tracks[0]->getClips().isEmpty() ? nullptr
+                              : dynamic_cast<tracktion::WaveAudioClip*> (tracks[0]->getClips()[0]);
+            if (first != nullptr
+                && ! pumpUntil ([&] { auto& t = audioEngine.getThumbnailForClip (*first, timeline); return t.getNumSamplesFinished() > 0 && t.isFullyLoaded(); }, 5000))
+                std::cout << "  waveforms did not load in time" << std::endl;
+        }
+       #endif
 
         PianoRollScene pianoRoll (audioEngine, projectData, 400, 200, 1100, 520);
 
@@ -1208,6 +1314,59 @@ int main (int argc, char* argv[])
             for (float scale : { 1.0f, 1.5f })
                 writeSnapshot (clipInspector, scale, dir.getChildFile (scale > 1.0f ? "inspector_clip_150.png"
                                                                                     : "inspector_clip_100.png"));
+        }
+
+        // A console with more tracks than fit, scrolled, one strip selected; the
+        // panel windows; and the Browser with something typed in its search box.
+        {
+            MetalLookAndFeel laf;
+            juce::LookAndFeel::setDefaultLookAndFeel (&laf);
+            {
+                auto shot = [&] (juce::Component& c, const juce::String& name)
+                {
+                    c.sendLookAndFeelChange();
+                    for (float scale : { 1.0f, 1.25f })
+                        writeSnapshot (c, scale, dir.getChildFile (name + (scale > 1.0f ? "_125.png" : "_100.png")));
+                };
+
+                mixer.setSelectedTrack (tracks.size() > 1 ? tracks[1] : nullptr);
+                if (tracks.size() > 2)
+                {
+                    audioEngine.setTrackPan (tracks[1], -0.4f);
+                    audioEngine.setTrackVolumeDb (tracks[2], -9.0f);
+                }
+                mixer.setBounds (0, 0, 1100, 420);
+                shot (mixer, "mixer_tall");
+                mixer.setBounds (0, 0, 620, 420);
+                mixer.syncAccessibleControlsNow();
+                mixer.ensureTrackVisible (tracks.getLast());
+                shot (mixer, "mixer_scrolled");
+                mixer.setSelectedTrack (nullptr);
+
+                Browser browser (audioEngine);
+                browser.setBounds (0, 0, 270, 420);
+                auto& known = audioEngine.getEngine().getPluginManager().knownPluginList;
+                for (auto [name, maker] : { std::pair { "Glass Reverb", "Northlight" }, { "Plate Reverb", "Aurora Audio" },
+                                            { "Tape Delay", "Aurora Audio" }, { "Bus Comp", "Northlight" } })
+                {
+                    juce::PluginDescription d;
+                    d.name = name; d.manufacturerName = maker; d.pluginFormatName = "VST3";
+                    d.fileOrIdentifier = juce::String (name) + ".vst3"; d.uniqueId = d.name.hashCode();
+                    known.addType (d);
+                }
+                shot (browser, "browser");
+                browser.setSearchText ("reverb");
+                shot (browser, "browser_search");
+                browser.setSearchText ("nothing like this");
+                shot (browser, "browser_none");
+
+                Aerion::PanelWindow window ("Mixer - Aerion DAW", nullptr, {});
+                window.setContentNonOwned (&mixer, false);
+                window.setSize (900, 420);
+                shot (window, "panel_window");
+                window.clearContentComponent();
+            }
+            juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
         }
 
         // Audio > Local AI Models: two models included with Aerion, as in a release.
@@ -1376,7 +1535,7 @@ int main (int argc, char* argv[])
             writeSnapshot (timeline, scale, dir.getChildFile (scale > 1.0f ? "timeline_compact_150.png" : "timeline_compact_100.png"));
         timeline.setVerticalZoom (1.0);
 
-        // Detect Chords markers beside a user marker on the ruler.
+        // The chord lane under the ruler, with a user marker above it.
         {
             auto& edit = audioEngine.getEdit();
             edit.ensureMarkerTrack();
@@ -1388,6 +1547,7 @@ int main (int argc, char* argv[])
             for (int i = 0; i < 90; ++i)   // three minutes, a chord a bar
                 chords.push_back ({ i * 2.0, (i + 1) * 2.0, names[i % 4] });
             audioEngine.writeChordMarkers ({ tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (180.0) }, chords);
+            timeline.syncChordLane();
             for (float scale : { 1.0f, 1.25f })
                 writeSnapshot (timeline, scale, dir.getChildFile (scale > 1.0f ? "timeline_chords_125.png" : "timeline_chords_100.png"));
             const double oldStart = timeline.getStartTime(), oldEnd = timeline.getStartTime() + 16.0;
@@ -1559,6 +1719,124 @@ int main (int argc, char* argv[])
 
             timeline.activeTool = EditTool::select;
             timeline.repaint();
+        }
+
+        // Draw, Mute, Erase and Ripple Edit, with the mouse, on a new MIDI track.
+        // The grid is a beat: 0.5 s at 120 BPM.
+        if (auto* midi = dynamic_cast<tracktion::AudioTrack*> (audioEngine.addMidiTrack()))
+        {
+            auto check = [&] (const juce::String& name, bool ok, const juce::String& detail)
+            {
+                std::cout << "  " << name.paddedRight (' ', 32) << (ok ? "ok" : "FAILED") << " (" << detail << ")" << std::endl;
+                failures += ok ? 0 : 1;
+            };
+            auto clips = [&]
+            {
+                juce::StringArray out;
+                for (auto* clip : midi->getClips())
+                    out.add (juce::String (clip->getPosition().getStart().inSeconds(), 2) + "-"
+                               + juce::String (clip->getPosition().getEnd().inSeconds(), 2) + (clip->isMuted() ? "m" : ""));
+                return out.joinIntoString (" ");
+            };
+            auto& tree = projectData.getProjectTree();
+            const auto oldSnap = tree.getProperty (IDs::snapInterval);
+            tree.setProperty (IDs::snapEnabled, true, nullptr);
+            tree.setProperty (IDs::snapInterval, 1.0, nullptr);
+
+            for (auto& row : timeline.getVisibleRows())
+                if (row.track == midi)
+                    timeline.scrollTo (0.0, juce::jmax (0, row.y - 100));
+            float y = 0.0f;
+            for (auto& row : timeline.getVisibleRows())
+                if (row.track == midi)
+                    y = (float) (timeline.laneTop() + row.y - timeline.getScrollY() + 40);
+            auto at = [&] (double seconds) { return juce::Point<float> (timeline.timeToX (seconds), y); };
+            auto drag = [&] (EditTool tool, double from, double to)
+            {
+                timeline.activeTool = tool;
+                dragMouse (timeline, at (from), at (to));
+            };
+            auto expectClips = [&] (const char* name, const juce::String& expected)
+            {
+                check (name, clips() == expected, clips());
+            };
+
+            drag (EditTool::draw, 0.1, 0.1);
+            expectClips ("draw: a click makes a bar", "0.00-2.00");
+            drag (EditTool::draw, 2.1, 3.02);
+            expectClips ("draw: a drag sets the length", "0.00-2.00 2.00-3.00");
+            drag (EditTool::draw, 4.1, 5.02);
+            drag (EditTool::mute, 2.5, 2.5);
+            expectClips ("mute tool", "0.00-2.00 2.00-3.00m 4.00-5.00");
+            drag (EditTool::mute, 2.5, 2.5);
+
+            timeline.rippleEdit = true;
+            timeline.clearSelectedClip();
+            drag (EditTool::select, 1.0, 2.0);
+            expectClips ("ripple: later clips follow", "1.00-3.00 3.00-4.00 5.00-6.00");
+            drag (EditTool::select, 2.99, 2.51);
+            expectClips ("ripple: a shorter end pulls", "1.00-2.50 2.50-3.50 4.50-5.50");
+            drag (EditTool::select, 1.01, 1.51);
+            expectClips ("ripple: a later start pulls", "1.00-2.00 2.00-3.00 4.00-5.00");
+            drag (EditTool::erase, 2.5, 2.5);
+            expectClips ("ripple: erase closes the gap", "1.00-2.00 3.00-4.00");
+            timeline.rippleEdit = false;
+            drag (EditTool::erase, 1.5, 3.5);
+            expectClips ("erase: a drag takes them all", "");
+
+            timeline.activeTool = EditTool::select;
+            timeline.clearSelectedClip();
+            audioEngine.deleteTrack (midi);
+            tree.setProperty (IDs::snapInterval, oldSnap, nullptr);
+
+            // The loop bar: both ends, and the middle. A beat's grid, 0.5 s.
+            {
+                auto& transport = audioEngine.getEdit().getTransport();
+                const auto oldRange = transport.getLoopRange();
+                auto range = [&]
+                {
+                    const auto r = transport.getLoopRange();
+                    return juce::String (r.getStart().inSeconds(), 2) + "-" + juce::String (r.getEnd().inSeconds(), 2);
+                };
+                tree.setProperty (IDs::snapInterval, 1.0, nullptr);
+                transport.setLoopRange ({ tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (2.0) });
+                auto dragLoop = [&] (double from, double to, float nudge)
+                {
+                    const float barY = timeline.loopBarArea().getCentreY();
+                    dragMouse (timeline, { timeline.timeToX (from) + nudge, barY }, { timeline.timeToX (to) + nudge, barY });
+                };
+                dragLoop (2.0, 4.02, -2.0f);
+                check ("loop bar: drag the end", range() == "0.00-4.00", range());
+                dragLoop (0.0, 1.02, 2.0f);
+                check ("loop bar: drag the start", range() == "1.00-4.00", range());
+                dragLoop (2.0, 3.02, 0.0f);
+                check ("loop bar: drag the middle", range() == "2.00-5.00", range());
+                transport.setLoopRange (oldRange);
+                tree.setProperty (IDs::snapInterval, oldSnap, nullptr);
+            }
+
+            // The adaptive grid follows the zoom; choosing a step ends it.
+            tree.setProperty (IDs::snapAdaptive, true, nullptr);
+            const double start = timeline.getStartTime();
+            timeline.zoomToTimeRange (0.0, 4.0);
+            timeline.syncAdaptiveGrid();
+            const double fine = tree.getProperty (IDs::snapInterval);
+            timeline.zoomToTimeRange (0.0, 600.0);
+            timeline.syncAdaptiveGrid();
+            const double coarse = tree.getProperty (IDs::snapInterval);
+            check ("adaptive grid follows the zoom", fine <= 0.125 && coarse >= 4.0,
+                   Aerion::Grid::nameOf (fine) + " close up, " + Aerion::Grid::nameOf (coarse) + " far out");
+            tree.setProperty (IDs::snapAdaptive, false, nullptr);
+            tree.setProperty (IDs::snapInterval, oldSnap, nullptr);
+            timeline.zoomToTimeRange (start, start + 16.0);
+            timeline.scrollTo (0.0, 0);
+
+            // All automation: shown on every track, hidden again.
+            const bool before = timeline.isAnyAutomationShown();
+            timeline.toggleAllAutomation();
+            const bool after = timeline.isAnyAutomationShown();
+            timeline.toggleAllAutomation();
+            check ("show and hide all automation", before != after && timeline.isAnyAutomationShown() == before, after ? "shown" : "hidden");
         }
 
         // Follow Playback: playing frame by frame (60 per second), the

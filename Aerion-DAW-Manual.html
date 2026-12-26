@@ -471,6 +471,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li>The thin strips at the edges of the Inspector and Browser collapse and expand them. The toolbar's first and last buttons do the same, as do <span class="menu">View › Inspector</span> and <span class="menu">View › Browser</span>.</li>
     <li>The Mixer can leave the main window: click <span class="ui">POP OUT</span> in its header, or choose <span class="menu">View › Detach Mixer</span>. Click <span class="ui">DOCK</span> to bring it back.</li>
+    <li>The detached Mixer, Piano Roll and Plugin Overview are normal windows: minimise, maximise or close them with the buttons at the top right. They open where you left them, and Aerion's shortcuts work in them too.</li>
     <li><span class="menu">View › Workspace</span> switches between whole layouts in one step (see <a href="#customise">Customising Aerion</a>).</li>
   </ul>
 
@@ -479,20 +480,31 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <thead><tr><th>Button</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td>Inspector</td><td class="wrap">Shows or hides the Inspector.</td></tr>
-      <tr><td>Select tool</td><td class="wrap">The everyday tool: select, move, trim and fade clips. See <a href="#editing">Editing clips</a>.</td></tr>
-      <tr><td>Razor tool</td><td class="wrap">Click a clip to split it in two at that point.</td></tr>
-      <tr><td>Comp tool</td><td class="wrap">Click one of several overlapping takes to make it the one you hear.</td></tr>
-      <tr><td>Punch in/out</td><td class="wrap">Records only inside the loop range (red when on).</td></tr>
-      <tr><td>PDC</td><td class="wrap">Plugin delay compensation: keeps tracks in time when plugins add latency. On by default.</td></tr>
+      <tr><td>Undo, Redo</td><td class="wrap">Take back the last edit, or bring it back (<kbd>Ctrl</kbd> <kbd>Z</kbd>, <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd>). Greyed out when there is nothing to undo or redo.</td></tr>
+      <tr><td>Select</td><td class="wrap">The everyday tool: select, move, trim and fade clips. See <a href="#editing">Editing clips</a>.</td></tr>
+      <tr><td>Split</td><td class="wrap">The Razor tool: click a clip to split it in two at that point.</td></tr>
+      <tr><td>Comp</td><td class="wrap">Click one of several overlapping takes to make it the one you hear.</td></tr>
+      <tr><td>Draw</td><td class="wrap">Draws MIDI clips and automation. See <a href="#editing">Draw, Erase and Mute</a>.</td></tr>
+      <tr><td>Erase</td><td class="wrap">Click a clip to delete it, or drag across several.</td></tr>
+      <tr><td>Mute</td><td class="wrap">Click a clip to mute it, or to hear it again. Drag to do the same to several.</td></tr>
+      <tr><td>Quantize step</td><td class="wrap">A list: the step that Quantize uses. <span class="ui">Grid</span> uses the same step as the grid.</td></tr>
+      <tr><td>Quantize</td><td class="wrap">Moves the selected notes, or all notes of the selected MIDI clips, to the nearest step.</td></tr>
+      <tr><td>Grid</td><td class="wrap">A list of grid sizes: Bar to 1/128, triplets, dotted notes, and <span class="ui">Adaptive</span>, which follows the zoom.</td></tr>
+      <tr><td>Snap</td><td class="wrap">The magnet: turns snap to grid on or off.</td></tr>
       <tr><td>Follow playback</td><td class="wrap">Keeps the playhead in view while the song plays (<kbd>F</kbd>). See <a href="#transport">Transport &amp; navigation</a>.</td></tr>
-      <tr><td>Auto-crossfade</td><td class="wrap">Adds a crossfade automatically where two audio clips overlap.</td></tr>
-      <tr><td>Snap</td><td class="wrap">Click to turn snap to grid on or off. Right-click to pick the grid: Bar, 1/2, 1/4, 1/8, 1/16, 1/32 or 1/64. The current grid is shown under the magnet.</td></tr>
-      <tr><td>Count-in</td><td class="wrap">Each click cycles Off, 1 bar, 2 bars of metronome before recording starts.</td></tr>
-      <tr><td>Metronome</td><td class="wrap">Click to turn the click on or off. Right-click for its level, the accented downbeat, click only while recording, and its own output.</td></tr>
+      <tr><td>Auto-crossfade</td><td class="wrap">Adds a crossfade where two audio clips overlap.</td></tr>
+      <tr><td>Ripple edit</td><td class="wrap">Closes or opens the gap when you delete, move or trim a clip. See <a href="#editing">Ripple edit</a>.</td></tr>
+      <tr><td>Automation</td><td class="wrap">Shows or hides the automation lanes of all tracks.</td></tr>
+      <tr><td>Punch in/out</td><td class="wrap">Records only inside the loop range (red when on).</td></tr>
+      <tr><td>Metronome</td><td class="wrap">Turns the click on or off. The small triangle in its corner, or a right-click, opens its settings: level, the accented downbeat, click only while recording, and its own output.</td></tr>
+      <tr><td>Count-in</td><td class="wrap">A list: off, or 1 or 2 bars of metronome before recording starts.</td></tr>
+      <tr><td>Zoom to Project</td><td class="wrap">Shows the whole song (<kbd>Shift</kbd> <kbd>F</kbd>).</td></tr>
+      <tr><td>Zoom to Loop Range</td><td class="wrap">Shows exactly the loop range (<kbd>Shift</kbd> <kbd>L</kbd>).</td></tr>
+      <tr><td>PDC</td><td class="wrap">Plugin delay compensation: keeps tracks in time when plugins add latency. On by default.</td></tr>
       <tr><td>Browser</td><td class="wrap">Shows or hides the Browser.</td></tr>
     </tbody>
   </table></div>
-  <p>Hover over any toolbar button to see a tooltip with its name and current state.</p>
+  <p>The Inspector button, Undo and Redo are on the left; the tools, the grid and the playback and recording settings in the centre; zoom, PDC and the Browser button on the right. The table lists them in that order. In a narrow window the zoom buttons, PDC, and Undo and Redo are hidden in turn; their menu commands and keys still work. Buttons that belong together share a frame, and a button that is on is filled with colour. Hover over any of them to see a tooltip with its name and current state.</p>
 </section>
 
 <!-- 04 -->
@@ -602,6 +614,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Put a track in a folder</strong> by dragging it onto the folder's header, or with <span class="menu">Move into folder</span> in its right-click menu. <span class="menu">Detach from folder</span> takes it out again.</li>
     <li><strong>Fold a folder</strong> with the arrow next to its name.</li>
     <li><strong>Change a track's height</strong> by dragging the bottom edge of its header. Selected tracks resize together. Double-click the edge to reset it, or choose Small, Normal, Large or Huge from <span class="menu">Track Height</span> in the right-click menu. Heights are saved with the project.</li>
+    <li><strong>Colour a track</strong> with <span class="menu">Track Colour</span> in the right-click menu of its header or its Mixer strip. Every new track gets a colour of its own; pick another from the list, or <span class="ui">Custom Colour…</span>. The colour marks the track's header, row, clips and Mixer strip, stays with the track when you move it, and is saved with the project. With several tracks selected, it applies to all of them.</li>
     <li><strong>Delete</strong> the selected tracks with <kbd>Delete</kbd>, <span class="menu">Track › Delete Track</span> or the right-click menu.</li>
   </ul>
 
@@ -615,6 +628,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td>Freeze Track / Unfreeze Track</td><td class="wrap">See <a href="#freeze">Freezing tracks</a>.</td></tr>
       <tr><td>Convert to Submix / Convert to Folder</td><td class="wrap">Folder tracks only. A submix folder adds its own fader, pan and meter, and its tracks play through it. An organisational folder only groups the tracks.</td></tr>
       <tr><td>Track Height</td><td class="wrap">Small, Normal, Large or Huge.</td></tr>
+      <tr><td>Track Colour</td><td class="wrap">Twelve colours, or one of your own. For a folder, <span class="ui">Use for All Tracks Inside</span> gives its tracks the folder's colour.</td></tr>
       <tr><td>Save Track as Template…</td><td class="wrap">Saves the track with its plugins and sends; see <a href="#templates">Templates</a>.</td></tr>
       <tr><td>Delete Track</td><td class="wrap">Removes the track and its clips.</td></tr>
     </tbody>
@@ -654,7 +668,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <h3>The ruler</h3>
   <ul>
     <li><strong>Click</strong> the bar numbers to move the playhead there.</li>
-    <li><strong><kbd>Alt</kbd>-drag</strong> on the ruler to draw a loop range. Drag either end of the range to change it.</li>
+    <li><strong><kbd>Alt</kbd>-drag</strong> on the bar numbers to draw a loop range. Its bar runs along the top of the bar numbers: drag either end to change it, or the middle to move it. <strong>Double-click</strong> the bar to turn Loop on (blue) or off (grey); <kbd>L</kbd> and the transport's loop button do the same.</li>
     <li><strong><kbd>Shift</kbd>-click</strong> on the ruler to add a marker. Drag a marker to move it; right-click it to delete it.</li>
   </ul>
   <p>With snap on, the playhead, loop range and markers all land on the grid.</p>
@@ -736,6 +750,16 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <h3>Splitting with the Razor tool</h3>
   <p>Choose the Razor tool in the toolbar and click a clip where you want to cut it. With snap on, the cut lands on the grid.</p>
 
+  <h3>Draw, Erase and Mute</h3>
+  <ul>
+    <li><strong>Draw</strong> (<kbd>4</kbd>): click an empty spot on a MIDI track to make a clip one bar long, or drag to set its length. In an automation lane, drag to draw the curve. On a clip that is already there, it works like the Select tool.</li>
+    <li><strong>Erase</strong> (<kbd>5</kbd>): click a clip to delete it, or drag across several. With ripple edit on, each click deletes one clip.</li>
+    <li><strong>Mute</strong> (<kbd>6</kbd>): click a clip to mute it, or to hear it again; drag to do the same to several.</li>
+  </ul>
+
+  <h3>Ripple edit</h3>
+  <p>With ripple edit on, the later clips on the same track move along: deleting or cutting a clip closes the gap, and moving or trimming one takes the clips after it with it. Clips on other tracks, markers, chords and tempo changes stay where they are. A gap in which another clip still plays stays open. Ripple edit is off each time Aerion starts.</p>
+
   <h3>Clip gain, gain envelope, normalise and reverse</h3>
   <p>Right-click an audio clip, or select it and use the <span class="ui">CLIP</span> section of the Inspector:</p>
   <ul>
@@ -763,7 +787,10 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>When you record several takes over the same part, they stack up on the track. Choose the <strong>Comp tool</strong> and click the take you want to hear; the takes overlapping it are muted. Split takes with the Razor tool first to pick the best take for each phrase.</p>
 
   <h3>Snap to grid</h3>
-  <p>Snap makes moves, trims, cuts, the playhead, loop range and markers land on grid lines. Turn it on or off with the toolbar's magnet or <span class="menu">Song › Snap to Grid</span>, and pick the grid by right-clicking the magnet or from <span class="menu">Song › Snap Interval</span>.</p>
+  <p>Snap makes moves, trims, cuts, the playhead, loop range and markers land on grid lines. Turn it on or off with the toolbar's magnet or <span class="menu">Song › Snap to Grid</span>, and pick the grid from the toolbar's <span class="ui">Grid</span> list or <span class="menu">Song › Snap Interval</span>. <span class="ui">Adaptive</span> chooses the step for you: finer as you zoom in, coarser as you zoom out. Choosing any other step turns it off.</p>
+
+  <h3>Quantize</h3>
+  <p>Select notes in the Piano Roll, or one or more MIDI clips on the Timeline, and click the toolbar's Quantize button. The notes start on the nearest step and keep their lengths. The list beside the button sets the step; with <span class="ui">Grid</span> it is the same as the grid. In the Piano Roll, <kbd>Q</kbd> also moves the ends of the notes to the grid.</p>
 </section>
 
 <!-- 09 -->
@@ -820,7 +847,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><span class="ui">Only while recording</span> keeps the click quiet during plain playback.</li>
     <li>The click has its own path to your speakers. It doesn't pass through the master plugins or the master fader, and the meters, the loudness meter and exports never include it.</li>
     <li><span class="ui">CLICK OUTPUT</span> chooses where the click plays. <span class="ui">Main output</span> mixes it with the playback. Choose another output pair, such as outputs 3+4 feeding a headphone amp or in-ear mix, to rehearse to playback: the room hears the song without the click, the players hear both, and each has its own level. Only output pairs turned on in <span class="menu">Audio Settings</span> are listed. If the chosen pair is turned off or the interface is unplugged, the click plays on the main output until it is back. The choice belongs to your computer, not the project. The click level is separate from the master fader, and the click is never part of an export.</li>
-    <li>The count-in plays 1 or 2 bars of click before recording starts. Set it with the toolbar's count-in button, or under <span class="menu">Song › Count-In</span> or <span class="menu">Transport › Count-In</span>.</li>
+    <li>The count-in plays 1 or 2 bars of click before recording starts. Set it with the toolbar's <span class="ui">Count-in</span> list, or under <span class="menu">Song › Count-In</span> or <span class="menu">Transport › Count-In</span>.</li>
   </ul>
 
   <h3>Punch in and out</h3>
@@ -869,7 +896,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td><kbd>Delete</kbd></td><td class="wrap">Delete.</td></tr>
       <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td class="wrap">Nudge by one grid step (a tenth of a step with snap off).</td></tr>
       <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td class="wrap">Transpose up or down a semitone.</td></tr>
-      <tr><td><kbd>Q</kbd></td><td class="wrap">Quantize to the grid.</td></tr>
+      <tr><td><kbd>Q</kbd></td><td class="wrap">Quantize to the grid, starts and ends.</td></tr>
       <tr><td><kbd>Esc</kbd></td><td class="wrap">Clear the selection.</td></tr>
     </tbody>
   </table></div>
@@ -890,12 +917,12 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p class="intro">Each track runs its sound through a chain of devices: instrument and effect plugins. Aerion hosts VST3 plugins on Windows and macOS, and Audio Units on macOS.</p>
 
   <h3>Finding your plugins</h3>
-  <p>The Browser's <span class="ui">Plugins</span> tab lists every plugin Aerion found, grouped by maker. Each time Aerion starts, it looks for plugins that are new or have been updated, in the background; the start screen shows which one it is checking. Plugins installed while Aerion is running appear after you click <span class="ui">RESCAN</span> or choose <span class="menu">Audio › Rescan Plugins</span>. To hide a plugin you don't use, right-click it and choose <span class="ui">Delete from Plugin Browser</span>; it comes back on the next rescan if it is still installed.</p>
+  <p>The Browser's <span class="ui">Plugins</span> tab lists every plugin Aerion found, grouped by maker. Type in the search box above the list to narrow it down by name, maker, category or format; with several words, a plugin has to match all of them. <kbd>Esc</kbd> clears the search. Each time Aerion starts, it looks for plugins that are new or have been updated, in the background; the start screen shows which one it is checking. Plugins installed while Aerion is running appear after you click <span class="ui">RESCAN</span> or choose <span class="menu">Audio › Rescan Plugins</span>. To hide a plugin you don't use, right-click it and choose <span class="ui">Delete from Plugin Browser</span>; it comes back on the next rescan if it is still installed.</p>
 
   <h3>Adding a device to a track</h3>
   <ul>
     <li>Drag a plugin from the Browser onto a track's header or a Mixer strip.</li>
-    <li>Click a Mixer strip's <span class="btnface">FX</span> button, the Inspector's <span class="ui">+</span> next to INSERTS, or <span class="ui">Add Plugin…</span> in a track's right-click menu, and pick from the list.</li>
+    <li>Click <span class="btnface">+ FX</span> on a Mixer strip, the Inspector's <span class="ui">+</span> next to INSERTS, or <span class="ui">Add Plugin…</span> in a track's right-click menu, and pick from the list.</li>
   </ul>
   <p>The plugin's window opens straight away. On a MIDI track, put the instrument first in the chain, so the effects after it process its sound.</p>
 
@@ -912,7 +939,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h3>Sidechain</h3>
   <p>Some plugins, such as many compressors and gates, can react to a second signal instead of the track's own sound: a bass that ducks each time the kick plays, for example. For these plugins the right-click menu has <span class="menu">Sidechain Source</span>. Pick the audio track that should drive the plugin, then turn on the plugin's sidechain or external input in its own window if it has such a switch. <span class="ui">None</span> disconnects it.</p>
-  <p>A plugin with a sidechain source is marked <span class="ui">SC</span> in the Inspector; in the Mixer's narrow insert column its letter turns blue. The source track keeps feeding the sidechain even when it is muted, so you can use a muted track only as a trigger.</p>
+  <p>A plugin with a sidechain source is marked <span class="ui">SC</span> in the Inspector; in the Mixer's insert column its name turns blue. The source track keeps feeding the sidechain even when it is muted, so you can use a muted track only as a trigger.</p>
 
   <h3>When a plugin crashes</h3>
   <div class="note win"><span class="ico">✓</span><div>
@@ -929,17 +956,17 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 <section class="chapter" id="mixing">
   <div class="eyebrow">Chapter 13</div>
   <h2>Mixing</h2>
-  <p class="intro">The Mixer, in the bottom panel's <span class="ui">Mixer</span> tab, shows one strip per track and the master strip on the right. Clicking a strip shows that track, or the master, in the Inspector.</p>
+  <p class="intro">The Mixer, in the bottom panel's <span class="ui">Mixer</span> tab, shows one strip per track and the master strip on the right. Clicking a strip shows that track, or the master, in the Inspector. With more tracks than fit, scroll with the mouse wheel or the scroll bar; the master strip stays in view.</p>
 
   <h3>Anatomy of a mixer strip</h3>
   <div class="anat">
-    <div><dl><dt>Colour band and name</dt><dd>The track's colour and name. Folder tracks show a folder icon; submix folders have a coloured outline.</dd></dl></div>
+    <div><dl><dt>Colour and name</dt><dd>The track's colour and name. Folder tracks show a folder icon; submix folders have a coloured outline.</dd></dl></div>
     <div><dl><dt>Pan knob</dt><dd>Drag up to pan right, down to pan left. Double-click to centre it. The track's level in dB is shown next to it.</dd></dl></div>
-    <div><dl><dt>Insert column</dt><dd>The track's devices as small slots: click to open, dot to bypass, handle to reorder, right-click for the device menu. The master strip has one too, for plugins on the whole mix.</dd></dl></div>
+    <div><dl><dt>Insert column</dt><dd>The track's devices by name: click to open, dot to bypass, handle to reorder, right-click for the device menu. The master strip has one too, for plugins on the whole mix.</dd></dl></div>
     <div><dl><dt>Fader and meter</dt><dd>Drag the fader's cap to set the level; it moves by as much as the mouse, and a click beside the cap leaves the level alone. Double-click to reset it to 0 dB. The meter shows the level as it plays.</dd></dl></div>
     <div><dl><dt><span class="btnface m">M</span> <span class="btnface s">S</span> MONO</dt><dd>Mute, solo, and mono, which folds the track to mono.</dd></dl></div>
-    <div><dl><dt>FX</dt><dd>Adds a plugin to this track.</dd></dl></div>
-    <div><dl><dt>i and the peak readout</dt><dd>The number under the fader is the loudest peak so far. Click it or the <span class="btnface">i</span> button to reset it.</dd></dl></div>
+    <div><dl><dt>+ FX</dt><dd>The last slot of the insert column. Adds a plugin to this track.</dd></dl></div>
+    <div><dl><dt>Peak readout</dt><dd>The number under the fader is the loudest peak so far. Click it to reset it.</dd></dl></div>
   </div>
 
   <h3>The insert bar and Plugin Overview</h3>
@@ -1048,6 +1075,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><span class="ui">×</span> removes the lane (its automation stays in the project). Removing the last lane closes the lanes.</li>
     <li>Drag the bottom edge of a lane's header to make it taller or shorter.</li>
     <li>The lane's menu has <span class="ui">Show Automated Parameters</span>, which opens a lane for every setting that has automation, and <span class="ui">Hide Automation Lanes</span>. The same commands are under <span class="ui">Automation</span> in the track's right-click menu.</li>
+    <li>The toolbar's automation button hides the lanes of all tracks, or shows them for every track that has automation. If no track has any yet, it opens a Volume lane on the selected tracks, or on all of them.</li>
   </ul>
   <p>The lanes you open, their order and their heights are saved with the project. The controls follow the curve during playback.</p>
 
@@ -1104,7 +1132,14 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>Finds the key of a clip, or click <span class="ui">KEY</span> in the Inspector. A major key and its relative minor share their notes; when both fit about as well, Aerion names both and lets you choose. <span class="ui">Set</span> makes it the project key shown in the transport bar.</p>
 
   <h3>Detect Chords</h3>
-  <p>Writes the chords of a clip as markers in the top row of the ruler, one per chord change, such as <em>Am</em>, <em>Cmaj7</em>, <em>G/B</em> or <em>E7#9</em>. It knows triads, sus and power chords, sixths, sevenths, ninths, elevenths, thirteenths and altered chords, and writes inversions as slash chords. Where nothing is played, or only a melody, it writes no chord. Running it again on the same clip replaces its earlier chord markers; your own markers stay. Zoom in to read every name. It's one undo step. Detect Chords doesn't work on looped clips yet.</p>
+  <p>Writes the chords of a clip into the <span class="ui">CHORDS</span> lane, which opens between the ruler and the tracks: one block per chord, as long as the chord lasts, such as <em>Am</em>, <em>Cmaj7</em>, <em>G/B</em> or <em>E7#9</em>. It knows triads, sus and power chords, sixths, sevenths, ninths, elevenths, thirteenths and altered chords, and writes inversions as slash chords. Where nothing is played, or only a melody, it writes no chord. Running it again on the same clip replaces the chords under it; your markers stay. Blocks with the same root have the same colour. Zoom in to read every name. It's one undo step. Detect Chords doesn't work on looped clips yet.</p>
+  <p>You can correct the chords in the lane, each change being one undo step:</p>
+  <ul>
+    <li><strong>Click</strong> a chord to move the playhead to its start.</li>
+    <li><strong>Double-click</strong> a chord to rename it, or an empty part of the lane to add one.</li>
+    <li><strong>Drag</strong> the left edge of a chord to move the change. It follows the grid when snap is on.</li>
+    <li><strong>Right-click</strong> for <span class="ui">Rename…</span>, <span class="ui">Delete Chord</span> and <span class="ui">Clear All Chords</span>. The lane closes with the last chord.</li>
+  </ul>
 
   <h3>Convert to MIDI</h3>
   <p>Turns an audio clip into MIDI notes: a sung or played melody, a bass line or chords. Aerion listens to the clip with the Basic Pitch model, then shows the notes it found in a preview. Adjust them before you commit:</p>
@@ -1304,6 +1339,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <h4>Tools</h4>
   <div class="table-wrap"><table><tbody>
     <tr><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td><td class="wrap">Select / Razor / Comp tool</td></tr>
+    <tr><td><kbd>4</kbd> / <kbd>5</kbd> / <kbd>6</kbd></td><td class="wrap">Draw / Erase / Mute tool</td></tr>
   </tbody></table></div>
 
   <h4>Tracks &amp; clips</h4>
@@ -1319,6 +1355,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <tr><td><kbd>Delete</kbd></td><td class="wrap">Delete Clip / Track</td></tr>
     <tr><td><kbd>X</kbd></td><td class="wrap">Force Crossfade</td></tr>
   </tbody></table></div>
+  <p>Ripple Edit, Quantize MIDI Clips and Show / Hide All Automation have no key by default; you can give them one in <span class="menu">Help › Keyboard Shortcuts…</span>.</p>
 
   <h4>Piano Roll</h4>
   <div class="table-wrap"><table><tbody>

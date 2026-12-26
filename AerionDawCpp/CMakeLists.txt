@@ -265,6 +265,16 @@ juce_add_binary_data(AerionDawResources
         Resources/Icons/aerion_metronome.svg
         Resources/Icons/aerion_countin.svg
         Resources/Icons/aerion_xfade.svg
+        Resources/Icons/aerion_auto.svg
+        Resources/Icons/aerion_undo.svg
+        Resources/Icons/aerion_redo.svg
+        Resources/Icons/aerion_draw.svg
+        Resources/Icons/aerion_erase.svg
+        Resources/Icons/aerion_mute_tool.svg
+        Resources/Icons/aerion_ripple.svg
+        Resources/Icons/aerion_quantize.svg
+        Resources/Icons/aerion_zoom_song.svg
+        Resources/Icons/aerion_zoom_loop.svg
         Resources/Icons/aerion_follow.svg
         Resources/Icons/aerion_transport_play.svg
         Resources/Icons/aerion_transport_stop.svg
@@ -669,6 +679,8 @@ if (AERION_BUILD_TESTS)
         Source/GoogleDriveClient.cpp
         Source/AerionTooltipWindow.cpp
         Source/Export/MixdownExportJob.cpp
+        Source/UI/WindowFrame.cpp
+        Source/Tests/TitleBarCheck.cpp
         Source/UI/ThemeTypefaces.cpp
     )
 

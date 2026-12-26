@@ -68,10 +68,11 @@ struct FaderDrag
 inline void paintLetterButton (juce::Graphics& g, juce::Rectangle<int> b,
                                const juce::String& label, bool on, juce::Colour activeColour)
 {
-    g.setColour (on ? activeColour.withAlpha (0.9f) : Theme::surface);
-    g.fillRoundedRectangle (b.toFloat(), 3.0f);
-    g.setColour (on ? activeColour : Theme::border);
-    g.drawRoundedRectangle (b.toFloat(), 3.0f, 1.0f);
+    const auto r = b.toFloat().reduced (0.5f);
+    g.setColour (on ? activeColour : Theme::surface);
+    g.fillRoundedRectangle (r, 4.0f);
+    g.setColour (on ? activeColour.brighter (0.25f) : Theme::border);
+    g.drawRoundedRectangle (r, 4.0f, 1.0f);
     g.setColour (on ? juce::Colour (0xff0b0e13) : Theme::textMuted);
     g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
     g.drawFittedText (label, b.reduced (2, 0), juce::Justification::centred, 1, 0.6f);
@@ -106,7 +107,6 @@ inline void paintFader (juce::Graphics& g, juce::Rectangle<int> area,
                         juce::Rectangle<int>* readoutAreaOut = nullptr,
                         bool masterK14ReferenceScale = false)
 {
-    juce::ignoreUnused (tColor);
     if (area.getHeight() < 30) return;
 
     int faderTop = area.getY() + 4;
@@ -160,6 +160,14 @@ inline void paintFader (juce::Graphics& g, juce::Rectangle<int> area,
     g.setColour (juce::Colours::black.withAlpha (0.6f));
     g.fillRoundedRectangle ((float) track_x, (float) faderTop, (float) track_w, (float) faderH, 3.0f);
 
+    // Filled up to the cap in the track's colour.
+    {
+        const int capAt = faderYForLinearPos (AudioEngineManager::getFaderPosFromDb (audioEngine.getTrackVolumeDb (track)));
+        g.setColour (tColor.withAlpha (0.75f));
+        g.fillRoundedRectangle ((float) track_x + 1.5f, (float) capAt, (float) track_w - 3.0f,
+                                (float) juce::jmax (0, faderTop + faderH - capAt), 1.5f);
+    }
+
     // 0dB tick on fader rail
     {
         float zeroPos = AudioEngineManager::getFaderPosFromDb (0.0f);
@@ -183,10 +191,10 @@ inline void paintFader (juce::Graphics& g, juce::Rectangle<int> area,
 
     auto drawMeter = [&] (int mx)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.setColour (Theme::bgBase.darker (0.6f));
         g.fillRoundedRectangle ((float) mx, (float) faderTop, (float) meter_w, (float) faderH, 2.0f);
-        g.setColour (Theme::border.withAlpha (0.4f));
-        g.drawRoundedRectangle ((float) mx, (float) faderTop, (float) meter_w, (float) faderH, 2.0f, 1.0f);
+        g.setColour (Theme::border.withAlpha (0.55f));
+        g.drawRoundedRectangle ((float) mx + 0.5f, (float) faderTop + 0.5f, (float) meter_w - 1.0f, (float) faderH - 1.0f, 2.0f, 1.0f);
 
         if (clip)
         {
@@ -266,14 +274,18 @@ inline void paintFader (juce::Graphics& g, juce::Rectangle<int> area,
                                local, juce::roundToInt (fx * 100.0f) * 1000 + juce::roundToInt (fy * 100.0f));
     }
 
-    // Peak-hold dB readout
-    g.setColour (clipping ? Theme::recordRed : Theme::textMuted);
-    g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-    juce::String dbText = (maxPeak > -90.0f)
-        ? juce::String::formatted ("%+.1f dB", maxPeak)
-        : juce::String::formatted ("%+.1f dB", peak);
+    // Peak-hold dB readout; nothing heard yet reads "-inf", not a number.
+    juce::String dbText = maxPeak > -90.0f ? juce::String::formatted ("%+.1f", maxPeak)
+                                           : juce::String ("-inf");
 
     auto readoutArea = faderReadoutArea (area);
+    {
+        const auto box = readoutArea.toFloat().withSizeKeepingCentre (juce::jmin (54.0f, (float) readoutArea.getWidth()), 14.0f);
+        g.setColour (clipping ? Theme::recordRed.withAlpha (0.25f) : Theme::bgBase.darker (0.4f));
+        g.fillRoundedRectangle (box, 3.0f);
+    }
+    g.setColour (clipping ? Theme::meterRed.brighter (0.2f) : Theme::textMuted);
+    g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
     g.drawText (dbText, readoutArea, juce::Justification::centred);
     if (readoutAreaOut) *readoutAreaOut = readoutArea;
 }

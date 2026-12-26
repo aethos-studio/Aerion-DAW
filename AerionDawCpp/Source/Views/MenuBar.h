@@ -14,7 +14,8 @@ class DAWMenuBar : public juce::Component,
 public:
     // === Sync state  -  populated by onBeforeMenuOpen ===
     bool   snapEnabled      = false;
-    double snapInterval     = 0.25;
+    double snapInterval     = 1.0;
+    bool   snapAdaptive     = false;
     bool   autoCrossfadeOn  = true;
     bool   automationFollowsClipsOn = true;
     int    autoCrossfadeMaxMs = 120;
@@ -59,6 +60,7 @@ public:
     std::function<void()> onToggleMetronome, onShowMetronomeSettings;
     std::function<void()> onToggleSnap;
     std::function<void(double)> onSnapIntervalChanged;
+    std::function<void()>       onAdaptiveGridChosen;
     std::function<void(int)>    onCountInChanged;
     std::function<void()> onAddAudioTrack, onAddMidiTrack, onAddFolderTrack;
     std::function<void()> onDeleteTrack;
@@ -524,11 +526,9 @@ private:
     juce::PopupMenu songMenu()
     {
         juce::PopupMenu snapSub;
-        const std::pair<const char*, double> snaps[] = {
-            {"1 Bar", 1.0}, {"1/2", 0.5}, {"1/4", 0.25}, {"1/8", 0.125}, {"1/16", 0.0625}
-        };
-        for (int i = 0; i < 5; ++i)
-            snapSub.addItem (10 + i, snaps[i].first, true, std::abs (snapInterval - snaps[i].second) < 0.001);
+        snapSub.addItem (4, "Adaptive (follows the zoom)", true, snapAdaptive);
+        snapSub.addSeparator();
+        Aerion::Grid::addTo (snapSub, 100, snapAdaptive ? -1.0 : snapInterval);
 
         juce::PopupMenu countInSub;
         countInSub.addItem (20, "Off",    true, countInBars == 0);
@@ -551,8 +551,9 @@ private:
         if (r == 1  && onToggleMetronome)       onToggleMetronome();
         if (r == 2  && onShowMetronomeSettings)  onShowMetronomeSettings();
         if (r == 3  && onToggleSnap)             onToggleSnap();
-        const double snapVals[] = { 1.0, 0.5, 0.25, 0.125, 0.0625 };
-        if (r >= 10 && r <= 14 && onSnapIntervalChanged) onSnapIntervalChanged (snapVals[r - 10]);
+        if (r == 4 && onAdaptiveGridChosen)      onAdaptiveGridChosen();
+        if (const double step = Aerion::Grid::stepForId (r, 100); step > 0.0 && onSnapIntervalChanged)
+            onSnapIntervalChanged (step);
         if (r == 20 && onCountInChanged) onCountInChanged (0);
         if (r == 21 && onCountInChanged) onCountInChanged (1);
         if (r == 22 && onCountInChanged) onCountInChanged (2);

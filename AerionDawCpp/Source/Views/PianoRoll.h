@@ -3,6 +3,7 @@
 // Piano Roll editor and its floating window.
 
 #include "ViewShared.h"
+#include "../UI/PanelWindow.h"
 #include <array>
 #include <unordered_set>
 
@@ -34,6 +35,10 @@ public:
     };
 
     std::function<void()> onDetachRequested;
+    /** In a window of its own, the same button docks the editor again. */
+    void showsDockButton()   { detachBtn.setButtonText ("DOCK"); }
+    /** The DOCK / DETACH button only shows when something handles it. */
+    void setDetachHandler (std::function<void()> f)   { onDetachRequested = std::move (f); resized(); }
 
     /** Transport › Follow Playback, shared with the Timeline. */
     void setFollowPlayback (bool shouldFollow)
@@ -127,7 +132,7 @@ public:
         projectData.getProjectTree().addListener (this);
         midiClip.state.addListener (this);
         snapEnabled = projectData.getProjectTree().getProperty (IDs::snapEnabled);
-        snapInterval = projectData.getProjectTree().getProperty (IDs::snapInterval);
+        syncSnapInterval();
 
         addAndMakeVisible (hScroll);
         addAndMakeVisible (vScroll);
@@ -225,6 +230,7 @@ public:
                 if (!isTriplet)
                 {
                     snapInterval = defaultNoteLength;
+                    projectData.getProjectTree().setProperty (IDs::snapAdaptive, false, nullptr);   // a chosen grid
                     projectData.getProjectTree().setProperty (IDs::snapInterval, defaultNoteLength, nullptr);
                     repaint();
                 }
@@ -307,7 +313,9 @@ public:
             if (i == IDs::snapEnabled)
                 snapEnabled = v.getProperty (i);
             else if (i == IDs::snapInterval)
-                snapInterval = v.getProperty (i);
+                syncSnapInterval();
+            else if (i == IDs::snapAdaptive)
+                syncSnapInterval();
         }
 
         repaint();
@@ -464,6 +472,35 @@ public:
 
         return false;
     }
+
+    bool hasSelectedNotes()   { return ! getSelectedNotes().isEmpty(); }
+
+    /** The toolbar's Quantize: the selected notes start on the nearest step in
+        the song and keep their lengths. (Q also snaps where notes end.) */
+    void quantizeStarts (double stepBeats)
+    {
+        if (! canEditMidiClip() || stepBeats <= 0.0)
+            return;
+        const auto notes = getSelectedNotes();
+        if (notes.isEmpty())
+            return;
+
+        beginUndo ("Quantize MIDI notes");
+        const double origin = midiClip.getContentStartBeat().inBeats();
+        for (auto* n : notes)
+        {
+            double start = std::round ((origin + n->getStartBeat().inBeats()) / stepBeats) * stepBeats - origin;
+            while (start < 0.0)
+                start += stepBeats;
+            n->setStartAndLength (tracktion::BeatPosition::fromBeats (start), n->getLengthBeats(), &edit.getUndoManager());
+        }
+        updateScrollRanges();
+        notifyMidiContentChanged();
+        repaint();
+    }
+
+    /** The grid step in use here. */
+    double getSnapInterval() const   { return snapInterval; }
 
     void quantize()
     {
@@ -1485,8 +1522,18 @@ private:
         getSelectedNotes();
     }
 
+    /** The project's grid, or with the adaptive grid the step for this zoom. */
+    void syncSnapInterval()
+    {
+        auto& tree = projectData.getProjectTree();
+        snapInterval = (bool) tree.getProperty (IDs::snapAdaptive, false)
+                         ? Aerion::Grid::adaptiveStep (pxPerBeat)
+                         : (double) tree.getProperty (IDs::snapInterval, 1.0);
+    }
+
     void updateScrollRanges()
     {
+        syncSnapInterval();
         double total = contentBeats();
         hScroll.setRangeLimits (0.0, total);
         hScroll.setCurrentRange (viewBeat, visibleBeats(), juce::dontSendNotification);
@@ -1708,37 +1755,46 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollEditor)
 };
 
-class PianoRollWindow : public juce::DocumentWindow,
+/** A clip's Piano Roll in its own window. MainComponent owns it and deletes
+    it when `onClose` asks, when its clip goes, and with the project. */
+class PianoRollWindow : public Aerion::PanelWindow,
                         private juce::ValueTree::Listener
 {
 public:
     PianoRollWindow (tracktion::MidiClip& clip, tracktion::Edit& edit,
                      ProjectData& pd, AudioEngineManager& ae)
-        : DocumentWindow (clip.getName() + "   -   Piano Roll",
-                          Theme::bgBase, DocumentWindow::allButtons, true),
-          clipState (clip.state), audioEngine (ae)
+        : PanelWindow (titleFor (clip.getName()), ae.getUserSettings(), "pianoRoll.window"),
+          clipState (clip.state), midiClip (&clip), audioEngine (ae)
     {
         clipState.addListener (this);
         editor.reset (new PianoRollEditor (clip, edit, pd, ae));
+        editor->showsDockButton();
         followPlayback = isFollowPlaybackOn (ae);
         editor->setFollowPlayback (followPlayback);
-        setUsingNativeTitleBar (false);
-        setResizable (true, false);
-        setContentNonOwned (editor.get(), true);
-        centreWithSize (960, 560);
-        setVisible (true);
+        setContentNonOwned (editor.get(), false);
+        setResizeLimits (560, 320, 8000, 6000);
+        place (960, 560);
         editor->grabKeyboardFocus();
     }
 
     ~PianoRollWindow() override
     {
         clipState.removeListener (this);
+        clearContentComponent();
     }
 
-    void closeButtonPressed() override { delete this; }
+    /** The clip shown, or nullptr once it has been deleted. */
+    tracktion::MidiClip* getClip() const noexcept   { return editor != nullptr ? midiClip : nullptr; }
+    PianoRollEditor* getEditor() const noexcept     { return editor.get(); }
 
 private:
-    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override {}
+    static juce::String titleFor (const juce::String& clipName)   { return clipName + "   -   Piano Roll"; }
+
+    void valueTreePropertyChanged (juce::ValueTree& v, const juce::Identifier& i) override
+    {
+        if (v == clipState && i == tracktion::IDs::name)
+            setName (titleFor (v[i].toString()));
+    }
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override {}
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override {}
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override {}
@@ -1756,12 +1812,7 @@ private:
         editor.reset();
         setVisible (false);
 
-        juce::Component::SafePointer<PianoRollWindow> safe (this);
-        juce::MessageManager::callAsync ([safe]
-        {
-            if (safe != nullptr)
-                delete safe.getComponent();
-        });
+        closeButtonPressed();   // the owner deletes this window, later
     }
 
     void onDisplayFrame()
@@ -1780,6 +1831,7 @@ private:
     }
 
     juce::ValueTree clipState;
+    tracktion::MidiClip* midiClip = nullptr;
     AudioEngineManager& audioEngine;
     std::unique_ptr<PianoRollEditor> editor;
     bool closing = false;

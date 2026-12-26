@@ -95,7 +95,7 @@ public:
         {
             auto faderMeterArea = b.removeFromRight (45);
             faderArea = faderMeterArea.withTrimmedBottom (12);
-            ::paintFader (g, faderArea, audioEngine, selectedTrack, Theme::colourForTrack (trackIndex), false, faderKnobDrawable.get());
+            ::paintFader (g, faderArea, audioEngine, selectedTrack, audioEngine.getTrackColour (selectedTrack), false, faderKnobDrawable.get());
             if (audioEngine.getMidiMappingText (audioEngine.getAutomationParam (selectedTrack, AudioEngineManager::AutomationParamKind::Volume)).isNotEmpty())
                 paintMidiMappedBadge (g, juce::Rectangle<int> (faderArea.getX(), faderArea.getY(), 14, 14).toFloat());
             b.removeFromRight (10); // Gap
@@ -116,8 +116,7 @@ public:
 
         // Track header
         auto headerB = b.removeFromTop (master ? 26 : 70);
-        g.setColour (master ? Theme::meterRed
-                            : trackIndex >= 0 ? Theme::colourForTrack (trackIndex) : Theme::textMuted);
+        g.setColour (audioEngine.getTrackColour (selectedTrack));
         g.fillEllipse ((float) headerB.getX(), (float) headerB.getY() + 4.0f, 12.0f, 12.0f);
         g.setColour (Theme::textMain);
         g.setFont (Theme::uiSize (15.0f).withStyle (juce::Font::bold));

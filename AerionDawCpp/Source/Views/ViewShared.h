@@ -10,6 +10,7 @@
 #include "../UI/ThemeTokens.h"
 #include "../UI/Primitives.h"
 #include "../UI/Icons.h"
+#include "../UI/GridSteps.h"
 #include "../UI/CachedLayer.h"
 #include "../UI/ClipFrame.h"
 #include "../UI/LookAndFeel.h"
@@ -18,7 +19,7 @@
 #include "../UI/Profiling.h"
 #include <limits>
 
-enum class EditTool { select, razor, comp };
+enum class EditTool { select, razor, comp, draw, erase, mute };
 
 // User setting for Transport › Follow Playback, on unless the user turned it off.
 inline constexpr const char* kFollowPlaybackSettingKey = "followPlayback";
@@ -95,6 +96,118 @@ inline void drawPill (juce::Graphics& g, juce::Rectangle<int> r, const juce::Str
     g.setColour (on ? juce::Colours::black : Theme::textMuted);
     g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
     g.drawText (label, r, juce::Justification::centred);
+}
+
+//==============================================================================
+/** The "Track Colour" submenu, shared by the Timeline and the Mixer. A colour
+    is one undo step; views repaint when the track's state changes. */
+namespace TrackColourMenu
+{
+    inline constexpr int kBaseId = 3000;   // clear of every other item in those menus
+
+    inline std::unique_ptr<juce::Drawable> swatch (juce::Colour colour, bool chosen)
+    {
+        auto group = std::make_unique<juce::DrawableComposite>();
+        juce::Path dot;
+        dot.addRoundedRectangle (0.0f, 0.0f, 14.0f, 14.0f, 4.0f);
+        auto* fill = new juce::DrawablePath();
+        fill->setPath (dot);
+        fill->setFill (colour);
+        if (chosen)
+        {
+            fill->setStrokeFill (juce::Colours::white);
+            fill->setStrokeType (juce::PathStrokeType (2.0f));
+        }
+        group->addAndMakeVisible (fill);   // the composite deletes its children
+        return group;
+    }
+
+    inline void addTo (juce::PopupMenu& menu, AudioEngineManager& engine, tracktion::Track* track)
+    {
+        const auto current = engine.getTrackColour (track);
+        juce::PopupMenu sub;
+
+        for (int i = 0; i < Theme::numTrackColours; ++i)
+        {
+            const auto& c = Theme::trackPalette[i];
+            juce::PopupMenu::Item item (c.name);
+            item.itemID = kBaseId + i;
+            item.isTicked = c.colour == current;
+            item.image = swatch (c.colour, item.isTicked);
+            sub.addItem (std::move (item));
+        }
+
+        sub.addSeparator();
+        sub.addItem (kBaseId + 50, "Custom Colour...");
+        if (auto* folder = dynamic_cast<tracktion::FolderTrack*> (track))
+            sub.addItem (kBaseId + 51, "Use for All Tracks Inside", ! folder->getAllAudioSubTracks (false).isEmpty());
+
+        menu.addSubMenu ("Track Colour", sub);
+    }
+
+    /** Colours tracks as its sliders move, all as one undo step. */
+    class CustomPicker : public juce::ColourSelector,
+                         private juce::ChangeListener
+    {
+    public:
+        CustomPicker (AudioEngineManager& ae, const juce::Array<tracktion::Track*>& tracks)
+            : ColourSelector (showColourAtTop | editableColour | showSliders | showColourspace), engine (ae)
+        {
+            for (auto* t : tracks)
+                ids.add (t->itemID.toString());
+            setCurrentColour (engine.getTrackColour (tracks.getFirst()), juce::dontSendNotification);
+            setSize (260, 300);
+            addChangeListener (this);
+        }
+
+        ~CustomPicker() override   { removeChangeListener (this); }
+
+    private:
+        void changeListenerCallback (juce::ChangeBroadcaster*) override
+        {
+            // By ID: a track can be deleted while the picker is open.
+            juce::Array<tracktion::Track*> tracks;
+            for (auto& id : ids)
+                if (auto* t = engine.findTrackById (id))
+                    tracks.add (t);
+
+            engine.setTrackColour (tracks, getCurrentColour(), ! started);
+            started = true;
+        }
+
+        AudioEngineManager& engine;
+        juce::StringArray ids;
+        bool started = false;
+    };
+
+    /** True if `result` was one of the submenu's items. `tracks` are coloured
+        together (the clicked track first); `anchor` is where a picker opens. */
+    inline bool handle (int result, AudioEngineManager& engine, tracktion::Track* clicked,
+                        const juce::Array<tracktion::Track*>& tracks, juce::Rectangle<int> anchor)
+    {
+        if (result < kBaseId || result > kBaseId + 51)
+            return false;
+
+        if (result == kBaseId + 50)
+        {
+            juce::CallOutBox::launchAsynchronously (std::make_unique<CustomPicker> (engine, tracks), anchor, nullptr);
+        }
+        else if (result == kBaseId + 51)
+        {
+            if (auto* folder = dynamic_cast<tracktion::FolderTrack*> (clicked))
+            {
+                juce::Array<tracktion::Track*> inside;
+                for (auto* t : folder->getAllAudioSubTracks (true))
+                    inside.add (t);
+                engine.setTrackColour (inside, engine.getTrackColour (folder));
+            }
+        }
+        else if (const int i = result - kBaseId; i < Theme::numTrackColours)
+        {
+            engine.setTrackColour (tracks, Theme::trackPalette[i].colour);
+        }
+        return true;
+    }
 }
 
 struct InsertRowHitAreas
@@ -253,12 +366,12 @@ inline InsertRowHitAreas paintCompactInsertSlot (juce::Graphics& g, juce::Rectan
         g.fillEllipse ((float) hit.dragHandle.getCentreX() - 1.0f, dotY, 2.0f, 2.0f);
     }
 
-    hit.labelArea = row.reduced (1, 2);
+    hit.labelArea = row.reduced (2, 1);
 
-    // Too narrow for an "SC" tag: a sidechained plugin's letter is drawn in the accent colour.
+    // Too narrow for an "SC" tag: a sidechained plugin's name is drawn in the accent colour.
     g.setColour (bypassed ? Theme::textMuted : hasSidechainSource (plug) ? Theme::accent : Theme::textMain);
-    g.setFont (Theme::uiSize (8.5f).withStyle (juce::Font::bold));
-    g.drawText (plug.getName().substring (0, 1).toUpperCase(), hit.labelArea, juce::Justification::centred);
+    g.setFont (Theme::uiSize (7.5f).withStyle (juce::Font::bold));
+    g.drawText (plug.getName(), hit.labelArea, juce::Justification::centredLeft, false);
 
     return hit;
 }

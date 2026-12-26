@@ -35,6 +35,8 @@ namespace IDs
 
     DECLARE_ID (snapEnabled);
     DECLARE_ID (snapInterval);
+    DECLARE_ID (snapAdaptive);        // bool: the grid follows the zoom; snapInterval is then the Timeline's current step
+    DECLARE_ID (quantizeInterval);    // beats; 0 = the grid
     DECLARE_ID (autoCrossfadeEnabled);
     DECLARE_ID (autoCrossfadeMaxMs);
 

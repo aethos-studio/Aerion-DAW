@@ -70,6 +70,10 @@ struct AerionActionCatalog
         add ("tool.select",            "Tools",      "Select Tool",          "1");
         add ("tool.razor",             "Tools",      "Razor Tool",           "2");
         add ("tool.comp",              "Tools",      "Comp Tool",            "3");
+        add ("tool.draw",              "Tools",      "Draw Tool",            "4");
+        add ("tool.erase",             "Tools",      "Erase Tool",           "5");
+        add ("tool.mute",              "Tools",      "Mute Tool",            "6");
+        add ("edit.ripple",            "Edit",       "Ripple Edit On / Off", "");
 
         add ("clip.copy",              "Clip",       "Copy Clip",            "command + C");
         add ("clip.cut",               "Clip",       "Cut Clip",             "command + X");
@@ -83,6 +87,7 @@ struct AerionActionCatalog
         // The key labelled Delete on a Mac is Backspace; forward Delete needs fn there.
         add ("clip.delete",            "Clip",       "Delete Clip / Track",  "delete", true, "backspace");
         // Local AI analysis: no default keys, bind them in Keyboard Shortcuts.
+        add ("clip.quantize",          "Clip",       "Quantize MIDI Clips",  "");
         add ("clip.detectTempo",       "Clip",       "Detect Tempo",         "");
         add ("clip.detectKey",         "Clip",       "Detect Key",           "");
         add ("clip.detectChords",      "Clip",       "Detect Chords",        "");
@@ -98,6 +103,7 @@ struct AerionActionCatalog
         add ("view.fitProject",        "View",       "Zoom to Project",      "shift + F");
         add ("view.fitTracks",         "View",       "Fit All Tracks",       "shift + T");
         add ("view.zoomToLoop",        "View",       "Zoom to Loop Range",   "shift + L");
+        add ("view.automation",        "View",       "Show / Hide All Automation", "");
         add ("view.nextPane",          "View",       "Focus Next Pane",      "F6");
         add ("app.settings",           "View",       "Audio Settings",       "command + ,");
 

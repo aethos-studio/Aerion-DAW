@@ -28,18 +28,32 @@ namespace Theme
     inline const juce::Colour meterRed      = juce::Colour::fromString ("#fff56565");
     inline const juce::Colour recordRed     = juce::Colour::fromString ("#ffe53e3e");
 
-    inline const juce::Colour trackColours[6] = {
-        juce::Colour::fromString ("#ff3182ce"),
-        juce::Colour::fromString ("#ff4a5568"),
-        juce::Colour::fromString ("#ff63b3ed"),
-        juce::Colour::fromString ("#ffa0aec0"),
-        juce::Colour::fromString ("#ff2c5282"),
-        juce::Colour::fromString ("#ff4299e1")
-    };
+    // The colours a track can have (see AudioEngineManager::getTrackColour).
+    // New tracks take them in this order, so neighbours are far apart in hue.
+    struct TrackColour { const char* name; juce::Colour colour; };
 
-    inline juce::Colour colourForTrack (int idx)
+    inline const TrackColour trackPalette[] = {
+        { "Blue",   juce::Colour (0xff3b8ad9) },
+        { "Amber",  juce::Colour (0xffdb9c3a) },
+        { "Green",  juce::Colour (0xff4caf6e) },
+        { "Violet", juce::Colour (0xff8e6fd8) },
+        { "Coral",  juce::Colour (0xffdc665a) },
+        { "Cyan",   juce::Colour (0xff3bb4c4) },
+        { "Pink",   juce::Colour (0xffd0639e) },
+        { "Lime",   juce::Colour (0xff97b545) },
+        { "Indigo", juce::Colour (0xff5a6fd6) },
+        { "Orange", juce::Colour (0xffd67b3a) },
+        { "Teal",   juce::Colour (0xff2f9c86) },
+        { "Slate",  juce::Colour (0xff7c8ea3) }
+    };
+    inline constexpr int numTrackColours = (int) (sizeof (trackPalette) / sizeof (trackPalette[0]));
+
+    inline const juce::Colour masterColour = juce::Colour (0xffc3cfdc);   // Frosted silver
+
+    /** Text that reads well on `background`. */
+    inline juce::Colour textOn (juce::Colour background)
     {
-        return trackColours[((unsigned) idx) % 6];
+        return background.getPerceivedBrightness() > 0.62f ? juce::Colour (0xff0b0e13) : juce::Colours::white;
     }
 
     // ---- Geometry tokens ----------------------------------------------------

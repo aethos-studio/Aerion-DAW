@@ -7,7 +7,8 @@
 //==============================================================================
 // Right-hand placeholder browser.
 class Browser : public juce::Component,
-                public juce::ChangeListener
+                public juce::ChangeListener,
+                private juce::ScrollBar::Listener
 {
 public:
     Browser (AudioEngineManager& ae) : audioEngine (ae),
@@ -22,9 +23,78 @@ public:
         if (! currentDir.isDirectory())
             currentDir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
         refreshFileCache();
+
+        searchBox.setTitle ("Search plugins");
+        searchBox.setTextToShowWhenEmpty ("Search plugins", Theme::textMuted.withAlpha (0.8f));
+        searchBox.setFont (Theme::uiSize (11.0f));
+        searchBox.setIndents (28, 0);
+        searchBox.setJustification (juce::Justification::centredLeft);
+        searchBox.setColour (juce::TextEditor::backgroundColourId,     Theme::bgBase);
+        searchBox.setColour (juce::TextEditor::textColourId,           Theme::textMain);
+        searchBox.setColour (juce::TextEditor::outlineColourId,        Theme::border);
+        searchBox.setColour (juce::TextEditor::focusedOutlineColourId, Theme::accent);
+        searchBox.onTextChange = [this] { scrollBar.setCurrentRangeStart (0.0); repaint(); };
+        // Esc clears the search first, then leaves the box.
+        searchBox.onEscapeKey  = [this]
+        {
+            if (searchBox.isEmpty()) giveAwayKeyboardFocus();
+            else                     searchBox.setText ({}, true);
+        };
+        addAndMakeVisible (searchBox);
+
+        scrollBar.setAutoHide (true);
+        scrollBar.addListener (this);
+        addAndMakeVisible (scrollBar);
     }
 
-    ~Browser() override { thumb.removeChangeListener (this); }
+    ~Browser() override
+    {
+        scrollBar.removeListener (this);
+        thumb.removeChangeListener (this);
+    }
+
+    void resized() override
+    {
+        searchBox.setBounds (8, 38, getWidth() - 16, 26);
+        const auto list = listArea();
+        scrollBar.setBounds (list.withLeft (getWidth() - 9).withWidth (7));
+    }
+
+    /** Filters the plugin list as if `text` were typed (for tests). */
+    void setSearchText (const juce::String& text)   { searchBox.setText (text, true); }
+
+    /** The plugins the list shows now: sorted by maker and name, and, when
+        something is typed, only those whose name, maker, category or format
+        contain every word of it. */
+    static juce::Array<juce::PluginDescription> filterPlugins (juce::Array<juce::PluginDescription> types, const juce::String& search)
+    {
+        const auto words = juce::StringArray::fromTokens (search.trim(), " ", {});
+        for (int i = types.size(); --i >= 0;)
+        {
+            const auto& d = types.getReference (i);
+            const auto text = d.name + " " + d.descriptiveName + " " + d.manufacturerName + " " + d.category + " " + d.pluginFormatName;
+            for (auto& w : words)
+                if (w.isNotEmpty() && ! text.containsIgnoreCase (w))
+                {
+                    types.remove (i);
+                    break;
+                }
+        }
+
+        std::sort (types.begin(), types.end(), [] (const auto& a, const auto& b)
+        {
+            if (const int maker = a.manufacturerName.compareIgnoreCase (b.manufacturerName); maker != 0)
+                return maker < 0;
+            return a.name.compareIgnoreCase (b.name) < 0;
+        });
+        return types;
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (listArea().contains (e.getPosition()))
+            scrollBar.setCurrentRangeStart (scrollBar.getCurrentRangeStart() - wheel.deltaY * 180.0);
+    }
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
 
@@ -169,13 +239,15 @@ public:
     {
         auto& fm    = audioEngine.getEngine().getPluginManager().pluginFormatManager;
         auto& known = audioEngine.getEngine().getPluginManager().knownPluginList;
-        auto types  = known.getTypes();
+        const auto all = known.getTypes();
+        const auto list = listArea();
 
-        int y = 40;
         g.setFont (Theme::uiSize (11.0f));
 
-        if (types.isEmpty())
+        if (all.isEmpty())
         {
+            int y = list.getY();
+            setContentHeight (0);
             g.setColour (Theme::textMuted);
             g.drawText (audioEngine.isScanningPlugins() ? "Scanning plugins..." : "No plugins found.",
                         12, y, getWidth() - 16, 22, juce::Justification::centredLeft);
@@ -193,33 +265,61 @@ public:
             return;
         }
 
-        juce::StringArray seenManufacturers;
+        const auto types = filterPlugins (all, searchBox.getText());
+
+        if (types.isEmpty())
+        {
+            setContentHeight (0);
+            g.setColour (Theme::textMuted);
+            g.drawText ("No plugins match \"" + searchBox.getText().trim() + "\".",
+                        list.withHeight (22).reduced (12, 0), juce::Justification::centredLeft);
+            return;
+        }
+
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (list);
+
+        constexpr int kMakerH = 20, kRowH = 22;
+        const int top = list.getY() - scrollOffset();
+        int y = top;
+        const juce::String* maker = nullptr;
+
         for (auto& d : types)
         {
-            if (seenManufacturers.indexOf (d.manufacturerName) < 0)
+            if (maker == nullptr || ! maker->equalsIgnoreCase (d.manufacturerName))
             {
-                seenManufacturers.add (d.manufacturerName);
-                g.setColour (Theme::textMuted);
-                g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-                g.drawText (d.manufacturerName.toUpperCase(), 12, y, getWidth() - 16, 18,
-                            juce::Justification::centredLeft);
-                y += 18;
+                maker = &d.manufacturerName;
+                if (y + kMakerH > list.getY() && y < list.getBottom())
+                {
+                    g.setColour (Theme::textMuted);
+                    g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+                    g.drawText (d.manufacturerName.isEmpty() ? juce::String ("OTHER") : d.manufacturerName.toUpperCase(),
+                                12, y, getWidth() - 28, kMakerH, juce::Justification::centredLeft);
+                }
+                y += kMakerH;
             }
 
-            juce::Rectangle<int> r (8, y, getWidth() - 16, 22);
-            rowBounds.add (r);
+            const juce::Rectangle<int> row (8, y, getWidth() - 20, kRowH);
+            y += kRowH;
+
+            // Only the visible part of a row takes the mouse.
+            const auto visible = row.getIntersection (list);
+            if (visible.isEmpty())
+                continue;
+
+            rowBounds.add (visible);
             rowDescs.add (d);
 
-            g.setColour (Theme::textMain);
-            g.setFont (Theme::uiSize (11.0f));
-            g.drawText (d.name, r.withTrimmedLeft (12), juce::Justification::centredLeft);
+            auto text = row.withTrimmedLeft (12).withTrimmedRight (6);
             g.setColour (Theme::textMuted);
             g.setFont (Theme::uiSize (9.0f));
-            g.drawText (d.pluginFormatName, r.withTrimmedRight (8), juce::Justification::centredRight);
-
-            y += 22;
-            if (y > getHeight()) break;
+            g.drawText (d.pluginFormatName, text.removeFromRight (42), juce::Justification::centredRight);
+            g.setColour (Theme::textMain);
+            g.setFont (Theme::uiSize (11.0f));
+            g.drawText (d.name, text, juce::Justification::centredLeft, true);
         }
+
+        setContentHeight (y - top);
     }
 
     void paintFileList (juce::Graphics& g)
@@ -230,14 +330,19 @@ public:
         g.setFont (Theme::uiSize (10.0f));
         g.drawText (currentDir.getFullPathName(), path, juce::Justification::centredLeft);
 
-        int y = 64;
+        const auto list = listArea();
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (list);
+
+        const int top = list.getY() - scrollOffset();
+        int y = top;
         g.setFont (Theme::uiSize (11.0f));
 
         // Up directory entry.
         if (currentDir.getParentDirectory() != currentDir)
         {
-            juce::Rectangle<int> r (8, y, getWidth() - 16, 22);
-            rowBounds.add (r);
+            juce::Rectangle<int> r (8, y, getWidth() - 20, 22);
+            rowBounds.add (r.getIntersection (list));
             rowFiles.add (currentDir.getParentDirectory());
             rowDescs.add ({});
 
@@ -249,8 +354,12 @@ public:
 
         for (auto& f : cachedFileChildren)
         {
-            juce::Rectangle<int> r (8, y, getWidth() - 16, 22);
-            rowBounds.add (r);
+            const juce::Rectangle<int> r (8, y, getWidth() - 20, 22);
+            y += 22;
+            if (! r.intersects (list))
+                continue;
+
+            rowBounds.add (r.getIntersection (list));
             rowFiles.add (f);
             rowDescs.add ({});
 
@@ -258,10 +367,9 @@ public:
             g.setColour (f.isDirectory() ? Theme::active : Theme::textMain);
             g.drawText ((f.isDirectory() ? juce::String ("[D] ") : juce::String ("    ")) + f.getFileName(),
                         r.withTrimmedLeft (12), juce::Justification::centredLeft);
-
-            y += 22;
-            if (y > getHeight() - kPreviewH) break;
         }
+
+        setContentHeight (y - top);
     }
 
     // Compact "chip" shown under the cursor while dragging a plugin or file,
@@ -355,6 +463,7 @@ public:
                         // Folders open on double-click; a single click selects them.
                         currentDir = f;
                         selectedFile = juce::File();
+                        scrollBar.setCurrentRangeStart (0.0);
                         refreshFileCache();
                         repaint();
                     }
@@ -370,9 +479,9 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (pluginsTabBounds.contains (e.getPosition())) { tab = Tab::plugins; repaint(); return; }
-        if (filesTabBounds.contains   (e.getPosition())) { tab = Tab::files;   repaint(); return; }
-        if (cloudTabBounds.contains   (e.getPosition())) { tab = Tab::cloud;   repaint(); return; }
+        if (pluginsTabBounds.contains (e.getPosition())) { showTab (Tab::plugins); return; }
+        if (filesTabBounds.contains   (e.getPosition())) { showTab (Tab::files);   return; }
+        if (cloudTabBounds.contains   (e.getPosition())) { showTab (Tab::cloud);   return; }
 
         if (tab == Tab::cloud)
         {
@@ -482,8 +591,53 @@ public:
         g.drawText ("further tuning.", 0, y, W, 18, juce::Justification::centred);
     }
 
+    /** The magnifier in the search box, and nothing in the way of its text. */
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (! searchBox.isVisible())
+            return;
+
+        const auto box = searchBox.getBounds().toFloat();
+        const juce::Point<float> c (box.getX() + 14.0f, box.getCentreY() - 1.0f);
+        g.setColour (searchBox.hasKeyboardFocus (true) ? Theme::accent : Theme::textMuted);
+        g.drawEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (c), 1.4f);
+        g.drawLine ({ c.translated (3.0f, 3.0f), c.translated (6.5f, 6.5f) }, 1.6f);
+    }
+
 private:
     static constexpr int kPreviewH = 80;
+
+    void showTab (Tab t)
+    {
+        tab = t;
+        searchBox.setVisible (tab == Tab::plugins);
+        scrollBar.setCurrentRangeStart (0.0);
+        setContentHeight (0);   // the next paint measures the new list
+        resized();
+        repaint();
+    }
+
+    /** Where the rows of the current tab go; they scroll inside it. */
+    juce::Rectangle<int> listArea() const
+    {
+        return getLocalBounds().withTrimmedTop (tab == Tab::plugins ? 72 : 64)
+                               .withTrimmedBottom (tab == Tab::files ? kPreviewH : 4);
+    }
+
+    int scrollOffset() const   { return juce::roundToInt (scrollBar.getCurrentRangeStart()); }
+
+    /** Called while painting, once the rows are laid out. */
+    void setContentHeight (int height)
+    {
+        const double visible = juce::jmax (1, listArea().getHeight());
+        scrollBar.setRangeLimits (0.0, juce::jmax (visible, (double) height), juce::dontSendNotification);
+        scrollBar.setCurrentRange (scrollBar.getCurrentRangeStart(), visible, juce::sendNotificationAsync);
+    }
+
+    void scrollBarMoved (juce::ScrollBar*, double) override   { repaint(); }
+
+    juce::TextEditor searchBox;
+    juce::ScrollBar  scrollBar { true };
 
     void paintSelection (juce::Graphics& g, juce::Rectangle<int> row, const juce::File& f) const
     {

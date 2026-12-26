@@ -4,6 +4,8 @@
 #include "../AutomationLanes.h"
 #include "../ProjectData.h"
 #include "../ScannerProcesses.h"
+#include "../UI/ThemeTokens.h"
+#include "../UI/GridSteps.h"
 
 //==============================================================================
 // AudioEngineManager smoke tests (Milestone 5).
@@ -1730,6 +1732,127 @@ public:
             wav.deleteFile();
         }
 
+        beginTest ("Grid steps: names, menu ids, and the adaptive step");
+        {
+            namespace Grid = Aerion::Grid;
+            expectEquals (Grid::nameOf (4.0), juce::String ("Bar"));
+            expectEquals (Grid::nameOf (1.0 / 3.0), juce::String ("1/8T"));
+            expectEquals (Grid::nameOf (0.75), juce::String ("1/8."));
+            int found = 0;
+            Grid::forEach ([&] (const Grid::Step& s, int i) { found += Grid::same (Grid::stepForId (10 + i, 10), s.beats) ? 1 : 0; });
+            expectEquals (found, 17);
+            expect (Grid::stepForId (9, 10) == 0.0);
+            expect (Grid::same (Grid::adaptiveStep (80.0), 0.25), "80 px a beat: 1/16 lines are 20 px apart, 1/32 too close");
+            expect (Grid::same (Grid::adaptiveStep (1.0), 4.0), "far out: bars");
+        }
+
+        beginTest ("Quantize moves notes to the song's grid and keeps their lengths");
+        {
+            auto secs = [] (double t) { return tracktion::TimePosition::fromSeconds (t); };
+            engine.setTempo (120.0);
+            auto* track = dynamic_cast<tracktion::AudioTrack*> (engine.addMidiTrack());
+            expect (track != nullptr);
+            // The clip starts half a 1/16 late: 0.125 beats.
+            auto clip = track->insertMIDIClip ({ secs (0.0625), secs (4.0625) }, nullptr);
+            auto& seq = clip->getSequence();
+            seq.addNote (60, tracktion::BeatPosition::fromBeats (0.10), tracktion::BeatDuration::fromBeats (0.20), 100, 0, nullptr);
+            seq.addNote (64, tracktion::BeatPosition::fromBeats (1.00), tracktion::BeatDuration::fromBeats (0.05), 100, 0, nullptr);
+            expectEquals (engine.quantizeMidiClips ({ clip.get() }, 0.25), 2);
+            for (auto* n : seq.getNotes())
+            {
+                const double inSong = 0.125 + n->getStartBeat().inBeats();
+                expectWithinAbsoluteError (inSong, n->getNoteNumber() == 60 ? 0.25 : 1.25, 1.0e-6);
+                expectWithinAbsoluteError (n->getLengthBeats().inBeats(), n->getNoteNumber() == 60 ? 0.20 : 0.05, 1.0e-6);
+            }
+            engine.undo();
+            expectWithinAbsoluteError (seq.getNote (0)->getStartBeat().inBeats(), 0.10, 1.0e-6);
+            expectEquals (engine.quantizeMidiClips ({}, 0.25), 0);
+            engine.deleteTrack (track);
+        }
+
+        beginTest ("Ripple edit closes gaps on its own track only");
+        {
+            auto secs = [] (double t) { return tracktion::TimePosition::fromSeconds (t); };
+            engine.setTempo (120.0);
+            auto* track = dynamic_cast<tracktion::AudioTrack*> (engine.addMidiTrack());
+            auto* other = dynamic_cast<tracktion::AudioTrack*> (engine.addMidiTrack());
+            auto add = [&] (tracktion::AudioTrack* t, double a, double b)
+            {
+                return t->insertMIDIClip (juce::String (a), { secs (a), secs (b) }, nullptr);
+            };
+            add (track, 0.0, 2.0);   add (track, 2.0, 4.0);   add (track, 5.0, 6.0);   add (track, 6.0, 8.0);
+            add (other, 5.0, 6.0);
+            auto starts = [] (tracktion::AudioTrack* t)
+            {
+                juce::StringArray out;
+                for (auto* c : t->getClips())
+                    out.add (juce::String (c->getPosition().getStart().inSeconds(), 2));
+                out.sort (false);   // the engine lists them in the order they were added
+                return out.joinIntoString (" ");
+            };
+            auto clipAt = [&] (double t) -> tracktion::Clip*
+            {
+                for (auto* c : track->getClips())
+                    if (std::abs (c->getPosition().getStart().inSeconds() - t) < 0.001)
+                        return c;
+                return nullptr;
+            };
+
+            engine.getUndoManager().beginNewTransaction();
+            engine.rippleDelete ({ clipAt (2.0), clipAt (5.0) });
+            expectEquals (starts (track), juce::String ("0.00 3.00"), "2 s and 1 s closed");
+            expectEquals (starts (other), juce::String ("5.00"));
+            engine.undo();
+            expectEquals (starts (track), juce::String ("0.00 2.00 5.00 6.00"));
+
+            // Another clip still plays in the gap: it stays open.
+            add (track, 2.5, 3.0);
+            engine.getUndoManager().beginNewTransaction();
+            engine.rippleDelete ({ clipAt (2.0) });
+            expectEquals (starts (track), juce::String ("0.00 2.50 5.00 6.00"));
+
+            engine.rippleShift (*track, secs (5.0), 2.0, clipAt (6.0));
+            expectEquals (starts (track), juce::String ("0.00 2.50 6.00 6.00"), "5 s moved by 2 beats, the excepted clip did not");
+            engine.deleteTrack (track);
+            engine.deleteTrack (other);
+        }
+
+        beginTest ("Track colours: given on add, different, kept on move and delete, undoable");
+        {
+            juce::Array<tracktion::Track*> added;
+            for (int i = 0; i < 4; ++i)
+                added.add (engine.addAudioTrack());
+
+            juce::Array<juce::Colour> colours;
+            for (auto* t : added)
+            {
+                expect (! t->getColour().isTransparent(), "a new track has a colour of its own");
+                colours.addIfNotAlreadyThere (engine.getTrackColour (t));
+            }
+            expectEquals (colours.size(), 4, "neighbouring tracks differ");
+
+            const auto last = engine.getTrackColour (added[3]);
+            engine.moveTrackAfter (added[3], added[0], nullptr);
+            expect (engine.getTrackColour (added[3]) == last, "moving a track keeps its colour");
+            engine.deleteTrack (added[1]);
+            expect (engine.getTrackColour (added[3]) == last, "deleting another track keeps it too");
+
+            const juce::Colour custom (0xff123456);
+            engine.setTrackColour ({ added[2], added[3] }, custom);
+            expect (engine.getTrackColour (added[2]) == custom && engine.getTrackColour (added[3]) == custom);
+            engine.undo();
+            expect (engine.getTrackColour (added[3]) == last, "one undo restores every track's colour");
+
+            // A project from before tracks had colours.
+            added[0]->state.removeProperty (tracktion::IDs::colour, nullptr);
+            engine.assignMissingTrackColours();
+            expect (! added[0]->getColour().isTransparent());
+
+            expect (engine.getTrackColour (engine.getMasterTrack()) == Theme::masterColour);
+            for (auto* t : { added[0], added[2], added[3] })
+                engine.deleteTrack (t);
+        }
+
         beginTest ("track HPF and LPF are real filters, off at 20 Hz and 20 kHz");
         {
             AudioEngineManager engine;
@@ -1764,6 +1887,102 @@ public:
             expectEquals (engine.getTrackHPF (track), 20.0f);
             expectEquals (engine.getTrackLPF (track), 20000.0f);
             expectEquals (countFilters(), 2);   // switched off, not removed
+        }
+
+        beginTest ("Plugins play before the fader and meter, also in older projects");
+        {
+            AudioEngineManager engine;
+            auto describe = [&engine] (const juce::String& name, bool instrument)
+            {
+                juce::PluginDescription d;
+                d.name = name;
+                d.pluginFormatName = "VST3";
+                d.fileOrIdentifier = "C:/missing/" + name + ".vst3";
+                d.uniqueId = name.hashCode();
+                d.isInstrument = instrument;
+                engine.getEdit().engine.getPluginManager().knownPluginList.addType (d);
+                return d;
+            };
+            auto order = [] (tracktion::Track* track)
+            {
+                juce::StringArray names;
+                for (auto* p : track->pluginList)
+                    names.add (dynamic_cast<tracktion::VolumeAndPanPlugin*> (p) != nullptr ? "fader"
+                               : dynamic_cast<tracktion::LevelMeterPlugin*> (p) != nullptr ? "meter"
+                               : dynamic_cast<tracktion::EqualiserPlugin*> (p) != nullptr  ? "eq"
+                               : p->getName());
+                return names.joinIntoString (" ");
+            };
+
+            auto* track = engine.addMidiTrack();
+            track->pluginList.insertPlugin (engine.getEdit().getPluginCache().createNewPlugin (tracktion::EqualiserPlugin::xmlTypeName, {}), 0, nullptr);
+            auto synth = engine.addPluginToTrack (track, describe ("Synth", true));
+            auto a     = engine.addPluginToTrack (track, describe ("A", false));
+            auto b     = engine.addPluginToTrack (track, describe ("B", false));
+            expect (synth != nullptr && synth->isSynth());
+            expectEquals (order (track), juce::String ("Synth eq A B fader meter"));
+
+            engine.moveInsertDevice (track, a.get(), 2);
+            expectEquals (order (track), juce::String ("Synth eq B A fader meter"), "last, but before the fader");
+            engine.moveInsertDevice (track, a.get(), 0);
+            expectEquals (order (track), juce::String ("A Synth eq B fader meter"));
+            engine.moveInsertDevice (track, a.get(), 1);
+            expectEquals (order (track), juce::String ("Synth eq A B fader meter"), "one place down, not two");
+
+            // As older versions left it: everything the user added after the meter.
+            for (auto* p : { synth.get(), a.get(), b.get() })
+                track->pluginList.insertPlugin (tracktion::Plugin::Ptr (p), -1, nullptr);
+            expectEquals (order (track), juce::String ("eq fader meter Synth A B"));
+            synth = nullptr;   a = nullptr;   b = nullptr;   // must not outlive their Edit
+
+            const auto file = juce::File::createTempFile (".aerion");
+            engine.saveProject (file);
+            engine.createNewProject();
+            engine.loadProject (file);
+            file.deleteFile();
+            const auto tracks = engine.getAudioTracks();
+            expectEquals (order (tracks.getLast()), juce::String ("Synth eq A B fader meter"), "put right on loading");
+            expect (! engine.fixPluginOrder (tracks.getLast()), "nothing left to move");
+        }
+
+        beginTest ("The fader changes what an instrument track plays, also in older projects");
+        {
+            AudioEngineManager engine;
+            auto* track = dynamic_cast<tracktion::AudioTrack*> (engine.addMidiTrack());
+            const tracktion::TimeRange range (tracktion::TimePosition::fromSeconds (0.0), tracktion::TimePosition::fromSeconds (1.0));
+            auto clip = track->insertMIDIClip ("Note", range, nullptr);
+            clip->getSequence().addNote (60, tracktion::BeatPosition(), tracktion::BeatDuration::fromBeats (2.0), 100, 0, nullptr);
+            // Behind the fader, where older versions put instruments.
+            track->pluginList.insertPlugin (engine.getEdit().getPluginCache().createNewPlugin (tracktion::FourOscPlugin::xmlTypeName, {}), -1, nullptr);
+
+            auto peakWithFaderAt = [&] (float db)
+            {
+                engine.setTrackVolumeDb (track, db);
+                juce::BigInteger tracks;
+                tracks.setBit (track->getIndexInEditTrackList());
+                const auto file = juce::File::createTempFile (".wav");
+                tracktion::Renderer::renderToFile ("Fader", file, engine.getEdit(), range, tracks, true, true, {}, false);
+                juce::AudioFormatManager formats;
+                formats.registerBasicFormats();
+                float level = 0.0f;
+                if (std::unique_ptr<juce::AudioFormatReader> reader { formats.createReaderFor (file) })
+                {
+                    juce::AudioBuffer<float> audio (2, (int) reader->lengthInSamples);
+                    reader->read (&audio, 0, audio.getNumSamples(), 0, true, true);
+                    level = audio.getMagnitude (0, audio.getNumSamples());
+                }
+                file.deleteFile();
+                return juce::Decibels::gainToDecibels (level);
+            };
+            const float oldLoud = peakWithFaderAt (0.0f), oldQuiet = peakWithFaderAt (-40.0f);
+            expect (oldLoud > -60.0f, "the synth plays: " + juce::String (oldLoud) + " dB");
+            expectWithinAbsoluteError (oldLoud - oldQuiet, 0.0f, 1.0f, "behind the fader it does nothing");
+
+            expect (engine.fixPluginOrder (track));
+            const float loud = peakWithFaderAt (0.0f), quiet = peakWithFaderAt (-40.0f);
+            logMessage ("Synth with the fader at 0 / -40 dB: before " + juce::String (oldLoud, 1) + " / " + juce::String (oldQuiet, 1)
+                          + " dB, now " + juce::String (loud, 1) + " / " + juce::String (quiet, 1) + " dB");
+            expectWithinAbsoluteError (loud - quiet, 40.0f, 1.0f);
         }
 
         beginTest ("Insert rack knobs, project key and recording time survive save and reload");
