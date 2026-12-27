@@ -646,6 +646,7 @@ private:
 
         wsSub.addSeparator();
         addAction (wsSub, "view.saveWorkspace", "Save Current Layout...");
+        addAction (wsSub, "view.resetWorkspace", "Reset Workspace");
 
         if (customWorkspaceNames.size() > 0)
         {

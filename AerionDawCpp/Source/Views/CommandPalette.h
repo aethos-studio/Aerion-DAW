@@ -160,6 +160,9 @@ private:
             results.push_back ({ a.id, a.name, a.section, AerionKeymap::menuText (keymap.get (a.id)),
                                  registry.isEnabled (a.id), registry.isTicked (a.id) });
         }
+        // While searching, what can run now comes first, so Return runs something.
+        if (search.getText().trim().isNotEmpty())
+            std::stable_partition (results.begin(), results.end(), [] (const Result& r) { return r.enabled; });
         list.updateContent();
         list.selectRow (0);
         list.repaint();

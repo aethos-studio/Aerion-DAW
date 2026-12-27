@@ -18,6 +18,7 @@
 #include "Views/AssistantPanel.h"
 #include "Views/CommandPalette.h"
 #include "Actions/ActionRegistry.h"
+#include "Workspace/WorkspaceHost.h"
 
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
@@ -86,17 +87,13 @@ private:
     void detachMixer();
     void reattachMixer();
 
-    // Workspace layouts — a named snapshot of the arrangement of panels/windows.
-    // Persisted app-wide (not per-project) via appProperties, alongside the keymap.
+    // Workspaces: where the panels are, by name. They belong to the user, not the
+    // project, and are kept in the settings next to the keymap.
+    using Panel = Aerion::Workspace::Panel;
     struct WorkspaceLayout
     {
         juce::String name;
-        bool inspectorCollapsed = false;
-        bool browserCollapsed   = false;
-        bool mixerDetached      = false;
-        int  bottomPanel        = 0;   // 0 = Mixer, 1 = Piano Roll
-        int  mixerHeight        = 320;
-        bool insertRackShown    = false;
+        Aerion::Workspace::Layout layout;
     };
 
     static std::vector<WorkspaceLayout> builtInLayouts();
@@ -107,6 +104,10 @@ private:
     void deleteWorkspaceLayout (const juce::String& name);
     void loadWorkspaceLayouts();
     void persistWorkspaceLayouts();
+    void resetWorkspace();
+    /** Keeps the panels as they are now for the next start. */
+    void rememberWorkspace();
+    void togglePanel (Panel);
 
     void updateTitleBar();
     void syncToolbarFromEngine();
@@ -136,135 +137,6 @@ private:
     void attachToCurrentEditState();
     void detachFromObservedEditState();
     void syncInspectorToTrack (tracktion::Track* track);
-
-    /** A horizontal divider to drag: a line across with a grip in the middle,
-        lit while the mouse is over it or dragging it. */
-    struct DividerGrip : public juce::Component
-    {
-        static constexpr int kHeight = 8;
-
-        DividerGrip() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setRepaintsOnMouseActivity (true); }
-
-        void paint (juce::Graphics& g) override
-        {
-            const bool lit = isMouseOverOrDragging();
-            const auto b = getLocalBounds().toFloat();
-            g.setColour (lit ? Theme::active.withAlpha (0.12f) : Theme::bgBase);
-            g.fillRect (b);
-            g.setColour (lit ? Theme::active.withAlpha (0.7f) : Theme::border.brighter (0.15f));
-            g.fillRect (b.withSizeKeepingCentre (b.getWidth(), 1.0f));
-
-            // The grip: a pill with three dots.
-            const auto c = b.getCentre();
-            const auto pill = juce::Rectangle<float> (44.0f, 6.0f).withCentre (c);
-            g.setColour (lit ? Theme::active.withAlpha (0.35f) : Theme::surface);
-            g.fillRoundedRectangle (pill, 3.0f);
-            g.setColour (lit ? Theme::active : Theme::border.brighter (0.3f));
-            g.drawRoundedRectangle (pill.reduced (0.5f), 3.0f, 1.0f);
-            g.setColour (lit ? Theme::textMain : Theme::textMuted);
-            for (int i = -1; i <= 1; ++i)
-                g.fillEllipse (juce::Rectangle<float> (2.5f, 2.5f).withCentre (c.translated ((float) i * 7.0f, 0.0f)));
-        }
-    };
-
-    /** The divider above the Mixer, Piano Roll or Console: drag to resize it. */
-    struct MixerResizer : public DividerGrip
-    {
-        MixerResizer (MainComponent& mc) : owner (mc) {}
-        void mouseDown (const juce::MouseEvent&) override
-        {
-            startHeight = owner.bottomPanelCollapsed ? owner.shownInsertBarHeight : owner.shownMixerHeight;
-        }
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            // With the Mixer (or Piano Roll) folded away, this divider sizes the insert bar.
-            if (owner.bottomPanelCollapsed)
-            {
-                owner.insertBarHeight = juce::jmax (InsertRack::kCompactH, startHeight - e.getDistanceFromDragStartY());
-                owner.resized();
-                return;
-            }
-            owner.mixerHeightChosen = true;
-            owner.mixerHeight = juce::jlimit (100, juce::jmax (140, owner.getHeight() - 400),
-                                              startHeight - e.getDistanceFromDragStartY());
-            owner.resized();
-        }
-        void mouseUp (const juce::MouseEvent&) override   { owner.saveInsertBarHeight(); }
-        MainComponent& owner;
-        int startHeight = 0;
-    };
-
-    /** The divider above the insert bar: drag to make the bar (and every
-        resizable plugin in it) taller or shorter; the panel above gives way. */
-    struct InsertBarResizer : public DividerGrip
-    {
-        InsertBarResizer (MainComponent& mc) : owner (mc) {}
-        void mouseDown (const juce::MouseEvent&) override
-        {
-            startBar = owner.shownInsertBarHeight;
-            startMixer = owner.shownMixerHeight;
-        }
-        void mouseDrag (const juce::MouseEvent& e) override
-        {
-            const int dy = e.getDistanceFromDragStartY();
-            owner.insertBarHeight = juce::jmax (InsertRack::kCompactH, startBar - dy);
-            if (! owner.bottomPanelCollapsed)
-            {
-                owner.mixerHeightChosen = true;
-                owner.mixerHeight = juce::jmax (100, startMixer + dy);
-            }
-            owner.resized();
-        }
-        void mouseUp (const juce::MouseEvent&) override   { owner.saveInsertBarHeight(); }
-        MainComponent& owner;
-        int startBar = 0, startMixer = 0;
-    };
-
-    // Thin clickable strip that collapses/expands the adjacent panel
-    struct PanelCollapseBtn : public juce::Component
-    {
-        bool collapsed = false;
-        bool isLeft;   // true = Inspector side, false = Browser side
-        std::function<void()> onClick;
-
-        PanelCollapseBtn (bool left) : isLeft (left)
-        {
-            setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        }
-
-        void paint (juce::Graphics& g) override
-        {
-            auto b = getLocalBounds().toFloat();
-            g.setColour (juce::Colour (0xff1a1f2b));
-            g.fillRoundedRectangle (b, 3.0f);
-
-            // Arrow chevron
-            const float cx = b.getCentreX(), cy = b.getCentreY();
-            const float aw = 5.0f, ah = 8.0f;
-            bool pointRight = isLeft ? collapsed : !collapsed;
-            juce::Path arrow;
-            if (pointRight) {
-                arrow.addTriangle (cx - aw * 0.5f, cy - ah * 0.5f,
-                                   cx + aw * 0.5f, cy,
-                                   cx - aw * 0.5f, cy + ah * 0.5f);
-            } else {
-                arrow.addTriangle (cx + aw * 0.5f, cy - ah * 0.5f,
-                                   cx - aw * 0.5f, cy,
-                                   cx + aw * 0.5f, cy + ah * 0.5f);
-            }
-            g.setColour (isMouseOver() ? juce::Colour (0xff63b3ed) : juce::Colour (0xff4a5568));
-            g.fillPath (arrow);
-        }
-
-        void mouseEnter (const juce::MouseEvent&) override { repaint(); }
-        void mouseExit  (const juce::MouseEvent&) override { repaint(); }
-        void mouseUp    (const juce::MouseEvent&) override
-        {
-            collapsed = !collapsed;
-            repaint();
-            if (onClick) onClick();
-        }
-    };
 
     AudioEngineManager audioEngine;
     GoogleDriveClient driveClient;
@@ -300,19 +172,9 @@ private:
     Transport  transport { audioEngine, projectData };
     TimelinePlayheadOverlay playheadOverlay { timeline, audioEngine };
 
-    // The bottom panel (Mixer, Piano Roll, Console). Until the divider is
-    // dragged or a workspace is applied it takes kDefaultMixerShare of the
-    // window's height: 320 px in an 858 px window, on every screen size.
-    static constexpr float kDefaultMixerShare = 320.0f / 858.0f;
-    int  mixerHeight       = 320;    // the height asked for; resized() clamps it to the window
-    bool mixerHeightChosen = false;  // set by a drag or a workspace
-    int  shownMixerHeight  = 320;    // what resized() last laid out
-    MixerResizer    mixerResizer    { *this };
-    PanelCollapseBtn inspectorToggle { true  };
-    PanelCollapseBtn browserToggle   { false };
+    Aerion::Workspace::Host workspace { *this };
+    bool isPanelShown (Panel p) const   { return workspace.isShown (p); }
 
-    enum class BottomPanel { Mixer, PianoRoll };
-    BottomPanel bottomPanel = BottomPanel::Mixer;
     std::unique_ptr<PianoRollEditor> embeddedPianoRoll;
     tracktion::MidiClip* embeddedClip = nullptr;
     std::unique_ptr<PianoRollClipWatch> embeddedClipWatch;   // closes the editor when its clip is deleted
@@ -327,19 +189,13 @@ private:
     /** Shortcuts pressed in the Mixer, Piano Roll or Plugin Overview window. */
     bool keyPressedInPanelWindow (const juce::KeyPress& key);
     void trackColoursChanged();
-    juce::TextButton tabMixer     { "MIXER" };
-    juce::TextButton tabPianoRoll { "PIANO ROLL" };
-    juce::TextButton tabInserts   { "INSERTS" };
-    // Clicking the shown tab again folds the panel away (the insert bar can stay).
-    bool bottomPanelCollapsed = false;
+    juce::TextButton tabInserts { "INSERTS" };
 
     // The insert bar (plugin overview): the selected track's plugins, under the
     // Mixer or Piano Roll or on its own; as tall as the user drags it.
     InsertRack       insertBar { audioEngine };
-    InsertBarResizer insertBarResizer { *this };
-    bool insertBarShown       = false;
-    int  insertBarHeight      = InsertRack::kCompactH;   // asked for; resized() fits it to the window
-    int  shownInsertBarHeight = InsertRack::kCompactH;   // what resized() last laid out
+    bool isInsertBarShown() const    { return ! workspace.layout.getState (Panel::inserts).hidden; }
+    bool isInsertBarDetached() const { return workspace.layout.getState (Panel::inserts).floating; }
     void loadInsertBarHeight();   // from the open project; new projects start compact
     void setInsertBarShown (bool shown);
     void saveInsertBarHeight();
@@ -347,7 +203,6 @@ private:
     std::unique_ptr<PluginOverviewWindow> pluginOverviewWindow;
     void showPluginOverview();     // detaches the insert bar into its own window
     void dockInsertBar (bool show); // closes that window; shows the bar docked if asked
-    bool insertBarDetached          = false;
     bool insertBarShownBeforeDetach = false;
 
     // The Piano Roll tab with no clip open: a hint, and a button that makes a
@@ -367,10 +222,6 @@ private:
     void showPianoRollTab (bool toggleIfShown);
     tracktion::MidiClip* findMidiClipFor (tracktion::Track*);
     void createMidiClipOnSelectedTrack();
-
-    static constexpr int kInspectorW = 260;
-    static constexpr int kBrowserW   = 270;
-    static constexpr int kToggleW    = 14;
 
     MetalLookAndFeel metalLookAndFeel;
     std::unique_ptr<AerionTooltipWindow> tooltipWindow;

@@ -202,20 +202,8 @@ void MainComponent::registerActions()
                  always, [this] { return timeline.isAnyAutomationShown(); });
     actions.add ("view.nextPane",  [this] { focusNextPane(); });
     actions.add ("app.settings",   [this] { showAudioSettings(); });
-    actions.add ("view.inspector", [this]
-    {
-        inspectorToggle.collapsed = ! inspectorToggle.collapsed;
-        toolbar.inspectorVisible  = ! inspectorToggle.collapsed;
-        toolbar.repaint();
-        resized();
-    }, always, [this] { return ! inspectorToggle.collapsed; });
-    actions.add ("view.browser", [this]
-    {
-        browserToggle.collapsed = ! browserToggle.collapsed;
-        toolbar.browserVisible  = ! browserToggle.collapsed;
-        toolbar.repaint();
-        resized();
-    }, always, [this] { return ! browserToggle.collapsed; });
+    actions.add ("view.inspector", [this] { togglePanel (Panel::inspector); }, always, [this] { return isPanelShown (Panel::inspector); });
+    actions.add ("view.browser",   [this] { togglePanel (Panel::browser); },   always, [this] { return isPanelShown (Panel::browser); });
     actions.add ("view.mixerWindow",    [this] { if (mixer.detached) reattachMixer(); else detachMixer(); });
     actions.add ("view.meters",         [this] { showLoudnessMeter(); });
     actions.add ("view.pluginOverview", [this] { showPluginOverview(); });
@@ -228,6 +216,7 @@ void MainComponent::registerActions()
         timeline.setRulerShowsTimecode (show);
     }, always, [this] { return timeline.rulerShowsTimecode(); });
     actions.add ("view.saveWorkspace",  [this] { saveCurrentWorkspaceLayout(); });
+    actions.add ("view.resetWorkspace", [this] { resetWorkspace(); });
 
     //== Tracks ================================================================
     auto repaintTracks = [this] { timeline.repaint(); mixer.repaint(); };

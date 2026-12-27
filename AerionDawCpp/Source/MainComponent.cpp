@@ -23,20 +23,42 @@ MainComponent::MainComponent()
     addAndMakeVisible (playheadOverlay);   // directly above the Timeline
     addAndMakeVisible (mixer);
     addAndMakeVisible (transport);
-    addAndMakeVisible (mixerResizer);
-    addAndMakeVisible (inspectorToggle);
-    addAndMakeVisible (browserToggle);
     addChildComponent (commandPalette);
 
-    inspectorToggle.onClick = [this] {
-        toolbar.inspectorVisible = !inspectorToggle.collapsed;
-        toolbar.repaint();
-        resized(); 
+    workspace.getComponent = [this] (Panel p) -> juce::Component*
+    {
+        switch (p)
+        {
+            case Panel::toolbar:   return &toolbar;
+            case Panel::transport: return &transport;
+            case Panel::timeline:  return &timeline;
+            case Panel::inspector: return &inspector;
+            case Panel::browser:   return &browser;
+            case Panel::mixer:     return &mixer;
+            case Panel::inserts:   return &insertBar;
+            case Panel::pianoRoll:
+                if (embeddedPianoRoll != nullptr) return embeddedPianoRoll.get();
+                return &pianoRollEmpty;
+        }
+        return nullptr;
     };
-    browserToggle.onClick   = [this] {
-        toolbar.browserVisible = !browserToggle.collapsed;
-        toolbar.repaint();
-        resized(); 
+    workspace.insertsButton = &tabInserts;
+    workspace.onChange  = [this] { resized(); };
+    workspace.onResized = [this] { saveInsertBarHeight(); rememberWorkspace(); };
+    workspace.onTabClicked = [this] (Panel p)
+    {
+        if (p == Panel::mixer && mixerWindow != nullptr)   // in its own window: bring that forward
+            bringMixerWindowForward();
+        else if (p == Panel::inserts && pluginOverviewWindow != nullptr)
+            pluginOverviewWindow->bringForward();
+        else if (p == Panel::pianoRoll)
+            showPianoRollTab (true);
+        else
+        {
+            // The shown tab clicked again folds the panel away.
+            workspace.layout.clickTab (p);
+            resized();
+        }
     };
 
     projectData.getProjectTree().addListener (this);
@@ -70,12 +92,11 @@ MainComponent::MainComponent()
     // The insert bar: its own panel at the bottom, sized as the user left it.
     // It starts hidden each time Aerion opens. The INSERTS tab toggles it.
     addChildComponent (insertBar);
-    addChildComponent (insertBarResizer);
     insertBar.onOpenOverviewWindow = [this] { showPluginOverview(); };
 
     mixer.onRackShownChanged = [this] (bool shown)
     {
-        if (insertBarDetached && pluginOverviewWindow != nullptr)
+        if (isInsertBarDetached() && pluginOverviewWindow != nullptr)
         {
             if (shown) pluginOverviewWindow->bringForward();
             else       dockInsertBar (false);
@@ -454,7 +475,7 @@ MainComponent::MainComponent()
         if (p == nullptr)
             return;
 
-        if (insertBarShown && AudioEngineManager::getInsertDevices (track).contains (p.get()))
+        if (isInsertBarShown() && AudioEngineManager::getInsertDevices (track).contains (p.get()))
         {
             syncInspectorToTrack (track);
             insertBar.selectPlugin (p.get());
@@ -568,48 +589,19 @@ MainComponent::MainComponent()
         });
     }
 
-    // Tab buttons for bottom panel (Mixer / Piano Roll / Console switcher)
-    addAndMakeVisible (tabMixer);
-    addAndMakeVisible (tabPianoRoll);
     addAndMakeVisible (tabInserts);
     addChildComponent (pianoRollEmpty);
     pianoRollEmpty.newClipBtn.onClick = [this] { createMidiClipOnSelectedTrack(); };
 
-    auto setupTab = [](juce::TextButton& btn) {
-        btn.setColour (juce::TextButton::buttonColourId,    Theme::surface);
-        btn.setColour (juce::TextButton::buttonOnColourId,  Theme::active.withAlpha (0.25f));
-        btn.setColour (juce::TextButton::textColourOnId,    Theme::active);
-        btn.setColour (juce::TextButton::textColourOffId,   Theme::textMuted);
-    };
-    setupTab (tabMixer);
-    setupTab (tabPianoRoll);
-    setupTab (tabInserts);
+    Aerion::Workspace::Host::styleTab (tabInserts);
     tabInserts.setTooltip ("Show or hide the insert bar: the selected track's plugins, working, at the bar's size");
-    tabMixer.setTooltip ("Mixer. Click again to fold the panel away");
     tabInserts.onClick = [this]
     {
-        if (insertBarDetached && pluginOverviewWindow != nullptr)
+        if (isInsertBarDetached() && pluginOverviewWindow != nullptr)
             pluginOverviewWindow->bringForward();   // detached: bring its window forward
         else
-            setInsertBarShown (! insertBarShown);
+            setInsertBarShown (! isInsertBarShown());
     };
-
-    // The shown tab clicked again folds the panel away, leaving the insert bar.
-    auto showPanel = [this] (BottomPanel panel)
-    {
-        // The Mixer in its own window: its tab brings that forward.
-        if (panel == BottomPanel::Mixer && mixerWindow != nullptr)
-        {
-            bringMixerWindowForward();
-            return;
-        }
-
-        bottomPanelCollapsed = bottomPanel == panel && ! bottomPanelCollapsed;
-        bottomPanel = panel;
-        resized();
-    };
-    tabMixer.onClick   = [showPanel] { showPanel (BottomPanel::Mixer); };
-    tabPianoRoll.onClick = [this] { showPianoRollTab (true); };
 
     timeline.onAnalyseClip  = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
     assistant.confirm = [] (const juce::String& title, const juce::String& message, const juce::String& yes, std::function<void (bool)> done)
@@ -663,7 +655,7 @@ MainComponent::MainComponent()
         // Same clip already embedded — just switch to it
         if (embeddedPianoRoll != nullptr && embeddedClip == &clip)
         {
-            bottomPanel = BottomPanel::PianoRoll;
+            workspace.layout.reveal (Panel::pianoRoll);
             resized();
             embeddedPianoRoll->grabKeyboardFocus();
             return;
@@ -676,7 +668,7 @@ MainComponent::MainComponent()
         embeddedClipWatch = std::make_unique<PianoRollClipWatch> (clip, [this]
         {
             closeEmbeddedPianoRoll();
-            bottomPanel = BottomPanel::Mixer;
+            workspace.layout.setActive (Panel::mixer);
             resized();
         });
         embeddedPianoRoll = std::make_unique<PianoRollEditor> (clip, audioEngine.getEdit(), projectData, audioEngine);
@@ -697,12 +689,12 @@ MainComponent::MainComponent()
                 auto& clipToShow = *safe->embeddedClip;
                 safe->openPianoRollWindow (clipToShow);
                 safe->closeEmbeddedPianoRoll();
-                safe->bottomPanel = BottomPanel::Mixer;
+                safe->workspace.layout.setActive (Panel::mixer);
                 safe->resized();
             });
         });
 
-        bottomPanel = BottomPanel::PianoRoll;
+        workspace.layout.reveal (Panel::pianoRoll);
         resized();
         embeddedPianoRoll->grabKeyboardFocus();
     };
@@ -718,9 +710,14 @@ MainComponent::MainComponent()
         setFollowPlayback (s->getBoolValue (kFollowPlaybackKey, true));
     }
 
-    // Restore the last-used workspace layout (built-in or custom) from settings.
+    // The panels as they were left; else the workspace last chosen.
     loadWorkspaceLayouts();
-    if (activeLayoutName.isNotEmpty())
+    std::optional<Aerion::Workspace::Layout> last;
+    if (auto* s = audioEngine.getUserSettings())
+        last = Aerion::Workspace::Layout::fromTree (juce::ValueTree::fromXml (s->getValue ("workspaceCurrent")));
+    if (last)
+        applyWorkspaceLayout ({ activeLayoutName, *last });
+    else if (activeLayoutName.isNotEmpty())
         applyWorkspaceLayoutByName (activeLayoutName);
     setInsertBarShown (false);   // the insert bar starts hidden, whatever the layout
 
@@ -740,6 +737,7 @@ MainComponent::~MainComponent()
    #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu (nullptr);
    #endif
+    rememberWorkspace();
     stopTimer();
     audioEngine.onMidiLearnChanged = nullptr;
     midiMappingsWindow = nullptr;
@@ -1345,7 +1343,8 @@ void MainComponent::showModelManager()
 
 void MainComponent::setInsertBarShown (bool shown)
 {
-    insertBarShown = shown;
+    if (shown) workspace.layout.reveal (Panel::inserts);
+    else       workspace.layout.setHidden (Panel::inserts, true);
 
     mixer.setRackShown (shown);   // kept in step; calls back here, a no-op
     resized();
@@ -1362,15 +1361,15 @@ void MainComponent::saveInsertBarHeight()
     // song: it must not mark the project unsaved.
     auto& edit = audioEngine.getEdit();
     const bool hadChanges = edit.hasChangedSinceSaved();
-    edit.state.setProperty (insertBarHeightID, insertBarHeight, nullptr);
+    edit.state.setProperty (insertBarHeightID, juce::jmax ((int) InsertRack::kCompactH, workspace.layout.getSize (Panel::inserts)), nullptr);
     if (! hadChanges)
         edit.resetChangedStatus();
 }
 
 void MainComponent::loadInsertBarHeight()
 {
-    insertBarHeight = juce::jmax ((int) InsertRack::kCompactH,
-                                  (int) audioEngine.getEdit().state.getProperty (insertBarHeightID, InsertRack::kCompactH));
+    workspace.layout.setSize (Panel::inserts, juce::jmax ((int) InsertRack::kCompactH,
+                              (int) audioEngine.getEdit().state.getProperty (insertBarHeightID, InsertRack::kCompactH)));
     resized();
 }
 
@@ -1378,8 +1377,8 @@ void MainComponent::showPluginOverview()
 {
     if (pluginOverviewWindow == nullptr)
     {
-        insertBarShownBeforeDetach = insertBarShown;
-        insertBarDetached = true;
+        insertBarShownBeforeDetach = isInsertBarShown();
+        workspace.layout.setFloating (Panel::inserts, true);
 
         // The docked bar hides first, so each plugin's window moves to the new one.
         resized();
@@ -1405,7 +1404,7 @@ void MainComponent::showPluginOverview()
 void MainComponent::dockInsertBar (bool show)
 {
     pluginOverviewWindow = nullptr;
-    insertBarDetached = false;
+    workspace.layout.setFloating (Panel::inserts, false);
     setInsertBarShown (show);
 }
 
@@ -1469,27 +1468,23 @@ void MainComponent::showPianoRollTab (bool toggleIfShown)
 {
     if (embeddedPianoRoll != nullptr)
     {
-        if (toggleIfShown)
-            bottomPanelCollapsed = bottomPanel == BottomPanel::PianoRoll && ! bottomPanelCollapsed;
-        else
-            bottomPanelCollapsed = false;
-        bottomPanel = BottomPanel::PianoRoll;
+        if (toggleIfShown) workspace.layout.clickTab (Panel::pianoRoll);
+        else               workspace.layout.reveal (Panel::pianoRoll);
         resized();
-        if (! bottomPanelCollapsed)
+        if (isPanelShown (Panel::pianoRoll))
             embeddedPianoRoll->grabKeyboardFocus();
         return;
     }
 
     if (auto* clip = findMidiClipFor (inspector.selectedTrack); clip != nullptr && timeline.onMidiClipDoubleClicked)
     {
-        bottomPanelCollapsed = false;
         timeline.onMidiClipDoubleClicked (*clip);
         return;
     }
 
     // Nothing to open: the empty state, which can make a clip.
-    bottomPanelCollapsed = toggleIfShown && bottomPanel == BottomPanel::PianoRoll && ! bottomPanelCollapsed;
-    bottomPanel = BottomPanel::PianoRoll;
+    if (toggleIfShown) workspace.layout.clickTab (Panel::pianoRoll);
+    else               workspace.layout.reveal (Panel::pianoRoll);
     pianoRollEmpty.update (inspector.selectedTrack);
     resized();
 }
@@ -1510,7 +1505,6 @@ void MainComponent::createMidiClipOnSelectedTrack()
     if (auto clip = audio->insertMIDIClip ({ start, end }, nullptr))
     {
         timeline.repaint();
-        bottomPanelCollapsed = false;
         if (timeline.onMidiClipDoubleClicked)
             timeline.onMidiClipDoubleClicked (*clip);
     }
@@ -1690,8 +1684,8 @@ void MainComponent::syncInspectorToTrack (tracktion::Track* track)
 
     // The Piano Roll tab showing no clip: open the newly selected track's clip.
     pianoRollEmpty.update (track);
-    if (bottomPanel == BottomPanel::PianoRoll && embeddedPianoRoll == nullptr
-         && ! bottomPanelCollapsed && findMidiClipFor (track) != nullptr)
+    if (embeddedPianoRoll == nullptr && isPanelShown (Panel::pianoRoll)
+         && findMidiClipFor (track) != nullptr)
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
         {
             if (safe != nullptr && safe->embeddedPianoRoll == nullptr)
@@ -2460,149 +2454,22 @@ void MainComponent::resized()
 
     // On macOS the menus are in the system menu bar (see the constructor).
     menuBar.setBounds  (bounds.removeFromTop (menuBar.inMacMenuBar ? 0 : 28));
-    toolbar.setBounds  (bounds.removeFromTop (DAWToolbar::kHeight));
-    transport.setBounds(bounds.removeFromBottom (60));
 
-    // Inspector (left panel)  -  collapses to zero width, toggle strip stays visible
+    pianoRollEmpty.setVisible (false);   // unless it is the Piano Roll's component now
+    workspace.apply (bounds, { getHeight(), DAWToolbar::kHeight, 60, InsertRack::kCompactH });
+    playheadOverlay.setBounds (timeline.getBounds());
+
+    tabInserts.setToggleState (isInsertBarShown() || isInsertBarDetached(), juce::dontSendNotification);
+    const bool inspectorShown = isPanelShown (Panel::inspector), browserShown = isPanelShown (Panel::browser);
+    if (toolbar.inspectorVisible != inspectorShown || toolbar.browserVisible != browserShown)
     {
-        const int panelW = inspectorToggle.collapsed ? 0 : kInspectorW;
-        auto strip = bounds.removeFromLeft (panelW + kToggleW);
-        inspector.setBounds (strip.removeFromLeft (panelW));
-        inspector.setVisible (! inspectorToggle.collapsed);
-        inspectorToggle.setBounds (strip); // remaining kToggleW px
+        toolbar.inspectorVisible = inspectorShown;
+        toolbar.browserVisible   = browserShown;
+        toolbar.repaint();
     }
 
-    // Browser (right panel)
-    {
-        const int panelW = browserToggle.collapsed ? 0 : kBrowserW;
-        auto strip = bounds.removeFromRight (panelW + kToggleW);
-        browserToggle.setBounds (strip.removeFromRight (kToggleW));
-        browser.setBounds (strip);
-        browser.setVisible (! browserToggle.collapsed);
-    }
-
-    auto centerBounds = bounds;
-    static constexpr int kTabH = 28;
-
-    // Until the divider is dragged or a workspace sets it, the bottom panel
-    // takes the same share of the window on every screen.
-    if (! mixerHeightChosen)
-        mixerHeight = juce::roundToInt ((float) getHeight() * kDefaultMixerShare);
-    // Clamped here, not where it is set, so a window that is briefly small
-    // (while it opens) does not shrink the height the user chose.
-    int bottomH = juce::jlimit (100, juce::jmax (140, getHeight() - 400), mixerHeight);
-
-    // The insert bar takes its height below the panel; the timeline keeps at
-    // least 160 px, and the panel gives way before the bar does.
-    int barH = 0;
-    if (insertBarShown)
-    {
-        const int room = centerBounds.getHeight() - kTabH - 160;
-        const bool panelShown = ! bottomPanelCollapsed && ! (mixer.detached && bottomPanel == BottomPanel::Mixer);
-        barH = juce::jlimit (InsertRack::kCompactH, juce::jmax (InsertRack::kCompactH, room - 4 - (panelShown ? 104 : 0)),
-                             insertBarHeight);
-        if (panelShown)
-            bottomH = juce::jlimit (100, juce::jmax (100, room - barH - 8), bottomH);
-    }
-    shownMixerHeight = bottomH;
-    shownInsertBarHeight = barH;
-
-    tabInserts.setToggleState (insertBarShown || insertBarDetached, juce::dontSendNotification);
-    const bool insertBarDocked = insertBarShown && ! insertBarDetached;
-    auto placeInsertBar = [this, barH, insertBarDocked] (juce::Rectangle<int> area)
-    {
-        insertBarResizer.setVisible (insertBarDocked);
-        insertBar.setVisible (insertBarDocked);
-        if (! insertBarDocked)
-            return;
-        insertBarResizer.setBounds (area.removeFromTop (DividerGrip::kHeight));
-        insertBar.setBounds (area.withHeight (barH));
-    };
-
-    // The tab strip: same-width tabs with even gaps.
-    auto layoutTabStrip = [this] (juce::Rectangle<int> strip)
-    {
-        constexpr int kTabW = 104, kGap = 6, kInsetY = 3;
-        strip = strip.reduced (0, kInsetY).withTrimmedLeft (8);
-        for (auto* tab : { &tabMixer, &tabPianoRoll })
-        {
-            tab->setBounds (strip.removeFromLeft (kTabW));
-            strip.removeFromLeft (kGap);
-        }
-        tabInserts.setBounds (strip.removeFromLeft (kTabW));
-    };
-
-    if (! mixer.detached)
-    {
-        placeInsertBar (insertBarDocked ? centerBounds.removeFromBottom (barH + DividerGrip::kHeight) : juce::Rectangle<int>());
-
-        auto bottomArea = centerBounds.removeFromBottom ((bottomPanelCollapsed ? 0 : bottomH + DividerGrip::kHeight) + kTabH);
-
-        // Tab bar strip
-        auto tabStrip = bottomArea.removeFromTop (kTabH);
-        layoutTabStrip (tabStrip);
-        tabMixer.setToggleState (bottomPanel == BottomPanel::Mixer, juce::dontSendNotification);
-        tabPianoRoll.setToggleState (bottomPanel == BottomPanel::PianoRoll, juce::dontSendNotification);
-
-        // Resizer (sizes the insert bar while the panel is folded away)
-        mixerResizer.setBounds (bottomPanelCollapsed ? juce::Rectangle<int>() : bottomArea.removeFromTop (DividerGrip::kHeight));
-
-        // Content: the Mixer, the Piano Roll, or its empty state
-        mixer.setVisible (false);
-        pianoRollEmpty.setVisible (false);
-        if (embeddedPianoRoll) { embeddedPianoRoll->setVisible (false); }
-
-        if (bottomPanelCollapsed)
-        {
-        }
-        else if (bottomPanel == BottomPanel::Mixer)
-        {
-            mixer.setVisible (true);
-            mixer.setBounds (bottomArea);
-        }
-        else if (embeddedPianoRoll != nullptr)
-        {
-            embeddedPianoRoll->setVisible (true);
-            embeddedPianoRoll->setBounds (bottomArea);
-        }
-        else
-        {
-            pianoRollEmpty.setVisible (true);
-            pianoRollEmpty.setBounds (bottomArea);
-        }
-    }
-    else
-    {
-        // Mixer detached
-        mixerResizer.setBounds (0, 0, 0, 0);
-        placeInsertBar (insertBarDocked ? centerBounds.removeFromBottom (barH + DividerGrip::kHeight) : juce::Rectangle<int>());
-        auto tabStrip = centerBounds.removeFromBottom (kTabH);
-        layoutTabStrip (tabStrip);
-        tabMixer.setToggleState (bottomPanel == BottomPanel::Mixer, juce::dontSendNotification);
-        tabPianoRoll.setToggleState (bottomPanel == BottomPanel::PianoRoll, juce::dontSendNotification);
-
-        pianoRollEmpty.setVisible (false);
-        if (embeddedPianoRoll) embeddedPianoRoll->setVisible (false);
-
-        if (bottomPanelCollapsed)
-        {
-        }
-        else if (embeddedPianoRoll && bottomPanel == BottomPanel::PianoRoll)
-        {
-            auto prArea = centerBounds.removeFromBottom (bottomH);
-            embeddedPianoRoll->setVisible (true);
-            embeddedPianoRoll->setBounds (prArea);
-        }
-        else if (bottomPanel == BottomPanel::PianoRoll)
-        {
-            pianoRollEmpty.setVisible (true);
-            pianoRollEmpty.setBounds (centerBounds.removeFromBottom (juce::jmin (bottomH, 140)));
-        }
-    }
-
-    timeline.setBounds (centerBounds);
-    playheadOverlay.setBounds (centerBounds);
     commandPalette.setBounds (getLocalBounds());
+    commandPalette.toFront (false);   // above dividers and tabs made since
 }
 
 //==============================================================================
@@ -2643,8 +2510,8 @@ void MainComponent::showAssistant()
         assistantWindow->bringForward();
         return;
     }
-    if (browserToggle.collapsed)
-        actions.perform ("view.browser");
+    if (! isPanelShown (Panel::browser))
+        togglePanel (Panel::browser);
     browser.showAssistant();
     assistantPanel.focusInput();
 }
@@ -2685,8 +2552,9 @@ bool MainComponent::keyPressedInPanelWindow (const juce::KeyPress& key)
 void MainComponent::detachMixer()
 {
     if (mixerWindow != nullptr) return;
-    if (bottomPanel == BottomPanel::Mixer)
-        bottomPanelCollapsed = false;
+    workspace.layout.setFloating (Panel::mixer, true);
+    if (workspace.layout.isActive (Panel::mixer))
+        workspace.layout.setFolded (Panel::mixer, false);
     removeChildComponent (&mixer);
     mixer.detached = true;
     mixerWindow = std::make_unique<MixerWindow> (*this);
@@ -2700,6 +2568,7 @@ void MainComponent::reattachMixer()
     mixerWindow->clearContentComponent();
     mixerWindow.reset();
     mixer.detached = false;
+    workspace.layout.setFloating (Panel::mixer, false);
     addAndMakeVisible (mixer);
     resized();
 }
@@ -2711,62 +2580,73 @@ std::vector<MainComponent::WorkspaceLayout> MainComponent::builtInLayouts()
 {
     std::vector<WorkspaceLayout> v;
 
-    // Editing — everything visible, compact console under the arrangement.
-    v.push_back ({ "Editing",   false, false, false, 0, 240 });
-    // Mixing — hide the browser, give the console more room.
-    v.push_back ({ "Mixing",    false, true,  false, 0, 480, true });
-    // Recording — inspector for input/monitor, browser hidden, small console.
-    v.push_back ({ "Recording", false, true,  false, 0, 220 });
+    using Aerion::Workspace::Layout;
+    // Editing: everything visible, a compact Mixer under the Timeline.
+    v.push_back ({ "Editing",   Layout::fromLegacy ({ false, false, false, false, 240, false }) });
+    // Mixing: no Browser, more room for the Mixer, and the insert bar.
+    v.push_back ({ "Mixing",    Layout::fromLegacy ({ false, true,  false, false, 480, true }) });
+    // Recording: the Inspector for input and monitoring, no Browser, a small Mixer.
+    v.push_back ({ "Recording", Layout::fromLegacy ({ false, true,  false, false, 220, false }) });
 
     return v;
 }
 
 MainComponent::WorkspaceLayout MainComponent::captureCurrentLayout (juce::String name) const
 {
-    WorkspaceLayout l;
-    l.name               = name;
-    l.inspectorCollapsed = inspectorToggle.collapsed;
-    l.browserCollapsed   = browserToggle.collapsed;
-    l.mixerDetached      = mixer.detached;
-    l.bottomPanel        = (bottomPanel == BottomPanel::PianoRoll) ? 1 : 0;
-    l.mixerHeight        = mixerHeight;
-    l.insertRackShown    = insertBarShown;
+    WorkspaceLayout l { name, workspace.layout };
+    // The insert bar's height belongs to the project, and its window is not reopened.
+    l.layout.setSize (Panel::inserts, 0);
+    l.layout.setFloating (Panel::inserts, false);
     return l;
 }
 
 void MainComponent::applyWorkspaceLayout (const WorkspaceLayout& layout)
 {
-    inspectorToggle.collapsed = layout.inspectorCollapsed;
-    toolbar.inspectorVisible  = ! layout.inspectorCollapsed;
-    browserToggle.collapsed   = layout.browserCollapsed;
-    toolbar.browserVisible    = ! layout.browserCollapsed;
+    const auto barHeight   = workspace.layout.getSize (Panel::inserts);
+    const auto barDetached = isInsertBarDetached();
+    workspace.layout = layout.layout;
+    workspace.layout.setSize (Panel::inserts, barHeight);
+    workspace.layout.setFloating (Panel::inserts, barDetached);
+    setInsertBarShown (isInsertBarShown());
 
-    if (layout.bottomPanel == 1)
-        bottomPanel = BottomPanel::PianoRoll;
-    else
-        bottomPanel = BottomPanel::Mixer;
-
-    bottomPanelCollapsed = false;
-    setInsertBarShown (layout.insertRackShown);
-
-    // resized() fits it to the window.
-    mixerHeight = layout.mixerHeight;
-    mixerHeightChosen = true;
-
-    if (layout.mixerDetached && ! mixer.detached)      detachMixer();
-    else if (! layout.mixerDetached && mixer.detached) reattachMixer();
+    if (layout.layout.getState (Panel::mixer).floating)
+    {
+        if (! mixer.detached) detachMixer();
+    }
+    else if (mixer.detached)
+        reattachMixer();
 
     activeLayoutName = layout.name;
 
-    toolbar.repaint();
     resized();
     syncMenuBarState();
+    rememberWorkspace();
 
     if (auto* s = audioEngine.getUserSettings())
     {
         s->setValue ("activeWorkspaceLayout", activeLayoutName);
         s->saveIfNeeded();
     }
+}
+
+void MainComponent::resetWorkspace()
+{
+    if (isInsertBarDetached())
+        dockInsertBar (false);
+    applyWorkspaceLayout ({});
+}
+
+void MainComponent::rememberWorkspace()
+{
+    if (auto* s = audioEngine.getUserSettings())
+        s->setValue ("workspaceCurrent", captureCurrentLayout ({}).layout.toTree().toXmlString (juce::XmlElement::TextFormat().singleLine()));
+}
+
+void MainComponent::togglePanel (Panel p)
+{
+    workspace.layout.toggle (p);
+    resized();
+    rememberWorkspace();
 }
 
 void MainComponent::applyWorkspaceLayoutByName (const juce::String& name)
@@ -2843,16 +2723,12 @@ void MainComponent::persistWorkspaceLayouts()
     for (const auto& l : customLayouts)
     {
         auto* e = root.createNewChildElement ("Layout");
-        e->setAttribute ("name",               l.name);
-        e->setAttribute ("inspectorCollapsed", l.inspectorCollapsed ? 1 : 0);
-        e->setAttribute ("browserCollapsed",   l.browserCollapsed   ? 1 : 0);
-        e->setAttribute ("mixerDetached",      l.mixerDetached      ? 1 : 0);
-        e->setAttribute ("bottomPanel",        l.bottomPanel);
-        e->setAttribute ("mixerHeight",        l.mixerHeight);
-        e->setAttribute ("insertRackShown",    l.insertRackShown ? 1 : 0);
+        e->setAttribute ("name", l.name);
+        e->addChildElement (l.layout.toTree().createXml().release());
     }
 
-    s->setValue ("workspaceLayouts", root.toString());
+    // Not under the key v0.5.6 uses, so that version still finds its own.
+    s->setValue ("workspaces", root.toString());
     s->setValue ("activeWorkspaceLayout", activeLayoutName);
     s->saveIfNeeded();
 }
@@ -2864,7 +2740,8 @@ void MainComponent::loadWorkspaceLayouts()
     auto* s = audioEngine.getUserSettings();
     if (s == nullptr) return;
 
-    const auto xmlStr = s->getValue ("workspaceLayouts");
+    // Workspaces saved by v0.5.6 or earlier are converted until any are saved here.
+    const auto xmlStr = s->containsKey ("workspaces") ? s->getValue ("workspaces") : s->getValue ("workspaceLayouts");
     if (xmlStr.isNotEmpty())
     {
         if (auto xml = juce::XmlDocument::parse (xmlStr))
@@ -2874,13 +2751,21 @@ void MainComponent::loadWorkspaceLayouts()
                 if (! e->hasTagName ("Layout")) continue;
 
                 WorkspaceLayout l;
-                l.name               = e->getStringAttribute ("name");
-                l.inspectorCollapsed = e->getIntAttribute ("inspectorCollapsed", 0) != 0;
-                l.browserCollapsed   = e->getIntAttribute ("browserCollapsed",   0) != 0;
-                l.mixerDetached      = e->getIntAttribute ("mixerDetached",       0) != 0;
-                l.bottomPanel        = e->getIntAttribute ("bottomPanel", 0);
-                l.mixerHeight        = e->getIntAttribute ("mixerHeight", 320);
-                l.insertRackShown    = e->getIntAttribute ("insertRackShown", 0) != 0;
+                l.name = e->getStringAttribute ("name");
+                if (auto* saved = e->getFirstChildElement())
+                {
+                    auto layout = Aerion::Workspace::Layout::fromTree (juce::ValueTree::fromXml (*saved));
+                    if (! layout) continue;   // damaged
+                    l.layout = *layout;
+                }
+                else
+                    l.layout = Aerion::Workspace::Layout::fromLegacy ({
+                        e->getIntAttribute ("inspectorCollapsed", 0) != 0,
+                        e->getIntAttribute ("browserCollapsed", 0) != 0,
+                        e->getIntAttribute ("mixerDetached", 0) != 0,
+                        e->getIntAttribute ("bottomPanel", 0) == 1,
+                        e->getIntAttribute ("mixerHeight", 320),
+                        e->getIntAttribute ("insertRackShown", 0) != 0 });
 
                 if (l.name.isNotEmpty())
                     customLayouts.push_back (l);
@@ -3135,7 +3020,6 @@ void MainComponent::closePianoRollWindow (PianoRollWindow* window, bool dock)
 
     if (dock && clip != nullptr && timeline.onMidiClipDoubleClicked)
     {
-        bottomPanelCollapsed = false;
         timeline.onMidiClipDoubleClicked (*clip);
     }
 }

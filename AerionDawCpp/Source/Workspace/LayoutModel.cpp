@@ -115,72 +115,112 @@ namespace Aerion::Workspace
                     out.panels.push_back ({ p->panel, r });
             }
 
-            int wantedSize (const Node& n, bool row) const
-            {
-                if (isBarArea (n)) return n.panels.front().panel == Panel::toolbar ? metrics.toolbar : metrics.transport;
-                if (row)
-                {
-                    if (n.size > 0) return juce::jmax ((int) Layout::kMinPanelW, n.size);
-                    return n.contains (Panel::inspector) ? 260 : n.contains (Panel::browser) ? 270 : 420;
-                }
-                if (isInserts (n)) return juce::jmax (metrics.insertsMin, n.size);
-                const int wanted = n.size > 0 ? n.size : juce::roundToInt ((float) metrics.windowHeight * Layout::kDefaultShare);
-                return juce::jlimit ((int) Layout::kMinPanelH, juce::jmax (140, metrics.windowHeight - 400), wanted);
-            }
+            struct Item { const Node* node; int index; int size = 0, chrome = 0; bool content = false, tabs = false, bar = false; };
 
-            int minimumSize (const Node& n, bool row) const
-            {
-                return row ? (int) Layout::kMinPanelW : isInserts (n) ? metrics.insertsMin : (int) Layout::kMinPanelH;
-            }
-
-            void placeSplit (const Node& n, int index, juce::Rectangle<int> r)
+            /** The children that take up room, and which of them stretches (-1: none). */
+            std::vector<Item> itemsOf (const Node& n, int index, int& flex) const
             {
                 const bool row = n.type == Node::Type::row;
-                struct Item { const Node* node; int index; int size = 0, chrome = 0; bool content = false, tabs = false, bar = false; };
                 std::vector<Item> items;
-                int next = index + 1, flex = -1;
+                int next = index + 1;
+                flex = -1;
                 for (auto& c : n.children)
                 {
                     if (anyVisible (c))
                     {
                         if (c.contains (Panel::timeline)) flex = (int) items.size();
-                        items.push_back ({ &c, next });
+                        Item it { &c, next };
+                        it.bar     = isBarArea (c);
+                        it.content = hasContent (c);
+                        if (! it.bar)
+                        {
+                            // Above and below, a folded panel leaves its tabs; beside, its arrow.
+                            it.tabs   = ! row && (hasTabs (c) || (c.isArea() && c.collapsed));
+                            it.chrome = row ? (int) Layout::kFoldStripW
+                                            : (it.tabs ? (int) Layout::kTabH : 0)
+                                                + (it.content || ! c.isArea() ? (int) Layout::kDividerH : 0);
+                        }
+                        items.push_back (it);
                     }
                     next += countNodes (c);
                 }
+                for (int i = 0; i < (int) items.size() && flex < 0; ++i)   // no Timeline here: the first panel that can stretch does
+                    if (items[(size_t) i].content && ! items[(size_t) i].bar) flex = i;
+                return items;
+            }
+
+            int barHeight (const Node& n) const   { return n.panels.front().panel == Panel::toolbar ? metrics.toolbar : metrics.transport; }
+
+            /** The least width or height that shows everything in it, without an area's own tabs. */
+            int least (const Node& n, bool width) const
+            {
+                if (isBarArea (n)) return width ? 0 : barHeight (n);
+                if (n.isArea())
+                {
+                    if (! hasContent (n)) return width ? (int) Layout::kMinPanelW : 0;
+                    switch (activePanel (n)->panel)
+                    {
+                        // The inspector and the browser are drawn for at least their default width.
+                        case Panel::inspector: return width ? 260 : (int) Layout::kMinPanelH;
+                        case Panel::browser:   return width ? 270 : (int) Layout::kMinPanelH;
+                        case Panel::timeline:  return width ? (int) Layout::kMinTimelineW : (int) Layout::kMinTimelineH;
+                        case Panel::inserts:   return width ? (int) Layout::kMinPanelW : metrics.insertsMin;
+                        default:               return width ? (int) Layout::kMinPanelW : (int) Layout::kMinPanelH;
+                    }
+                }
+
+                int flex = -1, total = 0;
+                const auto items = itemsOf (n, 0, flex);
+                const bool along = (n.type == Node::Type::row) == width;
+                for (int i = 0; i < (int) items.size(); ++i)
+                {
+                    auto& it = items[(size_t) i];
+                    const int inside = it.content || i == flex || ! along ? least (*it.node, width) : 0;
+                    // One that stretches, or sits in a row, has its tabs inside.
+                    const int tabs = ! width && (i == flex || ! along) && hasTabs (*it.node) ? (int) Layout::kTabH : 0;
+                    if (along) total += inside + tabs + (i == flex ? 0 : it.chrome);
+                    else       total = juce::jmax (total, inside + tabs);
+                }
+                return total;
+            }
+
+            int wantedSize (const Node& n, bool row) const
+            {
+                if (isBarArea (n)) return barHeight (n);
+                if (row)
+                    return juce::jmax (least (n, true), n.size > 0 ? n.size : n.contains (Panel::inspector) ? 260 : n.contains (Panel::browser) ? 270 : 420);
+                if (isInserts (n)) return juce::jmax (metrics.insertsMin, n.size);
+                const int wanted = n.size > 0 ? n.size : juce::roundToInt ((float) metrics.windowHeight * Layout::kDefaultShare);
+                return juce::jmax (least (n, false), juce::jmin (juce::jmax (140, metrics.windowHeight - 400), wanted));
+            }
+
+            void placeSplit (const Node& n, int index, juce::Rectangle<int> r)
+            {
+                const bool row = n.type == Node::Type::row;
+                int flex = -1;
+                auto items = itemsOf (n, index, flex);
                 if (items.empty()) return;
-                if (flex < 0)   // no Timeline here: the first panel that can stretch does
-                    for (int i = 0; i < (int) items.size() && flex < 0; ++i)
-                        if (hasContent (*items[(size_t) i].node) && ! isBarArea (*items[(size_t) i].node)) flex = i;
 
                 int used = 0;
                 for (int i = 0; i < (int) items.size(); ++i)
                 {
                     auto& it = items[(size_t) i];
                     if (i == flex) continue;
-                    it.bar     = isBarArea (*it.node);
-                    it.content = hasContent (*it.node);
-                    it.size    = it.content ? wantedSize (*it.node, row) : 0;
-                    if (! it.bar)
-                    {
-                        // Above and below, a folded panel leaves its tabs; beside, its arrow.
-                        it.tabs   = ! row && (hasTabs (*it.node) || (it.node->isArea() && it.node->collapsed));
-                        it.chrome = row ? (int) Layout::kFoldStripW
-                                        : (it.tabs ? (int) Layout::kTabH : 0)
-                                            + (it.content || ! it.node->isArea() ? (int) Layout::kDividerH : 0);
-                    }
+                    it.size = it.content ? wantedSize (*it.node, row) : 0;
                     used += it.size + it.chrome;
                 }
 
                 // Too little room: the panels give way before the Timeline does, and the insert bar last.
                 const int total = row ? r.getWidth() : r.getHeight();
-                int excess = used + (row ? (int) Layout::kMinTimelineW : (int) Layout::kMinTimelineH) - total;
+                const int stretching = flex < 0 ? 0 : least (*items[(size_t) flex].node, row)
+                                                        + (! row && hasTabs (*items[(size_t) flex].node) ? (int) Layout::kTabH : 0);
+                int excess = used + stretching - total;
                 for (int pass = 0; pass < 2; ++pass)
                     for (int i = (int) items.size(); --i >= 0 && excess > 0;)
                     {
                         auto& it = items[(size_t) i];
                         if (i == flex || it.bar || ! it.content || isInserts (*it.node) != (pass == 1)) continue;
-                        const int give = juce::jmin (excess, juce::jmax (0, it.size - minimumSize (*it.node, row)));
+                        const int give = juce::jmin (excess, juce::jmax (0, it.size - least (*it.node, row)));
                         it.size -= give;
                         excess  -= give;
                     }
@@ -368,6 +408,23 @@ namespace Aerion::Workspace
             if (a->panels[(size_t) i].panel == p) a->active = i;
     }
 
+    void Layout::reveal (Panel p)
+    {
+        setHidden (p, false);
+        setFolded (p, false);
+        setActive (p);
+    }
+
+    void Layout::toggle (Panel p)
+    {
+        if (p == Panel::timeline) return;
+        if (! isShown (p)) { reveal (p); return; }
+        const auto& others = findArea (p)->panels;
+        const bool shares = std::any_of (others.begin(), others.end(), [p] (auto& s) { return s.panel != p && ! s.hidden; });
+        if (shares || isBar (p)) setHidden (p, true);
+        else                     setFolded (p, true);
+    }
+
     void Layout::clickTab (Panel p)
     {
         auto* a = findArea (p);
@@ -385,7 +442,9 @@ namespace Aerion::Workspace
     {
         auto* n = nodeAt (d.node);
         if (n == nullptr || d.collapsed) return;
-        auto minimum = [&] (const Node& node) { return d.besideRow ? (int) kMinPanelW : isInserts (node) ? m.insertsMin : (int) kMinPanelH; };
+        Geometry unused;
+        const Computer computer { m, unused };
+        auto minimum = [&] (const Node& node) { return computer.least (node, d.besideRow); };
 
         const int change = d.growsForwards ? distance : -distance;
         n->size = juce::jlimit (minimum (*n), 10000, d.size + change);

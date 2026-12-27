@@ -163,6 +163,17 @@ struct LayoutTests : public juce::UnitTest
             l.setFloating (Panel::mixer, false);
             expect (l.isShown (Panel::mixer));
 
+            // Showing and hiding from the menu: folds an area of its own, hides one tab of several.
+            l.toggle (Panel::inspector);
+            expect (l.isFolded (Panel::inspector) && ! l.isShown (Panel::inspector));
+            l.toggle (Panel::inspector);
+            expect (l.isShown (Panel::inspector));
+            expect (l.move (Panel::browser, Panel::mixer, Side::tab));
+            l.toggle (Panel::browser);
+            expect (! l.isShown (Panel::browser) && l.isShown (Panel::mixer));
+            l.toggle (Panel::browser);
+            expect (l.isShown (Panel::browser) && ! l.isShown (Panel::mixer));
+
             l.setHidden (Panel::timeline, true);
             l.setFolded (Panel::timeline, true);
             l.setFloating (Panel::timeline, true);
@@ -233,7 +244,7 @@ struct LayoutTests : public juce::UnitTest
             auto random = getRandom();
             const auto& all = getAllPanels();
             int bad = 0;
-            for (int run = 0; run < 200; ++run)
+            for (int run = 0; run < 2000; ++run)
             {
                 Layout l;
                 for (int step = 0; step < 25; ++step)
@@ -251,7 +262,7 @@ struct LayoutTests : public juce::UnitTest
                     }
                     auto m = base;
                     m.windowHeight = 4000;
-                    if (! isTidy (l, { 0, 0, 6000, 3972 }, m)) { ++bad; break; }
+                    if (! isTidy (l, { 0, 0, 6000, 3972 }, m)) { if (++bad <= 2) logMessage (text (l)); break; }
                     const auto copy = Layout::fromTree (juce::ValueTree::fromXml (text (l)));
                     if (! copy || text (*copy) != text (l)) { ++bad; break; }
                 }

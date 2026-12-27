@@ -96,6 +96,10 @@ namespace Aerion::Workspace
         void setFolded   (Panel, bool);
         void setActive   (Panel);
         void setSize     (Panel, int);
+        /** Brings a panel into view where it is: not hidden, not folded, its tab in front. */
+        void reveal (Panel);
+        /** Hides a panel that can be seen, or brings it into view. */
+        void toggle (Panel);
         /** A tab was clicked: brings it to the front, or folds the area if it was. */
         void clickTab (Panel);
         void toggleFold (int node);
