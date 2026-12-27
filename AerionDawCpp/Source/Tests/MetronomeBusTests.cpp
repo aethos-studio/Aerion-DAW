@@ -31,6 +31,27 @@ namespace
         }
         return f;
     }
+
+    /** One loud 1 ms pulse on every beat at 120 BPM. */
+    juce::File writePulses (double rate, double seconds)
+    {
+        auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("AerionPulses", ".wav");
+        juce::AudioBuffer<float> b (2, (int) (rate * seconds));
+        b.clear();
+        for (int beat = 0; beat < (int) (seconds * 2.0); ++beat)
+            for (int i = 0; i < (int) (rate * 0.001); ++i)
+                for (int c = 0; c < 2; ++c)
+                    b.setSample (c, (int) (beat * rate * 0.5) + i, 0.8f);
+        std::unique_ptr<juce::OutputStream> out (f.createOutputStream());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (out.get(), rate, 2, 24, {}, 0));
+        if (w != nullptr)
+        {
+            out.release();
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        return f;
+    }
 }
 
 class MetronomeBusTests final : public juce::UnitTest
@@ -64,6 +85,7 @@ public:
             io.prepareToPlay (rate, block);
             engine.getDeviceManager().dispatchPendingUpdates();
 
+            engine.getPluginManager().createBuiltInType<te::LatencyPlugin>();   // not registered by default
             auto edit = te::Edit::createSingleTrackEdit (engine);
             edit->clickTrackEnabled = true;
             edit->clickTrackGain = 1.0f;
@@ -107,6 +129,75 @@ public:
                     track->insertWaveClip ("Tone", tone, { { te::TimePosition(), te::TimeDuration::fromSeconds (4.0) } }, false);
                 run (1.0);
                 expectGreaterThan (tapPeak.getAndReset(), 0.1f, "the master tap heard nothing");
+            }
+
+            // A clip with one loud sample on every beat, and the click, played in
+            // turn: a plugin's latency must delay both by the same amount.
+            {
+                const auto pulses = writePulses (rate, 4.0);
+                edit->clickTrackEnabled = false;
+                auto* track = te::getAudioTracks (*edit).getFirst();
+                for (auto* c : juce::Array<te::Clip*> (track->getClips()))
+                    c->removeFromParent();
+                track->insertWaveClip ("Pulses", pulses, { { te::TimePosition(), te::TimeDuration::fromSeconds (4.0) } }, false);
+
+                auto makeLatency = [&] (float seconds)
+                {
+                    auto p = edit->getPluginCache().createNewPlugin (te::LatencyPlugin::xmlTypeName, {});
+                    if (auto* l = dynamic_cast<te::LatencyPlugin*> (p.get()))
+                        l->latencyTimeSeconds = seconds;
+                    return p;
+                };
+
+                // The sample at which the output first gets loud after `from`.
+                auto onset = [&] (bool click, double from, std::function<void()> atHalfASecond = {})
+                {
+                    edit->clickTrackEnabled = click;
+                    track->setMute (click);
+                    auto& transport = edit->getTransport();
+                    transport.stop (false, true);
+                    transport.freePlaybackContext();
+                    transport.setPosition (te::TimePosition());
+                    transport.ensureContextAllocated (true);
+                    transport.play (false);
+                    juce::AudioBuffer<float> buffer (2, block);
+                    juce::MidiBuffer midi;
+                    int found = -1;
+                    for (int i = 0; i < (int) (3.0 * rate / block) && found < 0; ++i)
+                    {
+                        if (atHalfASecond && i == (int) (0.7 * rate / block))
+                            atHalfASecond();
+                        buffer.clear();
+                        io.processBlock (buffer, midi);
+                        for (int n = 0; n < block && found < 0; ++n)
+                            if (i * block + n >= (int) (from * rate) && std::abs (buffer.getSample (0, n)) > 0.02f)
+                                found = i * block + n;
+                    }
+                    transport.stop (false, true);
+                    return found;
+                };
+
+                auto compare = [&] (const juce::String& where)
+                {
+                    const int clip = onset (false, 0.3), click = onset (true, 0.3);
+                    logMessage (where + ": clip at " + juce::String (clip) + ", click at " + juce::String (click)
+                                  + " (" + juce::String ((click - clip) * 1000.0 / rate, 2) + " ms)");
+                    expect (clip > 0 && click > 0, "nothing heard");
+                    expectLessThan (std::abs (click - clip), (int) (0.002 * rate), where + ": the click is off the beat");
+                };
+
+                beginTest ("the click is on the beat with the tracks, whatever latency plugins have");
+                compare ("no latency");
+                auto onTrack = makeLatency (0.1f);
+                track->pluginList.insertPlugin (onTrack, 0, nullptr);
+                compare ("100 ms on a track");
+                auto onMaster = makeLatency (0.05f);
+                edit->getMasterPluginList().insertPlugin (onMaster, 0, nullptr);
+                compare ("100 ms on a track, 50 ms on the master");
+                onTrack->deleteFromParent();
+                compare ("50 ms on the master");
+
+                pulses.deleteFile();
             }
 
             edit.reset();

@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../ProcessExit.h"
 #include <iostream>
 #include "../ProjectData.h"
 #include "../Keymap.h"
@@ -483,6 +484,20 @@ public:
     }
 };
 
+/** AerionTests --exit-stuck <now|after>: the child process of ProcessExitTests.
+    A normal exit of it never finishes. */
+static int exitStuck (const juce::String& how)
+{
+    std::atexit ([] { for (;;) juce::Thread::sleep (1000); });
+
+    if (how == "now")
+        ProcessExit::endNow (7);
+
+    ProcessExit::endAfter (300);
+    for (;;)
+        juce::Thread::sleep (1000);
+}
+
 // The CrashReporter test runs this app as "--crash-into <reports folder> <log file>":
 // install the crash handler, then crash.
 static int crashInto (const juce::File& reportsFolder, const juce::File& logFile)
@@ -722,6 +737,9 @@ int main (int argc, char* argv[])
     if (argc == 4 && juce::String (argv[1]) == "--crash-into")
         return crashInto (juce::File (juce::String::fromUTF8 (argv[2])), juce::File (juce::String::fromUTF8 (argv[3])));
 
+    if (argc == 3 && juce::String (argv[1]) == "--exit-stuck")
+        return exitStuck (argv[2]);
+
     if (argc == 3 && juce::String (argv[1]) == "--download-model")
         return downloadModel (juce::String::fromUTF8 (argv[2]));
 
@@ -743,7 +761,25 @@ int main (int argc, char* argv[])
 
     ConsoleUnitTestRunner runner;
     runner.setAssertOnFailure (false);
-    runner.runTestsInCategory ("Aerion");
+
+    // "--only <name>": one test, e.g. AerionTests --only "Metronome bus".
+    if (argc == 3 && juce::String (argv[1]) == "--only")
+    {
+        juce::Array<juce::UnitTest*> chosen;
+        for (auto* t : juce::UnitTest::getTestsInCategory ("Aerion"))
+            if (t->getName() == juce::String::fromUTF8 (argv[2]))
+                chosen.add (t);
+        if (chosen.isEmpty())
+        {
+            std::cout << "No test is called " << argv[2] << std::endl;
+            return 1;
+        }
+        runner.runTests (chosen);
+    }
+    else
+    {
+        runner.runTestsInCategory ("Aerion");
+    }
 
     int failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)

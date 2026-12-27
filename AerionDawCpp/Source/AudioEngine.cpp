@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 #include "AutomationLanes.h"
 #include "ScannerProcesses.h"
+#include "ProcessExit.h"
 #include "ProjectData.h"
 #include "Export/MixdownExportJob.h"
 #include "Audio/OutputTap.h"
@@ -651,7 +652,7 @@ AudioEngineManager::~AudioEngineManager()
         juce::Logger::writeToLog ("Quit: a plugin scan is still running; ending Aerion without waiting for it");
         if (onForcedQuit)
             onForcedQuit();
-        std::_Exit (0);
+        ProcessExit::endNow (0);
     }
 
     engine.getDeviceManager().closeDevices();

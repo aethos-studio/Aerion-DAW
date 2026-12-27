@@ -320,6 +320,8 @@ target_sources(AerionDaw PRIVATE
     Source/CrashReporter.cpp
     Source/ScannerProcesses.h
     Source/ScannerProcesses.cpp
+    Source/ProcessExit.h
+    Source/ProcessExit.cpp
     Source/Keymap.h
     Source/LogoComponent.h
     Source/GoogleDriveClient.h
@@ -578,6 +580,7 @@ if (AERION_BUILD_TESTS)
         Source/CrashReporter.cpp
         Source/ScannerProcesses.h
         Source/ScannerProcesses.cpp
+        Source/ProcessExit.cpp
         Source/ProjectData.h
         Source/ProjectData.cpp
         Source/AudioEngine.h
@@ -628,6 +631,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/StemSeparationTests.cpp
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/MetronomeBusTests.cpp
+        Source/Tests/ProcessExitTests.cpp
         Source/Tests/MidiImportTests.cpp
         Source/Tests/TimecodeTests.cpp
     )
@@ -687,6 +691,7 @@ if (AERION_BUILD_TESTS)
         Source/Audio/LoudnessMeter.cpp
         Source/Audio/OutputAnalysers.cpp
         Source/ScannerProcesses.cpp
+        Source/ProcessExit.cpp
         Source/Updates/UpdateChecker.cpp
         Source/Updates/Downloader.cpp
         Source/AI/OnnxRuntime.cpp

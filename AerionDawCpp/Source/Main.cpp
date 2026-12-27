@@ -3,6 +3,8 @@
 #include "SplashWindow.h"
 #include "UIComponents.h"
 #include "CrashReporter.h"
+#include "ProcessExit.h"
+#include <atomic>
 #include "UI/UiScale.h"
 #include "UI/WindowFrame.h"
 #include "Updates/UpdateChecker.h"
@@ -118,7 +120,7 @@ public:
 
                 // Quitting never waits for a stuck plugin scan, so an update that
                 // is waiting to install must not wait for it either.
-                engine.onForcedQuit = [] { Updates::applyPendingUpdate (AudioEngineManager::userSettingsOptions()); };
+                engine.onForcedQuit = [] { applyUpdateOnce(); };
             }
 
             // Show the main window *behind* the splash first so there is no
@@ -171,12 +173,20 @@ public:
 
     void shutdown() override
     {
+        // The project is saved or discarded by now. A plugin that hangs while it
+        // is closed must not keep Aerion open, or hold up a waiting update.
+        ProcessExit::endAfter (kCloseLimitMs, []
+        {
+            juce::Logger::writeToLog ("Quit: closing took too long; ending Aerion without waiting for it");
+            applyUpdateOnce();
+        });
+
         mainWindow = nullptr;
         splashWindow = nullptr;
 
         // A downloaded update installs once Aerion has closed (its settings are
         // saved by now; this notes the version being installed in them).
-        Updates::applyPendingUpdate (AudioEngineManager::userSettingsOptions());
+        applyUpdateOnce();
 
         if (appLogger != nullptr)
             juce::Logger::writeToLog ("=== Aerion shutting down ===");
@@ -274,6 +284,16 @@ public:
     };
 
 private:
+    static constexpr int kCloseLimitMs = 20000;
+
+    /** Starts a downloaded update, from whichever way of quitting comes first. */
+    static void applyUpdateOnce()
+    {
+        static std::atomic<bool> done { false };
+        if (! done.exchange (true))
+            Updates::applyPendingUpdate (AudioEngineManager::userSettingsOptions());
+    }
+
     std::unique_ptr<MainWindow>   mainWindow;
     std::unique_ptr<SplashWindow> splashWindow;
     std::unique_ptr<juce::FileLogger> appLogger;
@@ -281,4 +301,13 @@ private:
     double startupStartedMs = 0.0;
 };
 
-START_JUCE_APPLICATION (AerionDawApplication)
+// START_JUCE_APPLICATION, except that once JUCE has closed everything the process
+// ends directly instead of returning, which could hang (see ProcessExit.h).
+JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE ("-Wmissing-prototypes")
+JUCE_CREATE_APPLICATION_DEFINE (AerionDawApplication)
+JUCE_MAIN_FUNCTION
+{
+    juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
+    ProcessExit::endNow (juce::JUCEApplicationBase::main (JUCE_MAIN_FUNCTION_ARGS));
+}
+JUCE_END_IGNORE_WARNINGS_GCC_LIKE
