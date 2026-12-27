@@ -6,6 +6,8 @@
 #include "../Devices/Instruments.h"
 #include "../Devices/Guitar.h"
 #include "../Devices/Help.h"
+#include "../Devices/Riffs.h"
+#include "../Devices/Art.h"
 #include "../UserManual.h"
 
 #include <map>
@@ -652,6 +654,90 @@ public:
             }
         }
         folder.deleteRecursively();
+
+        beginTest ("Beats & Riffs: every pattern can be played");
+        {
+            expect (Riffs::mistakes().isEmpty(), Riffs::mistakes().joinIntoString ("\n"));
+            std::set<juce::String> names; std::map<juce::String, int> count;
+            for (auto& r : Riffs::all())
+            {
+                ++count[r.instrument];
+                expect (names.insert (r.instrument + r.title()).second, r.title() + " is there twice");
+                expect (r.notes.size() >= 4 && create (r.instrument) != nullptr, r.title());
+                expect (r.name == juce::File::createLegalFileName (r.name) && r.style == juce::File::createLegalFileName (r.style), r.title());
+                for (int root = r.root < 0 ? 11 : 0; root < 12; ++root)
+                    for (auto& n : r.inKey (root).notes)
+                    {
+                        if (! (n.beat >= 0 && n.beat < r.beats() && n.beat + n.length <= r.beats() + 0.26 && n.velocity > 0 && n.velocity <= 1)) expect (false, r.title() + " at " + juce::String (n.beat));
+                        if (r.instrument == "drums" ? Drums::pieceFor (n.note) < 0 : r.instrument == "bass" ? n.note < 28 || n.note > 67 : n.note < 20 || n.note > 100) expect (false, r.title() + " note " + juce::String (n.note));
+                    }
+                auto d = create (r.instrument); const auto preset = Riffs::presetFor (r.instrument, r.style); bool found = preset == "Init";
+                for (int i = 0; i < d->getNumPrograms(); ++i) found = found || d->getProgramName (i) == preset;
+                expect (found, "no preset " + preset);
+            }
+            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["synth"] >= 25, "enough of them");
+        }
+
+        beginTest ("Beats & Riffs: listening, and adding to a track");
+        {
+            Drums d; set (d, "kit", (float) Drums::electronic); d.setRateAndBufferSizeDetails (kRate, 512); d.prepareToPlay (kRate, 512);
+            auto loop = std::make_shared<Device::Loop>(); loop->beats = 1; loop->bpm = 120;
+            loop->events = { { 0, 36, 0.9f }, { 0.1, 36, 0.0f }, { 0.5, 38, 0.9f }, { 0.6, 38, 0.0f } };
+            d.playLoop (loop);
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer none; float peak = 0;
+            const int second = (int) (kRate / 512) + 1;   // two times round
+            for (int i = 0; i < second; ++i) { d.processBlock (b, none); peak = juce::jmax (peak, b.getMagnitude (0, 512)); }
+            expect (peak > 0.02f, "it sounds");
+            expect (d.noteHits[36].load() >= 2 && d.noteHits[36].load() <= 3 && d.noteHits[38].load() == 2, "and goes round in time");
+            d.playLoop (nullptr);
+            const int before = d.noteHits[36].load() + d.noteHits[38].load();
+            for (int i = 0; i < second; ++i) d.processBlock (b, none);
+            expectEquals (d.noteHits[36].load() + d.noteHits[38].load(), before, "it stops");
+            expect (d.loopBeat.load() < 0 && ! d.noteDown[36].load());
+
+            const juce::TemporaryFile place; const auto folder = place.getFile().getSiblingFile (place.getFile().getFileNameWithoutExtension());
+            const juce::ScopedValueSetter<juce::File> elsewhere (Riffs::otherFolder, folder);
+            Riffs::writeLibrary();
+            expectEquals (folder.findChildFiles (juce::File::findFiles, true, "*.mid").size(), (int) Riffs::all().size());
+
+            AudioEngineManager engine;
+            engine.createNewProject();
+            const auto& riff = *std::find_if (Riffs::all().begin(), Riffs::all().end(), [] (auto& r) { return r.style == "Metalcore"; });
+            const auto file = Riffs::fileFor (riff);
+            expect (file.isAChildOf (folder) && Riffs::instrumentFor (file) == "drums");
+            auto* clip = engine.importMidiFile (file, nullptr, 0.0);
+            expect (clip != nullptr);
+            if (clip != nullptr)
+            {
+                expectEquals (clip->getSequence().getNumNotes(), (int) riff.notes.size());
+                auto* track = clip->getAudioTrack(); Device* drums = nullptr;
+                for (auto* p : AudioEngineManager::getInsertDevices (track))
+                    if (auto* e = dynamic_cast<tracktion::ExternalPlugin*> (p)) drums = dynamic_cast<Device*> (e->getAudioPluginInstance());
+                expect (drums != nullptr && juce::String (drums->info.id) == "drums", "a new track gets the instrument");
+                if (drums != nullptr)
+                {
+                    expectEquals (drums->getProgramName (drums->getCurrentProgram()), juce::String ("Metalcore"));
+                    expect (Riffs::addToTrack != nullptr && Riffs::addToTrack (*drums, file) && Riffs::addToTrack (*drums, file));
+                    auto clips = track->getClips();
+                    expectEquals (clips.size(), 3);
+                    double end = 0;
+                    for (auto* c : clips) { expectWithinAbsoluteError (c->getPosition().getStart().inSeconds(), end, 0.01, "one after the other"); end = c->getPosition().getEnd().inSeconds(); }
+                    engine.undo(); expectEquals (track->getClips().size(), 2, "one undo takes one away");
+                }
+            }
+            Drums stranger; expect (! Riffs::addToTrack (stranger, file), "a plugin that is on no track");
+            folder.deleteRecursively();
+        }
+
+        beginTest ("every drum can be clicked in the picture");
+        {
+            std::set<int> there; const auto map = Devices::Art::load ("kit-map.png");
+            expect (map.isValid());
+            for (int y = 0; y < map.getHeight(); ++y) for (int x = 0; x < map.getWidth(); ++x) there.insert (map.getPixelAt (x, y).getRed());
+            for (int p : { Drums::kick, Drums::snare, Drums::closedHat, Drums::openHat, Drums::lowTom, Drums::midTom, Drums::highTom, Drums::crash, Drums::ride, Drums::rideBell, Drums::china }) expect (there.count (40 + p) == 1, Drums::kNames[p]);
+            expect (there.count (1 + Drums::snare) == 1 && there.count (1 + Drums::footHat) == 1);
+            for (auto* f : { "kit-rock.jpg", "kit-metal.jpg", "amp.jpg", "bass.jpg", "knob.png", "mic.png" }) expect (Devices::Art::load (f).isValid(), f);
+        }
 
         beginTest ("a plugin on a track does not get in the way of undo and redo");
         {

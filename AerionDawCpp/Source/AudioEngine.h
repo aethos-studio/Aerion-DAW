@@ -144,6 +144,9 @@ public:
         so they follow the project tempo; the file's own tempo is not applied.
         One undo step, "Import MIDI File". Returns the first clip, or nullptr
         when the file cannot be read or has no notes. */
+    /** Puts a MIDI file on the track a plugin is on, from the bar of the
+        playhead or after the clips already there. */
+    bool addMidiToTrackOf (juce::AudioProcessor&, const juce::File&);
     tracktion::MidiClip* importMidiFile (const juce::File&, tracktion::AudioTrack* target, double startTimeSecs);
 
     /** A note for createMidiTrackFromNotes: times in seconds from the clip's

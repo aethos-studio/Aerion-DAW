@@ -180,6 +180,7 @@ void Device::readPlayHead()
         if (const auto pos = head->getPosition())
         {
             songBpm     = juce::jlimit (20.0, 999.0, pos->getBpm().orFallback (120.0));
+            if (pos->getBpm()) hostBpm.store (songBpm, std::memory_order_relaxed);
             songPpq     = pos->getPpqPosition().orFallback (0.0);
             songPlaying = pos->getIsPlaying();
         }
@@ -209,6 +210,36 @@ void Device::writeScope (const float* l, const float* r, int n)
         pos = (pos + 1) & (kScopeSize - 1);
     }
     scopePos.store (pos, std::memory_order_release);
+}
+
+void Device::playLoop (std::shared_ptr<const Loop> l)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (loopLock);
+        std::swap (loop, l);
+        loopChanged = true;
+    }
+    // The old one is freed here, not on the audio thread.
+}
+
+/** Plays what is due in the next `n` samples. Audio thread. */
+void Device::runLoop (int n)
+{
+    const juce::SpinLock::ScopedTryLockType sl (loopLock);
+    if (! sl.isLocked()) return;
+    auto release = [this] { for (size_t i = 0; i < loopHeld.size(); ++i) if (std::exchange (loopHeld[i], false)) receive (juce::MidiMessage::noteOff (1, (int) i)); };
+    if (std::exchange (loopChanged, false)) { release(); loopAt = 0; loopNext = 0; }
+    if (loop == nullptr || loop->events.empty() || loop->beats <= 0) { loopBeat.store (-1.0, std::memory_order_relaxed); return; }
+
+    for (; loopNext < loop->events.size() && loop->events[loopNext].beat <= loopAt; ++loopNext)
+    {
+        const auto& e = loop->events[loopNext];
+        loopHeld[(size_t) (e.note & 127)] = e.velocity > 0;
+        receive (e.velocity > 0 ? juce::MidiMessage::noteOn (1, e.note & 127, e.velocity) : juce::MidiMessage::noteOff (1, e.note & 127));
+    }
+    loopBeat.store (loopAt, std::memory_order_relaxed);
+    loopAt += n * loop->bpm / (60.0 * rate);
+    if (loopAt >= loop->beats) { release(); loopAt -= loop->beats; loopNext = 0; }
 }
 
 void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
@@ -255,6 +286,7 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
                 receive ((*event).getMessage());
             if (event != midi.cend())
                 n = juce::jmin (n, (*event).samplePosition - at);
+            runLoop (n);
         }
 
         auto peak = [&] { float p = 0; for (int i = at; i < at + n; ++i) p = juce::jmax (p, std::abs (l[i]), std::abs (r[i])); return p; };

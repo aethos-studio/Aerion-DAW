@@ -3,6 +3,7 @@
 // Right-hand Browser panel (files, plugins, cloud, assistant).
 
 #include "ViewShared.h"
+#include "../Devices/Riffs.h"
 
 //==============================================================================
 // Right-hand placeholder browser.
@@ -117,6 +118,16 @@ public:
         showTab (tab);
     }
     void showAssistant()   { showTab (Tab::assistant); }
+
+    /** Opens the ready-made MIDI patterns in the Files tab. */
+    void showBeatsAndRiffs()
+    {
+        if (! isInLibrary()) beforeLibrary = currentDir;
+        currentDir = Devices::Riffs::writeLibrary();
+        selectedFile = juce::File();
+        refreshFileCache();
+        showTab (Tab::files);
+    }
 
     /** Takes the tab away again. */
     void removeAssistant()
@@ -366,7 +377,10 @@ public:
         juce::Rectangle<int> path (8, 38, getWidth() - 16, 20);
         g.setColour (Theme::textMuted);
         g.setFont (Theme::uiSize (10.0f));
-        g.drawText (currentDir.getFullPathName(), path, juce::Justification::centredLeft);
+        const auto library = Devices::Riffs::libraryFolder();
+        g.drawText (currentDir == library ? juce::String ("Beats & Riffs")
+                    : isInLibrary()       ? "Beats & Riffs / " + currentDir.getRelativePathFrom (library).replaceCharacter ('\\', '/').replace ("/", " / ")
+                                          : currentDir.getFullPathName(), path, juce::Justification::centredLeft);
 
         const auto list = listArea();
         juce::Graphics::ScopedSaveState state (g);
@@ -376,15 +390,30 @@ public:
         int y = top;
         g.setFont (Theme::uiSize (11.0f));
 
+        if (! isInLibrary())
+        {
+            const juce::Rectangle<int> r (8, y, getWidth() - 20, 26);
+            rowBounds.add (r.getIntersection (list));
+            rowFiles.add (Devices::Riffs::libraryFolder());
+            rowDescs.add ({});
+            g.setColour (Theme::accent.withAlpha (0.16f));
+            g.fillRoundedRectangle (r.reduced (0, 2).toFloat(), 4.0f);
+            g.setColour (Theme::textMain);
+            g.drawText ("Beats & Riffs", r.withTrimmedLeft (12), juce::Justification::centredLeft);
+            g.setColour (Theme::textMuted);
+            g.drawText (">", r.withTrimmedRight (8), juce::Justification::centredRight);
+            y += 28;
+        }
+
         // Up directory entry.
         if (currentDir.getParentDirectory() != currentDir)
         {
             juce::Rectangle<int> r (8, y, getWidth() - 20, 22);
             rowBounds.add (r.getIntersection (list));
-            rowFiles.add (currentDir.getParentDirectory());
+            rowFiles.add (parentFolder());
             rowDescs.add ({});
 
-            paintSelection (g, r, currentDir.getParentDirectory());
+            paintSelection (g, r, parentFolder());
             g.setColour (Theme::active);
             g.drawText ("..", r.withTrimmedLeft (12), juce::Justification::centredLeft);
             y += 22;
@@ -448,7 +477,10 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (e.getDistanceFromDragStart() < 8) return;
+        // Once per press: the system's own drag goes on beside the mouse messages,
+        // and starting it again would drop the file twice.
+        if (dragStarted || e.getDistanceFromDragStart() < 8) return;
+        dragStarted = true;
 
         for (int i = 0; i < rowBounds.size(); ++i)
         {
@@ -517,6 +549,7 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        dragStarted = false;
         if (pluginsTabBounds.contains (e.getPosition())) { showTab (Tab::plugins); return; }
         if (filesTabBounds.contains   (e.getPosition())) { showTab (Tab::files);   return; }
         if (cloudTabBounds.contains   (e.getPosition())) { showTab (Tab::cloud);   return; }
@@ -596,8 +629,10 @@ public:
                     repaint();
                 }
                 else {
-                    auto& f = rowFiles.getReference (i);
-                    if (f.isDirectory()) {
+                    const auto f = rowFiles[i];
+                    if (f == Devices::Riffs::libraryFolder() && ! isInLibrary()) {
+                        showBeatsAndRiffs();
+                    } else if (f.isDirectory()) {
                         selectedFile = f;   // opened by mouseDoubleClick
                         repaint();
                     } else {
@@ -653,6 +688,17 @@ public:
 
 private:
     static constexpr int kPreviewH = 80;
+
+    bool isInLibrary() const
+    {
+        const auto library = Devices::Riffs::libraryFolder();
+        return currentDir == library || currentDir.isAChildOf (library);
+    }
+    /** One folder up; from the library, back to where the user was. */
+    juce::File parentFolder() const
+    {
+        return currentDir == Devices::Riffs::libraryFolder() && beforeLibrary.isDirectory() ? beforeLibrary : currentDir.getParentDirectory();
+    }
 
     void showTab (Tab t)
     {
@@ -717,7 +763,7 @@ private:
 
     AudioEngineManager& audioEngine;
     Tab                  tab { Tab::plugins };
-    juce::File           currentDir;
+    juce::File           currentDir, beforeLibrary;
     juce::Array<juce::File> cachedFileChildren;
     juce::File           selectedFile;
 
@@ -734,6 +780,7 @@ private:
 
     juce::Component* assistant = nullptr;
     bool assistantOffered = false;
+    bool dragStarted = false;
     juce::Rectangle<int> rescanBtn, pluginsTabBounds, filesTabBounds, cloudTabBounds, assistantTabBounds;
     juce::Array<juce::Rectangle<int>>    rowBounds;
     juce::Array<juce::PluginDescription> rowDescs;

@@ -824,6 +824,29 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
                 if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
                     writeSnapshot (*editor, 1.0f, dir.getChildFile (kit == 1 ? "drums-metal.png" : "drums-electronic.png"));
             }
+        // The page of patterns, with one playing.
+        if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
+        {
+            std::vector<juce::Component*> parts { editor.get() }; juce::TextButton* library = nullptr;
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                for (auto* c : parts[i]->getChildren()) parts.push_back (c);
+                if (auto* t = dynamic_cast<juce::TextButton*> (parts[i])) if (t->getButtonText() == "Beats" || t->getButtonText() == "Riffs") library = t;
+            }
+            if (library != nullptr)
+            {
+                library->setToggleState (true, juce::sendNotificationSync);
+                parts.assign (1, editor.get()); int lists = 0;
+                for (size_t i = 0; i < parts.size(); ++i)
+                {
+                    for (auto* c : parts[i]->getChildren()) parts.push_back (c);
+                    if (auto* l = dynamic_cast<juce::ListBox*> (parts[i])) if (++lists <= 2) l->selectRow (juce::jmin (2, l->getListBoxModel()->getNumRows() - 1));
+                }
+                pumpMessages (100);
+                juce::MidiBuffer none; for (int i = 0; i < 60; ++i) d->processBlock (b, none);
+                writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + "-riffs.png"));
+            }
+        }
         d->showsEverything = true;
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
             writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + "-more.png"));

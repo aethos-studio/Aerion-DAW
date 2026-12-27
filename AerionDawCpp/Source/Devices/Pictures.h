@@ -1043,34 +1043,73 @@ private:
                                                       Drums::crash, Drums::ride, Drums::rideBell, Drums::china, Drums::clap };
     static constexpr float kChips = 44.0f;
     bool electronic() const   { return index ("kit") == Drums::electronic; }
-    float floorY() const      { return ((float) getHeight() - kChips) * 0.70f; }
+    juce::String look() const   { return index ("kit") == Drums::metal ? "kit-metal" : "kit-rock"; }
 
-    // The scene is laid out for 900 x 356 and moved as one.
-    juce::AffineTransform scene() const   { const float k = juce::jmin ((float) getWidth() / 900.0f, ((float) getHeight() - kChips) / 356.0f); return juce::AffineTransform::scale (k).translated (((float) getWidth() - 900 * k) * 0.5f, ((float) getHeight() - kChips - 356 * k) * 0.5f); }
-    juce::Colour shell() const                { return index ("kit") == Drums::metal ? juce::Colour (0xff2b2f38) : juce::Colour (0xff8e1f1c); }
-    Hardware::Drum drum (int p) const
+    // The pictures are kArtW x kArtH and cover the stage; the numbers in kit-map.png say
+    // which piece is where (Tools/SuiteArt/Kit.h): 1 + piece, and 40 + piece for heads and cymbals.
+    static constexpr float kArtW = 1872, kArtH = 776;
+    juce::AffineTransform scene() const
     {
-        switch (p)
-        {
-            case Drums::highTom: return { { 512, 112 }, 50, 19, 58, shell() };
-            case Drums::midTom:  return { { 390, 112 }, 54, 20, 64, shell() };
-            case Drums::lowTom:  return { { 250, 194 }, 70, 24, 94, shell() };
-            default:             return { { 634, 192 }, 60, 20, 36, juce::Colour (0xff9aa3ae), true };
-        }
+        const float w = (float) getWidth(), h = (float) getHeight() - kChips, k = juce::jmax (w / kArtW, h / kArtH);
+        return juce::AffineTransform::scale (k).translated ((w - kArtW * k) * 0.5f, (h - kArtH * k) * 0.5f);
     }
-    Hardware::Cymbal cymbal (int p) const
+    static int mapAt (int x, int y)
     {
-        const auto bronze = index ("kit") == Drums::metal ? juce::Colour (0xffc99b45) : juce::Colour (0xffb98a3a);
-        switch (p)
-        {
-            case Drums::crash: return { { 640, 62 }, 92, 20, -0.13f, bronze };
-            case Drums::ride:  return { { 254, 84 }, 100, 24, 0.12f, bronze.darker (0.12f) };
-            case Drums::china: return { { 96, 74 }, 74, 17, 0.20f, bronze.brighter (0.1f), true };
-            default:           return { { 772, 158 }, 62, 13, -0.03f, bronze.brighter (0.08f) };
-        }
+        const auto map = Art::load ("kit-map.png");
+        return map.isNull() || ! map.getBounds().contains (x, y) ? 0 : map.getPixelAt (x, y).getRed();
     }
-    static constexpr float kKickR = 84.0f;
-    static juce::Point<float> kick()   { return { 450, 254 }; }
+    /** What lights up and is outlined together. */
+    static int group (int p)   { return p == Drums::rimshot || p == Drums::sideStick ? (int) Drums::snare : p == Drums::openHat || p == Drums::footHat ? (int) Drums::closedHat : p; }
+    static int pieceOf (int id)   { return id >= 40 ? id - 40 : id > 0 ? id - 1 : -1; }
+
+    /** Part of a layer: only where there is something in it. */
+    struct Sprite { juce::Image image; juce::Rectangle<int> area; };   // area in half-size pixels
+    static Sprite trim (const juce::Image& im)
+    {
+        if (im.isNull()) return {};
+        juce::Rectangle<int> a; const juce::Image::BitmapData d (im, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < d.height; ++y)
+        {
+            int x0 = 0, x1 = d.width; auto on = [&] (int x) { return d.pixelFormat == juce::Image::SingleChannel ? *d.getPixelPointer (x, y) > 0 : d.getPixelColour (x, y).getAlpha() > 0; };
+            while (x0 < x1 && ! on (x0)) ++x0;
+            while (x1 > x0 && ! on (x1 - 1)) --x1;
+            if (x1 > x0) a = a.isEmpty() ? juce::Rectangle<int> (x0, y, x1 - x0, 1) : a.getUnion ({ x0, y, x1 - x0, 1 });
+        }
+        return a.isEmpty() ? Sprite {} : Sprite { im.getClippedImage (a), a };
+    }
+    /** A cymbal at the size it is shown. */
+    const Sprite& cymbal (int p, float scale)
+    {
+        if (std::exchange (spriteScale, scale) != scale || std::exchange (spriteLook, look()) != look()) sprites.clear();
+        auto& s = sprites[p];
+        if (s.image.isNull())
+            s = trim (Art::fitted (look() + (p == Drums::china ? "-china.png" : p == Drums::ride ? "-ride.png" : p == Drums::crash ? "-crash.png" : "-hat.png"), juce::roundToInt (kArtW * scale), juce::roundToInt (kArtH * scale)));
+        return s;
+    }
+    const Sprite& glowOf (int p)
+    {
+        auto& s = glows[p];
+        if (s.image.isNull()) s = trim (Art::light (p == Drums::kick ? "kit-glow-kick.jpg" : p == Drums::snare ? "kit-glow-snare.jpg" : p == Drums::lowTom ? "kit-glow-low.jpg" : p == Drums::midTom ? "kit-glow-mid.jpg" : "kit-glow-high.jpg"));
+        return s;
+    }
+    /** A line round a piece, from the map. */
+    const Sprite& outlineOf (int p) const
+    {
+        auto& s = outlines[p];
+        if (s.image.isValid()) return s;
+        const auto map = Art::load ("kit-map.png"); if (map.isNull()) return s;
+        const int w = map.getWidth(), h = map.getHeight();
+        std::vector<juce::uint8> in ((size_t) (w * h), 0);
+        { const juce::Image::BitmapData d (map, juce::Image::BitmapData::readOnly); for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) { const int q = pieceOf (d.getPixelPointer (x, y)[0]); in[(size_t) (y * w + x)] = q >= 0 && group (q) == p; } }
+        juce::Image im (juce::Image::SingleChannel, w, h, true, juce::SoftwareImageType()); juce::Image::BitmapData d (im, juce::Image::BitmapData::writeOnly);
+        for (int y = 2; y < h - 2; ++y) for (int x = 2; x < w - 2; ++x)
+        {
+            if (in[(size_t) (y * w + x)] != 0) continue;
+            int near = 0; for (int j = -2; j <= 2; ++j) for (int i = -2; i <= 2; ++i) if (i * i + j * j <= 5) near += in[(size_t) ((y + j) * w + x + i)];
+            *d.getPixelPointer (x, y) = (juce::uint8) juce::jmin (255, near * 40);
+        }
+        return s = trim (im);
+    }
 
     juce::Rectangle<float> chip (int piece) const
     {
@@ -1089,15 +1128,12 @@ private:
     {
         for (int i = 0; i < Drums::numPieces; ++i) if ((electronic() ? pad (i) : chip (i)).contains (at)) return i;
         if (electronic() || at.y > (float) getHeight() - kChips) return -1;
-        const auto p = at.transformedBy (scene().inverted());
-        // Front to back.
-        for (int c : { Drums::crash, Drums::closedHat, Drums::china }) if (cymbal (c).has (p)) return c == Drums::closedHat && p.y > cymbal (c).centre.y + 7 ? Drums::openHat : c;
-        if (cymbal (Drums::ride).bellHas (p)) return Drums::rideBell;
-        if (cymbal (Drums::ride).has (p)) return Drums::ride;
-        if (const auto s = drum (Drums::snare); s.has (p)) return s.headHas (p) ? Drums::snare : p.x < s.top.x ? Drums::rimshot : Drums::sideStick;
-        for (int d : { Drums::lowTom, Drums::highTom, Drums::midTom }) if (drum (d).has (p)) return d;
-        if (p.getDistanceFrom (kick()) < kKickR + 8) return Drums::kick;
-        if (juce::Rectangle<float> (744, 288, 56, 52).contains (p)) return Drums::footHat;
+        const auto p = (at.transformedBy (scene().inverted()) * 0.5f).toInt();
+        for (int reach : { 0, 2, 4 })   // thin edges are easy to miss
+            for (auto o : { juce::Point<int> (0, 0), { reach, 0 }, { -reach, 0 }, { 0, reach }, { 0, -reach } })
+                if (const int id = mapAt (p.x + o.x, p.y + o.y); id > 0)
+                    if (const int q = pieceOf (id); juce::isPositiveAndBelow (q, (int) Drums::numPieces))
+                        return id < 40 && q == Drums::snare ? (p.x < outlineOf (q).area.getCentreX() ? Drums::rimshot : Drums::sideStick) : q;   // its shell
         return -1;
     }
     void setHover (int i)
@@ -1146,65 +1182,16 @@ private:
         return t > 1.7f ? 0.0f : most * std::exp (-2.6f * t) * std::sin (t * 15.0f);
     }
 
-    void drawKick (juce::Graphics& g) const
-    {
-        const auto c = kick(); const float r = kKickR;
-        const auto paint = shell();
-        // The shell goes back into the room; its top shows.
-        juce::Path back; back.addEllipse (juce::Rectangle<float> (r * 1.86f, r * 1.86f).withCentre (c.translated (0, -20)));
-        g.setGradientFill (Hardware::Drum::round (paint, c.x, r, 0.7f)); g.fillPath (back);
-        for (float s : { -1.0f, 1.0f }) Hardware::chrome (g, { c.x + s * r * 0.90f, c.y + 20 }, { c.x + s * (r + 24), c.y + r + 1 }, 4.0f);
-        const auto hoop = juce::Rectangle<float> (r * 2 + 12, r * 2 + 12).withCentre (c);
-        g.setGradientFill (Hardware::Drum::round (paint.interpolatedWith (juce::Colour (0xff3a2616), 0.25f), c.x, r + 6, 0.9f)); g.fillEllipse (hoop);
-        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawEllipse (hoop, 1.2f);
-        const auto head = juce::Rectangle<float> (r * 2 - 6, r * 2 - 6).withCentre (c);
-        g.setColour (juce::Colour (0xffaab3bf)); g.drawEllipse (head.expanded (1.5f), 2.5f);
-        juce::ColourGradient skin (juce::Colour (0xff2c3037), c.translated (-r * 0.35f, -r * 0.5f), juce::Colour (0xff0a0b0e), c.translated (r * 0.7f, r * 0.8f), true);
-        g.setGradientFill (skin); g.fillEllipse (head);
-        for (int i = 0; i < 10; ++i)   // claws
-        {
-            const float a = juce::MathConstants<float>::twoPi * ((float) i + 0.5f) / 10.0f;
-            Hardware::chrome (g, c.getPointOnCircumference (r + 7, a), c.getPointOnCircumference (r - 8, a), 6.0f);
-        }
-        const auto hole = juce::Rectangle<float> (30, 30).withCentre (c.translated (34, 32));
-        g.setColour (juce::Colours::black); g.fillEllipse (hole); g.setColour (juce::Colour (0xff828b97)); g.drawEllipse (hole, 2.2f);
-        g.setColour (juce::Colour (0xffd8dde4)); g.setFont (uiFont (17.0f, true).withExtraKerningFactor (0.22f));
-        g.drawText ("AETHERIS", head.withHeight (30).withCentre (c.translated (0, -16)), juce::Justification::centred);
-        g.setColour (tint); g.fillRect (c.x - 32, c.y + 1, 64.0f, 2.0f);
-        g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::white.withAlpha (0.13f), head.getY(), juce::Colours::transparentWhite, c.y)); g.fillEllipse (head.withTrimmedBottom (r * 0.8f).reduced (14, 0));
-    }
-
-    void drawStage (juce::Graphics& g) const
-    {
-        const auto r = getLocalBounds().toFloat().withTrimmedBottom (kChips);
-        Hardware::room (g, r, floorY(), index ("kit") == Drums::metal ? juce::Colour (0xffb9d2ff) : juce::Colour (0xffffc47a));
-        g.addTransform (scene());
-        using namespace Hardware;
-        stand (g, cymbal (Drums::china).centre, 312); stand (g, cymbal (Drums::ride).centre.translated (-50, 4), 318); stand (g, cymbal (Drums::crash).centre.translated (30, 0), 300);
-        // Toms sit on a post in the kick; the floor tom has legs.
-        chrome (g, { 450, 180 }, { 450, 140 }, 8); chrome (g, { 414, 146 }, { 486, 146 }, 6);
-        for (float x : { -60.0f, 0.0f, 60.0f }) chrome (g, { 250 + x, 220 }, { 250 + x * 1.12f, 326 - std::abs (x) * 0.12f }, 4);
-        drum (Drums::midTom).draw (g); drum (Drums::highTom).draw (g); drum (Drums::lowTom).draw (g);
-        const auto k = kick();
-        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.7f), k.translated (0, kKickR + 4), juce::Colours::transparentBlack, k.translated (140, kKickR + 4), true)); g.fillEllipse (juce::Rectangle<float> (280, 34).withCentre (k.translated (0, kKickR + 4)));
-        drawKick (g);
-        stand (g, { 634, 226 }, 324, 40); drum (Drums::snare).draw (g);
-        stand (g, { 772, 160 }, 316, 34);
-        const auto plate = juce::Rectangle<float> (758, 304, 30, 36);   // hi-hat pedal
-        juce::Path board; board.startNewSubPath (764, 304); board.lineTo (782, 304); board.lineTo (791, 340); board.lineTo (755, 340); board.closeSubPath();
-        vertical (g, Colour (0xffa9b2be), Colour (0xff3c424c), plate); g.fillPath (board); g.setColour (juce::Colours::black.withAlpha (0.5f)); for (float y = 311; y < 338; y += 6) g.fillRect (763.0f, y, 20.0f, 1.6f);
-    }
-
     void drawPads (juce::Graphics& g)
     {
         still.paint (g, getWidth(), getHeight(), 100, [this] (juce::Graphics& ig)
         {
-            Hardware::brushed (ig, getLocalBounds().toFloat(), juce::Colour (0xff23272f));
+            Hardware::brushed (ig, getLocalBounds().toFloat(), juce::Colour (0xff14161a));
             for (int i = 0; i < Drums::numPieces; ++i)
             {
                 const auto r = pad (i);
                 Hardware::well (ig, r.expanded (3), 9);
-                Hardware::vertical (ig, juce::Colour (0xff4a505c), juce::Colour (0xff282c34), r); ig.fillRoundedRectangle (r, 7);
+                Hardware::vertical (ig, juce::Colour (0xff30343c), juce::Colour (0xff1a1d22), r); ig.fillRoundedRectangle (r, 7);
                 ig.setColour (juce::Colours::white.withAlpha (0.12f)); ig.drawRoundedRectangle (r.reduced (1), 7, 1.2f);
             }
         });
@@ -1234,54 +1221,43 @@ private:
     void draw (juce::Graphics& g, juce::Rectangle<float>) override
     {
         if (electronic()) { drawPads (g); return; }
-        still.paint (g, getWidth(), getHeight(), index ("kit"), [this] (juce::Graphics& ig) { drawStage (ig); });
+        const auto place = scene(); const auto whole = juce::Rectangle<float> (kArtW, kArtH).transformedBy (place);
         {
             juce::Graphics::ScopedSaveState state (g);
             g.reduceClipRegion (getLocalBounds().withTrimmedBottom ((int) kChips));
-            g.addTransform (scene());
-            auto ring = [&] (int p) { return p == selected ? 0.9f : p == over ? 0.5f : 0.0f; };
-            for (int p : { Drums::lowTom, Drums::midTom, Drums::highTom, Drums::snare })
-            {
-                const auto d = drum (p);
-                const float l = p == Drums::snare ? juce::jmax (lit (p), lit (Drums::rimshot), lit (Drums::sideStick)) : lit (p);
-                const float outline = p == Drums::snare ? juce::jmax (ring (p), ring (Drums::rimshot), ring (Drums::sideStick)) : ring (p);
-                if (l > 0.02f)
-                {
-                    g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (l), d.top, tint.withAlpha (0.55f * l), d.top.translated (d.rx, 0), true)); g.fillPath (Hardware::ellipsePath (d.top, d.rx - 2, d.ry - 2));
-                    g.setColour (juce::Colours::white.withAlpha (0.8f * l)); g.drawEllipse (juce::Rectangle<float> (d.rx * 2, d.ry * 2).withCentre (d.top) .reduced (d.rx * l * 0.5f, d.ry * l * 0.5f), 1.5f);
-                }
-                if (outline > 0) { g.setColour (tint.withAlpha (outline)); g.drawEllipse (juce::Rectangle<float> (d.rx * 2 + 8, d.ry * 2 + 5).withCentre (d.top.translated (0, -1.5f)), 2.2f); }
-            }
-            const auto head = juce::Rectangle<float> (kKickR * 2 - 6, kKickR * 2 - 6).withCentre (kick());
-            if (lit (Drums::kick) > 0.02f) { g.setGradientFill (juce::ColourGradient (tint.brighter (0.5f).withAlpha (0.75f * lit (Drums::kick)), kick(), tint.withAlpha (0.0f), kick().translated (kKickR, 0), true)); g.fillEllipse (head.expanded (3 * lit (Drums::kick))); }
-            if (ring (Drums::kick) > 0) { g.setColour (tint.withAlpha (ring (Drums::kick))); g.drawEllipse (head.expanded (10), 2.2f); }
+            Art::draw (g, look() + ".jpg", whole);
 
-            // The hi-hat's gap shows how it was last played.
-            auto hat = cymbal (Drums::closedHat);
-            const bool open = since[Drums::openHat] < juce::jmin (since[Drums::closedHat], since[Drums::footHat]) && since[Drums::openHat] < 60;
-            const float hatLit = juce::jmax (lit (Drums::closedHat), lit (Drums::openHat), lit (Drums::footHat));
-            auto lower = hat; lower.centre.y += open ? 13.0f : 6.0f; lower.tilt = 0.02f; lower.bronze = hat.bronze.darker (0.5f); lower.draw (g, 0, 0, tint);
-            Hardware::chrome (g, hat.centre, hat.centre.translated (0, -34), 3);
-            hat.draw (g, open ? swing (Drums::openHat, 0.05f) : 0.0f, hatLit, tint);
-            for (int p : { Drums::china, Drums::ride, Drums::crash })
-            {
-                const float l = p == Drums::ride ? juce::jmax (lit (p), lit (Drums::rideBell)) : lit (p);
-                const float s = p == Drums::ride ? swing (since[Drums::rideBell] < since[p] ? (int) Drums::rideBell : p, 0.05f) : swing (p, p == Drums::crash ? 0.17f : 0.14f);
-                cymbal (p).draw (g, s, l, tint);
-            }
+            // What was hit lights up, and lights what is near it.
+            const float k = whole.getWidth() / kArtW * 2;   // from half-size pixels
+            auto at = [&] (juce::Rectangle<int> a) { return a.toFloat() * k + whole.getPosition(); };
+            const auto hot = tint.interpolatedWith (juce::Colours::white, 0.45f);
+            for (int p : { Drums::lowTom, Drums::midTom, Drums::highTom, Drums::snare, Drums::kick })
+                if (const float l = p == Drums::snare ? juce::jmax (lit (p), lit (Drums::rimshot), lit (Drums::sideStick)) : lit (p); l > 0.02f)
+                { const auto& s = glowOf (p); g.setColour (hot.withAlpha (juce::jmin (1.0f, l))); g.drawImage (s.image, at (s.area), juce::RectanglePlacement::stretchToFit, true); }
+
+            const float pixels = Art::pixelScale (g), size = whole.getWidth() * pixels / kArtW;
             for (int p : { Drums::china, Drums::ride, Drums::crash, Drums::closedHat })
             {
-                const float o = p == Drums::ride ? juce::jmax (ring (p), ring (Drums::rideBell)) : p == Drums::closedHat ? juce::jmax (ring (p), ring (Drums::openHat), ring (Drums::footHat)) : ring (p);
-                const auto c = cymbal (p);
-                if (o > 0) { juce::Path e = Hardware::ellipsePath (c.centre, c.rx + 4, c.ry + 3); e.applyTransform (c.place (0)); g.setColour (tint.withAlpha (o)); g.strokePath (e, juce::PathStrokeType (2.2f)); }
+                const auto& s = cymbal (p, size); if (s.image.isNull()) continue;
+                const auto r = s.area.toFloat() / pixels + whole.getPosition();
+                const float l = p == Drums::ride ? juce::jmax (lit (p), lit (Drums::rideBell)) : p == Drums::closedHat ? juce::jmax (lit (p), lit (Drums::openHat), lit (Drums::footHat)) : lit (p);
+                const float turn = p == Drums::ride ? swing (since[Drums::rideBell] < since[Drums::ride] ? (int) Drums::rideBell : p, 0.035f) : p == Drums::closedHat ? swing (Drums::openHat, 0.03f) : swing (p, p == Drums::crash ? 0.12f : 0.10f);
+                juce::Graphics::ScopedSaveState spin (g);
+                if (turn != 0) g.addTransform (juce::AffineTransform::rotation (turn, r.getCentreX(), r.getCentreY()));
+                g.setOpacity (1.0f); g.drawImage (s.image, r);
+                if (l > 0.02f) { g.setColour (hot.withAlpha (0.55f * l)); g.drawImage (s.image, r, juce::RectanglePlacement::stretchToFit, true); }
             }
+            for (int p : { over, selected })
+                if (p >= 0 && p != Drums::clap && (p == selected || group (p) != group (selected)))
+                { const auto& s = outlineOf (group (p)); g.setColour (tint.withAlpha (p == selected ? 0.95f : 0.55f)); g.drawImage (s.image, at (s.area), juce::RectanglePlacement::stretchToFit, true); }
+            g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.55f), 0, juce::Colours::transparentBlack, 34)); g.fillRect (0, 0, getWidth(), 34);   // for the hint
         }
         const auto bar = getLocalBounds().toFloat().removeFromBottom (kChips);
-        Hardware::vertical (g, juce::Colour (0xff20242c), juce::Colour (0xff0f1115), bar); g.fillRect (bar);
+        Hardware::vertical (g, juce::Colour (0xff111317), juce::Colour (0xff0a0b0d), bar); g.fillRect (bar);
         for (int i = 0; i < Drums::numPieces; ++i)
         {
             const auto r = chip (i);
-            Hardware::vertical (g, juce::Colour (0xff3b414c), juce::Colour (0xff23272e), r); g.fillRoundedRectangle (r, 5);
+            Hardware::vertical (g, juce::Colour (0xff262a31), juce::Colour (0xff181b20), r); g.fillRoundedRectangle (r, 5);
             if (lit (i) > 0.02f) { g.setColour (tint.withAlpha (0.9f * lit (i))); g.fillRoundedRectangle (r, 5); }
             g.setColour (i == selected ? tint : i == over ? tint.withAlpha (0.6f) : juce::Colours::black); g.drawRoundedRectangle (r, 5, i == selected ? 2.0f : 1.0f);
             label (g, i, r.reduced (2, 1), false);
@@ -1290,7 +1266,11 @@ private:
     }
     Drums& drums;
     FileLoader loader;
-    Hardware::Still still;
+    Hardware::Still still;   // the pads
+    std::map<int, Sprite> sprites, glows;
+    mutable std::map<int, Sprite> outlines;
+    float spriteScale = 0;
+    juce::String spriteLook;
     std::array<int, Drums::numPieces> hits {}, since = [] { std::array<int, Drums::numPieces> a; a.fill (1000); return a; }();
     std::array<float, Drums::numPieces> glow {};
     int selected = 0, over = -1;
@@ -1360,55 +1340,9 @@ private:
     }
     bool isMoving() override   { return moving || std::exchange (wasMoving, moving); }
 
-    void drawGuitar (juce::Graphics& g, juce::Rectangle<float> r) const
-    {
-        using namespace Hardware;
-        wood (g, r, Colour (0xff2a1c13), false, 21);
-        g.setGradientFill (juce::ColourGradient (Colour (0xffffc47a).withAlpha (0.28f), { r.getWidth() * 0.62f, 0 }, juce::Colours::transparentBlack, { r.getWidth() * 0.62f, r.getHeight() * 2.2f }, true)); g.fillRect (r);
-
-        // The body comes in from the right; its horns reach over the neck.
-        const float x = neckRight() - 26, m = midY(), w = r.getRight();
-        juce::Path body; body.startNewSubPath (w + 30, m - 135);
-        body.cubicTo (x + 120, m - 120, x + 110, m - 78, x - 6, m - 92); body.cubicTo (x - 58, m - 96, x - 52, m - 52, x + 8, m - 47);
-        body.lineTo (x + 14, m + 47); body.cubicTo (x - 26, m + 50, x - 22, m + 88, x + 30, m + 84); body.cubicTo (x + 110, m + 74, x + 140, m + 125, w + 30, m + 140); body.closeSubPath();
-        g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillPath (body, juce::AffineTransform::translation (-3, 7));
-        juce::ColourGradient burst (Colour (0xffd98a2b), { x + 190, m }, Colour (0xff1c0b06), { x - 20, m - 100 }, true); burst.addColour (0.45, Colour (0xffb04a17)); burst.addColour (0.75, Colour (0xff55180c));
-        g.setGradientFill (burst); g.fillPath (body);
-        g.setColour (juce::Colours::white.withAlpha (0.22f)); g.strokePath (body, juce::PathStrokeType (1.4f));
-        juce::Path guard; guard.startNewSubPath (x + 34, m - 42); guard.cubicTo (x + 90, m - 60, x + 160, m - 58, x + 178, m - 40); guard.lineTo (x + 178, m + 44); guard.cubicTo (x + 140, m + 74, x + 70, m + 66, x + 36, m + 44); guard.closeSubPath();
-        vertical (g, Colour (0xff24272d), Colour (0xff101216), r); g.fillPath (guard); g.setColour (Colour (0xffd9d5cb).withAlpha (0.6f)); g.strokePath (guard, juce::PathStrokeType (1.2f));
-
-        // Head, nut and neck.
-        juce::Path head; head.startNewSubPath (kNut, m - 32); head.lineTo (kNut - 22, m - 38); head.lineTo (-10, m - 48); head.lineTo (-10, m + 46); head.lineTo (kNut - 20, m + 38); head.lineTo (kNut, m + 32); head.closeSubPath();
-        vertical (g, Colour (0xffc79a5e), Colour (0xff7d5529), r); g.fillPath (head); g.setColour (juce::Colours::black.withAlpha (0.4f)); g.strokePath (head, juce::PathStrokeType (1));
-        juce::Path neck; neck.startNewSubPath (kNut, m - 32); neck.lineTo (neckRight(), m - 38); neck.lineTo (neckRight(), m + 38); neck.lineTo (kNut, m + 32); neck.closeSubPath();
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillPath (neck, juce::AffineTransform::translation (0, 6));
-        { juce::Graphics::ScopedSaveState s (g); g.reduceClipRegion (neck); wood (g, { kNut, m - 40, neckRight() - kNut, 80 }, Colour (0xff3a2117), false, 5); g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::white.withAlpha (0.10f), m - 38, juce::Colours::black.withAlpha (0.35f), m + 38)); g.fillRect (r); }
-        for (int f : { 3, 5, 7, 9, 12, 15 })
-            for (float o : f == 12 ? std::initializer_list<float> { -20, 20 } : std::initializer_list<float> { 0 })
-            {
-                const auto dot = Rect (10, 10).withCentre ({ (fretX ((float) f - 1) + fretX ((float) f)) * 0.5f, m + o });
-                g.setGradientFill (juce::ColourGradient (juce::Colours::white, dot.getTopLeft(), Colour (0xff9fb0b8), dot.getBottomRight(), false)); g.fillEllipse (dot);
-            }
-        for (int f = 1; f <= kFrets; ++f) { const float fx = fretX ((float) f), h = 32 + 6 * (fx - kNut) / (neckRight() - kNut); chrome (g, { fx, m - h }, { fx, m + h }, 3.0f); }
-        g.setColour (Colour (0xffece6d6)); g.fillRect (kNut - 5, m - 32, 6.0f, 64.0f);
-        for (int s = 0; s < 4; ++s) { const Point peg (16.0f + (float) (3 - s) * 14, stringY (s, 0)); g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillEllipse (Rect (15, 15).withCentre (peg.translated (1, 2))); vertical (g, Colour (0xffe6ebf1), Colour (0xff59616d), Rect (13, 13).withCentre (peg)); g.fillEllipse (Rect (13, 13).withCentre (peg)); }
-
-        // Pickups, bridge and knobs.
-        for (float px : { x + 74, x + 142 })
-        {
-            const auto p = Rect (22, 84).withCentre ({ px, m });
-            g.setColour (juce::Colours::black); g.fillRoundedRectangle (p.expanded (1).translated (0, 2), 5); vertical (g, Colour (0xff3b3f47), Colour (0xff15171b), p); g.fillRoundedRectangle (p, 5);
-            for (int s = 0; s < 4; ++s) for (float o : { -4.0f, 4.0f }) { g.setColour (Colour (0xffb9c1cc)); g.fillEllipse (Rect (5, 5).withCentre ({ px + o, stringY (s, px) })); }
-        }
-        const auto bridge = Rect (34, 92).withCentre ({ w - 40, m });
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (bridge.translated (0, 3), 3); vertical (g, Colour (0xffd5dbe3), Colour (0xff68717d), bridge); g.fillRoundedRectangle (bridge, 3);
-        for (int s = 0; s < 4; ++s) { const auto b = Rect (22, 11).withCentre ({ w - 40, stringY (s, w - 40) }); vertical (g, Colour (0xfff4f6f9), Colour (0xff7d8693), b); g.fillRoundedRectangle (b, 2); g.setColour (juce::Colours::black.withAlpha (0.4f)); g.drawRoundedRectangle (b, 2, 0.7f); }
-    }
-
     void draw (juce::Graphics& g, juce::Rectangle<float> r) override
     {
-        still.paint (g, getWidth(), getHeight(), 0, [&] (juce::Graphics& ig) { drawGuitar (ig, r); });
+        Art::draw (g, "bass.jpg", r);   // its frets and pegs are where fretX() and stringY() say
         for (int s = 0; s < 4; ++s)
         {
             const auto k = (size_t) s;
@@ -1423,7 +1357,7 @@ private:
                 blur.closeSubPath(); g.setColour (tint.withAlpha (0.35f * juce::jmin (1.0f, a * 2))); g.fillPath (blur);
             }
             g.setColour (juce::Colours::black.withAlpha (0.45f)); g.strokePath (p, juce::PathStrokeType (thick), juce::AffineTransform::translation (0, 3.5f));
-            g.setColour (juce::Colour (0xff8b8175)); g.strokePath (p, juce::PathStrokeType (thick)); g.setColour (juce::Colour (0xfff2ece0)); g.strokePath (p, juce::PathStrokeType (thick * 0.38f), juce::AffineTransform::translation (0, -thick * 0.18f));
+            g.setColour (juce::Colour (0xff6f757e)); g.strokePath (p, juce::PathStrokeType (thick)); g.setColour (juce::Colour (0xffe9eef4)); g.strokePath (p, juce::PathStrokeType (thick * 0.38f), juce::AffineTransform::translation (0, -thick * 0.18f));
             if (a > 0.04f)
             {
                 const float fx = fret[k] > 0 ? (fretX ((float) fret[k] - 1) + held) * 0.5f : kNut - 16;
@@ -1434,7 +1368,6 @@ private:
         }
         hint (g, RecordingLibrary::installed() ? "Click the strings to play. Further right is harder." : "The recorded bass is not installed. This one is calculated.");
     }
-    Hardware::Still still;
     std::array<int, 128> hits {};
     std::array<float, 4> shake {};
     std::array<int, 4> fret {}, note { -1, -1, -1, -1 };
@@ -1478,67 +1411,14 @@ private:
     juce::Rectangle<float> pedal (int i) const   { return { 18.0f + (float) i * 104.0f, 40, 92, (float) getHeight() - 62 }; }
     juce::Rectangle<float> head() const          { return { 236, 40, (float) getWidth() - 236 - (float) getHeight() - 34, (float) getHeight() - 62 }; }
     juce::Rectangle<float> cabinet() const       { return { (float) getWidth() - (float) getHeight() - 14, 30, (float) getHeight(), (float) getHeight() - 42 }; }
-    juce::Rectangle<float> tubeWindow() const    { return head().reduced (22, 20).withTrimmedBottom (28); }
 
-    /** What does not move: covering, grille, speaker and pedal boxes. */
-    void drawRig (juce::Graphics& g) const
-    {
-        using namespace Hardware;
-        const auto r = getLocalBounds().toFloat();
-        wood (g, r, Colour (0xff2b1d14), false, 9);
-        g.setGradientFill (juce::ColourGradient (Colour (0xffffc47a).withAlpha (0.22f), { r.getCentreX(), 0 }, juce::Colours::transparentBlack, { r.getCentreX(), r.getHeight() * 1.9f }, true)); g.fillRect (r);
-        auto leather = [&] (Rect b)
-        {
-            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (b.translated (2, 6).expanded (2), 11);
-            vertical (g, Colour (0xff2c2f35), Colour (0xff121317), b); g.fillRoundedRectangle (b, 10);
-            juce::Graphics::ScopedSaveState s (g); juce::Path clip; clip.addRoundedRectangle (b, 10); g.reduceClipRegion (clip);
-            juce::Random random (4);
-            for (int i = 0; i < (int) (b.getWidth() * b.getHeight() / 14); ++i) { g.setColour ((random.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.05f + 0.07f * random.nextFloat())); g.fillEllipse (b.getX() + random.nextFloat() * b.getWidth(), b.getY() + random.nextFloat() * b.getHeight(), 2.4f, 1.5f); }
-            for (auto p : { b.getTopLeft(), b.getTopRight(), b.getBottomLeft(), b.getBottomRight() }) { const auto m = Rect (30, 30).withCentre (p); vertical (g, Colour (0xffc9d0d9), Colour (0xff59616d), m); g.fillEllipse (m); }
-        };
-        leather (head());
-        g.setColour (Colour (0xffd9c48a).withAlpha (0.8f)); g.drawRoundedRectangle (head().reduced (13), 5, 1.6f);
-        vertical (g, Colour (0xff17130f), Colour (0xff070605), tubeWindow()); g.fillRect (tubeWindow());
-        g.setColour (juce::Colours::black); g.drawRect (tubeWindow().expanded (1.5f), 2);
-
-        static const Colour bodies[] = { Colour (0xff4b5468), Colour (0xff1f8a55) };
-        for (int i = 0; i < 2; ++i)
-        {
-            const auto p = pedal (i);
-            g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (p.translated (2, 6).expanded (1), 9);
-            for (float s : { -1.0f, 1.0f }) { const auto jack = Rect (10, 18).withCentre ({ p.getCentreX() + s * (p.getWidth() * 0.5f + 3), p.getY() + 60 }); vertical (g, Colour (0xffdde2e8), Colour (0xff5b636e), jack); g.fillRoundedRectangle (jack, 2); }
-            g.setGradientFill (Drum::round (bodies[i], p.getCentreX(), p.getWidth() * 0.62f, 0.45f)); g.fillRoundedRectangle (p, 8);
-            g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::white.withAlpha (0.18f), p.getY(), juce::Colours::black.withAlpha (0.30f), p.getBottom())); g.fillRoundedRectangle (p, 8);
-            g.setColour (juce::Colours::white.withAlpha (0.25f)); g.drawRoundedRectangle (p.reduced (1), 7, 1);
-            for (float x : { p.getX() + 9, p.getRight() - 9 }) screw (g, { x, p.getBottom() - 10 }, x);
-            g.setColour (juce::Colours::white); g.setFont (uiFont (13.0f, true).withExtraKerningFactor (0.08f)); g.drawText (i == 0 ? "GATE" : "BOOST", p.withTop (p.getY() + 90).withHeight (18), juce::Justification::centred);
-            const auto foot = Rect (30, 30).withCentre ({ p.getCentreX(), p.getBottom() - 27 });
-            g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillEllipse (foot.expanded (2).translated (0, 2));
-            vertical (g, Colour (0xff747d89), Colour (0xffc9d0d9), foot); g.fillEllipse (foot); vertical (g, Colour (0xfff2f5f8), Colour (0xff747d89), foot.reduced (5)); g.fillEllipse (foot.reduced (5));
-        }
-
-        const auto c = cabinet(), s = speaker();
-        if (index ("cab") == Amp::noCab) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (c, 10); return; }
-        leather (c);
-        const auto cloth = c.reduced (11);
-        vertical (g, Colour (0xff24262b), Colour (0xff101114), cloth); g.fillRoundedRectangle (cloth, 4);
-        g.setColour (juce::Colours::black.withAlpha (0.7f)); g.fillEllipse (s.expanded (3));
-        g.setGradientFill (juce::ColourGradient (Colour (0xff2b2e34), s.getCentre(), Colour (0xff0b0c0e), { s.getCentreX(), s.getBottom() }, true)); g.fillEllipse (s);
-        for (float k : { 0.98f, 0.90f, 0.86f, 0.82f }) { g.setColour (Colour (0xff5a6473).withAlpha (0.45f)); g.drawEllipse (s.withSizeKeepingCentre (s.getWidth() * k, s.getHeight() * k), 1.6f); }
-        const auto dome = s.withSizeKeepingCentre (s.getWidth() * 0.30f, s.getHeight() * 0.30f);
-        g.setGradientFill (juce::ColourGradient (Colour (0xff7d8693), dome.getCentre().translated (-5, -7), Colour (0xff1d2025), dome.getBottomRight(), true)); g.fillEllipse (dome);
-        {   // The cloth lies over it.
-            juce::Graphics::ScopedSaveState state (g); g.reduceClipRegion (cloth.toNearestInt());
-            for (float x = cloth.getX() - cloth.getHeight(); x < cloth.getRight(); x += 5) { g.setColour (Colour (0xffb9b09a).withAlpha (0.10f)); g.drawLine (x, cloth.getY(), x + cloth.getHeight(), cloth.getBottom(), 1); g.setColour (juce::Colours::black.withAlpha (0.24f)); g.drawLine (x + cloth.getHeight(), cloth.getY(), x, cloth.getBottom(), 1); }
-        }
-        g.setColour (Colour (0xffd9c48a).withAlpha (0.8f)); g.drawRoundedRectangle (cloth, 4, 1.6f);
-    }
     juce::Rectangle<float> speaker() const       { const auto c = cabinet(); return juce::Rectangle<float> (c.getHeight() * 0.74f, c.getHeight() * 0.74f).withCentre (c.getCentre().translated (0, -6)); }
 
     void draw (juce::Graphics& g, juce::Rectangle<float>) override
     {
         using namespace Hardware;
-        still.paint (g, getWidth(), getHeight(), index ("cab"), [this] (juce::Graphics& ig) { drawRig (ig); });
+        const auto whole = getLocalBounds().toFloat();
+        Art::draw (g, "amp.jpg", whole);   // laid out like pedal(), head() and cabinet()
         for (int i = 0; i < 2; ++i)
         {
             const auto r = pedal (i);
@@ -1552,40 +1432,21 @@ private:
         // The amp: its tubes light up with the signal.
         const auto h = head();
         const float heat = juce::jlimit (0.0f, 1.0f, 1.0f + gainToDb (device.moments[(size_t) ((device.momentPos.load() - 1) & (Device::kMoments - 1))].out.load()) / 40.0f);
-        const auto window = tubeWindow();
-        const int tubes = juce::jmax (2, (int) (window.getWidth() / 44));
-        {
-            juce::Graphics::ScopedSaveState state (g); g.reduceClipRegion (window.toNearestInt());
-            for (int i = 0; i < tubes; ++i)
-            {
-                const auto t = juce::Rectangle<float> (22, window.getHeight() * 0.80f).withCentre ({ window.getX() + window.getWidth() * ((float) i + 0.5f) / (float) tubes, window.getBottom() - window.getHeight() * 0.40f });
-                const auto glow = juce::Colour (0xffff8c32).withAlpha (0.22f + 0.30f * norm ("gain") + 0.45f * heat);
-                g.setGradientFill (juce::ColourGradient (glow, t.getCentre(), glow.withAlpha (0.0f), t.getCentre().translated (0, t.getHeight() * 0.85f), true)); g.fillRect (t.expanded (18, 14));
-                g.setColour (glow.withAlpha (0.95f)); g.fillRoundedRectangle (t.reduced (8.5f, t.getHeight() * 0.24f), 2);
-                g.setGradientFill (juce::ColourGradient::vertical (juce::Colour (0xff8f98a5), t.getCentreY(), juce::Colour (0xff2e333b), t.getCentreY() + 8)); g.drawRect (t.reduced (5, t.getHeight() * 0.20f), 1.4f);   // the plate
-                auto bulb = juce::ColourGradient::horizontal (juce::Colours::white.withAlpha (0.34f), t.getX(), juce::Colours::white.withAlpha (0.16f), t.getRight()); bulb.addColour (0.25, juce::Colours::white.withAlpha (0.10f)); bulb.addColour (0.7, juce::Colours::white.withAlpha (0.03f));
-                g.setGradientFill (bulb); g.fillRoundedRectangle (t, 10);
-                g.setColour (juce::Colour (0xffc9d2dd).withAlpha (0.35f)); g.fillRoundedRectangle (t.withHeight (t.getHeight() * 0.16f).reduced (2, 1), 7);   // silvered top
-                g.setColour (juce::Colour (0xff15110d)); g.fillRect (t.withTop (t.getBottom() - 7).expanded (1, 0));
-            }
-            for (float y = window.getY() + 5; y < window.getBottom(); y += 11) { g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (window.getX(), y + 1.5f, window.getWidth(), 1.5f); g.setColour (juce::Colour (0xffb9a26a).withAlpha (0.55f)); g.fillRect (window.getX(), y, window.getWidth(), 1.4f); }
-        }
-        const auto badge = juce::Rectangle<float> (juce::jmin (h.getWidth() - 30, 210.0f), 24).withCentre ({ h.getCentreX(), h.getBottom() - 25 });
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (badge.translated (0, 2), 3);
-        vertical (g, juce::Colour (0xffe9cf86), juce::Colour (0xff8a6a28), badge); g.fillRoundedRectangle (badge, 3);
-        g.setColour (juce::Colour (0xff221a0a)); g.drawRoundedRectangle (badge.reduced (2), 2, 0.8f); g.setFont (uiFont (12.0f, true).withExtraKerningFactor (0.12f)); g.drawFittedText (text ("model").toUpperCase(), badge.toNearestInt(), juce::Justification::centred, 1);
+        g.setColour (juce::Colour (0xffff8a34).withAlpha (0.30f + 0.25f * norm ("gain") + 0.45f * heat));
+        g.drawImage (Art::light ("amp-glow.jpg"), whole, juce::RectanglePlacement::stretchToFit, true);
+        const auto badge = juce::Rectangle<float> (196, 22).withCentre ({ h.getCentreX(), h.getBottom() - 25 });
+        g.setColour (juce::Colour (0xffe6eaf0)); g.setFont (uiFont (12.0f, true).withExtraKerningFactor (0.14f)); g.drawFittedText (text ("model").toUpperCase(), badge.toNearestInt(), juce::Justification::centred, 1);
         led (g, { h.getRight() - 20, h.getBottom() - 25 }, juce::Colour (0xffff5a3c), 0.7f + 0.3f * heat, 9);
 
         const auto c = cabinet(), s = speaker();
         const int box = index ("cab");
+        if (box == Amp::noCab) { g.setColour (juce::Colours::black.withAlpha (0.72f)); g.fillRect (c.expanded (4)); }
         if (hasMic())
         {
             const juce::Point<float> m (s.getCentreX() + norm ("mic") * s.getWidth() * 0.5f, s.getCentreY() + norm ("dist") * s.getHeight() * 0.62f);
-            g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillEllipse (juce::Rectangle<float> (34, 30).withCentre (m.translated (5, 9)));
-            chrome (g, m.translated (0, 12), m.translated (10, 60), 9);
-            const auto body = juce::Rectangle<float> (26, 26).withCentre (m);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe3e8ee), body.getTopLeft().translated (6, 5), juce::Colour (0xff474e58), body.getBottomRight(), true)); g.fillEllipse (body);
-            { juce::Graphics::ScopedSaveState state (g); juce::Path clip; clip.addEllipse (body); g.reduceClipRegion (clip); g.setColour (juce::Colours::black.withAlpha (0.38f)); for (float o = -26; o < 26; o += 4) { g.drawLine (m.x + o, m.y - 14, m.x + o + 26, m.y + 14, 0.8f); g.drawLine (m.x + o + 26, m.y - 14, m.x + o, m.y + 14, 0.8f); } }
+            const auto body = juce::Rectangle<float> (29, 29).withCentre (m);
+            g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.6f), m.translated (4, 8), juce::Colours::transparentBlack, m.translated (4, 34), true)); g.fillEllipse (body.expanded (14).translated (4, 8));
+            Art::draw (g, "mic.png", juce::Rectangle<float> (60, 100).withCentre (m.translated (0, 32)));
             g.setColour (tint); g.drawEllipse (body.expanded (1.5f), 2.0f);
         }
         juce::String below = text ("cab");
@@ -1596,7 +1457,6 @@ private:
     }
     Amp& amp;
     FileLoader loader;
-    Hardware::Still still;
     int what = -1;
     const char* id = "gthr";
     float from = 0;

@@ -8,6 +8,7 @@
 #include "Audio/MasterTap.h"
 #include "Audio/ClipGainEnvelope.h"
 #include "Devices/Device.h"
+#include "Devices/Riffs.h"
 #include "UI/ThemeTokens.h"
 
 namespace te = tracktion;
@@ -543,6 +544,7 @@ AudioEngineManager::AudioEngineManager()
     engine.getPluginManager().createBuiltInType<ClipGainEnvelope::Plugin>();
     Devices::registerFormat (engine.getPluginManager().pluginFormatManager);
     Devices::addTo (engine.getPluginManager().knownPluginList);
+    Devices::Riffs::addToTrack = [this] (juce::AudioProcessor& p, const juce::File& f) { return addMidiToTrackOf (p, f); };
 
     {
         auto& ecm = engine.getExternalControllerManager();
@@ -632,6 +634,7 @@ void AudioEngineManager::removeMasterTap()
 AudioEngineManager::~AudioEngineManager()
 {
     closing.store (true);
+    Devices::Riffs::addToTrack = nullptr;
     activeMeasurement = nullptr;   // it renders with this engine
     cancelActiveFreezeJobs();
 
@@ -1705,6 +1708,33 @@ bool AudioEngineManager::canReadAudioFile (const juce::File& file)
     return af.isValid() && af.getLength() > 0.0;
 }
 
+bool AudioEngineManager::addMidiToTrackOf (juce::AudioProcessor& processor, const juce::File& file)
+{
+    if (edit == nullptr)
+        return false;
+    for (auto* p : te::getAllPlugins (*edit, false))
+    {
+        auto* external = dynamic_cast<te::ExternalPlugin*> (p);
+        if (external == nullptr || external->getAudioPluginInstance() != &processor)
+            continue;
+        auto* track = dynamic_cast<te::AudioTrack*> (external->getOwnerTrack());
+        if (track == nullptr || ! track->state.getProperty (IDs::isMidiTrack, false) || isTrackFrozen (track) || isTrackFreezing (track))
+            return false;
+
+        auto& tempo = edit->tempoSequence;
+        auto bar = tempo.toBarsAndBeats (te::TimePosition::fromSeconds (juce::jmax (0.0, getTransportPosition()) + 1.0e-4));
+        bar.beats = {};
+        auto start = tempo.toTime (bar);
+        auto clips = track->getClips();
+        std::sort (clips.begin(), clips.end(), [] (auto* a, auto* b) { return a->getPosition().getStart() < b->getPosition().getStart(); });
+        for (auto* c : clips)   // behind what is there
+            if (c->getPosition().getStart() <= start + te::TimeDuration::fromSeconds (1.0e-3) && c->getPosition().getEnd() > start + te::TimeDuration::fromSeconds (1.0e-3))
+                start = c->getPosition().getEnd();
+        return importMidiFile (file, track, start.inSeconds()) != nullptr;
+    }
+    return false;
+}
+
 te::MidiClip* AudioEngineManager::importMidiFile (const juce::File& file, te::AudioTrack* target, double startTimeSecs)
 {
     if (edit == nullptr || ! file.existsAsFile())
@@ -1783,6 +1813,17 @@ te::MidiClip* AudioEngineManager::importMidiFile (const juce::File& file, te::Au
             if (first == nullptr)
                 first = clip.get();
         }
+
+        // A pattern from Beats & Riffs brings the instrument it is written for.
+        if (const auto device = Devices::Riffs::instrumentFor (file); device.isNotEmpty() && track != target)
+            for (auto& info : Devices::all())
+                if (device == info.id)
+                    if (auto p = addPluginToTrack (track, Devices::describe (info)))
+                        if (auto* external = dynamic_cast<te::ExternalPlugin*> (p.get()))
+                            if (auto* instance = external->getAudioPluginInstance())
+                                for (int k = 0; k < instance->getNumPrograms(); ++k)
+                                    if (instance->getProgramName (k) == Devices::Riffs::presetFor (device, file.getParentDirectory().getFileName()))
+                                        instance->setCurrentProgram (k);
     }
 
     broadcastChange();

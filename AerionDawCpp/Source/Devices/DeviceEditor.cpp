@@ -1,5 +1,6 @@
 #include "Help.h"
 #include "Pictures.h"
+#include "Riffs.h"
 
 // The window of the Aetheris Suite's plugins: presets on top, a big picture to drag, a
 // few big controls, and the rest behind "More".
@@ -18,7 +19,7 @@ namespace
         const char* moreTiles;
         std::vector<const char*> main;    // the big controls
         bool keys = false, wheels = false;
-        bool wood = false;                // an instrument: wooden sides
+        bool cheeks = false;              // an instrument: side pieces
         bool full = false;                // every control on the panel, no "More"
     };
 
@@ -301,13 +302,189 @@ namespace
     };
 
     //==========================================================================
+    /** Beats & Riffs: styles on the left, their patterns on the right. */
+    class RiffPage final : public juce::Component, private juce::Timer
+    {
+    public:
+        RiffPage (Device& d, juce::Colour t) : device (d), tint (t), instrument (Riffs::listFor (d.info.id))
+        {
+            setTitle ("Beats and riffs");
+            for (auto& r : Riffs::all()) if (r.instrument == instrument) names.addIfNotAlreadyThere (r.style);
+            styles.list.setModel (&styles); riffs.list.setModel (&riffs);
+            styles.list.setTitle ("Styles"); riffs.list.setTitle ("Patterns");
+            styles.list.setRowHeight (27); riffs.list.setRowHeight (40);
+            for (auto* l : { &styles.list, &riffs.list }) { l->setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack); l->setOutlineThickness (0); addAndMakeVisible (*l); }
+            styles.count = [this] { return names.size(); };
+            styles.draw = [this] (juce::Graphics& g, int row, juce::Rectangle<int> r, bool on) { drawStyle (g, row, r, on); };
+            styles.name = [this] (int row) { return names[row]; };
+            styles.chosen = [this] (int) { fill(); };
+            riffs.count = [this] { return (int) shown.size(); };
+            riffs.draw = [this] (juce::Graphics& g, int row, juce::Rectangle<int> r, bool on) { drawRiff (g, row, r, on); };
+            riffs.name = [this] (int row) { return shown[(size_t) row]->name; };
+            riffs.chosen = [this] (int row) { if (row >= 0) play(); };
+            riffs.opened = [this] (int) { add(); };
+            riffs.list.addMouseListener (this, true);
+
+            stop.onClick = [this] { if (playing) halt(); else play(); };        stop.setTooltip ("Listen to the chosen pattern, or stop it");
+            insert.onClick = [this] { add(); };                                 insert.setTooltip ("Put the pattern on this track, at the playhead. Press again to put another after it");
+            insert.setEnabled (Riffs::addToTrack != nullptr);
+            tempo.setTooltip ("Listen at your song's tempo, not the tempo the pattern was written for"); tempo.setClickingTogglesState (true);
+            tempo.onClick = [this] { if (playing) play(); };
+            for (int i = 0; i < 12; ++i) key.addItem ("Key: " + juce::MidiMessage::getMidiNoteName (i, true, false, 4), i + 2);
+            key.addItem ("Key: as written", 1); key.setSelectedId (1, juce::dontSendNotification);
+            key.setTitle ("Key"); key.setTooltip ("Move the riffs to the key of your song");
+            key.onChange = [this] { if (playing) play(); };
+            for (auto* c : std::initializer_list<juce::Component*> { &stop, &tempo, &insert }) addAndMakeVisible (*c);
+            if (instrument != "drums") addAndMakeVisible (key);
+            styles.list.updateContent(); styles.list.selectRow (0);
+            startTimerHz (30);
+        }
+        ~RiffPage() override   { device.playLoop (nullptr); }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (juce::Colour (0xff0d0f13));
+            g.setColour (juce::Colours::white.withAlpha (0.04f)); g.fillRect (getLocalBounds().withWidth (kLeft));
+            g.setColour (tint.withAlpha (0.8f)); g.fillRect (0, 0, getWidth(), 1);
+            g.setColour (juce::Colour (0xff171a20)); g.fillRect (getLocalBounds().removeFromBottom (kBar));
+            g.setColour (note.isEmpty() ? Theme::textMuted : tint.brighter (0.3f)); g.setFont (uiFont (10.0f));
+            g.drawFittedText (note.isEmpty() ? "Click to listen. Double-click to add it to the track, or drag it to the Timeline." : note,
+                              { textX, getHeight() - kBar, insert.getX() - textX - 10, kBar }, juce::Justification::centredLeft, 2, 0.85f);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds(); auto bar = r.removeFromBottom (kBar).reduced (12, 9);
+            styles.list.setBounds (r.removeFromLeft (kLeft).reduced (6, 8)); riffs.list.setBounds (r.reduced (8, 8));
+            stop.setBounds (bar.removeFromLeft (76)); bar.removeFromLeft (8);
+            tempo.setBounds (bar.removeFromLeft (96)); bar.removeFromLeft (8);
+            if (instrument != "drums") { key.setBounds (bar.removeFromLeft (126)); bar.removeFromLeft (8); }
+            textX = bar.getX() + 6; insert.setBounds (bar.removeFromRight (120));
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragging || e.getDistanceFromDragStart() < 8) return;
+            if (dynamic_cast<juce::ScrollBar*> (e.originalComponent) != nullptr) return;
+            const auto at = e.getEventRelativeTo (&riffs.list).getMouseDownPosition();
+            const int row = riffs.list.getRowContainingPosition (at.x, at.y);
+            if (! juce::isPositiveAndBelow (row, (int) shown.size())) return;
+            dragging = true; halt();
+            const auto file = Riffs::fileFor (inKey (*shown[(size_t) row]));
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+        }
+        void mouseDown (const juce::MouseEvent&) override   { dragging = false; }   // one drag per press
+
+    private:
+        static constexpr int kLeft = 176, kBar = 48;
+        struct Rows final : juce::ListBoxModel
+        {
+            std::function<int()> count; std::function<void (juce::Graphics&, int, juce::Rectangle<int>, bool)> draw; std::function<juce::String (int)> name; std::function<void (int)> chosen, opened;
+            juce::ListBox list;
+            ~Rows() override   { list.setModel (nullptr); }
+            int getNumRows() override   { return count ? count() : 0; }
+            void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool on) override   { if (row < getNumRows()) draw (g, row, { 0, 0, w, h }, on); }
+            juce::String getNameForRow (int row) override   { return row < getNumRows() ? name (row) : juce::String(); }
+            void selectedRowsChanged (int row) override   { if (chosen) chosen (row); }
+            void listBoxItemClicked (int row, const juce::MouseEvent& e) override   { if (opened && e.getNumberOfClicks() == 1 && again == row) chosen (row); again = row; }
+            void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override   { if (opened) opened (row); }
+            void returnKeyPressed (int row) override   { if (opened) opened (row); }
+            int again = -1;
+        };
+
+        const Riffs::Riff* chosen() const   { const int i = riffs.list.getSelectedRow(); return juce::isPositiveAndBelow (i, (int) shown.size()) ? shown[(size_t) i] : nullptr; }
+        Riffs::Riff inKey (const Riffs::Riff& r) const   { return key.getSelectedId() > 1 ? r.inKey (key.getSelectedId() - 2) : r; }
+        void fill()
+        {
+            halt(); shown.clear(); riffs.list.deselectAllRows(); riffs.again = -1;
+            for (auto& r : Riffs::all()) if (r.instrument == instrument && r.style == names[styles.list.getSelectedRow()]) shown.push_back (&r);
+            riffs.list.updateContent(); riffs.list.scrollToEnsureRowIsOnscreen (0); riffs.list.repaint();
+        }
+        void play()
+        {
+            const auto* r = chosen(); if (r == nullptr) return;
+            const auto moved = inKey (*r);
+            auto l = std::make_shared<Device::Loop>();
+            l->beats = moved.beats(); l->bpm = tempo.getToggleState() && device.hostBpm.load() > 0 ? device.hostBpm.load() : moved.bpm;
+            for (auto& n : moved.notes) { l->events.push_back ({ n.beat, n.note, n.velocity }); l->events.push_back ({ juce::jmin (l->beats - 0.001, n.beat + n.length), n.note, 0.0f }); }
+            std::stable_sort (l->events.begin(), l->events.end(), [] (auto& a, auto& b) { return a.beat < b.beat || (a.beat == b.beat && a.velocity <= 0 && b.velocity > 0); });
+            device.playLoop (std::move (l)); playing = true; stop.setButtonText ("Stop"); say ({});
+        }
+        void halt()   { device.playLoop (nullptr); playing = false; stop.setButtonText ("Play"); riffs.list.repaint(); }
+        void add()
+        {
+            const auto* r = chosen(); if (r == nullptr || Riffs::addToTrack == nullptr) return;
+            halt();
+            const auto file = Riffs::fileFor (inKey (*r));
+            if (! file.existsAsFile())                         { say ("The pattern could not be written to disk."); return; }
+            if (! Riffs::addToTrack (device, file))            { say ("This track cannot take MIDI clips. Put the plugin on a MIDI track."); return; }
+            const double song = device.hostBpm.load();
+            say ("Added \"" + r->name + "\" to the track." + (song > 0 && std::abs (song - r->bpm) > 0.04 * r->bpm ? " It was written for " + juce::String (r->bpm) + " BPM; your song runs at " + juce::String (juce::roundToInt (song)) + "." : juce::String()));
+        }
+        void say (const juce::String& s)   { note = s; repaint(); }
+        void timerCallback() override      { if (playing) riffs.list.repaintRow (riffs.list.getSelectedRow()); }
+
+        void drawStyle (juce::Graphics& g, int row, juce::Rectangle<int> r, bool on) const
+        {
+            if (on) { g.setColour (tint.withAlpha (0.18f)); g.fillRoundedRectangle (r.reduced (0, 1).toFloat(), 4); g.setColour (tint); g.fillRoundedRectangle (r.withWidth (3).reduced (0, 5).toFloat(), 1.5f); }
+            g.setColour (on ? juce::Colours::white : Theme::textMain.withAlpha (0.8f)); g.setFont (uiFont (11.5f, on)); g.drawText (names[row], r.withTrimmedLeft (12), juce::Justification::centredLeft);
+        }
+        void drawRiff (juce::Graphics& g, int row, juce::Rectangle<int> area, bool on) const
+        {
+            const auto& r = *shown[(size_t) row];
+            const auto box = area.reduced (0, 2).toFloat();
+            g.setColour (on ? tint.withAlpha (0.16f) : juce::Colours::white.withAlpha (0.045f)); g.fillRoundedRectangle (box, 5);
+            if (on) { g.setColour (tint.withAlpha (0.9f)); g.drawRoundedRectangle (box.reduced (0.5f), 5, 1); }
+            auto words = area.reduced (12, 5).withWidth (210);
+            g.setColour (juce::Colours::white); g.setFont (uiFont (11.5f, true)); g.drawFittedText (r.name, words.removeFromTop (16), juce::Justification::centredLeft, 1, 0.8f);
+            g.setColour (Theme::textMuted); g.setFont (uiFont (9.0f));
+            juce::String info; info << r.bpm << " BPM  -  " << r.bars << (r.bars == 1 ? " bar" : " bars");
+            if (r.beatsPerBar == 3.5) info << "  -  7/8"; else if (r.beatsPerBar == 3) info << "  -  3/4";
+            if (r.root >= 0) info << "  -  " << juce::MidiMessage::getMidiNoteName (key.getSelectedId() > 1 ? key.getSelectedId() - 2 : r.root, true, false, 4);
+            g.drawText (info, words, juce::Justification::centredLeft);
+
+            // The notes, small.
+            const auto view = box.withTrimmedLeft (232).reduced (0, 4).withTrimmedRight (10);
+            g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (view, 3);
+            for (int b = 1; b < r.bars; ++b) { g.setColour (juce::Colours::white.withAlpha (0.10f)); g.fillRect (view.getX() + view.getWidth() * (float) b / (float) r.bars, view.getY(), 1.0f, view.getHeight()); }
+            int lo = 127, hi = 0; for (auto& n : r.notes) { lo = juce::jmin (lo, height (n.note)); hi = juce::jmax (hi, height (n.note)); }
+            const float span = (float) juce::jmax (6, hi - lo), k = view.getWidth() / (float) r.beats();
+            const double now = on && playing ? device.loopBeat.load() : -1.0;
+            for (auto& n : r.notes)
+            {
+                const float y = view.getBottom() - 4 - (view.getHeight() - 8) * ((float) (height (n.note) - lo) + (span - (float) (hi - lo)) * 0.5f) / span;
+                const bool lit = now >= n.beat && now < n.beat + juce::jmax (0.18, n.length);
+                g.setColour (lit ? juce::Colours::white : tint.withAlpha (0.35f + 0.6f * n.velocity));
+                g.fillRect (view.getX() + (float) n.beat * k, y - 1.2f, juce::jmax (2.0f, (float) (instrument == "drums" ? 0.12 : n.length * 0.92) * k), 2.4f);
+            }
+            if (now >= 0) { g.setColour (juce::Colours::white.withAlpha (0.8f)); g.fillRect (view.getX() + (float) now * k, view.getY(), 1.2f, view.getHeight()); }
+        }
+        /** Drums are stacked as on a kit: feet, snare, toms, cymbals. */
+        int height (int n) const
+        {
+            if (instrument != "drums") return n;
+            switch (n) { case 36: return 0; case 44: return 1; case 38: case 40: return 2; case 37: case 39: return 3; case 45: return 4; case 47: return 5; case 50: return 6; case 42: return 7; case 46: return 8; case 51: case 53: return 9; default: return 10; }
+        }
+
+        Device& device;
+        const juce::Colour tint;
+        const juce::String instrument;
+        juce::StringArray names;
+        std::vector<const Riffs::Riff*> shown;
+        juce::ComboBox key;
+        juce::TextButton stop { "Play" }, tempo { "Song tempo" }, insert { "Add to Track" };
+        juce::String note;
+        int textX = 0;
+        bool playing = false, dragging = false;
+        Rows styles, riffs;
+    };
+
+    //==========================================================================
     class DeviceEditor final : public juce::AudioProcessorEditor, private juce::AudioProcessorListener, private juce::AsyncUpdater
     {
     public:
         explicit DeviceEditor (Device& d) : juce::AudioProcessorEditor (d), device (d), face (faceFor (d.info.id)), look (juce::Colour (face.tint))
         {
             setLookAndFeel (&look);
-            page.wooden = face.wood; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase();
+            page.cheeks = face.cheeks; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase();
             addAndMakeVisible (page);
 
             for (int i = 0; i < device.getNumPrograms(); ++i) presets.addItem (device.getProgramName (i), i + 1);
@@ -322,6 +499,14 @@ namespace
             question.setTooltip ("How to use this plugin"); question.setTitle ("Help");
             question.onClick = [this] { toggleHelp(); };
             for (auto* c : std::initializer_list<juce::Component*> { &previous, &presets, &next, &more, &question }) page.addAndMakeVisible (*c);
+            if (Riffs::listFor (device.info.id).isNotEmpty())
+            {
+                library.setButtonText (face.keys ? "Riffs" : "Beats");
+                library.setTooltip ("Beats & Riffs: ready-made patterns to listen to and add to your song");
+                library.setClickingTogglesState (true);
+                library.onClick = [this] { showRiffs (library.getToggleState()); };
+                page.addAndMakeVisible (library);
+            }
 
             if ((picture = pictureFor (device, juce::Colour (face.tint))) != nullptr)
             {
@@ -366,7 +551,7 @@ namespace
         {
             struct Box { juce::Rectangle<int> area; juce::String title; };
             std::vector<Box> boxes;
-            bool wooden = false;
+            bool cheeks = false;
             juce::Colour tint;
             juce::String name;
             int version = 0, nameRight = 0;
@@ -379,13 +564,19 @@ namespace
             {
                 using namespace Hardware;
                 auto r = getLocalBounds().toFloat();
-                brushed (g, r, Colour (0xff2b303a));
-                if (wooden)
+                brushed (g, r, Colour (0xff191c21));
+                const auto top = r.withHeight ((float) kHeaderH);
+                vertical (g, Colour (0xff101216), Colour (0xff15181c), top); g.fillRect (top);
+                g.setColour (tint.withAlpha (0.85f)); g.fillRect (top.withTop (top.getBottom() - 1.5f));
+                g.setGradientFill (juce::ColourGradient::vertical (tint.withAlpha (0.16f), top.getBottom(), tint.withAlpha (0.0f), top.getBottom() + 16)); g.fillRect (top.withY (top.getBottom()).withHeight (16));
+                if (cheeks)   // black side pieces with a thin light let in
                     for (auto side : { r.withWidth ((float) kCheek), r.withLeft (r.getRight() - (float) kCheek) })
                     {
-                        wood (g, side, Colour (0xff6b3d1f), true, 5);
-                        auto curve = juce::ColourGradient::horizontal (juce::Colours::black.withAlpha (0.35f), side.getX(), juce::Colours::black.withAlpha (0.5f), side.getRight()); curve.addColour (0.4, juce::Colours::white.withAlpha (0.12f));
-                        g.setGradientFill (curve); g.fillRect (side);
+                        auto round = juce::ColourGradient::horizontal (Colour (0xff050506), side.getX(), Colour (0xff050506), side.getRight()); round.addColour (0.45, Colour (0xff23262c));
+                        g.setGradientFill (round); g.fillRect (side);
+                        const auto line = side.withSizeKeepingCentre (2, side.getHeight() - 60);
+                        auto halo = juce::ColourGradient::horizontal (tint.withAlpha (0.0f), line.getCentreX() - 8, tint.withAlpha (0.0f), line.getCentreX() + 8); halo.addColour (0.5, tint.withAlpha (0.45f));
+                        g.setGradientFill (halo); g.fillRect (line.expanded (7, 3)); g.setColour (tint.brighter (0.6f)); g.fillRoundedRectangle (line, 1);
                     }
 
                 // Name plate, between the preset buttons and the right-hand ones.
@@ -409,8 +600,21 @@ namespace
             device.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
 
+        void showRiffs (bool on)
+        {
+            if (on && help != nullptr) toggleHelp();
+            riffs.reset();
+            if (on)
+            {
+                page.addAndMakeVisible (*(riffs = std::make_unique<RiffPage> (device, juce::Colour (face.tint))));
+                riffs->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH));
+            }
+            library.setToggleState (on, juce::dontSendNotification);
+        }
+
         void toggleHelp()
         {
+            if (riffs != nullptr) showRiffs (false);
             if (help != nullptr) help.reset();
             else
             {
@@ -469,7 +673,7 @@ namespace
         {
             float zoom = base.isEmpty() ? 1.0f : (float) getWidth() / (float) base.getWidth();
             controls.clear(); page.boxes.clear();
-            const int w = face.width, side = kPad + (face.wood ? kCheek : 0), inner = w - 2 * side;
+            const int w = face.width, side = kPad + (face.cheeks ? kCheek : 0), inner = w - 2 * side;
             int y = kHeaderH;
             if (tiles != nullptr)     { tiles->setBounds (side, y, inner, 30); y += 30 + kGap; }
             if (picture != nullptr)   { // With everything open, the keys must still fit on a small screen.
@@ -519,7 +723,7 @@ namespace
             if (keys != nullptr) { keys->setBounds (side, y, inner, 76); y += 76 + kGap; }
 
             previous.setBounds (side, 9, 28, 26); presets.setBounds (side + 32, 9, 230, 26); next.setBounds (side + 266, 9, 28, 26);
-            question.setBounds (w - side - 28, 9, 28, 26);
+            question.setBounds (w - side - 28, 9, 28, 26); library.setBounds (side + 304, 9, 76, 26);
             more.setVisible (anyMore); more.setButtonText (device.showsEverything ? "Less" : "More"); more.setBounds (w - side - 104, 9, 70, 26);
 
             base = { 0, 0, w, y - kGap + kPad };
@@ -528,6 +732,7 @@ namespace
             if (auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())   // room for title bar and margin
                 zoom = juce::jlimit (0.4f, zoom, (float) (screen->userArea.getHeight() - 80) / (float) base.getHeight());
             if (help != nullptr) { help->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH)); help->toFront (false); }
+            if (riffs != nullptr) { riffs->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH)); riffs->toFront (false); }
             page.repaint();
             setResizeLimits (base.getWidth() / 3, base.getHeight() / 3, base.getWidth() * 2, base.getHeight() * 2);
             getConstrainer()->setFixedAspectRatio ((double) base.getWidth() / base.getHeight());
@@ -544,12 +749,13 @@ namespace
         DeviceLook look;
         Page page;
         juce::ComboBox presets;
-        juce::TextButton previous { "<" }, next { ">" }, more { "More" }, question { "?" };
+        juce::TextButton previous { "<" }, next { ">" }, more { "More" }, question { "?" }, library;
         std::unique_ptr<Tiles> tiles, moreTiles;
         std::unique_ptr<Picture> picture;
         std::unique_ptr<Keys> keys;
         std::vector<std::unique_ptr<Control>> controls;
         std::unique_ptr<HelpPage> help;
+        std::unique_ptr<RiffPage> riffs;
         juce::TooltipWindow tooltips { this, 500 };
         juce::Rectangle<int> base;
     };

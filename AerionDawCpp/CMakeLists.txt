@@ -268,6 +268,11 @@ if (APPLE)
     )
 endif()
 
+# The rendered pictures of the Aetheris Suite (Tools/SuiteArt makes them).
+file(GLOB _aerion_suite_pictures CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Suite/*.jpg" "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Suite/*.png")
+juce_add_binary_data(AerionSuitePictures HEADER_NAME "SuiteArt.h" NAMESPACE SuiteArt SOURCES ${_aerion_suite_pictures})
+set_target_properties(AerionSuitePictures PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 juce_add_binary_data(AerionDawResources
     SOURCES
         Resources/aerion_logo_ui.svg
@@ -327,6 +332,7 @@ target_sources(AerionDaw PRIVATE
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
+    Source/Devices/Riffs.cpp
     Source/UI/ThemeTypefaces.cpp
     Source/AerionTooltipWindow.h
     Source/AerionTooltipWindow.cpp
@@ -614,6 +620,7 @@ if (AERION_BUILD_TESTS)
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
+    Source/Devices/Riffs.cpp
         Source/ProjectData.h
         Source/ProjectData.cpp
         Source/AudioEngine.h
@@ -740,6 +747,7 @@ target_link_libraries(AerionTests PRIVATE
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
+    Source/Devices/Riffs.cpp
         Source/Updates/UpdateChecker.cpp
         Source/Updates/Downloader.cpp
         Source/AI/OnnxRuntime.cpp
@@ -855,6 +863,27 @@ if (AERION_BUILD_PITCH_SPIKE)
     target_compile_options(AerionPitchSpike PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:fast,-ffast-math>)
     target_compile_definitions(AerionPitchSpike PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 _USE_MATH_DEFINES NOMINMAX)
 endif()
+
+# --- Pictures of the Aetheris Suite -------------------------------------------------
+# Renders Resources/Suite (Tools/SuiteArt). Only needed when the pictures change.
+option(AERION_BUILD_SUITE_ART "Build the AerionSuiteArt picture renderer" OFF)
+
+if (AERION_BUILD_SUITE_ART)
+    juce_add_console_app(AerionSuiteArt PRODUCT_NAME "AerionSuiteArt")
+    target_sources(AerionSuiteArt PRIVATE Tools/SuiteArt/SuiteArt.cpp)
+    target_link_libraries(AerionSuiteArt PRIVATE juce::juce_core juce::juce_events juce::juce_graphics juce::juce_gui_basics)
+    target_compile_features(AerionSuiteArt PRIVATE cxx_std_20)
+    target_compile_options(AerionSuiteArt PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/fp:fast /arch:AVX2>)
+    target_compile_definitions(AerionSuiteArt PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 NOMINMAX)
+endif()
+
+# Linked as a file: Source/Devices/Art.h declares the one function it needs.
+foreach (_aerion_target AerionDaw AerionTests AerionBench)
+    if (TARGET ${_aerion_target})
+        add_dependencies(${_aerion_target} AerionSuitePictures)
+        target_link_libraries(${_aerion_target} PRIVATE "$<TARGET_FILE:AerionSuitePictures>")
+    endif()
+endforeach()
 
 # --- Packaging ----------------------------------------------------------------
 # Shared CPack metadata for both NSIS (Windows) and DragNDrop (macOS). The

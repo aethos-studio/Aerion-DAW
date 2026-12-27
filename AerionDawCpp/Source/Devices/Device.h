@@ -182,6 +182,20 @@ namespace Devices
             const auto w = auditionFifo.write (1);
             w.forEach ([&] (int i) { auditions[(size_t) i] = { note, velocity }; });
         }
+        /** Notes that play round and round, to listen to a riff (Riffs.h) without
+            putting it in the song. The message thread starts and stops it. */
+        struct Loop
+        {
+            struct Event { double beat; int note; float velocity; };   // velocity 0 ends the note
+            std::vector<Event> events;                                 // in order of time
+            double beats = 4, bpm = 120;
+        };
+        void playLoop (std::shared_ptr<const Loop>);   // null stops it
+        /** Where the loop is now, or below 0. */
+        std::atomic<double> loopBeat { -1.0 };
+        /** The song's tempo, 0 until it is known. */
+        std::atomic<double> hostBpm { 0.0 };
+
         /** Notes as they arrive, for keys and pads that light up. */
         std::array<std::atomic<int>, 128> noteHits {};
         std::array<std::atomic<bool>, 128> noteDown {};
@@ -267,6 +281,14 @@ namespace Devices
         void readPlayHead();
         void receive (const juce::MidiMessage&);
         void writeScope (const float* l, const float* r, int n);
+
+        void runLoop (int n);
+        juce::SpinLock loopLock;                   // held only to swap or read the pointer
+        std::shared_ptr<const Loop> loop;
+        bool loopChanged = false;
+        double loopAt = 0;
+        size_t loopNext = 0;
+        std::array<bool, 128> loopHeld {};
 
         juce::AbstractFifo auditionFifo { 64 };
         std::array<std::pair<int, float>, 64> auditions {};
