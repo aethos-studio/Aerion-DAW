@@ -533,6 +533,7 @@ AudioEngineManager::AudioEngineManager()
     // message so the main window can show and pump events while the OS loads ASIO/WASAPI.
     setupInitialEdit();
     applyDefaultMidiMappings (nullptr);
+    edit->getUndoManager().clearUndoHistory();   // setting it up is not an edit to undo
     assignMissingTrackColours();
     markEditSaved();   // the user's default mappings are not an edit
     juce::Logger::writeToLog ("Startup: AudioEngineManager setupInitialEdit completed in "
@@ -4292,6 +4293,7 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
         }
 
         broadcastStatusChange();
+        edit->getUndoManager().clearUndoHistory();   // the repairs above are not edits to undo
 
         // Restore snap settings from <ProjectSettings> if present
         if (projectData != nullptr && xml->getTagName() == "AerionProject")
@@ -5485,6 +5487,7 @@ void AudioEngineManager::createNewProject()
     punchEnabled = false;
     syncFolderRouting();
     broadcastStatusChange();
+    edit->getUndoManager().clearUndoHistory();   // setting it up is not an edit to undo
 }
 
 void AudioEngineManager::cancelActiveFreezeJobs()

@@ -1838,6 +1838,46 @@ public:
             engine.deleteTrack (other);
         }
 
+        beginTest ("Undo steps back through adding a MIDI track with its clip and erasing it");
+        {
+            engine.createNewProject();
+            auto& um = engine.getUndoManager();
+            expect (! um.canUndo(), "a new project has nothing to undo");
+            const int before = engine.getAudioTracks().size();
+            auto clips = [&] { auto t = engine.getAudioTracks(); return t.size() > before ? t.getLast()->getClips().size() : -1; };
+
+            auto* track = dynamic_cast<tracktion::AudioTrack*> (engine.addMidiTrack());
+            track->insertMIDIClip ({ tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (2.0) }, nullptr);
+            expectEquals (clips(), 1);
+
+            um.beginNewTransaction ("Erase Clips");
+            track->getClips().getFirst()->removeFromParent();
+            expectEquals (clips(), 0);
+
+            struct Counter : AudioEngineManager::Listener
+            {
+                void editStateChanged() override { ++count; }
+                int count = 0;
+            } told;
+            engine.addListener (&told);
+            engine.undo();
+            engine.removeListener (&told);
+            expectEquals (told.count, 1, "the views are told, so they redraw");
+            expectEquals (clips(), 1, "the erased clip is back");
+            engine.undo();
+            expectEquals (clips(), -1, "the new track is gone");
+            engine.redo();
+            expectEquals (clips(), 1, "the track is back with its clip");
+            engine.redo();
+            expectEquals (clips(), 0, "erased again");
+
+            auto file = juce::File::createTempFile (".aerion");
+            engine.saveProject (file);
+            engine.loadProject (file);
+            expect (! engine.getUndoManager().canUndo(), "an opened project has nothing to undo");
+            file.deleteFile();
+        }
+
         beginTest ("Track colours: shared until a folder, then the folder's; kept on move and delete, undoable");
         {
             juce::Array<tracktion::Track*> added;

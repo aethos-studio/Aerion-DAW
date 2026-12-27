@@ -459,8 +459,9 @@ private:
         edits ("pianoRoll.quantize",      [this] { quantizeSelectedNotes(); });
 
         // The rest of Aerion's keys that also work here, on this clip's project.
-        actions.add ("edit.undo", [this] { edit.getUndoManager().undo(); repaint(); });
-        actions.add ("edit.redo", [this] { edit.getUndoManager().redo(); repaint(); });
+        // The clip itself can go with an undo, and this editor with it.
+        actions.add ("edit.undo", [this] { juce::Component::SafePointer<PianoRollEditor> safe (this); audioEngine.undo(); if (safe != nullptr) safe->repaint(); });
+        actions.add ("edit.redo", [this] { juce::Component::SafePointer<PianoRollEditor> safe (this); audioEngine.redo(); if (safe != nullptr) safe->repaint(); });
         actions.add ("transport.playStop", [this]
         {
             if (audioEngine.isPlaying()) audioEngine.stop();

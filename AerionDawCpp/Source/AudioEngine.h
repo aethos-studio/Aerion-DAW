@@ -208,8 +208,10 @@ public:
     void toggleTrackSolo (tracktion::Track*);
 
     // Undo / Redo
-    void undo() { edit->getUndoManager().undo(); }
-    void redo() { edit->getUndoManager().redo(); }
+    /** One step back or forward; tells the views, since it can add or remove
+        tracks, clips and anything else they show. */
+    void undo() { if (edit->getUndoManager().undo()) broadcastChange(); }
+    void redo() { if (edit->getUndoManager().redo()) broadcastChange(); }
     juce::UndoManager& getUndoManager() { return edit->getUndoManager(); }
 
     // Audio Import
