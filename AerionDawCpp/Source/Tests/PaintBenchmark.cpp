@@ -886,6 +886,24 @@ int main (int argc, char* argv[])
     // --devices=<folder>: Aerion's own plugins, a picture of each and the share
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
     // --manual=<file> also writes their chapter into the user manual.
+    // --own-presets: the user's presets for Aerion's plugins, as the plugins read them.
+    if (args.contains ("--own-presets"))
+    {
+        for (auto& info : Devices::all())
+        {
+            const auto device = Devices::create (info.id);
+            const int builtIn = 1 + (int) device->getPresets().size();
+            for (int i = builtIn; i < device->getNumPrograms(); ++i)
+            {
+                device->setCurrentProgram (i);
+                std::cout << info.name << " | " << device->getProgramName (i) << " |";
+                for (auto& s : device->getSections()) for (auto* p : s.parameters)
+                    if (std::abs (p->getValue() - p->getDefaultValue()) > 1.0e-5f) std::cout << " " << p->getName (40) << " = " << p->getCurrentValueAsText() << ";";
+                std::cout << std::endl;
+            }
+        }
+        return 0;
+    }
     if (auto folder = stringArg (args, "--devices"); folder.isNotEmpty())
         return runDeviceBenchmark (juce::File::getCurrentWorkingDirectory().getChildFile (folder), stringArg (args, "--manual"));
 

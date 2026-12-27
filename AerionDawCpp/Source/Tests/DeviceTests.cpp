@@ -7,6 +7,7 @@
 #include "../Devices/Guitar.h"
 #include "../Devices/Help.h"
 #include "../Devices/Riffs.h"
+#include "../Devices/UserPresets.h"
 #include "../Devices/Art.h"
 #include "../UserManual.h"
 
@@ -148,6 +149,67 @@ public:
             expectEquals (unique.size(), ids.size());
             expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass"),
                           "saved in projects: ids may be added, never changed");
+        }
+
+        beginTest ("your own presets: saved, listed, loaded, replaced and deleted, in every plugin");
+        {
+            const auto folder = juce::File::createTempFile ("presets");
+            const juce::ScopedValueSetter<juce::File> elsewhere (UserPresets::otherFolder, folder);
+            for (auto& info : all())
+            {
+                const auto a = create (info.id), b = create (info.id);
+                const int builtIn = a->getNumPrograms();
+                auto random = getRandom();
+                for (auto* p : a->getParameters())   // values it can have: a switch is on or off
+                    if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+                        r->setValueNotifyingHost (r->convertTo0to1 (r->convertFrom0to1 (random.nextFloat())));
+                auto same = [] (Device& x, Device& y)
+                {
+                    for (int i = 0; i < x.getParameters().size(); ++i)
+                        if (std::abs (x.getParameters()[i]->getValue() - y.getParameters()[i]->getValue()) > 1.0e-4f) return false;
+                    return true;
+                };
+
+                expect (UserPresets::save (*a, "  Doom: 1/2 \"Low\"  ").wasOk(), info.name);
+                expectEquals (b->getNumPrograms(), builtIn + 1);
+                expectEquals (b->getProgramName (builtIn), juce::String ("Doom: 1/2 \"Low\""));
+                expectEquals (a->getCurrentProgram(), builtIn);
+                b->setCurrentProgram (builtIn);
+                expect (same (*a, *b), info.name);
+
+                // A project remembers it by name, also when others are added before it.
+                juce::MemoryBlock state;
+                b->getStateInformation (state);
+                expect (UserPresets::save (*a, "Abyss").wasOk());
+                const auto c = create (info.id);
+                c->setStateInformation (state.getData(), (int) state.getSize());
+                expectEquals (c->getProgramName (c->getCurrentProgram()), juce::String ("Doom: 1/2 \"Low\""));
+
+                // The same name, whatever its capitals, replaces it.
+                a->setCurrentProgram (0);
+                expect (UserPresets::save (*a, "ABYSS").wasOk());
+                expectEquals (a->getNumPrograms(), builtIn + 2);
+                b->setCurrentProgram (builtIn);
+                expect (same (*b, *create (info.id)), info.name);
+
+                expect (UserPresets::save (*a, " ").failed() && UserPresets::save (*a, "default").failed());
+                if (! a->getPresets().empty()) expect (UserPresets::save (*a, a->getPresets().front().name).failed());
+
+                // Read again from disk; a damaged file and one of another plugin are left out.
+                UserPresets::folderFor (info.id).getChildFile ("bad.aerionpreset").replaceWithText ("<AERIONPRESET name='x'><");
+                UserPresets::folderFor (info.id).getChildFile ("other.aerionpreset").replaceWithText ("<AERIONPRESET name='x'><AERIONDEVICE id='nothing'/></AERIONPRESET>");
+                UserPresets::refresh (info.id);
+                expectEquals (UserPresets::count (info.id), 2);
+
+                // Deleting keeps the sound.
+                const auto before = c->getSettings()->toString();
+                expect (UserPresets::remove (info.id, "abyss") && UserPresets::remove (info.id, "Doom: 1/2 \"Low\""));
+                expect (! UserPresets::remove (info.id, "Abyss"));
+                expectEquals (c->getNumPrograms(), builtIn);
+                expectEquals (c->getCurrentProgram(), 0);
+                expectEquals (c->getSettings()->toString(), before);
+            }
+            folder.deleteRecursively();
         }
 
         beginTest ("presets only name settings that exist, within their range");

@@ -2,6 +2,7 @@
 #include "Effects.h"
 #include "Instruments.h"
 #include "Guitar.h"
+#include "UserPresets.h"
 
 namespace Devices
 {
@@ -120,12 +121,31 @@ juce::AudioParameterBool& Device::toggle (const char* id, const char* name, bool
 }
 
 //==============================================================================
+int Device::getNumPrograms()   { return 1 + (int) presets.size() + UserPresets::count (info.id); }
+
+int Device::getCurrentProgram()
+{
+    if (ownPreset.isEmpty()) return program;
+    const int i = UserPresets::indexOf (info.id, ownPreset);
+    return i >= 0 ? 1 + (int) presets.size() + i : 0;   // 0: it was deleted, the settings stay
+}
+
 void Device::setCurrentProgram (int index)
 {
-    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+    if (const int own = index - 1 - (int) presets.size(); own >= 0)
+    {
+        if (const auto settings = UserPresets::settingsOf (info.id, own))
+        {
+            apply (*settings);
+            setPresetName (UserPresets::nameOf (info.id, own));
+        }
+        return;
+    }
+    if (index < 0)
         return;
 
     program = index;
+    ownPreset.clear();
     std::map<juce::String, float> values;
     if (index > 0)
         for (auto& [id, value] : presets[(size_t) index - 1].values)
@@ -142,18 +162,27 @@ const juce::String Device::getProgramName (int index)
 {
     if (index == 0)
         return "Default";
-    return juce::isPositiveAndBelow (index, getNumPrograms()) ? juce::String (presets[(size_t) index - 1].name) : juce::String();
+    if (juce::isPositiveAndBelow (index - 1, (int) presets.size()))
+        return presets[(size_t) index - 1].name;
+    return UserPresets::nameOf (info.id, index - 1 - (int) presets.size());
+}
+
+std::unique_ptr<juce::XmlElement> Device::getSettings() const
+{
+    auto xml = std::make_unique<juce::XmlElement> ("AERIONDEVICE");
+    xml->setAttribute ("id", info.id);
+    for (auto& [id, p] : byId)
+        xml->setAttribute ("p_" + id, (double) p->convertFrom0to1 (p->getValue()));
+    saveExtra (*xml);
+    return xml;
 }
 
 void Device::getStateInformation (juce::MemoryBlock& block)
 {
-    juce::XmlElement xml ("AERIONDEVICE");
-    xml.setAttribute ("id", info.id);
-    xml.setAttribute ("program", program);
-    for (auto& [id, p] : byId)
-        xml.setAttribute ("p_" + id, (double) p->convertFrom0to1 (p->getValue()));
-    saveExtra (xml);
-    copyXmlToBinary (xml, block);
+    const auto xml = getSettings();
+    xml->setAttribute ("program", program);
+    if (ownPreset.isNotEmpty()) xml->setAttribute ("preset", ownPreset);
+    copyXmlToBinary (*xml, block);
 }
 
 void Device::setStateInformation (const void* data, int size)
@@ -162,15 +191,21 @@ void Device::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName ("AERIONDEVICE") || xml->getStringAttribute ("id") != info.id)
         return;
 
-    program = juce::jlimit (0, getNumPrograms() - 1, xml->getIntAttribute ("program"));
+    program = juce::jlimit (0, (int) presets.size(), xml->getIntAttribute ("program"));
+    ownPreset = xml->getStringAttribute ("preset");
+    apply (*xml);
+}
+
+void Device::apply (const juce::XmlElement& settings)
+{
     for (auto& [id, p] : byId)
     {
         // A setting added in a later version keeps its default. Whatever is
         // in the file is kept within the range.
-        const double v = xml->getDoubleAttribute ("p_" + id, p->convertFrom0to1 (p->getDefaultValue()));
+        const double v = settings.getDoubleAttribute ("p_" + id, p->convertFrom0to1 (p->getDefaultValue()));
         p->setValueNotifyingHost (std::isfinite (v) ? juce::jlimit (0.0f, 1.0f, p->convertTo0to1 ((float) v)) : p->getDefaultValue());
     }
-    loadExtra (*xml);
+    loadExtra (settings);
 }
 
 void Device::readPlayHead()

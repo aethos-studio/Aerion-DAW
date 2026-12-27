@@ -224,14 +224,20 @@ namespace Devices
         bool hasEditor() const override                          { return true; }
         juce::AudioProcessorEditor* createEditor() override;     // DeviceEditor.cpp
 
-        int getNumPrograms() override                            { return 1 + (int) presets.size(); }
-        int getCurrentProgram() override                         { return program; }
+        // Default, the built-in presets, then the user's own (UserPresets.h).
+        int getNumPrograms() override;
+        int getCurrentProgram() override;
         void setCurrentProgram (int) override;
         const juce::String getProgramName (int) override;
         void changeProgramName (int, const juce::String&) override {}
 
         void getStateInformation (juce::MemoryBlock&) override;
         void setStateInformation (const void*, int) override;
+
+        /** Every setting, and the sounds the user chose. */
+        std::unique_ptr<juce::XmlElement> getSettings() const;
+        /** The user's own preset the settings came from. */
+        void setPresetName (const juce::String& name)            { program = 0; ownPreset = name; }
 
     protected:
         //== sound =============================================================
@@ -297,7 +303,9 @@ namespace Devices
 
         std::vector<Section> sections;
         std::map<juce::String, juce::RangedAudioParameter*> byId;
-        int program = 0;
+        void apply (const juce::XmlElement& settings);
+        int program = 0;            // of the built-in ones
+        juce::String ownPreset;     // by name: others come and go
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Device)
     };

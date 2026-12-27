@@ -333,6 +333,7 @@ target_sources(AerionDaw PRIVATE
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
     Source/Devices/Riffs.cpp
+    Source/Devices/UserPresets.cpp
     Source/UI/ThemeTypefaces.cpp
     Source/AerionTooltipWindow.h
     Source/AerionTooltipWindow.cpp
@@ -621,6 +622,7 @@ if (AERION_BUILD_TESTS)
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
     Source/Devices/Riffs.cpp
+    Source/Devices/UserPresets.cpp
         Source/ProjectData.h
         Source/ProjectData.cpp
         Source/AudioEngine.h
@@ -748,6 +750,7 @@ target_link_libraries(AerionTests PRIVATE
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
     Source/Devices/Riffs.cpp
+    Source/Devices/UserPresets.cpp
         Source/Updates/UpdateChecker.cpp
         Source/Updates/Downloader.cpp
         Source/AI/OnnxRuntime.cpp

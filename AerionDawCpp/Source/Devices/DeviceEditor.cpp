@@ -1,6 +1,7 @@
 #include "Help.h"
 #include "Pictures.h"
 #include "Riffs.h"
+#include "UserPresets.h"
 
 // The window of the Aetheris Suite's plugins: presets on top, a big picture to drag, a
 // few big controls, and the rest behind "More".
@@ -292,7 +293,7 @@ namespace
             if (! h.recipes.empty()) head ("Try this");
             for (auto& r : h.recipes) { say (juce::String (r.title) + ": ", 10.5f, true, Theme::textMain); say (juce::String (r.text) + "\n", 10.5f, false, Theme::textMain); }
             head ("Good to know");
-            say ("Rest the mouse on any control to read what it does. Double-click a knob to reset it, or type a value below it. Every control is described in Help > User Manual, under the Aetheris Suite.\n", 10.5f, false, Theme::textMain);
+            say ("Save keeps the settings as a preset of your own, for every project. Rest the mouse on any control to read what it does. Double-click a knob to reset it, or type a value below it. Every control is described in Help > User Manual, under the Aetheris Suite.\n", 10.5f, false, Theme::textMain);
             text.setCaretPosition (0);
         }
         void paint (juce::Graphics& g) override   { g.fillAll (Theme::bgPanel); }
@@ -303,6 +304,123 @@ namespace
 
     //==========================================================================
     /** Beats & Riffs: styles on the left, their patterns on the right. */
+    //==========================================================================
+    /** Save the settings under a name of your own; load and delete the ones you have. */
+    class PresetPage final : public juce::Component, private juce::ListBoxModel
+    {
+    public:
+        PresetPage (Device& d, juce::Colour t) : device (d), tint (t)
+        {
+            setTitle ("My presets");
+            name.setTitle ("Preset name"); name.setInputRestrictions (60); name.setTextToShowWhenEmpty ("Name, such as Snare Detonator", Theme::textMuted);
+            name.setColour (juce::TextEditor::backgroundColourId, Theme::bgBase); name.setColour (juce::TextEditor::textColourId, Theme::textMain);
+            name.setColour (juce::TextEditor::outlineColourId, Theme::border);    name.setColour (juce::TextEditor::focusedOutlineColourId, tint);
+            name.setFont (uiFont (13.0f)); name.setIndents (10, 7);
+            if (const int own = device.getCurrentProgram() - 1 - (int) device.getPresets().size(); own >= 0) name.setText (UserPresets::nameOf (device.info.id, own), false);
+            name.onTextChange = [this] { nameChanged(); };
+            name.onReturnKey  = [this] { store(); };
+            keep.onClick   = [this] { store(); };
+            folder.setTooltip ("Copy preset files from here to share them, or put files here to use them");
+            folder.onClick = [this] { auto f = UserPresets::folderFor (device.info.id); f.createDirectory(); f.startAsProcess(); };
+            list.setModel (this); list.setRowHeight (30); list.setOutlineThickness (0); list.setTitle ("My presets");
+            list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+            for (auto* c : std::initializer_list<juce::Component*> { &name, &keep, &folder, &list }) addAndMakeVisible (*c);
+            nameChanged();
+        }
+        ~PresetPage() override   { list.setModel (nullptr); }
+
+        std::function<void (int program)> onLoad;
+        std::function<void()> onChange;
+        void start()   { if (isShowing()) { name.grabKeyboardFocus(); name.selectAll(); } }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (juce::Colour (0xff0d0f13));
+            g.setColour (tint.withAlpha (0.8f)); g.fillRect (0, 0, getWidth(), 1);
+            g.setColour (failed ? Theme::meterRed : note.isEmpty() ? Theme::textMuted : tint.brighter (0.3f)); g.setFont (uiFont (10.0f));
+            g.drawFittedText (note.isEmpty() ? "Saves every setting of this plugin. Your presets work in all your projects." : note, noteArea, juce::Justification::centredLeft, 1, 0.8f);
+            if (getNumRows() == 0) { g.setColour (Theme::textMuted); g.setFont (uiFont (11.0f)); g.drawText ("No presets of your own yet.", list.getBounds(), juce::Justification::centred); }
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16, 12); auto top = r.removeFromTop (30);
+            keep.setBounds (top.removeFromRight (84)); top.removeFromRight (8); name.setBounds (top);
+            auto line = r.removeFromTop (30).withTrimmedTop (4);
+            folder.setBounds (line.removeFromRight (84)); line.removeFromRight (8); noteArea = line;
+            r.removeFromTop (6); list.setBounds (r);
+        }
+
+    private:
+        int first() const   { return 1 + (int) device.getPresets().size(); }
+        void nameChanged()
+        {
+            const bool exists = UserPresets::indexOf (device.info.id, name.getText().trim()) >= 0;
+            keep.setButtonText (exists ? "Replace" : "Save"); keep.setEnabled (name.getText().trim().isNotEmpty());
+            say (exists ? "You have a preset with this name. Replace puts the settings you hear now in it." : juce::String());
+        }
+        void store()
+        {
+            const auto wanted = name.getText().trim();
+            if (wanted.isEmpty()) return;
+            const auto result = UserPresets::save (device, wanted);
+            if (result.failed()) { say (result.getErrorMessage(), true); return; }
+            armed = -1; list.updateContent(); list.selectRow (UserPresets::indexOf (device.info.id, wanted)); list.repaint();
+            keep.setButtonText ("Replace");
+            say ("Saved \"" + wanted + "\".");
+            if (onChange) onChange();
+        }
+        void erase (int row)
+        {
+            if (! juce::isPositiveAndBelow (row, getNumRows())) return;
+            const auto gone = UserPresets::nameOf (device.info.id, row);
+            if (armed != row) { armed = row; list.repaint(); say ("Click Delete again to delete \"" + gone + "\"."); return; }
+            armed = -1;
+            const bool ok = UserPresets::remove (device.info.id, gone);
+            list.deselectAllRows(); list.updateContent(); list.repaint(); nameChanged();
+            say (ok ? "Deleted \"" + gone + "\". The sound you hear stays as it is." : "\"" + gone + "\" could not be deleted.", ! ok);
+            if (onChange) onChange();
+        }
+        void say (const juce::String& s, bool bad = false)   { note = s; failed = bad; repaint(); }
+
+        int getNumRows() override                      { return UserPresets::count (device.info.id); }
+        juce::String getNameForRow (int row) override  { return UserPresets::nameOf (device.info.id, row); }
+        void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool) override
+        {
+            if (row >= getNumRows()) return;
+            const bool now = device.getCurrentProgram() == first() + row;
+            const auto box = juce::Rectangle<int> (0, 0, w, h).reduced (0, 2).toFloat();
+            g.setColour (now ? tint.withAlpha (0.18f) : juce::Colours::white.withAlpha (0.045f)); g.fillRoundedRectangle (box, 5);
+            if (now) { g.setColour (tint.withAlpha (0.9f)); g.drawRoundedRectangle (box.reduced (0.5f), 5, 1); }
+            g.setColour (juce::Colours::white); g.setFont (uiFont (11.5f, now)); g.drawFittedText (getNameForRow (row), 12, 0, w - 12 - kDelete, h, juce::Justification::centredLeft, 1, 0.8f);
+            g.setColour (armed == row ? Theme::meterRed : Theme::textMuted); g.setFont (uiFont (10.0f, armed == row)); g.drawText ("Delete", w - kDelete, 0, kDelete - 12, h, juce::Justification::centredRight);
+        }
+        void listBoxItemClicked (int row, const juce::MouseEvent& e) override
+        {
+            if (e.x >= list.getVisibleRowWidth() - kDelete) { erase (row); return; }
+            use (row);
+        }
+        void returnKeyPressed (int row) override   { use (row); }
+        void deleteKeyPressed (int row) override   { erase (row); }
+        void use (int row)
+        {
+            if (! juce::isPositiveAndBelow (row, getNumRows())) return;
+            armed = -1;
+            if (onLoad) onLoad (first() + row);
+            name.setText (getNameForRow (row), false); nameChanged(); say ("Loaded \"" + getNameForRow (row) + "\"."); list.repaint();
+        }
+
+        static constexpr int kDelete = 76;
+        Device& device;
+        const juce::Colour tint;
+        juce::TextEditor name;
+        juce::TextButton keep { "Save" }, folder { "Open Folder" };
+        juce::ListBox list;
+        juce::String note;
+        juce::Rectangle<int> noteArea;
+        bool failed = false;
+        int armed = -1;   // Delete was clicked once
+    };
+
     class RiffPage final : public juce::Component, private juce::Timer
     {
     public:
@@ -487,9 +605,12 @@ namespace
             page.cheeks = face.cheeks; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase();
             addAndMakeVisible (page);
 
-            for (int i = 0; i < device.getNumPrograms(); ++i) presets.addItem (device.getProgramName (i), i + 1);
-            presets.setTitle ("Preset"); presets.setTooltip ("Ready-made settings. A good place to start.");
-            presets.setSelectedId (device.getCurrentProgram() + 1, juce::dontSendNotification);
+            UserPresets::refresh (device.info.id);
+            presets.setTitle ("Preset"); presets.setTooltip ("Ready-made settings, and your own under My Presets.");
+            fillPresets();
+            save.setTooltip ("Save these settings as your own preset, for every project"); save.setTitle ("Save preset");
+            save.setClickingTogglesState (true);
+            save.onClick = [this] { showSaving (save.getToggleState()); };
             presets.onChange = [this] { if (const int i = presets.getSelectedId() - 1; i >= 0) load (i); };
             auto step = [this] (int by) { const int n = device.getNumPrograms(); load ((device.getCurrentProgram() + by + n) % n); presets.setSelectedId (device.getCurrentProgram() + 1, juce::dontSendNotification); };
             previous.onClick = [step] { step (-1); };   previous.setTooltip ("Previous preset"); previous.setTitle ("Previous preset");
@@ -498,7 +619,7 @@ namespace
             more.onClick = [this] { device.showsEverything = ! device.showsEverything; build(); };
             question.setTooltip ("How to use this plugin"); question.setTitle ("Help");
             question.onClick = [this] { toggleHelp(); };
-            for (auto* c : std::initializer_list<juce::Component*> { &previous, &presets, &next, &more, &question }) page.addAndMakeVisible (*c);
+            for (auto* c : std::initializer_list<juce::Component*> { &previous, &presets, &next, &save, &more, &question }) page.addAndMakeVisible (*c);
             if (Riffs::listFor (device.info.id).isNotEmpty())
             {
                 library.setButtonText (face.keys ? "Riffs" : "Beats");
@@ -600,9 +721,42 @@ namespace
             device.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
         }
 
+        void fillPresets()
+        {
+            presets.clear (juce::dontSendNotification);
+            const int builtIn = 1 + (int) device.getPresets().size(), total = device.getNumPrograms();
+            for (int i = 0; i < total; ++i)
+            {
+                if (i == builtIn) presets.addSectionHeading ("My Presets");
+                presets.addItem (device.getProgramName (i), i + 1);
+            }
+            presets.setSelectedId (device.getCurrentProgram() + 1, juce::dontSendNotification);
+        }
+
+        void showSaving (bool on)
+        {
+            if (on && help != nullptr) toggleHelp();
+            if (on && riffs != nullptr) showRiffs (false);
+            saving.reset();
+            if (on)
+            {
+                page.addAndMakeVisible (*(saving = std::make_unique<PresetPage> (device, juce::Colour (face.tint))));
+                saving->onLoad   = [this] (int program) { load (program); fillPresets(); };
+                saving->onChange = [this]
+                {
+                    fillPresets();
+                    device.updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
+                };
+                saving->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH));
+                saving->start();
+            }
+            save.setToggleState (on, juce::dontSendNotification);
+        }
+
         void showRiffs (bool on)
         {
             if (on && help != nullptr) toggleHelp();
+            if (on && saving != nullptr) showSaving (false);
             riffs.reset();
             if (on)
             {
@@ -615,6 +769,7 @@ namespace
         void toggleHelp()
         {
             if (riffs != nullptr) showRiffs (false);
+            if (saving != nullptr) showSaving (false);
             if (help != nullptr) help.reset();
             else
             {
@@ -722,7 +877,7 @@ namespace
             }
             if (keys != nullptr) { keys->setBounds (side, y, inner, 76); y += 76 + kGap; }
 
-            previous.setBounds (side, 9, 28, 26); presets.setBounds (side + 32, 9, 230, 26); next.setBounds (side + 266, 9, 28, 26);
+            previous.setBounds (side, 9, 28, 26); presets.setBounds (side + 32, 9, 178, 26); next.setBounds (side + 214, 9, 28, 26); save.setBounds (side + 248, 9, 48, 26);
             question.setBounds (w - side - 28, 9, 28, 26); library.setBounds (side + 304, 9, 76, 26);
             more.setVisible (anyMore); more.setButtonText (device.showsEverything ? "Less" : "More"); more.setBounds (w - side - 104, 9, 70, 26);
 
@@ -732,6 +887,7 @@ namespace
             if (auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())   // room for title bar and margin
                 zoom = juce::jlimit (0.4f, zoom, (float) (screen->userArea.getHeight() - 80) / (float) base.getHeight());
             if (help != nullptr) { help->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH)); help->toFront (false); }
+            if (saving != nullptr) { saving->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH)); saving->toFront (false); }
             if (riffs != nullptr) { riffs->setBounds (page.getLocalBounds().withTrimmedTop (kHeaderH)); riffs->toFront (false); }
             page.repaint();
             setResizeLimits (base.getWidth() / 3, base.getHeight() / 3, base.getWidth() * 2, base.getHeight() * 2);
@@ -742,20 +898,25 @@ namespace
 
         void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
         void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override   { triggerAsyncUpdate(); }
-        void handleAsyncUpdate() override   { presets.setSelectedId (device.getCurrentProgram() + 1, juce::dontSendNotification); }
+        void handleAsyncUpdate() override
+        {
+            // Another window of the same plugin may have saved or deleted one.
+            if (presets.getNumItems() != device.getNumPrograms() || presets.getText() != device.getProgramName (device.getCurrentProgram())) fillPresets();
+        }
 
         Device& device;
         const Face face;
         DeviceLook look;
         Page page;
         juce::ComboBox presets;
-        juce::TextButton previous { "<" }, next { ">" }, more { "More" }, question { "?" }, library;
+        juce::TextButton previous { "<" }, next { ">" }, save { "Save" }, more { "More" }, question { "?" }, library;
         std::unique_ptr<Tiles> tiles, moreTiles;
         std::unique_ptr<Picture> picture;
         std::unique_ptr<Keys> keys;
         std::vector<std::unique_ptr<Control>> controls;
         std::unique_ptr<HelpPage> help;
         std::unique_ptr<RiffPage> riffs;
+        std::unique_ptr<PresetPage> saving;
         juce::TooltipWindow tooltips { this, 500 };
         juce::Rectangle<int> base;
     };
