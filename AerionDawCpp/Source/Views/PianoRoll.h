@@ -348,8 +348,9 @@ public:
 
         repaint();
     }
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override {}
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override {}
+    // Notes and controller points that come and go elsewhere, as with an undo.
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override        { repaint(); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { repaint(); }
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override {}
 
     void paint (juce::Graphics& g) override

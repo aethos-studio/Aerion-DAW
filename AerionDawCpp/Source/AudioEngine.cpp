@@ -7,6 +7,7 @@
 #include "Audio/OutputTap.h"
 #include "Audio/MasterTap.h"
 #include "Audio/ClipGainEnvelope.h"
+#include "Devices/Device.h"
 #include "UI/ThemeTokens.h"
 
 namespace te = tracktion;
@@ -520,6 +521,8 @@ AudioEngineManager::AudioEngineManager()
     keymap.loadFrom (appProperties.getUserSettings());
     midiLearnWatcher = std::make_unique<MidiLearnWatcher> (*this);
     engine.getPluginManager().createBuiltInType<ClipGainEnvelope::Plugin>();
+    Devices::registerFormat (engine.getPluginManager().pluginFormatManager);
+    Devices::addTo (engine.getPluginManager().knownPluginList);
 
     {
         auto& ecm = engine.getExternalControllerManager();
@@ -758,13 +761,19 @@ bool AudioEngineManager::fixPluginOrder (te::Track* track)
     return moved || ! early.isEmpty();
 }
 
+static te::EqualiserPlugin* findUtilityEQ (te::Track* track)
+{
+    if (track != nullptr)
+        for (auto* p : track->pluginList)
+            if (auto* eq = dynamic_cast<te::EqualiserPlugin*> (p))
+                return eq;
+    return nullptr;
+}
+
 static te::EqualiserPlugin* getOrCreateUtilityEQ (te::Track* track, te::Edit& edit)
 {
-    if (track == nullptr) return nullptr;
-    
-    for (auto* p : track->pluginList)
-        if (auto* eq = dynamic_cast<te::EqualiserPlugin*> (p))
-            return eq;
+    if (auto* eq = findUtilityEQ (track))
+        return eq;
 
     // Front of the list, after an instrument (it would otherwise filter silence).
     if (auto* audioTrack = dynamic_cast<te::AudioTrack*> (track))
@@ -873,14 +882,16 @@ void AudioEngineManager::setTrackLPF (te::Track* track, float freq)
 
 bool AudioEngineManager::getTrackPhase (te::Track* track)
 {
-    if (auto* eq = getOrCreateUtilityEQ (track, *edit))
+    // Only looks: the Inspector asks on each paint, and adding the EQ here made
+    // selecting a track an edit, which came back after every undo.
+    if (auto* eq = findUtilityEQ (track))
         return eq->phaseInvert.get();
     return false;
 }
 
 void AudioEngineManager::setTrackPhase (te::Track* track, bool phaseInverted)
 {
-    if (auto* eq = getOrCreateUtilityEQ (track, *edit))
+    if (auto* eq = phaseInverted ? getOrCreateUtilityEQ (track, *edit) : findUtilityEQ (track))
         eq->phaseInvert = phaseInverted;
 }
 
@@ -5597,6 +5608,38 @@ juce::StringArray AudioEngineManager::collectAndSave (const juce::File& projectF
         }
     }
 
+    // The sounds in Aerion's own sampler.
+    std::map<juce::String, juce::File> copiedSamples;
+    for (auto* plugin : te::getAllPlugins (*edit, true))
+    {
+        auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
+        auto* device = external != nullptr ? dynamic_cast<Devices::Device*> (external->getAudioPluginInstance()) : nullptr;
+        if (device == nullptr || device->getMediaFile() == juce::File())
+            continue;
+
+        const auto source = device->getMediaFile();
+        if (! source.existsAsFile())
+        {
+            skipped.addIfNotAlreadyThere (source.getFullPathName());
+            continue;
+        }
+        if (source.getParentDirectory() == mediaFolder)
+            continue;
+
+        auto& copy = copiedSamples[source.getFullPathName()];
+        if (copy == juce::File())
+        {
+            const auto target = mediaFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+            if (! source.copyFileTo (target))
+            {
+                skipped.addIfNotAlreadyThere (source.getFullPathName());
+                continue;
+            }
+            copy = target;
+        }
+        device->setMediaFile (copy);
+    }
+
     // Save the project with updated paths
     saveProject (projectFile, projectData);
     thumbnails.clear();
@@ -5875,7 +5918,7 @@ namespace
                 if (threadShouldExit()) break;
 
                 auto* format = fm.getFormat (fi);
-                if (format == nullptr) continue;
+                if (format == nullptr || format->getName() == Devices::kFormatName) continue;   // ours are built in
 
                 const auto formatName = format->getName();
                 juce::FileSearchPath path;
@@ -5967,6 +6010,7 @@ void AudioEngineManager::scanPlugins()
     if (cacheFile.existsAsFile())
         if (auto xml = juce::XmlDocument::parse (cacheFile))
             list.recreateFromXml (*xml);
+    Devices::addTo (list);   // the file may be from before Aerion had plugins of its own
 
     auto& fm = engine.getPluginManager().pluginFormatManager;
     if (fm.getNumFormats() == 0)
@@ -5996,7 +6040,7 @@ void AudioEngineManager::scanPlugins()
 void AudioEngineManager::deletePluginFromBrowserList (const juce::PluginDescription& desc)
 {
     // Avoid racing the background scan thread which is mutating the same list.
-    if (isScanningPlugins())
+    if (isScanningPlugins() || Devices::isDevice (desc))
         return;
 
     auto& list = engine.getPluginManager().knownPluginList;

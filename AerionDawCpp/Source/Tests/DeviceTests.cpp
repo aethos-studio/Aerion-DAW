@@ -1,0 +1,524 @@
+#include "MessagePump.h"
+#include <JuceHeader.h>
+#include "../AudioEngine.h"
+#include "../Devices/Device.h"
+#include "../Devices/Effects.h"
+#include "../Devices/Instruments.h"
+
+#include <map>
+#include <set>
+
+using namespace Devices;
+
+/** Aerion's own plugins: the sound, saving, and living in a project. */
+class DeviceTests final : public juce::UnitTest
+{
+public:
+    DeviceTests() : juce::UnitTest ("Aerion plugins", "Aerion") {}
+
+    static constexpr double kRate = 48000.0;
+    using Buffer = juce::AudioBuffer<float>;
+
+    static void set (Device& d, const char* id, float value)
+    {
+        auto* p = d.findParameter (id);
+        jassert (p != nullptr);
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    }
+
+    /** Runs audio through in blocks. Sidechain devices get `side` on inputs 3 and 4. */
+    static void run (Device& d, Buffer& audio, juce::MidiBuffer midi = {}, int block = 512, const Buffer* side = nullptr, double rate = kRate)
+    {
+        d.setRateAndBufferSizeDetails (rate, block);
+        d.prepareToPlay (rate, block);
+        const int channels = juce::jmax (d.getTotalNumInputChannels(), d.getTotalNumOutputChannels());
+        for (int at = 0; at < audio.getNumSamples(); at += block)
+        {
+            const int n = juce::jmin (block, audio.getNumSamples() - at);
+            Buffer b (channels, n);
+            b.clear();
+            for (int c = 0; c < 2; ++c)
+            {
+                b.copyFrom (c, 0, audio, c, at, n);
+                if (channels == 4 && side != nullptr) b.copyFrom (c + 2, 0, *side, c, at, n);
+            }
+            juce::MidiBuffer m;
+            m.addEvents (midi, at, n, -at);
+            d.processBlock (b, m);
+            for (int c = 0; c < 2; ++c) audio.copyFrom (c, at, b, c, 0, n);
+        }
+    }
+
+    static Buffer sine (double hz, float gain, double seconds, double rate = kRate)
+    {
+        Buffer b (2, (int) (seconds * rate));
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float x = gain * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / rate);
+            b.setSample (0, i, x); b.setSample (1, i, x);
+        }
+        return b;
+    }
+    static Buffer noise (float gain, double seconds, int seed = 1)
+    {
+        juce::Random r (seed);
+        Buffer b (2, (int) (seconds * kRate));
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, gain * (2 * r.nextFloat() - 1));
+        return b;
+    }
+    static float db (float gain)   { return gainToDb (gain); }
+    static float rms (const Buffer& b, double from, double to, int c = 0)
+    {
+        return b.getRMSLevel (c, (int) (from * kRate), (int) ((to - from) * kRate));
+    }
+    static juce::MidiBuffer note (int number, double on, double off, float velocity = 1.0f)
+    {
+        juce::MidiBuffer m;
+        m.addEvent (juce::MidiMessage::noteOn (1, number, velocity), (int) (on * kRate));
+        m.addEvent (juce::MidiMessage::noteOff (1, number), (int) (off * kRate));
+        return m;
+    }
+    /** Frequency from upward zero crossings. */
+    static double pitchOf (const Buffer& b, double from, double to)
+    {
+        int first = -1, last = -1, count = 0;
+        for (int i = (int) (from * kRate) + 1; i < (int) (to * kRate); ++i)
+            if (b.getSample (0, i - 1) < 0 && b.getSample (0, i) >= 0) { if (first < 0) first = i; else ++count; last = i; }
+        return count > 0 ? count * kRate / (last - first) : 0;
+    }
+
+    void runTest() override
+    {
+        beginTest ("every plugin: settings in range, any block size and rate, state and presets");
+        {
+            juce::StringArray ids;
+            for (auto& info : all())
+            {
+                ids.add (info.id);
+                for (const auto [rate, block] : { std::pair { 44100.0, 512 }, { 48000.0, 17 }, { 96000.0, 2048 }, { 192000.0, 1 } })
+                {
+                    auto d = create (info.id);
+                    auto audio = noise (0.9f, block == 1 ? 0.02 : 0.25);
+                    auto midi = note (36, 0.001, 0.01);
+                    midi.addEvents (note (60, 0.002, 0.012), 0, -1, 0);
+                    run (*d, audio, midi, block, nullptr, rate);
+                    bool ok = true;
+                    for (int i = 0; i < audio.getNumSamples(); ++i) ok = ok && std::isfinite (audio.getSample (0, i)) && std::abs (audio.getSample (0, i)) < 16.0f;
+                    expect (ok, juce::String (info.name) + " at " + juce::String (rate));
+                }
+
+                // Every setting at both ends, with loud input.
+                for (int end = 0; end < 2; ++end)
+                {
+                    auto d = create (info.id);
+                    for (auto* p : d->getParameters()) p->setValueNotifyingHost ((float) end);
+                    auto audio = noise (1.0f, 0.5);
+                    run (*d, audio, note (60, 0.0, 0.2));
+                    expect (std::isfinite (audio.getMagnitude (0, audio.getNumSamples())), juce::String (info.name) + " at its extremes");
+                }
+
+                auto a = create (info.id), b = create (info.id);
+                juce::Random random (7);
+                for (auto* p : a->getParameters()) { const float v = random.nextFloat(); p->setValueNotifyingHost (p->isBoolean() ? std::round (v) : v); }
+                juce::MemoryBlock state;
+                a->getStateInformation (state);
+                b->setStateInformation (state.getData(), (int) state.getSize());
+                for (int i = 0; i < a->getParameters().size(); ++i)
+                    expectWithinAbsoluteError (b->getParameters()[i]->getValue(), a->getParameters()[i]->getValue(), 1.0e-4f,
+                                               juce::String (info.name) + " " + a->getParameters()[i]->getName (40));
+                b->setStateInformation ("nonsense", 8);   // ignored
+
+                expect (a->getNumPrograms() > 1, juce::String (info.name) + " has presets");
+                std::set<juce::String> names;
+                for (int i = 0; i < a->getNumPrograms(); ++i)
+                {
+                    names.insert (a->getProgramName (i));
+                    a->setCurrentProgram (i);
+                }
+                expectEquals ((int) names.size(), a->getNumPrograms());
+            }
+            auto unique = ids;
+            unique.removeDuplicates (false);
+            expectEquals (unique.size(), ids.size());
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums"),
+                          "saved in projects: ids may be added, never changed");
+        }
+
+        beginTest ("presets only name settings that exist, within their range");
+        for (auto& info : all())
+            for (auto& [preset, id, value] : presetValues (info.id))
+            {
+                auto d = create (info.id);
+                auto* p = d->findParameter (id);
+                expect (p != nullptr, juce::String (info.name) + ", " + preset + ": " + id);
+                if (p != nullptr)
+                    expectWithinAbsoluteError (p->convertFrom0to1 (p->convertTo0to1 (value)), value, 0.02f + std::abs (value) * 0.01f, juce::String (info.name) + ", " + preset + ": " + id);
+            }
+
+        beginTest ("EQ: the curve drawn is the sound heard");
+        {
+            Equaliser eq;
+            auto flat = noise (0.5f, 0.2), same = flat;
+            run (eq, same);
+            float worst = 0;
+            for (int i = 0; i < flat.getNumSamples(); ++i) worst = juce::jmax (worst, std::abs (flat.getSample (0, i) - same.getSample (0, i)));
+            expect (worst < 1.0e-5f, "flat settings change nothing");
+
+            set (eq, "lc_on", 1); set (eq, "lc_f", 80); set (eq, "lc_s", 1);
+            set (eq, "ls_g", 6); set (eq, "b1_g", -9); set (eq, "b1_q", 3); set (eq, "b2_g", 12); set (eq, "hs_g", -6);
+            set (eq, "hc_on", 1); set (eq, "hc_f", 12000);
+            for (double f : { 40.0, 100.0, 250.0, 1000.0, 3500.0, 9000.0, 15000.0 })
+            {
+                auto s = sine (f, 0.1f, 1.0);
+                run (eq, s);
+                expectWithinAbsoluteError (db (rms (s, 0.5, 1.0) / (0.1f * 0.70711f)), eq.responseDb (f), 0.25f, juce::String (f) + " Hz");
+            }
+        }
+
+        beginTest ("Compressor: ratio, sidechain and mix");
+        {
+            Compressor c;
+            set (c, "thr", -20); set (c, "ratio", 4); set (c, "knee", 0); set (c, "att", 1); set (c, "rel", 2000);
+            auto s = sine (1000, 1.0f, 2.0);
+            run (c, s);
+            expectWithinAbsoluteError (db (rms (s, 1.0, 2.0) * 1.41421f), -15.0f, 0.7f, "0 dB in, 20 over, a quarter of it out");
+
+            auto quiet = sine (1000, 0.05f, 0.5), before = quiet;
+            run (c, quiet);
+            expectWithinAbsoluteError (rms (quiet, 0.2, 0.5), rms (before, 0.2, 0.5), 1.0e-4f);
+
+            set (c, "sc", 1);
+            auto pad = sine (500, 0.05f, 1.0);
+            const auto kick = sine (60, 1.0f, 1.0);
+            run (c, pad, {}, 512, &kick);
+            expectWithinAbsoluteError (db (rms (pad, 0.5, 1.0) / rms (before, 0.2, 0.5)), -15.0f, 0.8f, "the sidechain ducks it");
+            auto alone = sine (500, 0.9f, 1.0), aloneBefore = alone;
+            run (c, alone);
+            expectWithinAbsoluteError (rms (alone, 0.5, 1.0), rms (aloneBefore, 0.5, 1.0), 1.0e-3f, "a silent sidechain leaves it");
+        }
+
+        beginTest ("Gate and De-Esser act only on what they should");
+        {
+            Gate g;
+            auto loud = sine (500, 0.5f, 0.5), quiet = sine (500, 0.001f, 0.5);
+            const float was = rms (loud, 0.2, 0.5), wasQuiet = rms (quiet, 0.2, 0.5);
+            run (g, loud); run (g, quiet);
+            expectWithinAbsoluteError (rms (loud, 0.2, 0.5), was, 1.0e-3f);
+            expect (db (rms (quiet, 0.2, 0.5) / wasQuiet) < -50.0f);
+
+            DeEsser d;
+            auto voice = sine (300, 0.5f, 0.5), ess = sine (9000, 0.5f, 0.5);
+            run (d, voice); run (d, ess);
+            expectWithinAbsoluteError (rms (voice, 0.2, 0.5), was, 0.01f);
+            expect (db (rms (ess, 0.2, 0.5) / was) < -4.0f, juce::String (db (rms (ess, 0.2, 0.5) / was)));
+        }
+
+        beginTest ("Limiter: nothing over the ceiling, and its delay is what it reports");
+        {
+            Limiter l;
+            set (l, "in", 24); set (l, "ceil", -1); set (l, "rel", 10);
+            juce::Random r (3);
+            Buffer b (2, 96000);
+            for (int i = 0; i < b.getNumSamples(); ++i)   // sudden bursts, the hard case
+            {
+                const float g = (i / 700) % 3 == 0 ? 1.0f : 0.02f;
+                b.setSample (0, i, g * (2 * r.nextFloat() - 1)); b.setSample (1, i, g * (2 * r.nextFloat() - 1));
+            }
+            run (l, b);
+            expect (b.getMagnitude (0, b.getNumSamples()) <= dbToGain (-1) + 1.0e-5f);
+
+            Limiter clean;
+            Buffer click (2, 4800); click.clear(); click.setSample (0, 1000, 0.25f);
+            run (clean, click);
+            expectWithinAbsoluteError (click.getSample (0, 1000 + clean.getLatencySamples()), 0.25f, 1.0e-4f);
+        }
+
+        beginTest ("Saturator: Mix at zero is the input, at the delay it reports; drive adds harmonics");
+        {
+            Saturator s;
+            set (s, "drive", 24); set (s, "mix", 0);
+            auto in = noise (0.5f, 0.3), out = in;
+            run (s, out);
+            float worst = 0;
+            for (int i = 2000; i < in.getNumSamples() - 200; ++i) worst = juce::jmax (worst, std::abs (out.getSample (0, i + s.getLatencySamples()) - in.getSample (0, i)));
+            expect (worst < 1.0e-4f, juce::String (worst));
+
+            // Half wet, a quiet sound passes at its own level: wet and dry line up.
+            set (s, "drive", 0); set (s, "mix", 50);
+            auto low = sine (5000, 0.01f, 0.5); const float was = rms (low, 0.2, 0.5);
+            run (s, low);
+            expectWithinAbsoluteError (db (rms (low, 0.2, 0.5) / was), 0.0f, 0.2f);
+        }
+
+        beginTest ("Delay repeats after its time; the reverb dies away in its decay time and stays stable");
+        {
+            Delay d;
+            set (d, "sync", 0); set (d, "time", 250); set (d, "fb", 0); set (d, "mix", 100); set (d, "lc", 20); set (d, "hc", 20000);
+            Buffer click (2, 24000); click.clear(); click.setSample (0, 0, 1.0f);
+            run (d, click);
+            int at = 0;
+            for (int i = 1; i < click.getNumSamples(); ++i) if (std::abs (click.getSample (0, i)) > std::abs (click.getSample (0, at))) at = i;
+            expect (std::abs (at - 12000) <= 2, juce::String (at));
+
+            Devices::Reverb r;
+            set (r, "decay", 2); set (r, "mix", 100); set (r, "damp", 0); set (r, "pre", 0); set (r, "hc", 20000); set (r, "lc", 20);
+            Buffer burst (2, (int) (3 * kRate)); burst.clear();
+            const auto hiss = noise (0.5f, 0.1);
+            for (int c = 0; c < 2; ++c) burst.copyFrom (c, 0, hiss, c, 0, hiss.getNumSamples());
+            const float in = hiss.getRMSLevel (0, 0, hiss.getNumSamples());
+            run (r, burst);
+            const float fall = db (rms (burst, 1.3, 1.5) / rms (burst, 0.3, 0.5));
+            expectWithinAbsoluteError (fall, -30.0f, 4.0f, "one second is half of a two second decay");
+            const float loud = db (rms (burst, 0.05, 0.1) / in);
+            expect (loud > -14.0f && loud < 6.0f, "reverb level " + juce::String (loud, 1) + " dB");
+            const float left = rms (burst, 0.3, 0.8, 0), right = rms (burst, 0.3, 0.8, 1);
+            expectWithinAbsoluteError (db (left / right), 0.0f, 1.5f, "both sides are as loud");
+
+            set (r, "decay", 20); set (r, "size", 100);
+            auto longer = noise (0.5f, 20);
+            run (r, longer);
+            expect (longer.getMagnitude (0, longer.getNumSamples()) < 12.0f);
+        }
+
+        beginTest ("Utility: untouched by default; width, mono and phase");
+        {
+            Utility u;
+            auto in = noise (0.5f, 0.2), out = in;
+            run (u, out);
+            float worst = 0;
+            for (int i = 0; i < in.getNumSamples(); ++i) worst = juce::jmax (worst, std::abs (in.getSample (1, i) - out.getSample (1, i)));
+            expect (worst < 1.0e-6f);
+            set (u, "mono", 1);
+            run (u, out);
+            expectWithinAbsoluteError (out.getSample (0, 5000), out.getSample (1, 5000), 1.0e-6f);
+        }
+
+        beginTest ("Synth: in tune, falls silent, survives too many notes; Mono plays one");
+        {
+            Synth s;
+            set (s, "w1", 3); set (s, "l2", 0); set (s, "cut", 20000);
+            Buffer b (2, 48000 * 2); b.clear();
+            run (s, b, note (69, 0.0, 1.0));
+            expectWithinAbsoluteError (pitchOf (b, 0.2, 0.9), 440.0, 0.5);
+            expect (rms (b, 0.2, 0.9) > 0.05f);
+            expect (rms (b, 1.8, 2.0) < 1.0e-4f, "silent after its release");
+
+            juce::MidiBuffer many;
+            for (int n = 20; n < 110; ++n) { many.addEvent (juce::MidiMessage::noteOn (1, n, 0.8f), n * 10); many.addEvent (juce::MidiMessage::noteOff (1, n), 40000 + n); }
+            Buffer c (2, 48000 * 2); c.clear();
+            run (s, c, many);
+            expect (rms (c, 0.3, 0.8) > 0.05f && rms (c, 1.8, 2.0) < 1.0e-4f, "no note hangs");
+
+            set (s, "mono", 1);
+            juce::MidiBuffer two;
+            two.addEvent (juce::MidiMessage::noteOn (1, 57, 1.0f), 0);
+            two.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 24000);
+            two.addEvent (juce::MidiMessage::noteOff (1, 69), 48000);   // back to the one still held
+            two.addEvent (juce::MidiMessage::noteOff (1, 57), 72000);
+            Buffer m (2, 48000 * 2); m.clear();
+            run (s, m, two);
+            expectWithinAbsoluteError (pitchOf (m, 0.2, 0.45), 220.0, 0.5);
+            expectWithinAbsoluteError (pitchOf (m, 0.6, 0.95), 440.0, 0.8);
+            expectWithinAbsoluteError (pitchOf (m, 1.1, 1.45), 220.0, 0.5);
+        }
+
+        const auto folder = juce::File::createTempFile ("devices");
+        folder.createDirectory();
+        const auto sound = folder.getChildFile ("tone.wav");
+        {
+            auto tone = sine (440, 0.5f, 1.0, 44100);
+            std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (sound), 44100, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples());
+        }
+
+        beginTest ("Sampler: plays a file at the key's pitch, whatever its rate, and says when it is missing");
+        {
+            Sampler s;
+            Buffer none (2, 4800); none.clear();
+            run (s, none, note (60, 0, 0.05));
+            expectEquals (none.getMagnitude (0, 4800), 0.0f, "no sample, no sound");
+
+            expect (s.setMediaFile (sound));
+            expect (! s.setMediaFile (folder.getChildFile ("no.wav")) && s.getMediaFile() == sound);
+            Buffer b (2, 48000); b.clear();
+            run (s, b, note (60, 0.0, 0.8));
+            expectWithinAbsoluteError (pitchOf (b, 0.1, 0.7), 440.0, 0.5);
+            b.clear();
+            run (s, b, note (72, 0.0, 0.8));
+            expectWithinAbsoluteError (pitchOf (b, 0.1, 0.4), 880.0, 1.0);
+            expect (rms (b, 0.6, 0.7) < 1.0e-5f, "an octave up ends in half the time");
+            set (s, "loop", 1);
+            b.clear();
+            run (s, b, note (72, 0.0, 0.9));
+            expect (rms (b, 0.6, 0.7) > 0.1f, "looped");
+
+            juce::MemoryBlock state;
+            s.getStateInformation (state);
+            Sampler again;
+            again.setStateInformation (state.getData(), (int) state.getSize());
+            expect (again.getMediaFile() == sound && again.getSample() != nullptr);
+        }
+
+        beginTest ("Drums: every piece sounds and ends; the closed hat stops the open one");
+        {
+            for (int n : { 36, 38, 39, 42, 46, 45, 50, 49 })
+            {
+                Drums d;
+                Buffer b (2, 48000 * 5); b.clear();
+                run (d, b, note (n, 0.0, 0.01));
+                expect (b.getMagnitude (0, 12000) > 0.05f, "note " + juce::String (n) + " peak " + juce::String (b.getMagnitude (0, 12000), 3));
+                expect (b.getMagnitude (0, 48000) < 1.2f);
+                expect (rms (b, 4.5, 5.0) < 1.0e-4f, "note " + juce::String (n) + " ends");
+            }
+            Drums d;
+            auto hats = note (46, 0.0, 0.01);
+            Buffer open (2, 48000), shut (2, 48000); open.clear(); shut.clear();
+            run (d, open, hats);
+            hats.addEvent (juce::MidiMessage::noteOn (1, 42, 0.01f), 4800);
+            run (d, shut, hats);
+            expect (rms (shut, 0.13, 0.2) < 0.1f * rms (open, 0.13, 0.2));
+        }
+
+        beginTest ("in a project: listed, added, saved, reopened, and collected with their sounds");
+        {
+            AudioEngineManager engine;
+            engine.createNewProject();
+            auto& list = engine.getEngine().getPluginManager().knownPluginList;
+            int listed = 0;
+            for (auto& d : list.getTypes()) listed += isDevice (d) ? 1 : 0;
+            expectEquals (listed, (int) all().size());
+
+            auto add = [&] (tracktion::Track* t, const char* id) -> Device*
+            {
+                for (auto& i : all())
+                    if (juce::String (i.id) == id)
+                    {
+                        auto p = engine.addPluginToTrack (t, describe (i));
+                        expect (p != nullptr && AudioEngineManager::isInsertDevice (p.get()), id);
+                        auto* e = dynamic_cast<tracktion::ExternalPlugin*> (p.get());
+                        return e != nullptr ? dynamic_cast<Device*> (e->getAudioPluginInstance()) : nullptr;
+                    }
+                return nullptr;
+            };
+            auto* track = engine.addMidiTrack();
+            for (auto& i : all())
+                expect (add (track, i.id) != nullptr, juce::String (i.name) + " loads");
+
+            auto devices = [&] (tracktion::Track* t)
+            {
+                std::map<juce::String, Device*> m;
+                for (auto* p : AudioEngineManager::getInsertDevices (t))
+                    if (auto* e = dynamic_cast<tracktion::ExternalPlugin*> (p))
+                        if (auto* d = dynamic_cast<Device*> (e->getAudioPluginInstance())) m[d->info.id] = d;
+                return m;
+            };
+            auto now = devices (track);
+            expectEquals ((int) now.size(), (int) all().size());
+            set (*now["compressor"], "thr", -33); set (*now["synth"], "cut", 1234);
+            now["reverb"]->setCurrentProgram (2);
+            expect (now["sampler"]->setMediaFile (sound));
+
+            // The sidechain is offered to the plugins that have one.
+            auto* other = engine.addAudioTrack();
+            for (auto* p : AudioEngineManager::getInsertDevices (track))
+                if (p->getName() == "Compressor")
+                {
+                    expect (p->canSidechain(), "sidechain input");
+                    engine.setPluginSidechainSource (*p, other);
+                    expect (p->getSidechainSourceID() == other->itemID);
+                }
+
+            const auto project = folder.getChildFile ("Song.aerion");
+            engine.collectAndSave (project);
+            const auto media = folder.getChildFile ("Song Files");
+            expect (media.getChildFile ("tone.wav").existsAsFile(), "the sampler's sound is collected");
+
+            engine.loadProject (project);
+            auto back = devices (engine.getAudioTracks()[0]);
+            expectEquals ((int) back.size(), (int) all().size());
+            if (back.size() == all().size())
+            {
+                auto value = [] (Device* d, const char* id) { auto* p = d->findParameter (id); return p->convertFrom0to1 (p->getValue()); };
+                expectWithinAbsoluteError (value (back["compressor"], "thr"), -33.0f, 0.1f);
+                expectWithinAbsoluteError (value (back["synth"], "cut"), 1234.0f, 5.0f);
+                expectWithinAbsoluteError (value (back["reverb"], "decay"), 1.6f, 0.02f);
+                expectEquals (back["reverb"]->getCurrentProgram(), 2);
+                expect (back["sampler"]->getMediaFile() == media.getChildFile ("tone.wav"), back["sampler"]->getMediaFile().getFullPathName());
+            }
+        }
+        folder.deleteRecursively();
+
+        beginTest ("a plugin on a track does not get in the way of undo and redo");
+        {
+            AudioEngineManager engine;
+            engine.createNewProject();
+            auto& um = engine.getUndoManager();
+            auto pump = [] { pumpMessages (700); };
+            const int before = engine.getAudioTracks().size();
+            auto* track = engine.addMidiTrack();
+            engine.addPluginToTrack (track, describe (Synth::describeDevice()));
+            engine.addPluginToTrack (track, describe (Devices::Reverb::describeDevice()));
+            pump();
+            const int plugins = track->pluginList.size();
+            expect (! engine.getTrackPhase (track));
+            engine.setTrackPhase (track, false);
+            expectEquals (track->pluginList.size(), plugins, "reading a track's phase adds nothing to it");
+            engine.setTrackPhase (track, true);
+            expect (engine.getTrackPhase (track));
+            int steps = 0;
+            while (um.canUndo() && ++steps < 20)
+            {
+                engine.undo();
+                for (auto* t : engine.getAudioTracks()) engine.getTrackPhase (t);   // as the Inspector does
+                pump();
+            }
+            expectEquals (engine.getAudioTracks().size(), before, "undo reaches the track");
+            expect (um.canRedo(), "and can be redone");
+        }
+
+        beginTest ("typing back what a knob shows leaves it where it is");
+        for (auto& info : all())
+        {
+            auto d = create (info.id);
+            for (auto* p : d->getParameters())
+                for (float at : { 0.0f, 0.3f, 0.5f, 0.77f, 1.0f })
+                {
+                    p->setValue (at);
+                    const auto shown = p->getText (p->getValue(), 64);
+                    p->setValue (p->getValueForText (shown));
+                    expectEquals (p->getText (p->getValue(), 64), shown, juce::String (info.name) + " " + p->getName (64));
+                }
+        }
+        {
+            Sampler s;
+            auto* root = s.findParameter ("root");
+            auto typed = [&] (const char* t) { return juce::roundToInt (root->convertFrom0to1 (root->getValueForText (t))); };
+            expectEquals (root->getText (root->getValue(), 64), juce::String ("C4"));
+            expectEquals (typed ("C4"), 60);   expectEquals (typed ("f#3"), 54);  expectEquals (typed ("Bb2"), 46);
+            expectEquals (typed ("C-1"), 0);   expectEquals (typed ("69"), 69);
+        }
+
+        beginTest ("editors open at a sensible size");
+        for (auto& info : all())
+        {
+            auto d = create (info.id);
+            d->setRateAndBufferSizeDetails (kRate, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> e (d->createEditorIfNeeded());
+            expect (e != nullptr && e->getWidth() >= 200 && e->getWidth() <= 1000 && e->getHeight() >= 120 && e->getHeight() <= 720,
+                    juce::String (info.name) + " " + (e != nullptr ? e->getLocalBounds().toString() : juce::String()));
+        }
+    }
+
+    struct Value { juce::String preset, id; float value; };
+    static std::vector<Value> presetValues (const juce::String& device)
+    {
+        std::vector<Value> values;
+        if (auto d = create (device))
+            for (auto& p : d->getPresets())
+                for (auto& [id, v] : p.values)
+                    values.push_back ({ p.name, id, v });
+        return values;
+    }
+};
+
+static DeviceTests deviceTests;

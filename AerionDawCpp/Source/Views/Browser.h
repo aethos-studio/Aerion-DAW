@@ -551,6 +551,8 @@ public:
                     return;
 
                 juce::PluginDescription desc = rowDescs.getReference (i);
+                if (desc.pluginFormatName == "Aerion")
+                    return;   // part of Aerion: nothing to delete
 
                 juce::PopupMenu m;
                 const bool scanning = audioEngine.isScanningPlugins();

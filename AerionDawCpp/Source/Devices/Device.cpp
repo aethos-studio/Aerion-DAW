@@ -1,0 +1,364 @@
+#include "Device.h"
+#include "Effects.h"
+#include "Instruments.h"
+
+namespace Devices
+{
+//==============================================================================
+juce::AudioProcessor::BusesProperties Device::busesFor (const Info& i)
+{
+    const auto stereo = juce::AudioChannelSet::stereo();
+    auto buses = BusesProperties().withOutput ("Output", stereo, true);
+    if (! i.instrument)   buses = buses.withInput ("Input", stereo, true);
+    if (i.sidechain)      buses = buses.withInput ("Sidechain", stereo, true);
+    return buses;
+}
+
+bool Device::isBusesLayoutSupported (const BusesLayout& layout) const
+{
+    const auto stereo = juce::AudioChannelSet::stereo();
+    if (layout.getMainOutputChannelSet() != stereo)
+        return false;
+    if (info.instrument)
+        return true;
+    if (layout.getMainInputChannelSet() != stereo)
+        return false;
+    for (int i = 1; i < layout.inputBuses.size(); ++i)
+        if (auto& set = layout.inputBuses.getReference (i); ! set.isDisabled() && set != stereo)
+            return false;
+    return true;
+}
+
+void Device::fillInPluginDescription (juce::PluginDescription& d) const   { d = describe (info); }
+
+//==============================================================================
+void Device::add (juce::RangedAudioParameter* p)
+{
+    if (sections.empty())
+        section ({});
+    sections.back().parameters.push_back (p);
+    byId[p->paramID] = p;
+    addHostedParameter (std::unique_ptr<HostedParameter> (p));
+}
+
+static juce::String textFor (float v, int unit)
+{
+    auto number = [] (float x, int decimals) { return juce::String (std::abs (x) < 0.5f * std::pow (10.0f, (float) -decimals) ? 0.0f : x, decimals); };
+    switch (unit)
+    {
+        case 1:  return number (v, 1) + " dB";
+        case 2:  return v >= 1000.0f ? number (v / 1000.0f, 2) + " kHz" : number (v, 0) + " Hz";
+        case 3:  return v >= 1000.0f ? number (v / 1000.0f, 2) + " s" : number (v, v < 10.0f ? 1 : 0) + " ms";
+        case 4:  return number (v, 0) + " %";
+        case 5:  return number (v, 0) + " st";
+        case 6:  return number (v, 0) + " ct";
+        case 7:  return number (v, 1) + ":1";
+        case 8:  return number (v, 2) + " s";
+        case 9:  return number (v, 0);
+        case 10: return juce::MidiMessage::getMidiNoteName (juce::roundToInt (v), true, true, 4);   // C4 is middle C, as in the piano roll
+        case 11: return number (v, 2) + " Hz";
+        default: return number (v, 2);
+    }
+}
+
+static float valueFrom (const juce::String& text, int unit)
+{
+    const auto t = text.trim().toLowerCase();
+    const float v = t.getFloatValue();
+    if (unit == 10 && t.isNotEmpty() && juce::CharacterFunctions::isLetter (t[0]))
+    {
+        // A note name: letter, then sharps or flats, then the octave.
+        const int letter = juce::String ("c d ef g a b").indexOfChar (t[0]);
+        if (letter < 0)
+            return 60.0f;
+        int at = 1, shift = 0;
+        for (; t[at] == '#' || t[at] == 'b'; ++at)
+            shift += t[at] == '#' ? 1 : -1;
+        const auto octave = t.substring (at).trim();
+        return (float) juce::jlimit (0, 127, letter + shift + 12 * ((octave.isEmpty() ? 4 : octave.getIntValue()) + 1));
+    }
+    if (unit == 2 && t.contains ("k"))                              return v * 1000.0f;
+    if (unit == 3 && t.endsWith ("s") && ! t.endsWith ("ms"))       return v * 1000.0f;
+    return v;
+}
+
+juce::AudioParameterFloat& Device::knob (const char* id, const char* name, float min, float max, float def, Unit unit, float centre)
+{
+    juce::NormalisableRange<float> range (min, max);
+    if (centre > min && centre < max)
+        range.setSkewForCentre (centre);
+
+    if (unit == Unit::count || unit == Unit::note)
+        range.interval = 1.0f;
+
+    const int u = (int) unit;
+    auto* p = new juce::AudioParameterFloat (juce::ParameterID (id, 1), name, range, def,
+                                             juce::AudioParameterFloatAttributes()
+                                                 .withStringFromValueFunction ([u] (float v, int) { return textFor (v, u); })
+                                                 .withValueFromStringFunction ([u] (const juce::String& t) { return valueFrom (t, u); }));
+    add (p);
+    return *p;
+}
+
+juce::AudioParameterChoice& Device::choice (const char* id, const char* name, juce::StringArray items, int def)
+{
+    auto* p = new juce::AudioParameterChoice (juce::ParameterID (id, 1), name, std::move (items), def);
+    add (p);
+    return *p;
+}
+
+juce::AudioParameterBool& Device::toggle (const char* id, const char* name, bool def)
+{
+    auto* p = new juce::AudioParameterBool (juce::ParameterID (id, 1), name, def);
+    add (p);
+    return *p;
+}
+
+//==============================================================================
+void Device::setCurrentProgram (int index)
+{
+    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+        return;
+
+    program = index;
+    std::map<juce::String, float> values;
+    if (index > 0)
+        for (auto& [id, value] : presets[(size_t) index - 1].values)
+            values[id] = value;
+
+    for (auto& [id, p] : byId)
+    {
+        const auto v = values.find (id);
+        p->setValueNotifyingHost (v != values.end() ? p->convertTo0to1 (v->second) : p->getDefaultValue());
+    }
+}
+
+const juce::String Device::getProgramName (int index)
+{
+    if (index == 0)
+        return "Default";
+    return juce::isPositiveAndBelow (index, getNumPrograms()) ? juce::String (presets[(size_t) index - 1].name) : juce::String();
+}
+
+void Device::getStateInformation (juce::MemoryBlock& block)
+{
+    juce::XmlElement xml ("AERIONDEVICE");
+    xml.setAttribute ("id", info.id);
+    xml.setAttribute ("program", program);
+    for (auto& [id, p] : byId)
+        xml.setAttribute ("p_" + id, (double) p->convertFrom0to1 (p->getValue()));
+    saveExtra (xml);
+    copyXmlToBinary (xml, block);
+}
+
+void Device::setStateInformation (const void* data, int size)
+{
+    const auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr || ! xml->hasTagName ("AERIONDEVICE") || xml->getStringAttribute ("id") != info.id)
+        return;
+
+    program = juce::jlimit (0, getNumPrograms() - 1, xml->getIntAttribute ("program"));
+    for (auto& [id, p] : byId)
+    {
+        // A setting added in a later version keeps its default. Whatever is
+        // in the file is kept within the range.
+        const double v = xml->getDoubleAttribute ("p_" + id, p->convertFrom0to1 (p->getDefaultValue()));
+        p->setValueNotifyingHost (std::isfinite (v) ? juce::jlimit (0.0f, 1.0f, p->convertTo0to1 ((float) v)) : p->getDefaultValue());
+    }
+    loadExtra (*xml);
+}
+
+void Device::readPlayHead()
+{
+    songBpm = 120.0; songPpq = 0.0; songPlaying = false;
+    if (auto* head = getPlayHead())
+        if (const auto pos = head->getPosition())
+        {
+            songBpm     = juce::jlimit (20.0, 999.0, pos->getBpm().orFallback (120.0));
+            songPpq     = pos->getPpqPosition().orFallback (0.0);
+            songPlaying = pos->getIsPlaying();
+        }
+}
+
+void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    const juce::ScopedNoDenormals noDenormals;
+    const int total = buffer.getNumSamples();
+    if (buffer.getNumChannels() < 2 || total <= 0)
+        return;
+
+    readPlayHead();
+    if (info.instrument)
+        buffer.clear();   // before asking for pointers: JUCE remembers a cleared buffer as silent
+    auto* l = buffer.getWritePointer (0);
+    auto* r = buffer.getWritePointer (1);
+    static constexpr float silence[kRun] = {};
+    const bool side = info.sidechain && buffer.getNumChannels() >= 4;
+    const auto* sl = side ? buffer.getReadPointer (2) : nullptr;
+    const auto* sr = side ? buffer.getReadPointer (3) : nullptr;
+
+    auto event = midi.cbegin();
+    for (int at = 0; at < total;)
+    {
+        int n = juce::jmin (kRun, total - at);
+        if (info.instrument)
+        {
+            for (; event != midi.cend() && (*event).samplePosition <= at; ++event)
+                handleMidi ((*event).getMessage());
+            if (event != midi.cend())
+                n = juce::jmin (n, (*event).samplePosition - at);
+        }
+
+        process (l + at, r + at, side ? sl + at : silence, side ? sr + at : silence, n);
+        at += n;
+        songPpq += n * songBpm / (60.0 * rate);
+    }
+
+    for (; info.instrument && event != midi.cend(); ++event)   // at or past the end
+        handleMidi ((*event).getMessage());
+
+    // One bad sample would stay in every filter and delay after it.
+    for (auto* channel : { l, r })
+        for (int i = 0; i < total; ++i)
+            if (! std::isfinite (channel[i]))
+            {
+                buffer.clear();
+                clear();
+                return;
+            }
+
+    int pos = scopePos.load (std::memory_order_relaxed);
+    for (int i = 0; i < total; ++i)
+    {
+        scope[(size_t) pos].store (0.5f * (l[i] + r[i]), std::memory_order_relaxed);
+        pos = (pos + 1) & (kScopeSize - 1);
+    }
+    scopePos.store (pos, std::memory_order_release);
+}
+
+//==============================================================================
+static const struct { const char* name; double beats; } kSync[] = {
+    { "1/32", 0.125 }, { "1/16T", 1.0 / 6.0 }, { "1/16", 0.25 }, { "1/16D", 0.375 }, { "1/8T", 1.0 / 3.0 }, { "1/8", 0.5 },
+    { "1/8D", 0.75 },  { "1/4T", 2.0 / 3.0 },  { "1/4", 1.0 },   { "1/4D", 1.5 },    { "1/2", 2.0 },         { "1 bar", 4.0 }
+};
+
+juce::StringArray syncNames()
+{
+    juce::StringArray names;
+    for (auto& s : kSync) names.add (s.name);
+    return names;
+}
+
+double syncBeats (int index)   { return kSync[juce::jlimit (0, (int) std::size (kSync) - 1, index)].beats; }
+
+//==============================================================================
+namespace
+{
+    struct Entry { Device::Info info; std::unique_ptr<Device> (*make)(); };
+
+    template <typename T> Entry entry()   { return { T::describeDevice(), [] () -> std::unique_ptr<Device> { return std::make_unique<T>(); } }; }
+
+    const std::vector<Entry>& entries()
+    {
+        static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
+                                               entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>() };
+        return list;
+    }
+
+    /** Offers the devices to JUCE and Tracktion as if they were a plugin format. */
+    class DeviceFormat final : public juce::AudioPluginFormat
+    {
+    public:
+        juce::String getName() const override                                     { return kFormatName; }
+        void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>& found, const juce::String& id) override
+        {
+            for (auto& i : all())
+                if (describe (i).fileOrIdentifier == id)
+                    found.add (new juce::PluginDescription (describe (i)));
+        }
+        bool fileMightContainThisPluginType (const juce::String& id) override     { return id.startsWith ("aerion:"); }
+        juce::String getNameOfPluginFromIdentifier (const juce::String& id) override
+        {
+            for (auto& i : all())
+                if (describe (i).fileOrIdentifier == id)
+                    return i.name;
+            return id;
+        }
+        bool pluginNeedsRescanning (const juce::PluginDescription&) override      { return false; }
+        bool doesPluginStillExist (const juce::PluginDescription& d) override     { return getNameOfPluginFromIdentifier (d.fileOrIdentifier) != d.fileOrIdentifier; }
+        bool canScanForPlugins() const override                                   { return false; }
+        bool isTrivialToScan() const override                                     { return true; }
+        juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override   { return {}; }
+        juce::FileSearchPath getDefaultLocationsToSearch() override               { return {}; }
+        bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override   { return false; }
+
+    private:
+        void createPluginInstance (const juce::PluginDescription& d, double sampleRate, int blockSize, PluginCreationCallback done) override
+        {
+            if (auto device = create (d.fileOrIdentifier.fromFirstOccurrenceOf ("aerion:", false, false)))
+            {
+                device->setRateAndBufferSizeDetails (sampleRate, blockSize);
+                done (std::move (device), {});
+            }
+            else
+            {
+                done (nullptr, "This version of Aerion does not have the plugin " + d.name.quoted());
+            }
+        }
+    };
+}
+
+const std::vector<Device::Info>& all()
+{
+    static const std::vector<Device::Info> infos = []
+    {
+        std::vector<Device::Info> v;
+        for (auto& e : entries()) v.push_back (e.info);
+        return v;
+    }();
+    return infos;
+}
+
+std::unique_ptr<Device> create (const juce::String& id)
+{
+    for (auto& e : entries())
+        if (id == e.info.id)
+            return e.make();
+    return {};
+}
+
+juce::PluginDescription describe (const Device::Info& i)
+{
+    juce::PluginDescription d;
+    d.name = d.descriptiveName = i.name;
+    d.pluginFormatName  = kFormatName;
+    d.manufacturerName  = "Aerion";
+    d.category          = i.category;
+    d.version           = "1";
+    d.fileOrIdentifier  = juce::String ("aerion:") + i.id;
+    d.uniqueId = d.deprecatedUid = d.fileOrIdentifier.hashCode();
+    d.isInstrument      = i.instrument;
+    d.numInputChannels  = i.instrument ? 0 : i.sidechain ? 4 : 2;
+    d.numOutputChannels = 2;
+    return d;
+}
+
+void registerFormat (juce::AudioPluginFormatManager& formats)
+{
+    for (auto* f : formats.getFormats())
+        if (f->getName() == kFormatName)
+            return;
+    formats.addFormat (new DeviceFormat());
+}
+
+void addTo (juce::KnownPluginList& list)
+{
+    // Out with ones from another version, then in with the present ones.
+    for (auto& d : list.getTypes())
+        if (isDevice (d) && create (d.fileOrIdentifier.fromFirstOccurrenceOf ("aerion:", false, false)) == nullptr)
+            list.removeType (d);
+    for (auto& i : all())
+        list.addType (describe (i));
+}
+}

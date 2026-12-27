@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../Devices/Device.h"
 #include "../UIComponents.h"
 #include "../Views/ConvertToMidiDialog.h"
 #include "../UI/GraphicsEngine.h"
@@ -686,6 +687,66 @@ namespace
     };
 }
 
+static int runDeviceBenchmark (const juce::File& dir)
+{
+    dir.createDirectory();
+    MetalLookAndFeel laf;
+    juce::LookAndFeel::setDefaultLookAndFeel (&laf);
+
+    for (auto& info : Devices::all())
+    {
+        constexpr double rate = 48000.0;
+        constexpr int block = 128, blocks = 48000 * 8 / block;
+        auto d = Devices::create (info.id);
+        if (juce::String (info.id) == "synth")
+            d->setCurrentProgram (4);   // seven voices a note: the heaviest preset
+        if (d->usesMediaFile())
+        {
+            const auto file = dir.getChildFile ("tone.wav");
+            juce::AudioBuffer<float> tone (2, 48000 * 4);
+            for (int i = 0; i < tone.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    tone.setSample (c, i, 0.6f * std::exp ((float) i / -60000.0f) * std::sin ((float) i * 0.03f) * (1.0f + 0.3f * std::sin ((float) i * 0.0004f)));
+            file.deleteFile();
+            std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (file), rate, 2, 16, {}, 0));
+            w->writeFromAudioSampleBuffer (tone, 0, tone.getNumSamples());
+            w.reset();
+            d->setMediaFile (file);
+        }
+
+        d->setRateAndBufferSizeDetails (rate, block);
+        d->prepareToPlay (rate, block);
+        juce::Random random (1);
+        juce::AudioBuffer<float> b (juce::jmax (d->getTotalNumInputChannels(), 2), block);
+        double busy = 0, worst = 0;
+        for (int i = 0; i < blocks; ++i)
+        {
+            for (int c = 0; c < b.getNumChannels(); ++c)
+                for (int n = 0; n < block; ++n)
+                    b.setSample (c, n, 0.4f * (2.0f * random.nextFloat() - 1.0f));
+            juce::MidiBuffer midi;
+            if (info.instrument && i % 375 == 0)
+                for (int k = 0; k < 8; ++k)
+                    midi.addEvent (juce::MidiMessage::noteOn (1, juce::String (info.id) == "drums" ? 36 + k * 2 : 48 + k * 3, 0.8f), 0);
+            const auto start = juce::Time::getHighResolutionTicks();
+            d->processBlock (b, midi);
+            const double seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start);
+            busy += seconds; worst = juce::jmax (worst, seconds);
+        }
+        const double length = block / rate;
+        std::cout << juce::String (info.name).paddedRight (' ', 20) << juce::String (100.0 * busy / (blocks * length), 2).paddedLeft (' ', 7)
+                  << " %   longest block " << juce::String (100.0 * worst / length, 1) << " %" << std::endl;
+
+        if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
+        {
+            pumpMessages (500);
+            writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + ".png"));
+        }
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    return 0;
+}
+
 int main (int argc, char* argv[])
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -702,6 +763,11 @@ int main (int argc, char* argv[])
 
     if (args.contains ("--audio"))
         return BenchBaseline::finish (args, runAudioBenchmark (args));
+
+    // --devices=<folder>: Aerion's own plugins, a picture of each and the share
+    // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
+    if (auto folder = stringArg (args, "--devices"); folder.isNotEmpty())
+        return runDeviceBenchmark (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 
     // --show-window: Audio > Local AI Models as a real window on the desktop
     // for a few seconds, to look at (or capture) its frame as Windows draws it.
