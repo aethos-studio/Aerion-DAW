@@ -774,6 +774,45 @@ if (AERION_BUILD_TESTS)
     endif()
 endif()
 
+# --- Pitch and time rendering spike (Milestone 8, step 2) --------------------------
+# Compares SoundTouch, Rubber Band and Aerion's own renderer, and writes a blind
+# listening set. A tool to run and read, not a test. Off by default: Rubber Band
+# (GPL v2 or later) is only downloaded for it and is not part of Aerion.
+option(AERION_BUILD_PITCH_SPIKE "Build the AerionPitchSpike comparison tool" OFF)
+
+if (AERION_BUILD_PITCH_SPIKE)
+    FetchContent_Declare(
+        rubberband
+        GIT_REPOSITORY https://github.com/breakfastquay/rubberband.git
+        GIT_TAG        1d95888bec3ae0a17c0c4af791810d5a63f6bc35   # v4.0.0
+    )
+    FetchContent_MakeAvailable(rubberband)   # no CMakeLists.txt of its own: download only
+
+    set(_aerion_soundtouch "${tracktion_engine_SOURCE_DIR}/modules/tracktion_engine/3rd_party/soundtouch")
+    file(GLOB _aerion_soundtouch_sources "${_aerion_soundtouch}/source/SoundTouch/*.cpp")
+
+    juce_add_console_app(AerionPitchSpike PRODUCT_NAME "AerionPitchSpike")
+    juce_generate_juce_header(AerionPitchSpike)
+    target_sources(AerionPitchSpike PRIVATE
+        Source/Tests/PitchSpike.cpp
+        "${rubberband_SOURCE_DIR}/single/RubberBandSingle.cpp"
+        ${_aerion_soundtouch_sources}
+    )
+    target_include_directories(AerionPitchSpike PRIVATE "${rubberband_SOURCE_DIR}" "${_aerion_soundtouch}/include")
+    target_link_libraries(AerionPitchSpike PRIVATE
+        juce::juce_core
+        juce::juce_audio_basics
+        juce::juce_audio_formats
+        juce::juce_dsp
+    )
+    if (APPLE)
+        target_link_libraries(AerionPitchSpike PRIVATE "-framework Accelerate")
+    endif()
+    target_compile_features(AerionPitchSpike PRIVATE cxx_std_20)
+    target_compile_options(AerionPitchSpike PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/fp:fast,-ffast-math>)
+    target_compile_definitions(AerionPitchSpike PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 _USE_MATH_DEFINES NOMINMAX)
+endif()
+
 # --- Packaging ----------------------------------------------------------------
 # Shared CPack metadata for both NSIS (Windows) and DragNDrop (macOS). The
 # version is AERION_PACKAGE_VERSION, set at the top of this file.
