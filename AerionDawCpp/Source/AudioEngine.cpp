@@ -142,6 +142,16 @@ namespace
     class AerionEngineBehaviour : public te::EngineBehaviour
     {
     public:
+        /** Tracktion stops at 16 plugins a track and 4 on the master, counting
+            the hidden fader and meter, and drops the rest without a word. */
+        te::EditLimits getEditLimits() override
+        {
+            te::EditLimits limits;
+            limits.maxPluginsOnTrack = 64;
+            limits.maxNumMasterPlugins = 64;
+            return limits;
+        }
+
         PluginFaultMonitor pluginFaults;
 
         void processExternalPluginBlock (te::ExternalPlugin& plugin, juce::AudioPluginInstance& instance,
@@ -200,6 +210,14 @@ namespace
         return static_cast<AerionEngineBehaviour&> (e.getEngineBehaviour()).pluginFaults;
     }
 
+    // A window's keys and pads must sound before the song was ever played: until
+    // then a new project has no audio running.
+    void startAudioFor (te::Plugin& plugin)
+    {
+        if (! plugin.edit.isRendering())
+            plugin.edit.getTransport().ensureContextAllocated();
+    }
+
     // Hosts a tracktion plugin's AudioProcessorEditor inside a JUCE DocumentWindow.
     // Without this, te::UIBehaviour::createPluginWindow returns nothing and
     // showWindowExplicitly() is a silent no-op.
@@ -221,6 +239,7 @@ namespace
                         editor = std::make_unique<juce::GenericAudioProcessorEditor> (*pi);
 
                     addAndMakeVisible (*editor);
+                    startAudioFor (plugin);
                 }
             }
             resizeToFitEditor (true);
@@ -275,6 +294,7 @@ namespace
             setEditor (nullptr);
             if (auto e = plugin.createEditor())
                 setEditor (std::move (e));
+            startAudioFor (plugin);
         }
 
         void setEditor (std::unique_ptr<te::Plugin::EditorComponent> newEd)
@@ -5608,36 +5628,36 @@ juce::StringArray AudioEngineManager::collectAndSave (const juce::File& projectF
         }
     }
 
-    // The sounds in Aerion's own sampler.
+    // The sounds in Aerion's own plugins: samples, drum pads, a cabinet.
     std::map<juce::String, juce::File> copiedSamples;
     for (auto* plugin : te::getAllPlugins (*edit, true))
     {
         auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
         auto* device = external != nullptr ? dynamic_cast<Devices::Device*> (external->getAudioPluginInstance()) : nullptr;
-        if (device == nullptr || device->getMediaFile() == juce::File())
-            continue;
-
-        const auto source = device->getMediaFile();
-        if (! source.existsAsFile())
+        for (int slot = 0; device != nullptr && slot < device->getNumMediaSlots(); ++slot)
         {
-            skipped.addIfNotAlreadyThere (source.getFullPathName());
-            continue;
-        }
-        if (source.getParentDirectory() == mediaFolder)
-            continue;
-
-        auto& copy = copiedSamples[source.getFullPathName()];
-        if (copy == juce::File())
-        {
-            const auto target = mediaFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
-            if (! source.copyFileTo (target))
+            const auto source = device->getMediaFile (slot);
+            if (source == juce::File() || source.getParentDirectory() == mediaFolder)
+                continue;
+            if (! source.existsAsFile())
             {
                 skipped.addIfNotAlreadyThere (source.getFullPathName());
                 continue;
             }
-            copy = target;
+
+            auto& copy = copiedSamples[source.getFullPathName()];
+            if (copy == juce::File())
+            {
+                const auto target = mediaFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+                if (! source.copyFileTo (target))
+                {
+                    skipped.addIfNotAlreadyThere (source.getFullPathName());
+                    continue;
+                }
+                copy = target;
+            }
+            device->setMediaFile (copy, slot);
         }
-        device->setMediaFile (copy);
     }
 
     // Save the project with updated paths
@@ -6067,6 +6087,8 @@ tracktion::Plugin::Ptr AudioEngineManager::addPluginToTrack (te::Track* track, c
     {
         auto* fader = firstFaderPlugin (*track);
         track->pluginList.insertPlugin (p, fader != nullptr ? track->pluginList.indexOf (fader) : track->pluginList.size(), nullptr);
+        if (track->pluginList.indexOf (p.get()) < 0)
+            return {};   // the track is full
         fixPluginOrder (track);   // the EQ and sends, if this is an instrument
         p->setEnabled (true);
         p->setProcessingEnabled (true);

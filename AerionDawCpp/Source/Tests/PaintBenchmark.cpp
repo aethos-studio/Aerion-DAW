@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../Devices/Device.h"
+#include "../Devices/Help.h"
 #include "../UIComponents.h"
 #include "../Views/ConvertToMidiDialog.h"
 #include "../UI/GraphicsEngine.h"
@@ -687,7 +688,68 @@ namespace
     };
 }
 
-static int runDeviceBenchmark (const juce::File& dir)
+/** The user manual's chapter on Aerion's own plugins, from the same text as the
+    help in their windows, with the pictures just taken. */
+static juce::String pluginChapter (const juce::File& pictures)
+{
+    auto esc = [] (const juce::String& s) { return s.replace ("&", "&amp;").replace ("<", "&lt;").replace (">", "&gt;"); };
+    juce::String h, index;
+    for (auto& info : Devices::all())
+        index << (index.isEmpty() ? "" : " &middot; ") << "<a href=\"#plugin-" << info.id << "\">" << info.name << "</a>";
+    h << "  <p>Jump to: " << index << "</p>\n";
+
+    for (auto& info : Devices::all())
+    {
+        auto& help = Devices::helpFor (info.id);
+        h << "\n  <h3 id=\"plugin-" << info.id << "\">" << info.name << "</h3>\n  <p>" << esc (help.what) << "</p>\n";
+        juce::MemoryOutputStream jpeg;
+        juce::JPEGImageFormat format;
+        format.setQuality (0.85f);
+        const auto image = juce::ImageFileFormat::loadFrom (pictures.getChildFile (juce::String (info.id) + ".png"));
+        if (image.isValid() && format.writeImageToStream (image.convertedToFormat (juce::Image::RGB), jpeg))
+            h << "  <figure class=\"plugin-shot\"><img alt=\"The " << info.name << " window\" width=\"" << image.getWidth() << "\" height=\"" << image.getHeight()
+              << "\" src=\"data:image/jpeg;base64," << juce::Base64::toBase64 (jpeg.getData(), jpeg.getDataSize()) << "\"></figure>\n";
+        h << "  <ol>\n";
+        for (auto* s : help.steps) h << "    <li>" << esc (s) << "</li>\n";
+        h << "  </ol>\n";
+        if (! help.recipes.empty())
+        {
+            h << "  <p><strong>Try this</strong></p>\n  <ul>\n";
+            for (auto& r : help.recipes) h << "    <li><strong>" << esc (r.title) << ":</strong> " << esc (r.text) << "</li>\n";
+            h << "  </ul>\n";
+        }
+        h << "  <div class=\"table-wrap\"><table>\n    <thead><tr><th>Control</th><th>What it does</th></tr></thead>\n    <tbody>\n";
+        auto d = Devices::create (info.id);
+        for (auto& c : help.controls)
+        {
+            const juce::String id (c.title);
+            juce::String name;
+            for (auto* p : d->getParameters())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && name.isEmpty())
+                {
+                    if (r->paramID == id) name = r->getName (64);
+                    else if (id.startsWith ("*") && r->paramID.endsWith (id.substring (1)) && Devices::helpFor (info.id, r->paramID) == c.text)
+                        name = r->getName (64).fromLastOccurrenceOf (" ", false, false);   // "Kick Level" stands for every Level
+                }
+            jassert (name.isNotEmpty());
+            h << "      <tr><td>" << esc (name) << "</td><td class=\"wrap\">" << esc (c.text) << "</td></tr>\n";
+        }
+        h << "    </tbody>\n  </table></div>\n";
+    }
+    return h;
+}
+
+/** Puts the chapter between its two marks in the manual. */
+static bool updateManual (const juce::File& manual, const juce::File& pictures)
+{
+    const juce::String from ("<!-- plugins: written by AerionBench -->"), to ("<!-- plugins: end -->");
+    const auto text = manual.loadFileAsString();
+    if (! text.contains (from) || ! text.contains (to)) { std::cerr << "no place for the plugins in " << manual.getFullPathName() << std::endl; return false; }
+    const auto chapter = pluginChapter (pictures).replace ("\n", "\r\n");
+    return manual.replaceWithText (text.upToFirstOccurrenceOf (from, true, false) + "\r\n" + chapter + "  " + text.fromFirstOccurrenceOf (to, true, false), false, false, nullptr);
+}
+
+static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual)
 {
     dir.createDirectory();
     MetalLookAndFeel laf;
@@ -700,7 +762,7 @@ static int runDeviceBenchmark (const juce::File& dir)
         auto d = Devices::create (info.id);
         if (juce::String (info.id) == "synth")
             d->setCurrentProgram (4);   // seven voices a note: the heaviest preset
-        if (d->usesMediaFile())
+        if (juce::String (info.id) == "sampler")
         {
             const auto file = dir.getChildFile ("tone.wav");
             juce::AudioBuffer<float> tone (2, 48000 * 4);
@@ -739,12 +801,27 @@ static int runDeviceBenchmark (const juce::File& dir)
 
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
         {
-            pumpMessages (500);
+            pumpMessages (300);
+            for (int i = 0; i < 20; ++i)   // some sound for the pictures to show
+            {
+                for (int k = 0; k < 40; ++k)
+                {
+                    for (int c = 0; c < b.getNumChannels(); ++c)
+                        for (int n = 0; n < block; ++n)
+                            b.setSample (c, n, 0.5f * std::exp (-0.02f * (float) (k % 40)) * (2.0f * random.nextFloat() - 1.0f) * (i % 4 == 0 ? 1.0f : 0.3f));
+                    juce::MidiBuffer none;
+                    d->processBlock (b, none);
+                }
+            }
+            pumpMessages (100);
             writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + ".png"));
         }
+        d->showsEverything = true;
+        if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
+            writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + "-more.png"));
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
-    return 0;
+    return manual.isEmpty() || updateManual (juce::File::getCurrentWorkingDirectory().getChildFile (manual), dir) ? 0 : 1;
 }
 
 int main (int argc, char* argv[])
@@ -766,8 +843,9 @@ int main (int argc, char* argv[])
 
     // --devices=<folder>: Aerion's own plugins, a picture of each and the share
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
+    // --manual=<file> also writes their chapter into the user manual.
     if (auto folder = stringArg (args, "--devices"); folder.isNotEmpty())
-        return runDeviceBenchmark (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
+        return runDeviceBenchmark (juce::File::getCurrentWorkingDirectory().getChildFile (folder), stringArg (args, "--manual"));
 
     // --show-window: Audio > Local AI Models as a real window on the desktop
     // for a few seconds, to look at (or capture) its frame as Windows draws it.

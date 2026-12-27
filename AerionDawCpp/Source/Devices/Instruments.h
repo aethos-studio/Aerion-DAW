@@ -155,6 +155,11 @@ public:
             { "Warm Pad",     { { "uni", 3 }, { "det", 18 }, { "l2", 80 }, { "cut", 1400 }, { "env", 20 }, { "fa", 900 }, { "fs", 60 }, { "aa", 700 }, { "as", 90 }, { "ar", 1500 }, { "lc", 12 }, { "lr", 0.3f }, { "gain", -8 } } },
             { "Pluck",        { { "w1", 1 }, { "cut", 700 }, { "env", 60 }, { "fd", 180 }, { "fs", 0 }, { "ad", 350 }, { "as", 0 }, { "ar", 250 } } },
             { "Soft Keys",    { { "w1", 2 }, { "w2", 3 }, { "p2", 12 }, { "l2", 35 }, { "cut", 3000 }, { "ad", 1600 }, { "as", 25 }, { "ar", 350 } } },
+            { "Rock Organ",   { { "w1", 3 }, { "w2", 3 }, { "p2", 12 }, { "l2", 80 }, { "sub", 60 }, { "cut", 9000 }, { "env", 0 }, { "as", 100 }, { "ar", 60 }, { "lp", 6 }, { "lr", 6 }, { "gain", -8 } } },
+            { "Dark Strings", { { "uni", 5 }, { "det", 14 }, { "p2", -12 }, { "l2", 60 }, { "cut", 1900 }, { "env", 12 }, { "aa", 260 }, { "as", 95 }, { "ar", 900 }, { "gain", -9 } } },
+            { "Horror Choir", { { "w1", 2 }, { "uni", 5 }, { "det", 26 }, { "p2", 7 }, { "l2", 25 }, { "noise", 10 }, { "ft", 2 }, { "cut", 1100 }, { "res", 20 }, { "env", 0 }, { "aa", 500 }, { "as", 100 }, { "ar", 1800 }, { "lp", 9 }, { "lr", 4.5f } } },
+            { "Breakdown Sub Drop", { { "w1", 3 }, { "l2", 0 }, { "sub", 90 }, { "cut", 260 }, { "env", 0 }, { "ad", 3500 }, { "as", 0 }, { "ar", 900 }, { "gain", -2 } } },
+            { "Bass Under Guitars", { { "w1", 0 }, { "w2", 1 }, { "p2", -12 }, { "l2", 70 }, { "cut", 950 }, { "res", 10 }, { "env", 25 }, { "fd", 250 }, { "as", 90 }, { "ar", 90 }, { "mono", 1 }, { "gain", -5 } } },
             { "Lead",         { { "w1", 1 }, { "l2", 70 }, { "uni", 2 }, { "det", 10 }, { "cut", 5000 }, { "res", 25 }, { "lp", 12 }, { "mono", 1 }, { "gl", 70 } } } };
     }
     double getTailLengthSeconds() const override   { return 0.002 * ar->get() + 0.05; }
@@ -324,18 +329,108 @@ private:
 };
 
 //==============================================================================
+struct Sample : juce::ReferenceCountedObject
+{
+    using Ptr = juce::ReferenceCountedObjectPtr<Sample>;
+    juce::AudioBuffer<float> audio;   // stereo, two spare samples at the end
+    int length = 0;
+    double rate = 44100;
+
+    /** Null if the file cannot be read. */
+    static Ptr read (const juce::File& f, double maxSeconds)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (f.existsAsFile() ? formats.createReaderFor (f) : nullptr);
+        if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+            return {};
+
+        Ptr s = new Sample();
+        s->rate = reader->sampleRate;
+        s->length = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * maxSeconds));
+        s->audio.setSize (2, s->length + 2);
+        s->audio.clear();
+        reader->read (&s->audio, 0, s->length, 0, true, true);
+        if (reader->numChannels == 1)
+            s->audio.copyFrom (1, 0, s->audio, 0, 0, s->length);
+        return s;
+    }
+
+    static float hermite (const float* d, int i, int length, float t) noexcept
+    {
+        const float y0 = d[juce::jmax (0, i - 1)], y1 = d[i], y2 = d[juce::jmin (length, i + 1)], y3 = d[juce::jmin (length, i + 2)];
+        const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+        return ((c3 * t + c2) * t + c1) * t + y1;
+    }
+};
+
+/** A sound the user loads while the audio runs. */
+struct SampleSlot
+{
+    juce::File file;
+    Sample::Ptr loaded;    // message thread
+    Sample::Ptr playing;   // audio thread
+
+    /** Message thread. An empty file empties the slot. The sound playing now
+        stays until the new one is ready. */
+    bool load (const juce::File& f, double maxSeconds)
+    {
+        Sample::Ptr s;
+        if (f != juce::File() && (s = Sample::read (f, maxSeconds)) == nullptr)
+            return false;
+        file = f;
+        use (s);
+        return true;
+    }
+
+    /** From a project: a file that is gone is kept by name and shown as missing. */
+    void restore (const juce::String& path, double maxSeconds)
+    {
+        if (path == file.getFullPathName() && (loaded != nullptr || path.isEmpty()))
+            return;
+        const auto f = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+        if (! load (f, maxSeconds)) { file = f; use (nullptr); }
+    }
+
+    /** Audio thread: true when a new sound has just come in. */
+    bool takeNew()
+    {
+        const juce::SpinLock::ScopedTryLockType lock (swap);
+        if (! lock.isLocked() || ! changed) return false;
+        playing = next;   // `retired` still holds the old one
+        changed = false;
+        return true;
+    }
+
+private:
+    void use (Sample::Ptr s)
+    {
+        // The audio thread must never free a sample: ones it may still hold
+        // are kept here until nobody else does.
+        if (s != nullptr) retired.add (s);
+        loaded = s;
+        {
+            const juce::SpinLock::ScopedLockType lock (swap);
+            std::swap (next, s);
+            changed = true;
+        }
+        s = nullptr;
+        for (int i = retired.size(); --i >= 0;)
+            if (retired.getObjectPointer (i)->getReferenceCount() == 1)
+                retired.remove (i);
+    }
+
+    Sample::Ptr next;
+    juce::ReferenceCountedArray<Sample> retired;
+    juce::SpinLock swap;
+    bool changed = false;
+};
+
+//==============================================================================
 class Sampler final : public Device
 {
 public:
     static Info describeDevice()   { return { "sampler", "Sampler", "Sampler", "Drop in any sound and play it on the keys", true }; }
-
-    struct Sample : juce::ReferenceCountedObject
-    {
-        using Ptr = juce::ReferenceCountedObjectPtr<Sample>;
-        juce::AudioBuffer<float> audio;   // stereo, two spare samples at the end
-        int length = 0;
-        double rate = 44100;
-    };
 
     Sampler() : Device (describeDevice())
     {
@@ -354,39 +449,21 @@ public:
         section ("Output");
         cutoff  = &knob ("cut", "Cutoff", 40, 20000, 20000, Unit::Hz, 1500);
         gain    = &knob ("gain", "Gain", -36, 12, -3, Unit::dB);
-        presets = { { "One Shot", { { "shot", 1 } } }, { "Looped Pad", { { "loop", 1 }, { "a", 400 }, { "r", 1200 } } } };
+        presets = { { "One Shot", { { "shot", 1 } } }, { "Breakdown Drop (reversed)", { { "shot", 1 }, { "rev", 1 } } }, { "Looped Pad", { { "loop", 1 }, { "a", 400 }, { "r", 1200 } } } };
     }
     double getTailLengthSeconds() const override   { return 0.002 * release->get() + 0.05; }
 
-    bool usesMediaFile() const override        { return true; }
-    juce::File getMediaFile() const override   { return file; }
-
-    /** Loads a sound (message thread). The one playing now stays until it is ready. */
-    bool setMediaFile (const juce::File& f) override
+    int getNumMediaSlots() const override               { return 1; }
+    juce::File getMediaFile (int = 0) const override    { return slot.file; }
+    bool setMediaFile (const juce::File& f, int = 0) override
     {
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        std::unique_ptr<juce::AudioFormatReader> reader (f.existsAsFile() ? formats.createReaderFor (f) : nullptr);
-        if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
-            return false;
-
-        Sample::Ptr s = new Sample();
-        s->rate = reader->sampleRate;
-        s->length = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (reader->sampleRate * kMaxSeconds));
-        s->audio.setSize (2, s->length + 2);
-        s->audio.clear();
-        reader->read (&s->audio, 0, s->length, 0, true, true);
-        if (reader->numChannels == 1)
-            s->audio.copyFrom (1, 0, s->audio, 0, 0, s->length);
-
-        file = f;
-        use (s);
+        if (f == juce::File() || ! slot.load (f, kMaxSeconds)) return false;
         updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
         return true;
     }
 
     /** What is loaded now, for the waveform (message thread). */
-    Sample::Ptr getSample() const              { return loaded; }
+    Sample::Ptr getSample() const              { return slot.loaded; }
     static constexpr double kMaxSeconds = 600;
 
     /** The parts of the sample that play, 0 to 1. */
@@ -405,39 +482,11 @@ private:
         Svf filter[2];
     };
 
-    void use (Sample::Ptr s)
-    {
-        // The audio thread must never free a sample: ones it may still hold
-        // are kept here until nobody else does.
-        if (s != nullptr) retired.add (s);
-        loaded = s;
-        {
-            const juce::SpinLock::ScopedLockType lock (swap);
-            std::swap (next, s);
-            changed = true;
-        }
-        s = nullptr;
-        for (int i = retired.size(); --i >= 0;)
-            if (retired.getObjectPointer (i)->getReferenceCount() == 1)
-                retired.remove (i);
-    }
-
     void saveExtra (juce::XmlElement& xml) const override
     {
-        if (file != juce::File())
-            xml.setAttribute ("file", file.getFullPathName());
+        if (slot.file != juce::File()) xml.setAttribute ("file", slot.file.getFullPathName());
     }
-    void loadExtra (const juce::XmlElement& xml) override
-    {
-        const auto path = xml.getStringAttribute ("file");
-        if (path == file.getFullPathName() && loaded != nullptr)
-            return;
-        if (path.isEmpty() || ! juce::File::isAbsolutePath (path) || ! setMediaFile (juce::File (path)))
-        {
-            file = juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();   // shown as missing
-            use (nullptr);
-        }
-    }
+    void loadExtra (const juce::XmlElement& xml) override   { slot.restore (xml.getStringAttribute ("file"), kMaxSeconds); }
 
     void clear() override
     {
@@ -453,7 +502,7 @@ private:
         voices.handle (m, [this] (Voice& v, bool)
         {
             const auto [a, b] = getRange();
-            v.position = playing == nullptr ? 0.0 : (double) (reverse->get() ? b : a) * (playing->length - 1);
+            v.position = slot.playing == nullptr ? 0.0 : (double) (reverse->get() ? b : a) * (slot.playing->length - 1);
             v.amp.value = 0;
             v.filter[0].reset(); v.filter[1].reset();
         });
@@ -461,26 +510,15 @@ private:
 
     void takeNew()
     {
-        const juce::SpinLock::ScopedTryLockType lock (swap);
-        if (lock.isLocked() && changed)
-        {
-            playing = next;   // `retired` still holds the old one
-            changed = false;
+        if (slot.takeNew())
             for (auto& v : voices.list) { v.amp.stop(); v.held = false; }
-        }
-    }
-
-    static float hermite (const float* d, int i, int length, float t) noexcept
-    {
-        const float y0 = d[juce::jmax (0, i - 1)], y1 = d[i], y2 = d[juce::jmin (length, i + 1)], y3 = d[juce::jmin (length, i + 2)];
-        const float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
-        return ((c3 * t + c2) * t + c1) * t + y1;
     }
 
     void process (float* l, float* r, const float*, const float*, int n) override
     {
         takeNew();
         glide (level, dbToGain (gain->get()), n);
+        const auto* playing = slot.playing.get();
         if (playing == nullptr) return;
 
         const auto rates = Envelope::rates (attack->get(), decay->get(), sustain->get() * 0.01f, release->get(), rate);
@@ -507,7 +545,7 @@ private:
                 }
                 const int at = (int) v.position;
                 const float t = (float) (v.position - at);
-                float x = hermite (dl, at, playing->length, t), y = hermite (dr, at, playing->length, t);
+                float x = Sample::hermite (dl, at, playing->length, t), y = Sample::hermite (dr, at, playing->length, t);
                 if (filtered) { x = v.filter[0].process (x, c); y = v.filter[1].process (y, c); }
                 float g = loud * v.amp.next (rates);
                 if (! round)
@@ -522,44 +560,50 @@ private:
 
     juce::AudioParameterFloat *root, *tune, *start, *finish, *attack, *decay, *sustain, *release, *cutoff, *gain;
     juce::AudioParameterBool *loop, *oneShot, *reverse;
-    juce::File file;
-    Sample::Ptr loaded, next, playing;
-    juce::ReferenceCountedArray<Sample> retired;
-    juce::SpinLock swap;
-    bool changed = false;
+    SampleSlot slot;
     Voices<Voice, 24> voices;
     float level = 1;
 };
 
 //==============================================================================
-/** Synthesised drums on the General MIDI notes. */
+/** Drums on the General MIDI notes: modelled kits, or your own sounds on the pads. */
 class Drums final : public Device
 {
 public:
-    static Info describeDevice()   { return { "drums", "Drums", "Drums", "Eight drum sounds, ready to play", true }; }
+    static Info describeDevice()   { return { "drums", "Drums", "Drums", "Rock, metal and electronic kits; drop your own sounds on the pads", true }; }
 
-    enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, numPieces };
+    enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china, numPieces };
+    enum Kit { rock, metal, electronic };
+    static constexpr const char* kNames[numPieces] = { "Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Crash", "Ride", "China" };
+    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52 };
 
     Drums() : Device (describeDevice())
     {
-        static const char* names[] = { "Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Crash" };
-        static const float decays[] = { 380, 190, 180, 45, 320, 340, 260, 1400 };
+        section ("Kit");
+        kit  = &choice ("kit", "Kit", { "Rock", "Metal", "Electronic" }, 0);
+        room = &knob ("room", "Room", 0, 100, 25, Unit::percent);
         for (int i = 0; i < numPieces; ++i)
         {
-            const juce::String id ("d" + juce::String (i)), name (names[i]);
+            const juce::String id ("d" + juce::String (i)), name (kNames[i]);
             section (name);
-            level[i] = &knob ((id + "l").toRawUTF8(), (name + " Level").toRawUTF8(), -36, 6, i == crash ? -8.0f : i >= closedHat && i <= openHat ? -6.0f : 0.0f, Unit::dB, -8);
+            level[i] = &knob ((id + "l").toRawUTF8(), (name + " Level").toRawUTF8(), -36, 6, i >= crash ? -8.0f : i >= closedHat && i <= openHat ? -6.0f : 0.0f, Unit::dB, -8);
             tune[i]  = &knob ((id + "t").toRawUTF8(), (name + " Tune").toRawUTF8(), -12, 12, 0, Unit::semitones);
-            decay[i] = &knob ((id + "d").toRawUTF8(), (name + " Decay").toRawUTF8(), 15, 4000, decays[i], Unit::ms, 350);
+            decay[i] = &knob ((id + "d").toRawUTF8(), (name + " Length").toRawUTF8(), 10, 400, 100, Unit::percent, 100);
         }
         section ("Output");
         drive = &knob ("drive", "Drive", 0, 24, 3, Unit::dB);
         gain  = &knob ("gain", "Gain", -36, 12, -3, Unit::dB);
-        presets = { { "Long 808", { { "d0d", 1800 }, { "d0t", -3 }, { "d1d", 150 }, { "drive", 8 } } },
-                    { "Tight House", { { "d0d", 260 }, { "d0t", 1 }, { "d3d", 35 }, { "d4d", 220 }, { "drive", 5 } } },
-                    { "Lo-Fi", { { "d0t", -2 }, { "d1t", -4 }, { "d2t", -3 }, { "d3t", -5 }, { "d4t", -5 }, { "drive", 14 }, { "gain", -8 } } } };
+        presets = { { "Arena Rock",  { { "room", 60 }, { "d0d", 130 }, { "d1d", 140 }, { "d1t", -1 }, { "d5d", 130 }, { "d6d", 130 }, { "drive", 4 } } },
+                    { "Dry Garage",  { { "room", 8 }, { "d1t", 2 }, { "d1d", 70 }, { "d0d", 70 }, { "drive", 8 } } },
+                    { "Metal",       { { "kit", 1 }, { "room", 22 }, { "drive", 5 } } },
+                    { "Metalcore",   { { "kit", 1 }, { "room", 30 }, { "d1t", 2 }, { "d1d", 120 }, { "d0d", 80 }, { "d9l", -5 }, { "drive", 8 }, { "gain", -4 } } },
+                    { "Blast Beats", { { "kit", 1 }, { "room", 12 }, { "d0d", 55 }, { "d0t", 1 }, { "d1d", 65 }, { "d1t", 3 }, { "drive", 6 } } },
+                    { "Sludge / Doom", { { "kit", 0 }, { "room", 55 }, { "d0t", -3 }, { "d0d", 160 }, { "d1t", -4 }, { "d1d", 150 }, { "d5t", -4 }, { "d6t", -4 }, { "drive", 12 }, { "gain", -6 } } },
+                    { "Electronic",  { { "kit", 2 }, { "room", 0 } } },
+                    { "Long 808",    { { "kit", 2 }, { "room", 0 }, { "d0d", 400 }, { "d0t", -3 }, { "d1d", 80 }, { "drive", 8 } } },
+                    { "Tight House", { { "kit", 2 }, { "room", 0 }, { "d0d", 70 }, { "d0t", 1 }, { "d3d", 80 }, { "d4d", 70 }, { "drive", 5 } } } };
     }
-    double getTailLengthSeconds() const override   { return 4.0; }
+    double getTailLengthSeconds() const override   { return 5.0; }
 
     static int pieceFor (int note)
     {
@@ -572,15 +616,52 @@ public:
             case 46: return openHat;
             case 41: case 43: case 45: return lowTom;
             case 47: case 48: case 50: return highTom;
-            case 49: case 51: case 52: case 53: case 55: case 57: case 59: return crash;
+            case 49: case 55: case 57: return crash;
+            case 51: case 53: case 59: return ride;
+            case 52: return china;
             default: return -1;
         }
     }
 
-private:
-    struct Hit { bool on = false; float velocity = 0, t = 0, phase = 0, phase2 = 0, choke = 1, metal[6] {}; bool choked = false; Svf a, b; };
+    int getNumMediaSlots() const override                { return numPieces; }
+    juce::File getMediaFile (int s = 0) const override   { return juce::isPositiveAndBelow (s, (int) numPieces) ? slots[(size_t) s].file : juce::File(); }
+    /** An empty file gives the pad its own sound back. */
+    bool setMediaFile (const juce::File& f, int s = 0) override
+    {
+        if (! juce::isPositiveAndBelow (s, (int) numPieces) || ! slots[(size_t) s].load (f, 20.0)) return false;
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+        return true;
+    }
+    bool isMissing (int s) const   { return slots[(size_t) s].file != juce::File() && slots[(size_t) s].loaded == nullptr; }
 
-    void clear() override   { for (auto& h : hits) h = {}; source = {}; push = dbToGain (drive->get()); out = dbToGain (gain->get()); }
+private:
+    struct Hit
+    {
+        bool on = false, choked = false;
+        float velocity = 0, t = 0, choke = 1, phase[6] {};
+        double position = 0;
+        Svf a, b, c;
+    };
+
+    void saveExtra (juce::XmlElement& xml) const override
+    {
+        for (int i = 0; i < numPieces; ++i)
+            if (slots[(size_t) i].file != juce::File()) xml.setAttribute ("file" + juce::String (i), slots[(size_t) i].file.getFullPathName());
+    }
+    void loadExtra (const juce::XmlElement& xml) override
+    {
+        for (int i = 0; i < numPieces; ++i) slots[(size_t) i].restore (xml.getStringAttribute ("file" + juce::String (i)), 20.0);
+    }
+
+    static constexpr float kRoomMs[4] = { 23.1f, 31.7f, 39.3f, 47.9f };
+    void prepare() override   { for (auto& r : echoes) r.prepare ((int) (0.06 * rate)); }
+    void clear() override
+    {
+        for (auto& h : hits) h = {};
+        for (auto& r : echoes) r.clear();
+        for (auto& d : dull) d = 0;
+        source = {}; push = dbToGain (drive->get()); out = dbToGain (gain->get()); wet = room->get() * 0.01f;
+    }
 
     void handleMidi (const juce::MidiMessage& m) override
     {
@@ -588,86 +669,92 @@ private:
         if (! m.isNoteOn()) return;   // drums ring out
         const int p = pieceFor (m.getNoteNumber());
         if (p < 0) return;
+        slots[(size_t) p].takeNew();   // or process() would find it and stop this hit
         if (p == closedHat) hits[openHat].choked = true;
         auto& h = hits[(size_t) p];
         h = {};
         h.on = true; h.velocity = m.getFloatVelocity();
     }
 
+    static float sine (float x) noexcept   { return std::sin (x * juce::MathConstants<float>::twoPi); }
+
     void process (float* l, float* r, const float*, const float*, int n) override
     {
-        static constexpr float kMetal[6] = { 263.0f, 400.0f, 421.0f, 474.0f, 587.0f, 845.0f };
-        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.25f, 0.25f, -0.35f, 0.35f, -0.4f };
-        static constexpr float kPi2 = juce::MathConstants<float>::twoPi;
+        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, 0.45f, -0.25f, -0.5f, 0.55f, 0.65f };
+        // Seconds to -40 dB for each kit at 100 % length.
+        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f },
+                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f },
+                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f } };
         glide (push, dbToGain (drive->get()), n);
         glide (out, dbToGain (gain->get()), n);
+        glide (wet, room->get() * 0.01f, n);
+        const int style = kit->getIndex();
         const float dt = 1.0f / (float) rate, fade = onePole (4.0f, rate);
-        float a[kRun] {}, b[kRun] {};
+        float a[kRun] {}, b[kRun] {}, send[kRun] {};
 
         for (int p = 0; p < numPieces; ++p)
         {
+            auto& slot = slots[(size_t) p];
             auto& h = hits[(size_t) p];
+            if (slot.takeNew()) h.on = false;
             if (! h.on) continue;
-            const float ratio = std::pow (2.0f, tune[p]->get() / 12.0f), tau = decay[p]->get() * 0.001f / 4.6f;   // time to -40 dB
+
+            const float ratio = std::pow (2.0f, tune[p]->get() / 12.0f), length = decay[p]->get() * 0.01f;
             const float loud = dbToGain (level[p]->get()) * h.velocity * h.velocity;
             const float gl = loud * std::sqrt (0.5f * (1.0f - kPan[p])) * 1.414f, gr = loud * std::sqrt (0.5f * (1.0f + kPan[p])) * 1.414f;
+            const float tau = kLength[style][p] * length / 4.6f;
 
-            Svf::Coefficients c1, c2;
-            if (p == snare)                             { c1 = Svf::Coefficients::make (Svf::Type::highPass, rate, 1400.0 * ratio, 0.7); }
-            else if (p == clap)                         { c1 = Svf::Coefficients::make (Svf::Type::bandPass, rate, 1300.0 * ratio, 1.3); }
-            else if (p >= closedHat && p != lowTom && p != highTom)
+            if (auto* s = slot.playing.get())   // the user's own sound
             {
-                c1 = Svf::Coefficients::make (Svf::Type::highPass, rate, (p == crash ? 3800.0 : 7000.0) * ratio, 0.8);
-                c2 = Svf::Coefficients::make (Svf::Type::bandPass, rate, (p == crash ? 6500.0 : 10000.0) * ratio, 0.7);
+                const double step = s->rate / rate * ratio;
+                const float* dl = s->audio.getReadPointer (0);
+                const float* dr = s->audio.getReadPointer (1);
+                const float shorter = length >= 0.995f ? 0.0f : 4.6f / (length * (float) (s->length / s->rate));
+                for (int i = 0; i < n && h.on; ++i)
+                {
+                    if (h.position >= s->length - 1) { h.on = false; break; }
+                    const int at = (int) h.position;
+                    const float t = (float) (h.position - at);
+                    if (h.choked) h.choke -= fade * h.choke;
+                    const float g = loud * h.choke * std::exp (-h.t * shorter);
+                    const float x = Sample::hermite (dl, at, s->length, t) * g, y = Sample::hermite (dr, at, s->length, t) * g;
+                    a[i] += x; b[i] += y; send[i] += 0.5f * (x + y);
+                    h.position += step; h.t += dt;
+                    if (h.choke < 1.0e-3f) h.on = false;
+                }
+                continue;
             }
 
-            auto sine = [&] (float& phase, float hz) { phase += hz * dt; phase -= std::floor (phase); return std::sin (phase * kPi2); };
-
+            Svf::Coefficients c1, c2, c3;
+            design (style, p, ratio, c1, c2, c3);
             for (int i = 0; i < n; ++i)
             {
-                const float t = h.t, env = std::exp (-t / tau);
-                float x = 0;
-                switch (p)
-                {
-                    case kick:
-                        x = sine (h.phase, ratio * (48.0f + 110.0f * std::exp (-t * 38.0f) + 260.0f * std::exp (-t * 190.0f))) * env
-                            + 0.25f * source.next() * std::exp (-t * 900.0f);
-                        break;
-                    case snare:
-                        x = 0.6f * (sine (h.phase, ratio * (185.0f + 60.0f * std::exp (-t * 60.0f))) + 0.5f * sine (h.phase2, ratio * 330.0f)) * std::exp (-t / (tau * 0.55f))
-                            + 0.75f * h.a.process (source.next(), c1) * env;
-                        break;
-                    case clap:
-                    {
-                        // Three quick claps, then the room.
-                        const float burst = t < 0.030f ? std::exp (-std::fmod (t, 0.010f) * 260.0f) : 0.75f * std::exp (-(t - 0.030f) / tau);
-                        x = 2.0f * h.a.process (source.next(), c1) * burst;
-                        break;
-                    }
-                    case lowTom: case highTom:
-                        x = sine (h.phase, ratio * (p == lowTom ? 92.0f : 150.0f) * (1.0f + 0.7f * std::exp (-t * 28.0f))) * env
-                            + 0.08f * source.next() * std::exp (-t * 120.0f);
-                        break;
-                    default:
-                    {
-                        float metal = 0;
-                        for (int k = 0; k < 6; ++k)
-                        {
-                            h.metal[k] += kMetal[k] * ratio * (p == crash ? 1.31f : 1.0f) * dt; h.metal[k] -= std::floor (h.metal[k]);
-                            metal += h.metal[k] < 0.5f ? 0.16f : -0.16f;
-                        }
-                        const float noisy = source.next() * (p == crash ? 0.8f : 0.35f);
-                        x = 1.3f * h.b.process (h.a.process (metal + noisy, c1), c2) * env;
-                        break;
-                    }
-                }
+                float x = style == electronic ? electronicHit (p, h, ratio, tau, dt, c1, c2) : acousticHit (style == metal, p, h, ratio, tau, dt, c1, c2, c3);
                 if (h.choked) h.choke -= fade * h.choke;
-                x *= h.choke * juce::jmin (1.0f, t * 4000.0f);
+                x *= h.choke * juce::jmin (1.0f, h.t * 5000.0f);
                 a[i] += x * gl; b[i] += x * gr;
+                send[i] += x * loud * (p == kick ? 0.35f : p >= closedHat && p != lowTom && p != highTom ? 0.5f : 1.0f);
                 h.t += dt;
             }
-            if (h.t > 0.05f && (std::exp (-h.t / tau) < 1.0e-4f || h.choke < 1.0e-3f))
+            if (h.t > 0.05f && (std::exp (-h.t / tau) < 3.0e-5f || h.choke < 1.0e-3f))
                 h.on = false;
+        }
+
+        // The room: four echoes that feed each other, darker each time round.
+        float feed = 0.62f;
+        for (int i = 0; i < n; ++i)
+        {
+            float e[4];
+            for (int k = 0; k < 4; ++k)
+            {
+                e[k] = echoes[k].read (kRoomMs[k] * 0.001f * (float) rate);
+                dull[k] += 0.45f * (e[k] - dull[k]);
+                e[k] = dull[k];
+            }
+            const float sum = 0.5f * (e[0] + e[1] + e[2] + e[3]);
+            for (int k = 0; k < 4; ++k) echoes[k].push (send[i] + feed * (sum - e[k]));
+            a[i] += wet * 0.8f * (e[0] - e[2]);
+            b[i] += wet * 0.8f * (e[1] - e[3]);
         }
 
         // Drive rounds the loud parts off and leaves the level of quiet ones.
@@ -678,9 +765,148 @@ private:
         }
     }
 
-    juce::AudioParameterFloat *level[numPieces], *tune[numPieces], *decay[numPieces], *drive, *gain;
+    void design (int style, int p, float ratio, Svf::Coefficients& c1, Svf::Coefficients& c2, Svf::Coefficients& c3) const
+    {
+        using T = Svf::Type;
+        auto make = [this, ratio] (T t, double f, double q) { return Svf::Coefficients::make (t, rate, f * ratio, q); };
+        if (style == electronic)
+        {
+            if (p == snare)       c1 = make (T::highPass, 1400, 0.7);
+            else if (p == clap)   c1 = make (T::bandPass, 1300, 1.3);
+            else if (p != kick && p != lowTom && p != highTom)
+            {
+                c1 = make (T::highPass, p >= crash ? 3800 : 7000, 0.8);
+                c2 = make (T::bandPass, p >= crash ? 6500 : 10000, 0.7);
+            }
+            return;
+        }
+        const bool heavy = style == metal;
+        switch (p)
+        {
+            case kick:       c1 = make (T::bandPass, heavy ? 4600 : 2600, 0.9); break;
+            case snare:      c1 = make (T::highPass, heavy ? 2200 : 1700, 0.7); c2 = make (T::bandPass, heavy ? 5200 : 4200, 0.6); c3 = make (T::bandPass, 1100, 0.7); break;
+            case clap:       c1 = make (T::bandPass, 1300, 1.3); break;
+            case lowTom:
+            case highTom:    c1 = make (T::bandPass, heavy ? 3400 : 2200, 0.8); break;
+            case closedHat:
+            case openHat:    c1 = make (T::highPass, 5200, 0.7); c2 = make (T::bandPass, 8600, 0.8); c3 = make (T::bandPass, 3600, 2.0); break;
+            case ride:       c1 = make (T::highPass, 4200, 0.7); c2 = make (T::bandPass, 7200, 0.7); c3 = make (T::bandPass, 3100, 3.0); break;
+            case china:      c1 = make (T::highPass, 1300, 0.7); c2 = make (T::bandPass, 3600, 0.6); c3 = make (T::bandPass, 1700, 2.0); break;
+            default:         c1 = make (T::highPass, 2400, 0.7); c2 = make (T::bandPass, 5600, 0.5); c3 = make (T::bandPass, 3000, 1.5); break;
+        }
+    }
+
+    /** Skins ring at several pitches that are not harmonics, high ones shorter;
+        sticks and snare wires are short, filtered noise. */
+    float acousticHit (bool heavy, int p, Hit& h, float ratio, float tau, float dt,
+                       const Svf::Coefficients& c1, const Svf::Coefficients& c2, const Svf::Coefficients& c3) noexcept
+    {
+        static constexpr float kSkin[5] = { 1.0f, 1.593f, 2.136f, 2.296f, 2.653f };
+        const float t = h.t, env = std::exp (-t / tau), white = source.next();
+        auto partial = [&] (int k, float hz) { h.phase[k] += hz * ratio * dt; h.phase[k] -= std::floor (h.phase[k]); return sine (h.phase[k]); };
+        const float hard = 0.4f + 0.6f * h.velocity;   // hit harder, it is also brighter
+
+        switch (p)
+        {
+            case kick:
+            {
+                const float body = partial (0, (heavy ? 56.0f : 54.0f) * (1.0f + (heavy ? 1.6f : 1.1f) * std::exp (-t * 55.0f)));
+                const float shell = partial (1, 104.0f) * std::exp (-t / (tau * 0.35f));
+                const float beater = h.a.process (white, c1) * std::exp (-t * (heavy ? 260.0f : 190.0f));
+                const float knock = partial (2, (heavy ? 3400.0f : 1500.0f)) * std::exp (-t * 420.0f);
+                return 1.05f * body * env + 0.28f * shell + hard * ((heavy ? 2.4f : 1.3f) * beater + (heavy ? 0.5f : 0.25f) * knock);
+            }
+            case snare:
+            {
+                const float f = (heavy ? 214.0f : 186.0f) * (1.0f + 0.25f * std::exp (-t * 90.0f));
+                float skin = 0;
+                for (int k = 0; k < 5; ++k)
+                    skin += partial (k, f * kSkin[k]) * (k == 0 ? 0.55f : 0.24f) * std::exp (-t * (1.0f + 0.9f * (float) k) / (tau * 0.42f));
+                const float wires = (0.55f * h.a.process (white, c1) + 0.9f * h.b.process (white, c2)) * (0.75f * env + 0.5f * std::exp (-t * 45.0f));
+                const float crack = h.c.process (white, c3) * std::exp (-t * 210.0f);
+                return 0.95f * skin + 0.8f * wires + hard * 1.6f * crack;
+            }
+            case clap:
+            {
+                const float burst = t < 0.030f ? std::exp (-std::fmod (t, 0.010f) * 260.0f) : 0.75f * std::exp (-(t - 0.030f) / tau);
+                return 2.0f * h.a.process (white, c1) * burst;
+            }
+            case lowTom: case highTom:
+            {
+                const float f = (p == lowTom ? 88.0f : 142.0f) * (1.0f + 0.22f * std::exp (-t * 22.0f));
+                float skin = 0;
+                for (int k = 0; k < 4; ++k)
+                    skin += partial (k, f * kSkin[k]) * (k == 0 ? 0.85f : 0.26f) * std::exp (-t * (1.0f + 1.4f * (float) k) / tau);
+                return skin + hard * (heavy ? 1.3f : 0.8f) * h.a.process (white, c1) * std::exp (-t * 170.0f);
+            }
+            default:
+            {
+                // Metal: a cloud of clashing tones, shimmer that fades first
+                // and a body that stays.
+                static constexpr float kPlate[6] = { 317.0f, 469.0f, 623.0f, 817.0f, 1103.0f, 1499.0f };
+                const float size = p == crash ? 0.93f : p == china ? 0.71f : p == ride ? 1.22f : 1.45f;
+                float plate = 0;
+                for (int k = 0; k < 6; ++k)
+                {
+                    h.phase[k] += kPlate[k] * size * ratio * dt * (1.0f + 0.35f * plate); h.phase[k] -= std::floor (h.phase[k]);
+                    plate += h.phase[k] < 0.5f ? 0.17f : -0.17f;
+                }
+                const float rough = plate * (0.55f + 0.9f * white) + 0.45f * white;
+                const float shimmer = h.a.process (rough, c1) * std::exp (-t * 2.2f / tau);
+                const float wash = h.b.process (rough, c2) * env;
+                const float ring = h.c.process (plate, c3) * std::exp (-t * 1.3f / tau);
+                const float strike = white * std::exp (-t * 320.0f) * hard;
+                if (p == ride)  return 0.35f * shimmer + 0.45f * wash + 1.5f * ring + 0.35f * strike;
+                if (p == china) return 0.55f * shimmer + 1.5f * wash + 0.8f * ring + 0.4f * strike;
+                if (p == crash) return 0.7f * shimmer + 1.25f * wash + 0.45f * ring + 0.3f * strike;
+                return 0.9f * shimmer + 1.2f * wash + 0.35f * ring + 0.25f * strike;
+            }
+        }
+    }
+
+    float electronicHit (int p, Hit& h, float ratio, float tau, float dt, const Svf::Coefficients& c1, const Svf::Coefficients& c2) noexcept
+    {
+        static constexpr float kMetal[6] = { 263.0f, 400.0f, 421.0f, 474.0f, 587.0f, 845.0f };
+        const float t = h.t, env = std::exp (-t / tau);
+        auto tone = [&] (int k, float hz) { h.phase[k] += hz * dt; h.phase[k] -= std::floor (h.phase[k]); return sine (h.phase[k]); };
+        switch (p)
+        {
+            case kick:
+                return tone (0, ratio * (48.0f + 110.0f * std::exp (-t * 38.0f) + 260.0f * std::exp (-t * 190.0f))) * env
+                       + 0.25f * source.next() * std::exp (-t * 900.0f);
+            case snare:
+                return 0.6f * (tone (0, ratio * (185.0f + 60.0f * std::exp (-t * 60.0f))) + 0.5f * tone (1, ratio * 330.0f)) * std::exp (-t / (tau * 0.55f))
+                       + 0.75f * h.a.process (source.next(), c1) * env;
+            case clap:
+            {
+                // Three quick claps, then the room.
+                const float burst = t < 0.030f ? std::exp (-std::fmod (t, 0.010f) * 260.0f) : 0.75f * std::exp (-(t - 0.030f) / tau);
+                return 2.0f * h.a.process (source.next(), c1) * burst;
+            }
+            case lowTom: case highTom:
+                return tone (0, ratio * (p == lowTom ? 92.0f : 150.0f) * (1.0f + 0.7f * std::exp (-t * 28.0f))) * env
+                       + 0.08f * source.next() * std::exp (-t * 120.0f);
+            default:
+            {
+                float plate = 0;
+                for (int k = 0; k < 6; ++k)
+                {
+                    h.phase[k] += kMetal[k] * ratio * (p >= crash ? 1.31f : 1.0f) * dt; h.phase[k] -= std::floor (h.phase[k]);
+                    plate += h.phase[k] < 0.5f ? 0.16f : -0.16f;
+                }
+                const float noisy = source.next() * (p >= crash ? 0.8f : 0.35f);
+                return 1.3f * h.b.process (h.a.process (plate + noisy, c1), c2) * env;
+            }
+        }
+    }
+
+    juce::AudioParameterChoice* kit;
+    juce::AudioParameterFloat *level[numPieces], *tune[numPieces], *decay[numPieces], *drive, *gain, *room;
     std::array<Hit, numPieces> hits;
+    std::array<SampleSlot, numPieces> slots;
+    DelayLine echoes[4];
+    float dull[4] {};
     Noise source;
-    float push = 1, out = 1;
+    float push = 1, out = 1, wet = 0;
 };
 }

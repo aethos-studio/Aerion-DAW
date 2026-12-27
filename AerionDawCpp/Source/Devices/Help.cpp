@@ -1,0 +1,172 @@
+#include "Help.h"
+
+namespace Devices
+{
+static const std::map<juce::String, Help>& pages()
+{
+    static const std::map<juce::String, Help> all {
+    { "eq", {
+        "Makes parts of a sound louder or quieter: less rumble, more bite, room for the singer. The moving shape behind the curve is the sound itself.",
+        { "Play the track and drag a numbered point. Up is louder, down is quieter; left is bass, right is treble.",
+          "To find something ugly, lift a point high, move it sideways until the problem jumps out, then pull it down there.",
+          "Turn the mouse wheel over a point to make it wider or narrower. Double-click a point to undo it.",
+          "Points 1 and 7 cut everything below or above them. Drag one to switch it on." },
+        { { "Heavy guitars", "Cut below 80 to 100 Hz so the bass guitar and kick have room, and above 10 kHz to lose fizz. If it sounds boxy, cut a little around 300 to 500 Hz." },
+          { "Metal kick", "Lift around 60 Hz for weight, cut deeply around 350 to 400 Hz, and lift 4 to 6 kHz for the click." },
+          { "Vocals over a loud band", "Cut below 100 Hz and lift 3 to 5 kHz a little. Cutting the same area a little on the guitars often works better." } },
+        { { "*_on", "Switches this cut on or off." }, { "*_f", "Where the point works: low numbers are bass, high numbers are treble." },
+          { "*_g", "How much louder or quieter this area gets." }, { "*_q", "How narrow the change is. High numbers touch only a small area." },
+          { "*_s", "How steeply the cut falls. 24 dB removes more." }, { "out", "The level after the EQ. Use it to compare fairly, at the same loudness." } } } },
+
+    { "compressor", {
+        "Turns loud moments down so the whole part sits at a steady level. It can also add punch.",
+        { "Play the loudest part and drag the white line down until the yellow at the top shows 3 to 6 dB.",
+          "Drag the curve on the right for how strongly loud parts are held back.",
+          "Turn up Makeup until it is as loud as before, then switch the plugin off and on to compare." },
+        { { "Screams and rock vocals", "Fast Attack (1 to 3 ms), Ratio of 6:1 or more. Try two compressors in a row, each doing about half." },
+          { "Snare that cracks", "Slower Attack (15 to 30 ms) lets the hit through before the rest is turned down." },
+          { "Bass guitar", "Ratio 4:1 to 6:1 and 5 to 8 dB of reduction keeps every note equally loud under the guitars." },
+          { "Bass that steps aside for the kick", "Choose the kick as sidechain source on the plugin, switch Sidechain on, and lower the line." } },
+        { { "thr", "Sound louder than this is turned down." }, { "ratio", "How strongly. At 4:1, a sound 4 dB over the line comes out 1 dB over it." },
+          { "knee", "How gradually it starts around the line. High is smoother, 0 is abrupt." }, { "att", "How quickly it reacts. Slower lets the first hit through, which adds punch." },
+          { "rel", "How quickly it lets go. Too fast can sound rough, too slow makes everything quieter." }, { "det", "Peak follows single hits; RMS follows loudness, which is gentler." },
+          { "scf", "Ignores bass below this when deciding what is loud, so a kick does not pull everything down." }, { "sc", "Listen to another track instead of this one. Choose the track in the plugin's sidechain menu." },
+          { "gain", "Brings the level back up afterwards." }, { "mix", "Blends the untouched sound back in. Lower values keep the life in drums." } } } },
+
+    { "gate", {
+        "Silences a track when nobody is playing: amp hiss between riffs, cymbals leaking into a tom microphone.",
+        { "Play a part with a gap in it.", "Drag the white line up until the noise in the gap disappears, but the notes still start cleanly.",
+          "If note ends are cut off, raise Release or lower the line a little." },
+        { { "Tight metal riffs", "Put the Gate before the amp, with Attack below 1 ms and Release of 30 to 60 ms. The Guitar Amp also has a gate built in." },
+          { "Toms", "Hold of about 100 ms and Release of 200 ms, so each tom rings and the cymbals stay out." } },
+        { { "thr", "Quieter than this is silenced." }, { "range", "How far down it is turned. Small values sound more natural than full silence." }, { "att", "How fast it opens. Fast keeps the pick or stick attack." },
+          { "hold", "How long it stays open at least." }, { "rel", "How slowly it closes." }, { "sc", "Open and close with another track instead of this one." } } } },
+
+    { "deesser", {
+        "Turns down harsh S and T sounds in a voice, only while they happen. Also good on harsh cymbals.",
+        { "Loop a line with sharp S sounds.", "Drag the point to where the picture jumps up on each S, usually between 5 and 8 kHz.",
+          "Lower it until the S sounds are tamed. If the singer starts to lisp, go back up or lower Range.", "Listen plays only the part it works on." },
+        { { "Screams", "Screams are harsh lower down: try 3 to 5 kHz." }, { "Harsh cymbals", "Around 4 kHz with a Range of 5 to 8 dB." } },
+        { { "f", "It works on everything above this." }, { "thr", "How loud an S must be before it is turned down. Lower catches more." }, { "range", "The most it may turn down." }, { "listen", "Hear only the part it works on. Switch it off again afterwards." } } } },
+
+    { "limiter", {
+        "Makes a mix louder without ever going over a level you choose. Goes last, usually on the Master.",
+        { "Put it last on the Master and leave the Ceiling at -1 dB.", "Drag up from the bottom of the picture until the song is loud enough.", "If drums lose their punch or it sounds crushed, go back a little." },
+        { { "Rock", "3 to 5 dB of reduction in the loudest chorus is a normal amount." }, { "Metal", "Often more, with Release near 50 ms. Control the snare and kick on their own tracks first, so the limiter has less to do." } },
+        { { "in", "How much louder the sound is made before it is limited." }, { "ceil", "The highest level that comes out. -1 dB is safe for streaming." }, { "rel", "How quickly it recovers after a peak. Faster is louder, slower is cleaner." } } } },
+
+    { "saturator", {
+        "Adds warmth, edge or full distortion by bending the wave, as overloaded tape, tubes or circuits do.",
+        { "Choose a character at the top.", "Drag the wave up until you hear it, then turn Output down to the level you had before.", "Use Mix to blend the clean sound back in." },
+        { { "Bass guitar in a metal mix", "Tube, a lot of Drive and a Mix near 50 %. The clean half keeps the low end, the dirty half is heard between the guitars." },
+          { "Snare and drum bus", "Hard Clip with a few dB of Drive removes peaks without a limiter's pumping." }, { "Vocals", "Tube with a Mix of 20 to 40 % helps a voice cut through loud guitars." } },
+        { { "type", "Tape is smooth, Tube is uneven and warm, Soft Clip is firm, Hard Clip is harsh, Fold is wild." }, { "drive", "How hard the sound is pushed into the distortion." },
+          { "tone", "Darker to the left, brighter to the right, for the distorted sound only." }, { "out", "Level of the distorted sound." }, { "mix", "How much is distorted and how much stays clean." } } } },
+
+    { "delay", {
+        "Repeats the sound as echoes, in time with the song if you like.",
+        { "Drag the first echo sideways to set the time and up for more repeats.", "Set how loud the echoes are with Mix.", "Switch Sync off for a free time in milliseconds." },
+        { { "Guitar solo", "1/4 with 3 or 4 repeats, High Cut around 4 kHz and some Duck, so the echoes come up between phrases." },
+          { "Post-rock guitars", "1/8D with Ping Pong and a lot of Feedback, followed by a Reverb." }, { "Slapback vocals or guitar", "Sync off, 80 to 120 ms, almost no Feedback." } },
+        { { "sync", "Keeps the echoes in time with the song." }, { "note", "The time between echoes as a note length. D is dotted, T is a triplet." }, { "time", "The time between echoes when Sync is off." },
+          { "fb", "How much of each echo is repeated. High values go on for a long time." }, { "pp", "Echoes jump between left and right." }, { "lc", "Takes bass out of the echoes, so they do not get muddy." },
+          { "hc", "Takes treble out of the echoes, so they sit further back." }, { "mod", "Makes the pitch waver, like an old tape machine." }, { "duck", "Turns the echoes down while you play and up when you stop." }, { "mix", "How loud the echoes are against the direct sound." } } } },
+
+    { "reverb", {
+        "Puts a sound in a room, from a small booth to an endless hall.",
+        { "Drag the point sideways for how long the sound rings on, and up for a bigger room.", "Turn Mix up until you notice it, then down a little.", "To share one reverb between tracks, put it on a bus with Mix at 100 % and use sends." },
+        { { "Big rock snare", "Decay 1.5 to 2 s, Low Cut at 300 Hz, so the kick stays dry." }, { "Fast metal", "Keep it short, under 1 s, or leave it off the guitars: long tails blur fast playing." },
+          { "Vocals", "20 to 40 ms of Pre-Delay keeps the words clear in front of the reverb." } },
+        { { "size", "How big the room is." }, { "decay", "How long the sound rings on." }, { "pre", "A gap before the reverb starts, which keeps the direct sound clear." }, { "damp", "How quickly the treble fades. High is like a room with carpets." },
+          { "lc", "Takes bass out of the reverb." }, { "hc", "Takes treble out of the reverb." }, { "width", "How wide the reverb is, from the middle to fully left and right." }, { "mix", "How much reverb against the direct sound." } } } },
+
+    { "modulation", {
+        "Makes a sound move: chorus, flanger, phaser, vibrato and tremolo.",
+        { "Choose an effect at the top.", "Drag the wave sideways for speed and up for depth.", "Use Mix to set how clear the effect is." },
+        { { "Clean guitar, 80s style", "Chorus, slow and wide, before a Reverb." }, { "A riff that sweeps", "Flanger or Phaser, very slow, for a few bars. Automate Mix to bring it in." }, { "Surf and blues guitar", "Tremolo at 4 to 7 Hz with Stereo at 0." } },
+        { { "type", "The kind of movement. Vibrato changes the pitch, Tremolo the volume." }, { "depth", "How strong the movement is." }, { "fb", "Makes flanger and phaser sharper and more metallic." }, { "sync", "Keeps the movement in time with the song." },
+          { "note", "How long one movement takes when Sync is on." }, { "rate", "Movements per second when Sync is off." }, { "spread", "How differently left and right move. High is wide." }, { "mix", "How much of the effect you hear." } } } },
+
+    { "pump", {
+        "Dips the volume on every beat, as if a kick drum pushed the sound away. It follows the song's tempo and works while the song plays.",
+        { "Choose how often it dips with Every.", "Drag the left end of the curve down for a deeper dip, and the right part to bend the way back." },
+        { { "Dance and pop", "Every 1/4 on pads and bass." }, { "Industrial and modern metal", "Short values such as 1/8 or 1/16 with a hard shape chop a synth or a held guitar chord into a rhythm." } },
+        { { "note", "How often the volume dips." }, { "depth", "How far it dips. 100 % goes to silence." }, { "hold", "How long it stays down before it comes back." }, { "curve", "The shape of the way back: early or late." }, { "off", "Moves the dip earlier or later against the beat." } } } },
+
+    { "utility", {
+        "Small jobs: level, balance, stereo width, mono, and fixing phase.",
+        { "Drag outwards in the picture for a wider sound, inwards for a narrower one.", "Switch Mono on now and then to check that nothing important disappears." },
+        { { "Double-tracked guitars", "Record the part twice and pan the takes hard left and right. On their bus, 110 to 130 % Width with Bass Mono near 150 Hz keeps the low end solid." },
+          { "Two microphones on one snare or cabinet", "If the sound is thin with both on, switch Invert L and Invert R on for one of them." } },
+        { { "gain", "Louder or quieter." }, { "pan", "Balance between left and right." }, { "width", "0 % is mono, 100 % is unchanged, 200 % is very wide." }, { "bass", "Everything below this is put in the middle." },
+          { "mono", "Makes the sound mono." }, { "swap", "Swaps left and right." }, { "inl", "Turns the left channel's wave upside down." }, { "inr", "Turns the right channel's wave upside down." } } } },
+
+    { "synth", {
+        "A synthesizer for basses, pads, organs, strings, leads and effects.",
+        { "Choose a preset and play the keys at the bottom, or a MIDI clip on the track.", "Click a wave to change it. Drag it for thickness (oscillator 1) or for pitch and level (oscillator 2).",
+          "Drag the filter's point left for a darker sound. The two shapes on the right set how brightness and volume change after a key is pressed.", "All other settings are behind More." },
+        { { "Under heavy guitars", "The preset Bass Under Guitars doubles the bass guitar and fills the low end." }, { "Before a breakdown", "Breakdown Sub Drop: one long low note on the first hit." }, { "Behind a chorus", "Dark Strings or Rock Organ, quietly, with a Reverb." } },
+        { { "w1", "The basic wave. Saw is bright, Square hollow, Triangle soft, Sine pure." }, { "uni", "How many copies of oscillator 1 play together. More is thicker." }, { "det", "How far the copies are out of tune with each other." },
+          { "w2", "The second oscillator's wave." }, { "p2", "The second oscillator's pitch against the first." }, { "f2", "Fine tuning of the second oscillator, for a gentle movement." }, { "l2", "How loud the second oscillator is." },
+          { "sub", "Adds a sine an octave below." }, { "noise", "Adds hiss, for breath and drums." }, { "ft", "Low lets bass through, High lets treble through, Band only the area around the cutoff." }, { "cut", "Where the filter starts to cut. Lower is darker." },
+          { "res", "Emphasises the area at the cutoff, up to a whistle." }, { "env", "How much the filter shape opens or closes the filter." }, { "key", "Makes higher notes brighter." },
+          { "fa", "How long the filter takes to open." }, { "fd", "How long it takes to fall back." }, { "fs", "How open it stays while a key is down." }, { "fr", "How long it takes to close after a key is let go." },
+          { "aa", "How long the sound takes to fade in." }, { "ad", "How long it takes to fall to the sustain level." }, { "as", "How loud it stays while a key is down." }, { "ar", "How long it rings after a key is let go." },
+          { "lr", "Speed of the slow wave that moves pitch or filter." }, { "lp", "Vibrato: how much the pitch moves." }, { "lc", "How much the filter moves." }, { "gl", "Notes slide into each other over this time." }, { "mono", "One note at a time, for basses and leads." }, { "gain", "Output level." } } } },
+
+    { "sampler", {
+        "Plays any sound file on the keys: a drum hit, a chord, a scream, a riser.",
+        { "Drop a sound on the picture, or click Load.", "Play the keys at the bottom. Root Note is the key that plays it at its own pitch.", "Drag the two white lines to choose the part that plays.", "Collect and Save copies the sound into the project's folder." },
+        { { "Breakdown impact", "Load a boom, switch One Shot on, and play it one or two octaves below the Root Note." }, { "Reverse cymbal", "Load a cymbal, switch Reverse on, and place the note so that it ends where the chorus starts." } },
+        { { "root", "The key that plays the sound at its own pitch." }, { "tune", "Fine tuning." }, { "start", "Where the sound starts." }, { "end", "Where it ends." }, { "loop", "Repeats the part between the lines while a key is down." },
+          { "shot", "Plays the whole sound, however short the note is." }, { "rev", "Plays it backwards." }, { "a", "How long it takes to fade in." }, { "d", "How long it takes to fall to the sustain level." }, { "s", "How loud it stays while a key is down." },
+          { "r", "How long it rings after a key is let go." }, { "cut", "Takes treble away. Lower is darker." }, { "gain", "Output level." } } } },
+
+    { "drums", {
+        "A drum kit: Rock, Metal or Electronic. The kits are made by calculation, not recorded, so they are good for writing and demos. For a finished record, drop your own drum samples on the pads.",
+        { "Choose a kit at the top and click the pads. Clicking higher on a pad hits harder.", "The selected pad's level, tuning and length are the first controls below.", "Drop a sound file on a pad to use it there. Right-click the pad to go back to the kit's sound.",
+          "In a MIDI clip the drums are on the standard notes: kick C2 (36), snare D2 (38), closed hat F#2 (42), open hat A#2 (46), crash C#3 (49), ride D#3 (51), china E3 (52), toms A2 (45) and D3 (50), clap D#2 (39)." },
+        { { "Double kick", "The preset Blast Beats has a short kick, so fast notes stay separate." }, { "Doom and sludge", "Sludge / Doom: tuned down, long and roomy." },
+          { "Louder and closer", "Follow it with a Saturator on Hard Clip and a Compressor with a slow Attack." } },
+        { { "kit", "The kind of drums the pads play." }, { "room", "How much of the room around the kit you hear." }, { "*l", "How loud this drum is." }, { "*t", "Tunes this drum up or down." }, { "*d", "How long this drum rings. 100 % is its normal length." },
+          { "drive", "Pushes the whole kit into a soft distortion, for more aggression." }, { "gain", "Output level of the whole kit." } } } },
+
+    { "amp", {
+        "A guitar and bass rig: gate and boost pedals, six amps, a cabinet and a microphone. Record the guitar straight into your interface and shape the sound here, before or after recording.",
+        { "Plug the guitar into an input switched to instrument (often marked Hi-Z or INST), set the level so that hard playing stays out of the red, and add the Guitar Amp to the track. To hear it while you play, switch on the track's monitoring and use a small buffer size.",
+          "Choose an amp at the top, then a cabinet.", "Click the pedals to switch them on. Drag them up or down to adjust them.", "Drag the microphone across the speaker: the middle is bright, the edge is dark. Down is further away.",
+          "To use your own cabinet recording (an impulse response, or IR), drop the file on the window." },
+        { { "Metalcore and modern metal rhythm", "Modern Metal, Boost on with Drive near 0, Gate on, Modern 4x12. Use less Gain than you think: 4 to 5 is tighter than 8. Record the part twice and pan the takes left and right." },
+          { "Thrash", "High Gain, Boost and Gate on, Middle around 3, Vintage 4x12." }, { "Classic and hard rock", "Classic Rock with Gain 5 to 6 and Middle 6. No pedals." }, { "Doom", "Classic Rock with everything up, and the Boost's Drive near 9." },
+          { "Bass", "The Bass amp with Bass 8x10. For grind, turn Gain up to 7 and blend in a clean track." } },
+        { { "gon", "Silences the hiss when you stop playing." }, { "gthr", "How quiet it must be before the gate closes. Higher is tighter." }, { "bon", "Pushes the amp and removes low rumble before it, which makes palm mutes tight." }, { "bdrv", "The pedal's own distortion. Keep it low for metal." },
+          { "btone", "How bright the boost is." }, { "blev", "How hard the boost pushes the amp." }, { "model", "The kind of amp, from clean to very distorted, and one for bass." }, { "gain", "How distorted the amp is." }, { "bass", "Low end. Too much makes fast riffs muddy." },
+          { "mid", "Middle. Low is scooped and hollow; high cuts through a band." }, { "treb", "Treble: brightness and pick attack." }, { "pres", "The very top: bite and air." }, { "depth", "Thump in the low end of palm mutes." }, { "vol", "Output level. It does not change the distortion." },
+          { "cab", "The speaker cabinet. Your Own uses an impulse response file; None is for plugins that bring their own cabinet." }, { "mic", "From the speaker's middle (bright) to its edge (dark)." }, { "dist", "How far the microphone is from the speaker. Further is thinner and more open." }, { "room", "How much of the room you hear." } } } },
+
+    { "tuner", {
+        "Shows which note a string plays and how far it is out of tune, for guitar and bass, with drop tunings.",
+        { "Put it first on the track, before any amp.", "Choose your tuning. The strings show at the bottom.", "Play one string at a time. Tune until the needle is in the middle and turns green.", "Switch Mute on to tune in silence." },
+        { { "Low tunings", "Pluck softly near the 12th fret and let the note ring for a second: hard picking makes a low string start sharp." } },
+        { { "tun", "The strings to tune to. Any Note works for every instrument." }, { "a4", "The pitch of A4. 440 Hz unless the band agrees on something else." }, { "mute", "Silences the track while you tune." } } } }
+    };
+    return all;
+}
+
+const Help& helpFor (const juce::String& deviceId)
+{
+    static const Help none {};
+    const auto found = pages().find (deviceId);
+    return found != pages().end() ? found->second : none;
+}
+
+juce::String helpFor (const juce::String& deviceId, const juce::String& parameterId)
+{
+    auto& page = helpFor (deviceId);
+    for (auto& c : page.controls)
+        if (parameterId == c.title) return c.text;
+    for (auto& c : page.controls)
+        if (c.title[0] == '*' && parameterId.endsWith (c.title + 1)) return c.text;
+    return {};
+}
+}

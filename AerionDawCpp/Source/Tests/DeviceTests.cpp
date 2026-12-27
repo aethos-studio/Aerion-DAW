@@ -4,6 +4,9 @@
 #include "../Devices/Device.h"
 #include "../Devices/Effects.h"
 #include "../Devices/Instruments.h"
+#include "../Devices/Guitar.h"
+#include "../Devices/Help.h"
+#include "../UserManual.h"
 
 #include <map>
 #include <set>
@@ -17,6 +20,7 @@ public:
     DeviceTests() : juce::UnitTest ("Aerion plugins", "Aerion") {}
 
     static constexpr double kRate = 48000.0;
+    const bool logKits = juce::SystemStats::getEnvironmentVariable ("AERION_LOG_LEVELS", {}).isNotEmpty();
     using Buffer = juce::AudioBuffer<float>;
 
     static void set (Device& d, const char* id, float value)
@@ -140,7 +144,7 @@ public:
             auto unique = ids;
             unique.removeDuplicates (false);
             expectEquals (unique.size(), ids.size());
-            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums"),
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner"),
                           "saved in projects: ids may be added, never changed");
         }
 
@@ -361,14 +365,17 @@ public:
 
         beginTest ("Drums: every piece sounds and ends; the closed hat stops the open one");
         {
-            for (int n : { 36, 38, 39, 42, 46, 45, 50, 49 })
+            for (int kit = 0; kit < 3; ++kit)
+            for (int n : Drums::kNotes)
             {
                 Drums d;
-                Buffer b (2, 48000 * 5); b.clear();
+                set (d, "kit", (float) kit);
+                Buffer b (2, 48000 * 9); b.clear();
                 run (d, b, note (n, 0.0, 0.01));
-                expect (b.getMagnitude (0, 12000) > 0.05f, "note " + juce::String (n) + " peak " + juce::String (b.getMagnitude (0, 12000), 3));
+                expect (b.getMagnitude (0, 12000) > 0.05f, "kit " + juce::String (kit) + " note " + juce::String (n) + " peak " + juce::String (b.getMagnitude (0, 12000), 3));
                 expect (b.getMagnitude (0, 48000) < 1.2f);
-                expect (rms (b, 4.5, 5.0) < 1.0e-4f, "note " + juce::String (n) + " ends");
+                expect (rms (b, 8.5, 9.0) < 1.0e-4f, "kit " + juce::String (kit) + " note " + juce::String (n) + " ends");
+                if (logKits) logMessage ("kit " + juce::String (kit) + " " + juce::String (n) + ": peak " + juce::String (db (b.getMagnitude (0, 48000)), 1) + " dB, loudness " + juce::String (db (rms (b, 0, 0.2)), 1));
             }
             Drums d;
             auto hats = note (46, 0.0, 0.01);
@@ -377,6 +384,125 @@ public:
             hats.addEvent (juce::MidiMessage::noteOn (1, 42, 0.01f), 4800);
             run (d, shut, hats);
             expect (rms (shut, 0.13, 0.2) < 0.1f * rms (open, 0.13, 0.2));
+        }
+
+        beginTest ("Drums: a pad plays its own sound, keeps it when saved, and gives it back");
+        {
+            Drums d;
+            set (d, "room", 0); set (d, "drive", 0);
+            expect (d.setMediaFile (sound, Drums::snare));
+            Buffer b (2, 24000); b.clear();
+            run (d, b, note (38, 0.0, 0.01));
+            expectWithinAbsoluteError (pitchOf (b, 0.1, 0.4), 440.0, 1.0);
+
+            juce::MemoryBlock state;
+            d.getStateInformation (state);
+            Drums again;
+            again.setStateInformation (state.getData(), (int) state.getSize());
+            expect (again.getMediaFile (Drums::snare) == sound && ! again.isMissing (Drums::snare));
+            expect (again.getMediaFile (Drums::kick) == juce::File());
+            expect (d.setMediaFile ({}, Drums::snare) && d.getMediaFile (Drums::snare) == juce::File());
+        }
+
+        beginTest ("a click on a key or pad plays it");
+        {
+            Synth s; Drums d;
+            for (auto [device, n] : { std::pair<Device*, int> { &s, 60 }, { &d, 38 } })
+            {
+                device->setRateAndBufferSizeDetails (kRate, 512);
+                device->prepareToPlay (kRate, 512);
+                device->audition (n, 0.8f);
+                Buffer b (2, 512); float peak = 0;
+                for (int i = 0; i < 10; ++i) { b.clear(); juce::MidiBuffer none; device->processBlock (b, none); peak = juce::jmax (peak, b.getMagnitude (0, 512)); }
+                expect (peak > 0.02f, juce::String (device->info.name) + " " + juce::String (peak));
+            }
+        }
+
+        beginTest ("Guitar Amp: the amps are about as loud, distort in order, and the gate silences hiss");
+        {
+            // Palm-muted low E, half a second each.
+            Buffer riff (2, 48000 * 2);
+            for (int i = 0; i < riff.getNumSamples(); ++i)
+            {
+                const double t = std::fmod (i / kRate, 0.5); double x = 0;
+                for (int h = 1; h <= 12; ++h) x += std::sin (juce::MathConstants<double>::twoPi * 82.41 * h * t) / h * std::exp (-t * (3.0 + h));
+                riff.setSample (0, i, 0.25f * (float) x); riff.setSample (1, i, 0.25f * (float) x);
+            }
+            float quietest = 100, loudest = -100;
+            for (int m = 0; m < 6; ++m)
+            {
+                Amp a;
+                set (a, "model", (float) m);
+                if (m == 5) set (a, "cab", 3);
+                auto b = riff;
+                run (a, b);
+                const float level = db (rms (b, 0.5, 2.0));
+                if (logKits) logMessage ("amp " + juce::String (m) + ": " + juce::String (level, 1) + " dB, peak " + juce::String (db (b.getMagnitude (0, b.getNumSamples())), 1));
+                quietest = juce::jmin (quietest, level); loudest = juce::jmax (loudest, level);
+                expect (b.getMagnitude (0, b.getNumSamples()) < 1.0f, "does not go into the red");
+            }
+            expect (loudest - quietest < 4.0f, juce::String (quietest, 1) + " to " + juce::String (loudest, 1) + " dB");
+
+            Amp metal;
+            set (metal, "model", 4); set (metal, "gain", 8);
+            auto hiss = noise (0.0005f, 1.0), gated = hiss;
+            run (metal, hiss);
+            set (metal, "gon", 1);
+            run (metal, gated);
+            expect (rms (gated, 0.6, 1.0) < 0.01f * rms (hiss, 0.6, 1.0), juce::String (db (rms (hiss, 0.6, 1.0)), 1) + " to " + juce::String (db (rms (gated, 0.6, 1.0)), 1));
+            auto played = riff;
+            run (metal, played);
+            expect (rms (played, 0.5, 2.0) > 0.03f, "but not the riff");
+        }
+
+        beginTest ("Guitar Amp: your own cabinet is used, saved and reloaded");
+        {
+            Amp a;
+            set (a, "cab", 4);
+            expect (! a.setMediaFile (folder.getChildFile ("no.wav")) && ! a.hasOwnCab());
+            expect (a.setMediaFile (sound) && a.hasOwnCab());
+            juce::MemoryBlock state;
+            a.getStateInformation (state);
+            Amp again;
+            again.setStateInformation (state.getData(), (int) state.getSize());
+            expect (again.hasOwnCab() && again.getMediaFile() == sound);
+        }
+
+        beginTest ("Tuner: within a cent from a 5-string bass to the high E");
+        for (int n : { 23, 26, 28, 33, 35, 38, 40, 45, 50, 55, 59, 64, 76 })
+            for (double off : { -20.0, 0.0, 7.0 })
+            {
+                const double hz = 440.0 * std::pow (2.0, (n - 69 + off / 100.0) / 12.0);
+                std::vector<float> x ((size_t) Device::kScopeSize);
+                for (size_t i = 0; i < x.size(); ++i)   // a weak fundamental, as from a small pickup
+                    x[i] = 0.1f * (float) (0.4 * std::sin (juce::MathConstants<double>::twoPi * hz * (double) i / kRate) + std::sin (2 * juce::MathConstants<double>::twoPi * hz * (double) i / kRate + 1.0)
+                                           + 0.5 * std::sin (3 * juce::MathConstants<double>::twoPi * hz * (double) i / kRate + 2.0));
+                const float found = Tuner::findPitch (x.data(), (int) x.size(), kRate);
+                expect (found > 0 && std::abs (1200.0 * std::log2 (found / hz)) < 1.0, "note " + juce::String (n) + " " + juce::String (hz, 2) + " Hz, heard " + juce::String (found, 2));
+            }
+        expectEquals (Tuner::findPitch (std::vector<float> (4096, 0.0f).data(), 4096, kRate), 0.0f);
+
+        beginTest ("every plugin and control is explained, in its window and in the manual");
+        {
+            const juce::TemporaryFile temp (".html");
+            expect (UserManual::install (temp.getFile()));
+            const auto manual = temp.getFile().loadFileAsString();
+            auto inManual = [&] (const juce::String& s) { return manual.contains (s.replace ("&", "&amp;").replace ("<", "&lt;").replace (">", "&gt;")); };
+            for (auto& info : all())
+            {
+                auto& help = helpFor (info.id);
+                expect (help.what != nullptr && ! help.steps.empty(), juce::String (info.name) + " has a help page");
+                if (help.what == nullptr) continue;
+                expect (manual.contains ("id=\"plugin-" + juce::String (info.id) + "\"") && inManual (help.what), juce::String (info.name) + " is in the manual");
+                auto d = create (info.id);
+                for (auto* p : d->getParameters())
+                {
+                    auto* r = dynamic_cast<juce::RangedAudioParameter*> (p);
+                    const auto text = helpFor (info.id, r->paramID);
+                    expect (text.isNotEmpty(), juce::String (info.name) + ": " + r->getName (64) + " (" + r->paramID + ") is not explained");
+                    expect (inManual (text), juce::String (info.name) + ": " + r->getName (64) + " is out of date in the manual (AerionBench --devices --manual)");
+                }
+            }
         }
 
         beginTest ("in a project: listed, added, saved, reopened, and collected with their sounds");
@@ -417,6 +543,12 @@ public:
             set (*now["compressor"], "thr", -33); set (*now["synth"], "cut", 1234);
             now["reverb"]->setCurrentProgram (2);
             expect (now["sampler"]->setMediaFile (sound));
+            const auto hit = folder.getChildFile ("hit.wav");
+            expect (sound.copyFileTo (hit) && now["drums"]->setMediaFile (hit, Drums::crash));
+
+            for (int i = 0; i < 8; ++i)   // more than Tracktion allows on a master by itself
+                expect (add (engine.getEdit().getMasterTrack(), "eq") != nullptr);
+            expectEquals ((int) AudioEngineManager::getInsertDevices (engine.getEdit().getMasterTrack()).size(), 8);
 
             // The sidechain is offered to the plugins that have one.
             auto* other = engine.addAudioTrack();
@@ -432,6 +564,7 @@ public:
             engine.collectAndSave (project);
             const auto media = folder.getChildFile ("Song Files");
             expect (media.getChildFile ("tone.wav").existsAsFile(), "the sampler's sound is collected");
+            expect (media.getChildFile ("hit.wav").existsAsFile(), "and a drum pad's");
 
             engine.loadProject (project);
             auto back = devices (engine.getAudioTracks()[0]);
@@ -444,6 +577,7 @@ public:
                 expectWithinAbsoluteError (value (back["reverb"], "decay"), 1.6f, 0.02f);
                 expectEquals (back["reverb"]->getCurrentProgram(), 2);
                 expect (back["sampler"]->getMediaFile() == media.getChildFile ("tone.wav"), back["sampler"]->getMediaFile().getFullPathName());
+                expect (back["drums"]->getMediaFile (Drums::crash) == media.getChildFile ("hit.wav"), back["drums"]->getMediaFile (Drums::crash).getFullPathName());
             }
         }
         folder.deleteRecursively();
@@ -487,6 +621,8 @@ public:
                     const auto shown = p->getText (p->getValue(), 64);
                     p->setValue (p->getValueForText (shown));
                     expectEquals (p->getText (p->getValue(), 64), shown, juce::String (info.name) + " " + p->getName (64));
+                    if (dynamic_cast<juce::AudioParameterFloat*> (p) != nullptr)
+                        expect (shown.length() <= 9, juce::String (info.name) + " " + p->getName (64) + " shows " + shown);   // "-12.5 dB", not "28.7522 %"
                 }
         }
         {
@@ -500,8 +636,10 @@ public:
 
         beginTest ("editors open at a sensible size");
         for (auto& info : all())
+        for (bool everything : { false, true })
         {
             auto d = create (info.id);
+            d->showsEverything = everything;
             d->setRateAndBufferSizeDetails (kRate, 512);
             std::unique_ptr<juce::AudioProcessorEditor> e (d->createEditorIfNeeded());
             expect (e != nullptr && e->getWidth() >= 200 && e->getWidth() <= 1000 && e->getHeight() >= 120 && e->getHeight() <= 720,

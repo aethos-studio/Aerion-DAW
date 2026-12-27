@@ -42,6 +42,12 @@ public:
             { "Kick Punch",    { { "ls_f", 65 }, { "ls_g", 3 }, { "b1_f", 350 }, { "b1_g", -4 }, { "b1_q", 1.2f }, { "b3_f", 4000 }, { "b3_g", 3 } } },
             { "Clear the Low End", { { "lc_on", 1 }, { "lc_f", 120 }, { "lc_s", 1 } } },
             { "Air",           { { "hs_f", 12000 }, { "hs_g", 3.5f } } },
+            { "Heavy Rhythm Guitar", { { "lc_on", 1 }, { "lc_f", 85 }, { "lc_s", 1 }, { "b1_f", 320 }, { "b1_g", -2.5f }, { "b2_f", 750 }, { "b2_g", 1.5f }, { "b3_f", 4200 }, { "b3_g", -2 }, { "b3_q", 3 }, { "hc_on", 1 }, { "hc_f", 9500 } } },
+            { "Lead Guitar",   { { "lc_on", 1 }, { "lc_f", 120 }, { "b2_f", 1400 }, { "b2_g", 3 }, { "b2_q", 0.8f }, { "hc_on", 1 }, { "hc_f", 9000 } } },
+            { "Metal Kick",    { { "ls_f", 60 }, { "ls_g", 4 }, { "b1_f", 380 }, { "b1_g", -8 }, { "b1_q", 0.8f }, { "b3_f", 4500 }, { "b3_g", 7 }, { "b3_q", 1.2f }, { "hs_g", 2 } } },
+            { "Rock Snare",    { { "lc_on", 1 }, { "lc_f", 90 }, { "ls_f", 200 }, { "ls_g", 3 }, { "b1_f", 500 }, { "b1_g", -3 }, { "b3_f", 5000 }, { "b3_g", 4 } } },
+            { "Bass Grind",    { { "lc_on", 1 }, { "lc_f", 38 }, { "b1_f", 280 }, { "b1_g", -4 }, { "b2_f", 900 }, { "b2_g", 3 }, { "b3_f", 2600 }, { "b3_g", 3 } } },
+            { "Screamed Vocal", { { "lc_on", 1 }, { "lc_f", 130 }, { "lc_s", 1 }, { "b1_f", 450 }, { "b1_g", -3 }, { "b3_f", 3000 }, { "b3_g", 2 }, { "hs_f", 9000 }, { "hs_g", 2 } } },
             { "Telephone",     { { "lc_on", 1 }, { "lc_f", 450 }, { "lc_s", 1 }, { "hc_on", 1 }, { "hc_f", 3200 }, { "hc_s", 1 }, { "b2_g", 5 } } }
         };
     }
@@ -172,10 +178,22 @@ public:
         presets = {
             { "Vocal Level",     { { "thr", -22 }, { "ratio", 3 }, { "att", 8 }, { "rel", 120 }, { "gain", 4 } } },
             { "Drum Punch",      { { "thr", -16 }, { "ratio", 4 }, { "knee", 2 }, { "att", 30 }, { "rel", 90 }, { "gain", 3 } } },
+            { "Rock Vocal",      { { "thr", -26 }, { "ratio", 6 }, { "knee", 4 }, { "att", 3 }, { "rel", 80 }, { "gain", 7 } } },
+            { "Screams, Even",   { { "thr", -30 }, { "ratio", 10 }, { "knee", 3 }, { "att", 1 }, { "rel", 60 }, { "gain", 9 } } },
+            { "Bass Guitar",     { { "thr", -24 }, { "ratio", 5 }, { "att", 12 }, { "rel", 110 }, { "gain", 6 } } },
+            { "Snare Crack",     { { "thr", -20 }, { "ratio", 5 }, { "knee", 1 }, { "att", 18 }, { "rel", 70 }, { "gain", 5 } } },
             { "Bus Glue",        { { "thr", -14 }, { "ratio", 2 }, { "att", 30 }, { "rel", 200 }, { "det", 1 }, { "scf", 90 }, { "gain", 1.5f } } },
             { "Parallel Smash",  { { "thr", -40 }, { "ratio", 12 }, { "att", 1 }, { "rel", 80 }, { "gain", 12 }, { "mix", 35 } } },
             { "Duck to Sidechain", { { "thr", -32 }, { "ratio", 8 }, { "att", 1 }, { "rel", 160 }, { "sc", 1 } } }
         };
+    }
+
+    /** Gain taken away `over` dB above the threshold. */
+    static float reductionFor (float over, float slope, float knee) noexcept
+    {
+        return over <= -0.5f * knee ? 0.0f
+             : over < 0.5f * knee   ? slope * (over + 0.5f * knee) * (over + 0.5f * knee) / (2.0f * knee)
+                                    : slope * over;
     }
 
 private:
@@ -210,10 +228,7 @@ private:
             else
                 level = gainToDb (juce::jmax (std::abs (a), std::abs (b)));
 
-            const float over = level - thr;
-            const float target = over <= -0.5f * w ? 0.0f
-                               : over < 0.5f * w   ? slope * (over + 0.5f * w) * (over + 0.5f * w) / (2.0f * w)
-                                                   : slope * over;
+            const float target = reductionFor (level - thr, slope, w);
             reduction += (target > reduction ? att : rel) * (target - reduction);
             const float g = (1.0f - wet) + wet * gain * dbToGain (-reduction);
             l[i] *= g; r[i] *= g;
@@ -246,7 +261,10 @@ public:
         release   = &knob ("rel", "Release", 5, 2000, 120, Unit::ms, 150);
         section ("Detector");
         side      = &toggle ("sc", "Sidechain", false);
-        presets = { { "Tight Drums", { { "thr", -30 }, { "att", 0.2f }, { "hold", 25 }, { "rel", 60 } } },
+        presets = { { "High-Gain Guitar", { { "thr", -46 }, { "range", 70 }, { "att", 0.3f }, { "hold", 20 }, { "rel", 45 } } },
+                    { "Metal Kick", { { "thr", -26 }, { "range", 60 }, { "att", 0.1f }, { "hold", 40 }, { "rel", 50 } } },
+                    { "Toms", { { "thr", -32 }, { "range", 40 }, { "att", 0.5f }, { "hold", 120 }, { "rel", 220 } } },
+                    { "Tight Drums", { { "thr", -30 }, { "att", 0.2f }, { "hold", 25 }, { "rel", 60 } } },
                     { "Gentle Noise Gate", { { "thr", -52 }, { "range", 18 }, { "att", 4 }, { "hold", 120 }, { "rel", 350 } } } };
     }
 
@@ -294,7 +312,8 @@ public:
         threshold = &knob ("thr", "Threshold", -60, 0, -30, Unit::dB);
         range     = &knob ("range", "Range", 0, 24, 8, Unit::dB);
         listen    = &toggle ("listen", "Listen", false);
-        presets = { { "Gentle", { { "thr", -28 }, { "range", 4 } } }, { "Strong", { { "thr", -36 }, { "range", 14 }, { "f", 5000 } } } };
+        presets = { { "Gentle", { { "thr", -28 }, { "range", 4 } } }, { "Strong", { { "thr", -36 }, { "range", 14 }, { "f", 5000 } } },
+                    { "Harsh Cymbals", { { "thr", -34 }, { "range", 7 }, { "f", 4200 } } }, { "Guitar Fizz", { { "thr", -38 }, { "range", 6 }, { "f", 7000 } } } };
     }
 
 private:
@@ -344,6 +363,8 @@ public:
         ceiling = &knob ("ceil", "Ceiling", -12, 0, -1, Unit::dB);
         release = &knob ("rel", "Release", 10, 1000, 120, Unit::ms, 120);
         presets = { { "Streaming Master", { { "in", 4 }, { "ceil", -1 }, { "rel", 150 } } },
+                    { "Rock Master", { { "in", 6 }, { "ceil", -1 }, { "rel", 100 } } },
+                    { "Metal Master", { { "in", 10 }, { "ceil", -0.8f }, { "rel", 45 } } },
                     { "Loud", { { "in", 9 }, { "ceil", -0.5f }, { "rel", 60 } } },
                     { "Safety Net", { { "in", 0 }, { "ceil", -0.3f } } } };
     }
@@ -437,8 +458,23 @@ public:
         mix    = &knob ("mix", "Mix", 0, 100, 100, Unit::percent);
         presets = { { "Tape Warmth", { { "drive", 7 }, { "tone", -1.5f }, { "out", -2 } } },
                     { "Drum Clipper", { { "type", 3 }, { "drive", 6 } } },
+                    { "Bass Guitar Grind", { { "type", 1 }, { "drive", 20 }, { "tone", 3 }, { "out", -7 }, { "mix", 55 } } },
+                    { "Vocal Edge", { { "type", 1 }, { "drive", 12 }, { "tone", 2 }, { "out", -5 }, { "mix", 40 } } },
                     { "808 Grit", { { "type", 1 }, { "drive", 16 }, { "out", -6 }, { "mix", 70 } } },
                     { "Fuzz", { { "type", 3 }, { "drive", 32 }, { "tone", -4 }, { "out", -9 } } } };
+    }
+
+    static float shape (float x, int kind) noexcept
+    {
+        switch (kind)
+        {
+            case 0:  return std::tanh (x);
+            case 1:  // Uneven, like a tube: even harmonics as well.
+                     return x >= 0.0f ? 1.0f - std::exp (-x) : -std::tanh (-x * 0.8f) * 1.1f;
+            case 2:  { const float c = juce::jlimit (-1.5f, 1.5f, x); return c - c * c * c * (4.0f / 27.0f); }
+            case 3:  return juce::jlimit (-1.0f, 1.0f, x);
+            default: return std::sin (x * juce::MathConstants<float>::halfPi);
+        }
     }
 
 private:
@@ -458,19 +494,6 @@ private:
         if (oversampler != nullptr) oversampler->reset();
         for (int c = 0; c < 2; ++c) { dry[c].clear(); shelf[c].reset(); dc[c].reset(); }
         push = dbToGain (drive->get()); level = dbToGain (output->get()); wet = mix->get() * 0.01f; tilt = tone->get();
-    }
-
-    static float shape (float x, int kind) noexcept
-    {
-        switch (kind)
-        {
-            case 0:  return std::tanh (x);
-            case 1:  // Uneven, like a tube: even harmonics as well.
-                     return x >= 0.0f ? 1.0f - std::exp (-x) : -std::tanh (-x * 0.8f) * 1.1f;
-            case 2:  { const float c = juce::jlimit (-1.5f, 1.5f, x); return c - c * c * c * (4.0f / 27.0f); }
-            case 3:  return juce::jlimit (-1.0f, 1.0f, x);
-            default: return std::sin (x * juce::MathConstants<float>::halfPi);
-        }
     }
 
     void process (float* l, float* r, const float*, const float*, int n) override
@@ -539,6 +562,8 @@ public:
         duck     = &knob ("duck", "Duck", 0, 100, 0, Unit::percent);
         mix      = &knob ("mix", "Mix", 0, 100, 25, Unit::percent);
         presets = { { "Slapback", { { "sync", 0 }, { "time", 95 }, { "fb", 8 }, { "mix", 22 } } },
+                    { "Guitar Solo", { { "note", 8 }, { "fb", 32 }, { "duck", 45 }, { "lc", 250 }, { "hc", 4000 }, { "mod", 12 }, { "mix", 26 } } },
+                    { "Post-Rock Swell", { { "note", 6 }, { "pp", 1 }, { "fb", 72 }, { "lc", 300 }, { "hc", 5000 }, { "mod", 20 }, { "mix", 45 } } },
                     { "Vocal Throw", { { "note", 8 }, { "fb", 45 }, { "duck", 70 }, { "lc", 300 }, { "hc", 4500 }, { "mix", 35 } } },
                     { "Wide Ping Pong", { { "note", 6 }, { "pp", 1 }, { "fb", 50 }, { "mix", 30 } } },
                     { "Worn Tape", { { "note", 5 }, { "fb", 60 }, { "hc", 3000 }, { "mod", 45 }, { "mix", 35 } } } };
@@ -625,6 +650,9 @@ public:
         mix      = &knob ("mix", "Mix", 0, 100, 25, Unit::percent);
         presets = { { "Small Room", { { "size", 15 }, { "decay", 0.5f }, { "pre", 2 }, { "damp", 55 }, { "mix", 20 } } },
                     { "Vocal Plate", { { "size", 35 }, { "decay", 1.6f }, { "pre", 25 }, { "damp", 25 }, { "lc", 250 }, { "mix", 22 } } },
+                    { "Drum Room", { { "size", 30 }, { "decay", 0.9f }, { "pre", 0 }, { "damp", 35 }, { "lc", 90 }, { "mix", 24 } } },
+                    { "Big Snare", { { "size", 45 }, { "decay", 1.8f }, { "pre", 18 }, { "damp", 20 }, { "lc", 300 }, { "mix", 28 } } },
+                    { "Ambient Clean Guitar", { { "size", 85 }, { "decay", 6 }, { "pre", 35 }, { "damp", 50 }, { "lc", 250 }, { "mix", 42 } } },
                     { "Concert Hall", { { "size", 80 }, { "decay", 3.2f }, { "pre", 30 }, { "damp", 45 }, { "mix", 30 } } },
                     { "Endless", { { "size", 100 }, { "decay", 16 }, { "pre", 40 }, { "damp", 30 }, { "mix", 45 } } },
                     { "Send (100 % wet)", { { "mix", 100 } } } };
@@ -748,6 +776,9 @@ public:
         spread   = &knob ("spread", "Stereo", 0, 100, 50, Unit::percent);
         mix      = &knob ("mix", "Mix", 0, 100, 50, Unit::percent);
         presets = { { "Wide Chorus", { { "depth", 60 }, { "rate", 0.45f }, { "spread", 100 } } },
+                    { "80s Clean Guitar", { { "depth", 45 }, { "rate", 0.8f }, { "spread", 90 }, { "mix", 45 } } },
+                    { "Heavy Riff Phaser", { { "type", 2 }, { "depth", 60 }, { "fb", 55 }, { "rate", 0.35f }, { "mix", 50 } } },
+                    { "Amp Tremolo", { { "type", 4 }, { "depth", 60 }, { "rate", 5.5f }, { "spread", 0 }, { "mix", 100 } } },
                     { "Jet Flanger", { { "type", 1 }, { "depth", 90 }, { "fb", 70 }, { "rate", 0.12f } } },
                     { "Slow Phaser", { { "type", 2 }, { "depth", 85 }, { "fb", 45 }, { "rate", 0.2f } } },
                     { "Tremolo 1/8", { { "type", 4 }, { "depth", 80 }, { "sync", 1 }, { "note", 5 }, { "spread", 0 }, { "mix", 100 } } } };
@@ -770,6 +801,7 @@ private:
         if (sync->get() && songPlaying)
             phase = songPpq / syncBeats (note->getIndex());
         phase -= std::floor (phase);
+        cycle.store ((float) phase, std::memory_order_relaxed);
         const float fb = feedback->get() * 0.01f, offset = 0.5f * spread->get() * 0.01f, ms = (float) rate * 0.001f;
         float* io[2] = { l, r };
 
@@ -855,6 +887,7 @@ private:
     {
         const double beats = syncBeats (note->getIndex()), step = songBpm / (60.0 * rate) / beats;
         double p = songPpq / beats - offset->get() * 0.01;
+        cycle.store (songPlaying ? (float) (p - std::floor (p)) : -1.0f, std::memory_order_relaxed);
         const float start = hold->get() * 0.01f, most = depth->get() * 0.01f, bend = curve->get(), quick = onePole (1.5f, rate);
         for (int i = 0; i < n; ++i, p += step)
         {
@@ -894,7 +927,7 @@ public:
         section ("Phase");
         flipL  = &toggle ("inl", "Invert L", false);
         flipR  = &toggle ("inr", "Invert R", false);
-        presets = { { "Mono Check", { { "mono", 1 } } }, { "Bass in the Middle", { { "bass", 120 } } }, { "Wider", { { "width", 140 }, { "bass", 150 } } } };
+        presets = { { "Double-Tracked Guitars", { { "width", 125 }, { "bass", 180 } } }, { "Mono Check", { { "mono", 1 } } }, { "Bass in the Middle", { { "bass", 120 } } }, { "Wider", { { "width", 140 }, { "bass", 150 } } } };
     }
 
 private:

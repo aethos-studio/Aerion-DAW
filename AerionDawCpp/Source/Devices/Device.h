@@ -164,10 +164,34 @@ namespace Devices
         std::array<std::atomic<float>, (size_t) kScopeSize> scope {};
         std::atomic<int> scopePos { 0 };
 
-        /** A device that plays an audio file. Collect and Save copies it. */
-        virtual juce::File getMediaFile() const                  { return {}; }
-        virtual bool setMediaFile (const juce::File&)            { return false; }
-        virtual bool usesMediaFile() const                       { return false; }
+        /** The last few seconds of level, for moving pictures. */
+        struct Moment { std::atomic<float> in { 0 }, out { 0 }, reduction { 0 }; };
+        static constexpr int kMoments = 512, kMomentsPerSecond = 80;
+        std::array<Moment, (size_t) kMoments> moments;
+        std::atomic<int> momentPos { 0 };
+        /** The side channel that goes with `scope`. */
+        std::array<std::atomic<float>, (size_t) kScopeSize> scopeSide {};
+        /** Where a device that moves in time is in its cycle, 0 to 1. */
+        std::atomic<float> cycle { 0.0f };
+
+        /** Plays a note from the window (message thread); velocity 0 ends it. */
+        void audition (int note, float velocity)
+        {
+            const auto w = auditionFifo.write (1);
+            w.forEach ([&] (int i) { auditions[(size_t) i] = { note, velocity }; });
+        }
+        /** Notes as they arrive, for keys and pads that light up. */
+        std::array<std::atomic<int>, 128> noteHits {};
+        std::array<std::atomic<bool>, 128> noteDown {};
+
+        /** Audio files the device plays, one per slot. Collect and Save copies them. */
+        virtual int getNumMediaSlots() const                         { return 0; }
+        virtual juce::File getMediaFile (int /*slot*/ = 0) const     { return {}; }
+        virtual bool setMediaFile (const juce::File&, int /*slot*/ = 0)   { return false; }
+        bool usesMediaFile() const                                   { return getNumMediaSlots() > 0; }
+
+        /** The window was left with every control showing. */
+        bool showsEverything = false;
 
         //== AudioProcessor ====================================================
         const juce::String getName() const override              { return info.name; }
@@ -233,11 +257,19 @@ namespace Devices
 
         std::vector<Preset> presets;
         double rate = 44100.0;
+        bool scopeShowsInput = false;
 
     private:
         static BusesProperties busesFor (const Info&);
         void add (juce::RangedAudioParameter* p);
         void readPlayHead();
+        void receive (const juce::MidiMessage&);
+        void writeScope (const float* l, const float* r, int n);
+
+        juce::AbstractFifo auditionFifo { 64 };
+        std::array<std::pair<int, float>, 64> auditions {};
+        float peakIn = 0, peakOut = 0;
+        int momentCount = 0;
 
         std::vector<Section> sections;
         std::map<juce::String, juce::RangedAudioParameter*> byId;

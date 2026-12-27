@@ -1,6 +1,7 @@
 #include "Device.h"
 #include "Effects.h"
 #include "Instruments.h"
+#include "Guitar.h"
 
 namespace Devices
 {
@@ -43,7 +44,11 @@ void Device::add (juce::RangedAudioParameter* p)
 
 static juce::String textFor (float v, int unit)
 {
-    auto number = [] (float x, int decimals) { return juce::String (std::abs (x) < 0.5f * std::pow (10.0f, (float) -decimals) ? 0.0f : x, decimals); };
+    auto number = [] (float x, int decimals)
+    {
+        if (decimals == 0) return juce::String (juce::roundToInt (x));   // String (x, 0) would show them all
+        return juce::String (std::abs (x) < 0.5f * std::pow (10.0f, (float) -decimals) ? 0.0f : x, decimals);
+    };
     switch (unit)
     {
         case 1:  return number (v, 1) + " dB";
@@ -180,6 +185,32 @@ void Device::readPlayHead()
         }
 }
 
+void Device::receive (const juce::MidiMessage& m)
+{
+    if (m.isNoteOn())
+    {
+        noteHits[(size_t) m.getNoteNumber()].fetch_add (1, std::memory_order_relaxed);
+        noteDown[(size_t) m.getNoteNumber()].store (true, std::memory_order_relaxed);
+    }
+    else if (m.isNoteOff())
+        noteDown[(size_t) m.getNoteNumber()].store (false, std::memory_order_relaxed);
+    else if (m.isAllNotesOff() || m.isAllSoundOff())
+        for (auto& d : noteDown) d.store (false, std::memory_order_relaxed);
+    handleMidi (m);
+}
+
+void Device::writeScope (const float* l, const float* r, int n)
+{
+    int pos = scopePos.load (std::memory_order_relaxed);
+    for (int i = 0; i < n; ++i)
+    {
+        scope[(size_t) pos].store (0.5f * (l[i] + r[i]), std::memory_order_relaxed);
+        scopeSide[(size_t) pos].store (0.5f * (l[i] - r[i]), std::memory_order_relaxed);
+        pos = (pos + 1) & (kScopeSize - 1);
+    }
+    scopePos.store (pos, std::memory_order_release);
+}
+
 void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     const juce::ScopedNoDenormals noDenormals;
@@ -197,6 +228,19 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
     const auto* sl = side ? buffer.getReadPointer (2) : nullptr;
     const auto* sr = side ? buffer.getReadPointer (3) : nullptr;
 
+    if (scopeShowsInput)
+        writeScope (l, r, total);
+
+    if (info.instrument)
+    {
+        const auto waiting = auditionFifo.read (auditionFifo.getNumReady());
+        waiting.forEach ([&] (int i)
+        {
+            const auto [note, velocity] = auditions[(size_t) i];
+            receive (velocity > 0 ? juce::MidiMessage::noteOn (1, note, velocity) : juce::MidiMessage::noteOff (1, note));
+        });
+    }
+
     auto event = midi.cbegin();
     for (int at = 0; at < total;)
     {
@@ -204,18 +248,30 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
         if (info.instrument)
         {
             for (; event != midi.cend() && (*event).samplePosition <= at; ++event)
-                handleMidi ((*event).getMessage());
+                receive ((*event).getMessage());
             if (event != midi.cend())
                 n = juce::jmin (n, (*event).samplePosition - at);
         }
 
+        auto peak = [&] { float p = 0; for (int i = at; i < at + n; ++i) p = juce::jmax (p, std::abs (l[i]), std::abs (r[i])); return p; };
+        if (! info.instrument) peakIn = juce::jmax (peakIn, peak());
         process (l + at, r + at, side ? sl + at : silence, side ? sr + at : silence, n);
+        peakOut = juce::jmax (peakOut, peak());
+        if ((momentCount += n) >= (int) rate / kMomentsPerSecond)
+        {
+            const int m = momentPos.load (std::memory_order_relaxed);
+            moments[(size_t) m].in.store (peakIn, std::memory_order_relaxed);
+            moments[(size_t) m].out.store (peakOut, std::memory_order_relaxed);
+            moments[(size_t) m].reduction.store (gainReductionDb.load (std::memory_order_relaxed), std::memory_order_relaxed);
+            momentPos.store ((m + 1) & (kMoments - 1), std::memory_order_release);
+            peakIn = peakOut = 0; momentCount = 0;
+        }
         at += n;
         songPpq += n * songBpm / (60.0 * rate);
     }
 
     for (; info.instrument && event != midi.cend(); ++event)   // at or past the end
-        handleMidi ((*event).getMessage());
+        receive ((*event).getMessage());
 
     // One bad sample would stay in every filter and delay after it.
     for (auto* channel : { l, r })
@@ -227,13 +283,8 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
                 return;
             }
 
-    int pos = scopePos.load (std::memory_order_relaxed);
-    for (int i = 0; i < total; ++i)
-    {
-        scope[(size_t) pos].store (0.5f * (l[i] + r[i]), std::memory_order_relaxed);
-        pos = (pos + 1) & (kScopeSize - 1);
-    }
-    scopePos.store (pos, std::memory_order_release);
+    if (! scopeShowsInput)
+        writeScope (l, r, total);
 }
 
 //==============================================================================
@@ -262,7 +313,7 @@ namespace
     {
         static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
                                                entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
-                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>() };
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>() };
         return list;
     }
 

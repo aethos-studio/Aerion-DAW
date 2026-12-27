@@ -305,6 +305,7 @@ target_sources(AerionDaw PRIVATE
     Source/Workspace/LayoutModel.cpp
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
+    Source/Devices/Help.cpp
     Source/UI/ThemeTypefaces.cpp
     Source/AerionTooltipWindow.h
     Source/AerionTooltipWindow.cpp
@@ -591,6 +592,7 @@ if (AERION_BUILD_TESTS)
         Source/Workspace/LayoutModel.cpp
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
+    Source/Devices/Help.cpp
         Source/ProjectData.h
         Source/ProjectData.cpp
         Source/AudioEngine.h
@@ -658,7 +660,12 @@ if (AERION_BUILD_TESTS)
         $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
     )
 
-    target_link_libraries(AerionTests PRIVATE
+    # The plugin tests keep many plugins, with their display buffers, on the stack.
+if(MSVC)
+    target_link_options(AerionTests PRIVATE /STACK:16777216)
+endif()
+
+target_link_libraries(AerionTests PRIVATE
         juce::juce_core
         juce::juce_data_structures
         juce::juce_events
@@ -710,6 +717,7 @@ if (AERION_BUILD_TESTS)
         Source/Workspace/LayoutModel.cpp
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
+    Source/Devices/Help.cpp
         Source/Updates/UpdateChecker.cpp
         Source/Updates/Downloader.cpp
         Source/AI/OnnxRuntime.cpp
