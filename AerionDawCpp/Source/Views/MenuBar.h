@@ -45,6 +45,8 @@ public:
     std::function<void(int)> onAutoCrossfadeMaxChanged;
     std::function<void(juce::String)> onApplyWorkspace;
     std::function<void(juce::String)> onDeleteWorkspace;
+    /** Fills View > Panels: where each panel is. */
+    std::function<void(juce::PopupMenu&)> onFillPanelsMenu;
     std::function<void(int)>          onGraphicsEngineChanged;
     std::function<void(int)>          onLightweightUiChanged;
     std::function<void(int)>          onUiSizeChanged;   // 0 = Auto, else percent
@@ -657,6 +659,12 @@ private:
         }
 
         m.addSubMenu ("Workspace", wsSub);
+        if (onFillPanelsMenu)
+        {
+            juce::PopupMenu panels;
+            onFillPanelsMenu (panels);
+            m.addSubMenu ("Panels", panels);
+        }
 
         // Renderer for all windows; Auto is resolved per machine (UI/GraphicsEngine.h).
         juce::PopupMenu gfxSub;

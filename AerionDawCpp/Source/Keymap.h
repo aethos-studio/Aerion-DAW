@@ -153,6 +153,7 @@ struct AerionActionCatalog
         add ("view.timecodeRuler",     "View",       "Timecode in the Ruler On / Off", "");
         add ("view.saveWorkspace",     "View",       "Save Current Layout",  "");
         add ("view.resetWorkspace",    "View",       "Reset Workspace",      "");
+        add ("view.transportTop",      "View",       "Transport at the Top", "");
 
         add ("track.mute",             "Track",      "Toggle Mute",          "M");
         add ("track.solo",             "Track",      "Toggle Solo",          "S");

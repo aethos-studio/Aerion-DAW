@@ -49,6 +49,10 @@ MainComponent::MainComponent()
     {
         if (p == Panel::mixer && mixerWindow != nullptr)   // in its own window: bring that forward
             bringMixerWindowForward();
+        else if (p == Panel::inspector && inspectorWindow != nullptr)
+            togglePanel (p);
+        else if (p == Panel::browser && browserWindow != nullptr)
+            togglePanel (p);
         else if (p == Panel::inserts && pluginOverviewWindow != nullptr)
             pluginOverviewWindow->bringForward();
         else if (p == Panel::pianoRoll)
@@ -59,6 +63,14 @@ MainComponent::MainComponent()
             workspace.layout.clickTab (p);
             resized();
         }
+    };
+
+    workspace.onDropped        = [this] (Panel p, const Aerion::Workspace::Layout& l) { usePanelPlaces (p, l); };
+    workspace.onDroppedOutside = [this] (Panel p, juce::Point<int> at) { setPanelInWindow (p, true, at); };
+    workspace.canFloat         = [this] (Panel p) { return canPanelFloat (p); };
+    workspace.onMenu           = [this] (Panel p, juce::Component& c)
+    {
+        panelMenu (p).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (c).withDeletionCheck (*this));
     };
 
     projectData.getProjectTree().addListener (this);
@@ -301,6 +313,11 @@ MainComponent::MainComponent()
     };
 
     menuBar.onApplyWorkspace  = [this] (juce::String n) { applyWorkspaceLayoutByName (n); };
+    menuBar.onFillPanelsMenu  = [this] (juce::PopupMenu& m)
+    {
+        for (auto p : Aerion::Workspace::getAllPanels())
+            if (p != Panel::timeline) m.addSubMenu (Aerion::Workspace::getPanelName (p), panelMenu (p));
+    };
     menuBar.onDeleteWorkspace = [this] (juce::String n) { deleteWorkspaceLayout (n); };
     menuBar.onLightweightUiChanged = [this] (int choice)
     {
@@ -719,7 +736,8 @@ MainComponent::MainComponent()
         applyWorkspaceLayout ({ activeLayoutName, *last });
     else if (activeLayoutName.isNotEmpty())
         applyWorkspaceLayoutByName (activeLayoutName);
-    setInsertBarShown (false);   // the insert bar starts hidden, whatever the layout
+    // As a bar of its own it starts hidden; docked elsewhere it is where it was left.
+    setInsertBarShown (! workspace.layout.isStacked (Panel::inserts) && isInsertBarShown());
 
     // Playhead, meters and readouts run on the display clock (onDisplayFrame);
     // this timer only handles slow chores such as the auto-save countdown.
@@ -749,6 +767,8 @@ MainComponent::~MainComponent()
     pluginOverviewWindow = nullptr;
     closeAllPianoRolls();
     mixerWindow = nullptr;
+    inspectorWindow = nullptr;
+    browserWindow = nullptr;
     assistantWindow = nullptr;
     detachFromObservedEditState();
     projectData.getProjectTree().removeListener (this);
@@ -1357,6 +1377,7 @@ namespace
 
 void MainComponent::saveInsertBarHeight()
 {
+    if (! workspace.layout.isStacked (Panel::inserts)) return;   // its size is the size of what it shares
     // Each project keeps its own height. A layout change, not an edit of the
     // song: it must not mark the project unsaved.
     auto& edit = audioEngine.getEdit();
@@ -1368,7 +1389,8 @@ void MainComponent::saveInsertBarHeight()
 
 void MainComponent::loadInsertBarHeight()
 {
-    workspace.layout.setSize (Panel::inserts, juce::jmax ((int) InsertRack::kCompactH,
+    if (workspace.layout.isStacked (Panel::inserts))
+        workspace.layout.setSize (Panel::inserts, juce::jmax ((int) InsertRack::kCompactH,
                               (int) audioEngine.getEdit().state.getProperty (insertBarHeightID, InsertRack::kCompactH)));
     resized();
 }
@@ -2460,7 +2482,7 @@ void MainComponent::resized()
     playheadOverlay.setBounds (timeline.getBounds());
 
     tabInserts.setToggleState (isInsertBarShown() || isInsertBarDetached(), juce::dontSendNotification);
-    const bool inspectorShown = isPanelShown (Panel::inspector), browserShown = isPanelShown (Panel::browser);
+    const bool inspectorShown = isPanelOpen (Panel::inspector), browserShown = isPanelOpen (Panel::browser);
     if (toolbar.inspectorVisible != inspectorShown || toolbar.browserVisible != browserShown)
     {
         toolbar.inspectorVisible = inspectorShown;
@@ -2500,6 +2522,22 @@ public:
         onClose = [&mc] { mc.dockAssistant(); };
         onUnhandledKey = [&mc] (const juce::KeyPress& key) { return mc.keyPressedInPanelWindow (key); };
         place (420, 620);
+    }
+};
+
+/** The Inspector or the Browser. Things can be dragged out of it into the main window. */
+class MainComponent::SidePanelWindow : public Aerion::PanelWindow, public juce::DragAndDropContainer
+{
+public:
+    SidePanelWindow (MainComponent& mc, Panel p)
+        : PanelWindow (Aerion::Workspace::getPanelName (p) + Theme::productTitleSuffix(),
+                       mc.audioEngine.getUserSettings(), Aerion::Workspace::getPanelId (p) + ".window")
+    {
+        setContentNonOwned (p == Panel::browser ? static_cast<juce::Component*> (&mc.browser) : &mc.inspector, false);
+        setResizeLimits (270, 320, 1600, 6000);
+        onClose = [&mc, p] { mc.setPanelInWindow (p, false); };
+        onUnhandledKey = [&mc] (const juce::KeyPress& key) { return mc.keyPressedInPanelWindow (key); };
+        place (300, 700);
     }
 };
 
@@ -2595,17 +2633,17 @@ MainComponent::WorkspaceLayout MainComponent::captureCurrentLayout (juce::String
 {
     WorkspaceLayout l { name, workspace.layout };
     // The insert bar's height belongs to the project, and its window is not reopened.
-    l.layout.setSize (Panel::inserts, 0);
+    if (l.layout.isStacked (Panel::inserts)) l.layout.setSize (Panel::inserts, 0);
     l.layout.setFloating (Panel::inserts, false);
     return l;
 }
 
 void MainComponent::applyWorkspaceLayout (const WorkspaceLayout& layout)
 {
-    const auto barHeight   = workspace.layout.getSize (Panel::inserts);
+    const auto barHeight   = workspace.layout.isStacked (Panel::inserts) ? workspace.layout.getSize (Panel::inserts) : 0;
     const auto barDetached = isInsertBarDetached();
     workspace.layout = layout.layout;
-    workspace.layout.setSize (Panel::inserts, barHeight);
+    if (barHeight > 0 && workspace.layout.isStacked (Panel::inserts)) workspace.layout.setSize (Panel::inserts, barHeight);
     workspace.layout.setFloating (Panel::inserts, barDetached);
     setInsertBarShown (isInsertBarShown());
 
@@ -2615,6 +2653,8 @@ void MainComponent::applyWorkspaceLayout (const WorkspaceLayout& layout)
     }
     else if (mixer.detached)
         reattachMixer();
+    for (auto p : { Panel::inspector, Panel::browser })
+        setPanelInWindow (p, layout.layout.getState (p).floating);
 
     activeLayoutName = layout.name;
 
@@ -2642,8 +2682,137 @@ void MainComponent::rememberWorkspace()
         s->setValue ("workspaceCurrent", captureCurrentLayout ({}).layout.toTree().toXmlString (juce::XmlElement::TextFormat().singleLine()));
 }
 
+void MainComponent::usePanelPlaces (Panel moved, const Aerion::Workspace::Layout& places)
+{
+    if (isPanelInWindow (moved)) setPanelInWindow (moved, false);
+    const bool wasBar = workspace.layout.isStacked (Panel::inserts);
+    workspace.layout = places;
+    if (moved == Panel::inserts)
+    {
+        if (! wasBar) loadInsertBarHeight();   // a bar again: as tall as the project says
+        mixer.setRackShown (true);
+    }
+
+    // It is no longer the named workspace it began as.
+    activeLayoutName.clear();
+    if (auto* s = audioEngine.getUserSettings()) s->setValue ("activeWorkspaceLayout", activeLayoutName);
+    if (moved == Panel::pianoRoll && embeddedPianoRoll == nullptr) pianoRollEmpty.update (inspector.selectedTrack);
+    resized();
+    syncMenuBarState();
+    rememberWorkspace();
+}
+
+void MainComponent::movePanel (Panel p, std::optional<Panel> target, Aerion::Workspace::Layout::Side side)
+{
+    auto places = workspace.layout;
+    if (target ? places.move (p, *target, side) : places.moveToEdge (p, side)) usePanelPlaces (p, places);
+}
+
+bool MainComponent::isTransportAtTop() const
+{
+    const auto g = workspace.layout.compute ({ 0, 0, 4000, 4000 }, { 4000 });
+    const auto place = g.find (Panel::transport);
+    return place && place->getY() < 2000;
+}
+
+bool MainComponent::canPanelFloat (Panel p) const
+{
+    // A Piano Roll window shows one clip: there must be one.
+    return p != Panel::timeline && ! Aerion::Workspace::isBar (p) && (p != Panel::pianoRoll || embeddedPianoRoll != nullptr);
+}
+
+bool MainComponent::isPanelInWindow (Panel p) const
+{
+    return p == Panel::mixer     ? mixerWindow != nullptr
+         : p == Panel::inserts   ? pluginOverviewWindow != nullptr
+         : p == Panel::inspector ? inspectorWindow != nullptr
+         : p == Panel::browser   ? browserWindow != nullptr : false;
+}
+
+void MainComponent::setPanelInWindow (Panel p, bool inWindow, std::optional<juce::Point<int>> at)
+{
+    if (inWindow == isPanelInWindow (p) || (inWindow && ! canPanelFloat (p))) return;
+
+    Aerion::PanelWindow* window = nullptr;
+    if (p == Panel::mixer)
+    {
+        if (inWindow) detachMixer(); else reattachMixer();
+        window = mixerWindow.get();
+    }
+    else if (p == Panel::inserts)
+    {
+        if (inWindow) showPluginOverview(); else dockInsertBar (true);
+        window = pluginOverviewWindow.get();
+    }
+    else if (p == Panel::pianoRoll)
+    {
+        auto* clip = embeddedClip;
+        openPianoRollWindow (*clip);
+        closeEmbeddedPianoRoll();
+        workspace.layout.setActive (Panel::mixer);
+        window = findPianoRollWindow (*clip);
+    }
+    else
+    {
+        auto& own = sideWindow (p);
+        juce::Component& panel = p == Panel::browser ? static_cast<juce::Component&> (browser) : inspector;
+        workspace.layout.setHidden (p, false);
+        workspace.layout.setFloating (p, inWindow);
+        if (inWindow)
+        {
+            removeChildComponent (&panel);
+            panel.setVisible (true);
+            own = std::make_unique<SidePanelWindow> (*this, p);
+            window = own.get();
+        }
+        else
+        {
+            own->clearContentComponent();
+            own.reset();
+            addAndMakeVisible (panel);
+        }
+    }
+    if (window != nullptr && at) window->moveTitleTo (*at);
+    resized();
+    syncMenuBarState();
+    rememberWorkspace();
+}
+
+juce::PopupMenu MainComponent::panelMenu (Panel p)
+{
+    using Side = Aerion::Workspace::Layout::Side;
+    juce::PopupMenu m;
+    const bool open = isPanelOpen (p);
+    m.addItem ("Show", true, open, [this, p] { if (isPanelInWindow (p)) setPanelInWindow (p, false); else togglePanel (p); });
+    if (canPanelFloat (p) || isPanelInWindow (p))
+        m.addItem ("In Its Own Window", true, isPanelInWindow (p), [this, p] { setPanelInWindow (p, ! isPanelInWindow (p)); });
+    m.addSeparator();
+
+    if (Aerion::Workspace::isBar (p))
+    {
+        m.addItem ("Move to Top",    [this, p] { movePanel (p, {}, Side::above); });
+        m.addItem ("Move to Bottom", [this, p] { movePanel (p, {}, Side::below); });
+        return m;
+    }
+    m.addItem ("Move to Left Edge",   [this, p] { movePanel (p, {}, Side::left); });
+    m.addItem ("Move to Right Edge",  [this, p] { movePanel (p, {}, Side::right); });
+    m.addItem ("Move Above Timeline", [this, p] { movePanel (p, Panel::timeline, Side::above); });
+    m.addItem ("Move Below Timeline", [this, p] { movePanel (p, Panel::timeline, Side::below); });
+    juce::PopupMenu tabs;
+    for (auto other : Aerion::Workspace::getAllPanels())
+        if (other != p && other != Panel::timeline && ! Aerion::Workspace::isBar (other))
+            tabs.addItem (Aerion::Workspace::getPanelName (other), [this, p, other] { movePanel (p, other, Side::tab); });
+    m.addSubMenu ("Make a Tab with", tabs);
+    return m;
+}
+
 void MainComponent::togglePanel (Panel p)
 {
+    if (isPanelInWindow (p) && (p == Panel::inspector || p == Panel::browser))
+    {
+        sideWindow (p)->bringForward();
+        return;
+    }
     workspace.layout.toggle (p);
     resized();
     rememberWorkspace();

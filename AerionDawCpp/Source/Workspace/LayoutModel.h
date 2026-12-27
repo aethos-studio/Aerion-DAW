@@ -114,6 +114,22 @@ namespace Aerion::Workspace
         /** Puts a panel along a whole edge of the window. Bars go above or below only. */
         bool moveToEdge (Panel, Side);
 
+        /** What letting go of a dragged panel would do. */
+        struct Drop
+        {
+            std::optional<Panel> target;      // none: along a whole edge of the window
+            Side side = Side::left;
+            juce::Rectangle<int> preview;     // where the panel would be
+            juce::String describe (Panel moved) const;
+        };
+        /** The drop for a panel dragged to `position`, or nothing if it cannot go
+            there or would leave the Timeline too little room. */
+        std::optional<Drop> findDrop (Panel, juce::Point<int> position, juce::Rectangle<int> bounds, const Metrics&) const;
+        bool apply (Panel, const Drop&);
+
+        /** The only panel of its area, above or below others: its height is its own. */
+        bool isStacked (Panel) const;
+
         //== Saving ==
         juce::ValueTree toTree() const;
         /** Nothing if the tree is not a layout Aerion can show. Panels it does not
@@ -137,6 +153,7 @@ namespace Aerion::Workspace
         Node* findArea (Panel);
         const Node* findArea (Panel) const;
         Node* findParent (Node& in, const Node* child);
+        const Node* findParent (const Node& in, const Node* child) const;
         Node* nodeAt (int index);
         PanelState take (Panel);
         void tidy();

@@ -1,5 +1,7 @@
 #include <JuceHeader.h>
 #include "../Workspace/LayoutModel.h"
+#include "../UI/WindowPlace.h"
+#include "../Workspace/WorkspaceHost.h"
 
 using namespace Aerion::Workspace;
 
@@ -237,6 +239,177 @@ struct LayoutTests : public juce::UnitTest
             expect (! l.move (Panel::transport, Panel::mixer, Side::below));
             expect (! l.moveToEdge (Panel::toolbar, Side::left));
             expectEquals (text (l), was);
+        }
+
+        beginTest ("Dropping a dragged panel");
+        {
+            const juce::Rectangle<int> window (0, 28, 1400, 832);
+            Layout l;
+            const auto g = l.compute (window, base);
+            const auto timeline = *g.find (Panel::timeline), mixer = *g.find (Panel::mixer), inspector = *g.find (Panel::inspector);
+
+            auto drop = l.findDrop (Panel::browser, mixer.getCentre(), window, base);
+            expect (drop && drop->target == Panel::mixer && drop->side == Side::tab);
+            expectEquals (drop->describe (Panel::browser), juce::String ("Browser: tab with Mixer"));
+            drop = l.findDrop (Panel::browser, g.tabStrips[0].bounds.getCentre(), window, base);
+            expect (drop && drop->side == Side::tab);
+
+            // The preview is where it then really is.
+            drop = l.findDrop (Panel::browser, { inspector.getCentreX(), inspector.getBottom() - 30 }, window, base);
+            expect (drop && drop->target == Panel::inspector && drop->side == Side::below);
+            auto after = l;
+            expect (after.apply (Panel::browser, *drop) && after.compute (window, base).find (Panel::browser) == drop->preview);
+
+            // The Timeline takes no tabs: its middle goes to the nearest side.
+            drop = l.findDrop (Panel::inspector, timeline.getCentre().translated (40, 0), window, base);
+            expect (! drop || drop->side != Side::tab);
+
+            // Edges of the window, inside the bars.
+            drop = l.findDrop (Panel::mixer, { 5, 400 }, window, base);
+            expect (drop && ! drop->target && drop->side == Side::left);
+            expectEquals (drop->preview.getX(), 0);
+            drop = l.findDrop (Panel::browser, { 700, window.getBottom() - 70 }, window, base);
+            expect (drop && drop->side == Side::below);
+
+            // Bars go to the top or the bottom.
+            drop = l.findDrop (Panel::transport, { 700, 100 }, window, base);
+            expect (drop && drop->side == Side::above && drop->preview.getY() == window.getY());
+
+            // Nowhere to go: onto itself, or outside the window.
+            expect (! l.findDrop (Panel::inspector, inspector.getCentre(), window, base));
+            expect (! l.findDrop (Panel::inspector, { -20, 300 }, window, base));
+            expect (! l.findDrop (Panel::timeline, mixer.getCentre(), window, base));
+            // Out of its own tabs is fine, onto them is not.
+            expect (! l.findDrop (Panel::pianoRoll, mixer.getCentre(), window, base));
+            drop = l.findDrop (Panel::mixer, { mixer.getX() + 30, mixer.getCentreY() }, window, base);
+            expect (drop && drop->target == Panel::pianoRoll && drop->side == Side::left);
+
+            // At any place, in any window, a drop that is offered works.
+            auto random = getRandom();
+            int bad = 0, offered = 0;
+            for (int run = 0; run < 300; ++run)
+            {
+                Layout moved;
+                const juce::Rectangle<int> w (0, 28, random.nextInt ({ 1000, 3000 }), random.nextInt ({ 600, 1600 }));
+                auto m = base;
+                m.windowHeight = w.getBottom();
+                for (int step = 0; step < 12; ++step)
+                {
+                    const auto p = getAllPanels()[(size_t) random.nextInt ((int) getAllPanels().size())];
+                    const auto d = moved.findDrop (p, { random.nextInt (w.getWidth()), w.getY() + random.nextInt (w.getHeight()) }, w, m);
+                    if (! d) continue;
+                    ++offered;
+                    if (! moved.apply (p, *d) || moved.compute (w, m).find (p) != d->preview || ! isTidy (moved, w, m)) ++bad;
+                }
+            }
+            expect (offered > 500, juce::String (offered));
+            expectEquals (bad, 0);
+        }
+
+        beginTest ("Panels in their own windows leave no empty strip beside others");
+        {
+            const juce::Rectangle<int> window (0, 0, 1400, 832);
+            Layout l;
+            l.setFloating (Panel::browser, true);
+            const auto g = l.compute (window, base);
+            expect (! g.find (Panel::browser).has_value() && isTidy (l, window, base));
+            expectEquals (g.find (Panel::timeline)->getRight(), window.getRight());
+            expect (l.move (Panel::browser, Panel::mixer, Side::tab));
+            l.setFloating (Panel::browser, true);   // its tab stays
+            expectEquals ((int) l.compute (window, base).tabStrips[0].tabs.size(), 3);
+
+            expect (Layout().isStacked (Panel::inserts) && ! Layout().isStacked (Panel::mixer) && ! Layout().isStacked (Panel::browser));
+        }
+
+        beginTest ("Dragging tabs and grips with the mouse");
+        {
+            juce::Component window;
+            window.setSize (1400, 860);
+            const auto area = window.getLocalBounds().withTrimmedTop (28);
+            std::map<Panel, std::unique_ptr<juce::Component>> panels;
+            for (auto p : getAllPanels()) window.addAndMakeVisible (*(panels[p] = std::make_unique<juce::Component>()));
+
+            Host host (window);
+            host.getComponent = [&] (Panel p) { return panels[p].get(); };
+            std::optional<Panel> dropped, floated, menu, clicked;
+            host.onChange         = [&] { host.apply (area, base); };
+            host.onDropped        = [&] (Panel p, const Layout& l) { dropped = p; host.layout = l; host.apply (area, base); };
+            host.onDroppedOutside = [&] (Panel p, juce::Point<int>) { floated = p; };
+            host.canFloat         = [] (Panel p) { return ! isBar (p); };
+            host.onMenu           = [&] (Panel p, juce::Component&) { menu = p; };
+            host.onTabClicked     = [&] (Panel p) { clicked = p; };
+            host.apply (area, base);
+
+            auto mouse = [&] (juce::Component& c, juce::Point<int> from, juce::Point<int> to, juce::ModifierKeys mods)
+            {
+                const auto now = juce::Time::getCurrentTime();
+                auto event = [&] (juce::Point<int> at, bool moved)
+                {
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), c.getLocalPoint (&window, at).toFloat(), mods,
+                                             0, 0, 0, 0, 0, &c, &c, now, c.getLocalPoint (&window, from).toFloat(), now, 1, moved);
+                };
+                c.mouseDown (event (from, false));
+                if (to != from) { c.mouseDrag (event ((from + to) / 2, true)); c.mouseDrag (event (to, true)); }
+                c.mouseUp (event (to, to != from));
+            };
+            auto find = [&] (const juce::String& name) -> juce::Component*
+            {
+                for (auto* c : window.getChildren())
+                    if (c->isVisible() && (c->getTitle() == name || (dynamic_cast<juce::TextButton*> (c) != nullptr && dynamic_cast<juce::TextButton*> (c)->getButtonText() == name)))
+                        return c;
+                return nullptr;
+            };
+            auto drag = [&] (const juce::String& name, juce::Point<int> to, bool right = false)
+            {
+                dropped = floated = menu = clicked = {};
+                auto* c = find (name);
+                expect (c != nullptr, name);
+                if (c != nullptr) mouse (*c, c->getBounds().getCentre(), to, right ? juce::ModifierKeys::rightButtonModifier : juce::ModifierKeys::leftButtonModifier);
+            };
+
+            // The Browser into the Mixer's tabs, by its grip.
+            drag ("Move Browser", panels[Panel::mixer]->getBounds().getCentre());
+            expect (dropped == Panel::browser && panels[Panel::browser]->isVisible() && ! panels[Panel::mixer]->isVisible());
+            expect (find ("Move Browser") == nullptr && find ("BROWSER") != nullptr);
+
+            // ... and out again by its tab, below the Inspector.
+            const auto inspector = panels[Panel::inspector]->getBounds();
+            drag ("BROWSER", { inspector.getCentreX(), inspector.getBottom() - 30 });
+            expect (dropped == Panel::browser && panels[Panel::browser]->getX() == inspector.getX()
+                    && panels[Panel::browser]->getY() > panels[Panel::inspector]->getY());
+
+            // The transport to the top.
+            drag ("Move Transport", { 700, 200 });
+            expect (dropped == Panel::transport && panels[Panel::transport]->getY() == area.getY());
+
+            // Outside the window: a window of its own, except for bars.
+            drag ("MIXER", { 700, 1200 });
+            expect (floated == Panel::mixer && ! dropped);
+            drag ("Move Toolbar", { 700, 1200 });
+            expect (! floated && ! dropped);
+
+            // A click is no drag, a right-click is the menu, and nowhere is nowhere.
+            const auto was = text (host.layout);
+            drag ("Move Inspector", find ("Move Inspector")->getBounds().getCentre());
+            expect (! dropped);
+            drag ("MIXER", find ("MIXER")->getBounds().getCentre(), true);
+            expect (menu == Panel::mixer && ! clicked && ! dropped);
+            drag ("Move Inspector", panels[Panel::inspector]->getBounds().getCentre());
+            expect (! dropped && text (host.layout) == was);
+        }
+
+        beginTest ("Windows whose monitor is gone come back");
+        {
+            using Aerion::WindowPlace::reachable;
+            const std::vector<juce::Rectangle<int>> one { { 0, 0, 1920, 1040 } }, two { { 0, 0, 1920, 1040 }, { 1920, 0, 2560, 1400 } };
+            const juce::Rectangle<int> onSecond (2400, 200, 1100, 520);
+            expect (reachable (onSecond, two) == onSecond);
+            expect (one[0].contains (reachable (onSecond, one)));
+            expect (one[0].contains (reachable ({ 1900, 1000, 3000, 2000 }, one)));   // larger than the screen
+            const juce::Rectangle<int> halfOut (1500, 300, 800, 500), titleAbove (300, -200, 800, 500);
+            expect (reachable (halfOut, one) == halfOut);
+            expect (one[0].contains (reachable (titleAbove, one)));   // its title bar cannot be reached
+            expect (reachable (onSecond, {}) == onSecond);
         }
 
         beginTest ("Any series of changes leaves a layout that works and can be saved");

@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "ThemeTokens.h"
 #include "WindowFrame.h"
+#include "WindowPlace.h"
 
 namespace Aerion
 {
@@ -47,6 +48,7 @@ public:
             if (saved.isNotEmpty())
                 restoreWindowStateFromString (saved);
         }
+        keepReachable();
         placed = true;
         setVisible (true);
         updateSystemBorder();
@@ -57,7 +59,16 @@ public:
     {
         if (isMinimised())
             setMinimised (false);
+        keepReachable();
         toFront (true);
+    }
+
+    /** Puts the window's title bar here, on the screen: where a panel was dropped. */
+    void moveTitleTo (juce::Point<int> screenPosition)
+    {
+        if (isFullScreen()) setFullScreen (false);
+        setTopLeftPosition (screenPosition.translated (-juce::jmin (120, getWidth() / 2), -kTitleBarH / 2));
+        keepReachable();
     }
 
     void closeButtonPressed() override
@@ -84,6 +95,15 @@ public:
     }
 
 private:
+    /** The monitor it was on may be gone. */
+    void keepReachable()
+    {
+        if (isFullScreen()) return;
+        std::vector<juce::Rectangle<int>> screens;
+        for (auto& d : juce::Desktop::getInstance().getDisplays().displays) screens.push_back (d.userArea);
+        if (const auto b = WindowPlace::reachable (getBounds(), screens); b != getBounds()) setBounds (b);
+    }
+
     void updateSystemBorder()   { WindowFrame::setSystemBorder (*this, ! isFullScreen(), Theme::border); }
 
     juce::PropertiesFile* settings;

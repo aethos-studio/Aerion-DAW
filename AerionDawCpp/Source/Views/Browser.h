@@ -507,7 +507,8 @@ public:
                     // Start internal drag so Timeline can show ghost preview
                     auto* ddc = juce::DragAndDropContainer::findParentDragContainerFor (this);
                     if (ddc != nullptr)
-                        ddc->startDragging ("AUDIOFILE:" + f.getFullPathName(), this, makeDragChip (f.getFileName()));
+                        ddc->startDragging ("AUDIOFILE:" + f.getFullPathName(), this, makeDragChip (f.getFileName()),
+                                            dynamic_cast<juce::DocumentWindow*> (ddc) != nullptr);   // out of a window of its own
 
                     // Also start external drag for dropping into other apps/OS
                     juce::DragAndDropContainer::performExternalDragDropOfFiles (

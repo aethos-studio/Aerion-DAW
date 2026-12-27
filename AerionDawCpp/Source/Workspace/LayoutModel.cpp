@@ -44,6 +44,16 @@ namespace Aerion::Workspace
             return std::any_of (n.children.begin(), n.children.end(), anyVisible);
         }
 
+        /** Panels in windows of their own leave a tab to bring them back, but beside
+            other panels, where only an arrow would be left, they leave nothing. */
+        bool takesRoom (const Node& n, bool inRow)
+        {
+            if (n.isArea())
+                return std::any_of (n.panels.begin(), n.panels.end(), [inRow] (auto& p) { return ! p.hidden && ! (inRow && p.floating); });
+            return std::any_of (n.children.begin(), n.children.end(),
+                                [&n] (auto& c) { return takesRoom (c, n.type == Node::Type::row); });
+        }
+
         const PanelState* activePanel (const Node& n)
         {
             if (juce::isPositiveAndBelow (n.active, (int) n.panels.size()) && ! n.panels[(size_t) n.active].hidden)
@@ -126,7 +136,7 @@ namespace Aerion::Workspace
                 flex = -1;
                 for (auto& c : n.children)
                 {
-                    if (anyVisible (c))
+                    if (takesRoom (c, row))
                     {
                         if (c.contains (Panel::timeline)) flex = (int) items.size();
                         Item it { &c, next };
@@ -348,6 +358,16 @@ namespace Aerion::Workspace
         return nullptr;
     }
 
+    const Node* Layout::findParent (const Node& in, const Node* child) const
+    {
+        for (auto& c : in.children)
+        {
+            if (&c == child) return &in;
+            if (auto* found = findParent (c, child)) return found;
+        }
+        return nullptr;
+    }
+
     Node* Layout::nodeAt (int index)
     {
         std::function<Node* (Node&)> visit = [&] (Node& n) -> Node*
@@ -380,6 +400,13 @@ namespace Aerion::Workspace
     {
         const auto g = compute ({ 0, 0, 4000, 4000 }, { 4000 });
         return g.find (p).has_value();
+    }
+
+    bool Layout::isStacked (Panel p) const
+    {
+        auto* a = findArea (p);
+        auto* parent = findParent (root, a);
+        return a->panels.size() == 1 && parent != nullptr && parent->type == Node::Type::column;
     }
 
     void Layout::setHidden (Panel p, bool hidden)
@@ -533,6 +560,88 @@ namespace Aerion::Workspace
         jassertfalse;
         root = before;
         return false;
+    }
+
+    juce::String Layout::Drop::describe (Panel moved) const
+    {
+        const auto name = getPanelName (moved);
+        if (! target)
+            return name + (side == Side::left  ? ": left edge of the window" : side == Side::right ? ": right edge of the window"
+                         : side == Side::above ? ": top of the window" : ": bottom of the window");
+        const auto other = getPanelName (*target);
+        return name + (side == Side::tab   ? ": tab with " + other
+                     : side == Side::left  ? ": left of " + other  : side == Side::right ? ": right of " + other
+                     : side == Side::above ? ": above " + other    : ": below " + other);
+    }
+
+    bool Layout::apply (Panel p, const Drop& d)
+    {
+        return d.target ? move (p, *d.target, d.side) : moveToEdge (p, d.side);
+    }
+
+    std::optional<Layout::Drop> Layout::findDrop (Panel p, juce::Point<int> at, juce::Rectangle<int> bounds, const Metrics& metrics) const
+    {
+        if (p == Panel::timeline || ! bounds.contains (at)) return {};
+        const auto now = compute (bounds, metrics);
+
+        Drop drop;
+        if (isBar (p))
+            drop.side = at.y < bounds.getCentreY() ? Side::above : Side::below;
+        else
+        {
+            // Everything between the bars.
+            auto inner = bounds;
+            for (auto& placed : now.panels)
+                if (isBar (placed.panel))
+                {
+                    if (placed.bounds.getCentreY() < bounds.getCentreY()) inner.setTop (juce::jmax (inner.getY(), placed.bounds.getBottom()));
+                    else                                                  inner.setBottom (juce::jmin (inner.getBottom(), placed.bounds.getY()));
+                }
+
+            constexpr int edge = 22;
+            if      (at.x < inner.getX() + edge)      drop.side = Side::left;
+            else if (at.x >= inner.getRight() - edge) drop.side = Side::right;
+            else if (at.y < inner.getY() + edge / 2)       drop.side = Side::above;
+            else if (at.y >= inner.getBottom() - edge / 2) drop.side = Side::below;
+            else
+            {
+                for (auto& strip : now.tabStrips)
+                    if (strip.bounds.contains (at)) { drop.target = strip.active; drop.side = Side::tab; }
+                for (auto& placed : now.panels)
+                {
+                    if (! placed.bounds.contains (at)) continue;
+                    const auto b = placed.bounds.toFloat();
+                    const float x = ((float) at.x - b.getX()) / b.getWidth(), y = ((float) at.y - b.getY()) / b.getHeight();
+                    const float nearest = juce::jmin (x, 1.0f - x, y, 1.0f - y);
+                    drop.target = placed.panel;
+                    drop.side = nearest > 0.28f && placed.panel != Panel::timeline ? Side::tab
+                              : nearest == x ? Side::left : nearest == 1.0f - x ? Side::right
+                              : nearest == y ? Side::above : Side::below;
+                }
+                if (! drop.target) return {};
+                if (*drop.target == p)
+                {
+                    // Out of its own tabs, next to the ones that stay; otherwise it is there already.
+                    if (drop.side == Side::tab) return {};
+                    drop.target.reset();
+                    for (auto& s : findArea (p)->panels)
+                        if (s.panel != p && ! s.hidden) { drop.target = s.panel; break; }
+                    if (! drop.target) return {};
+                }
+                else if (drop.side == Side::tab && findArea (p) == findArea (*drop.target))
+                    return {};
+            }
+        }
+
+        auto trial = *this;
+        if (! trial.apply (p, drop)) return {};
+        const auto then = trial.compute (bounds, metrics);
+        const auto place = then.find (p), timeline = then.find (Panel::timeline);
+        if (! place || ! timeline || timeline->getWidth() < kMinTimelineW || timeline->getHeight() < kMinTimelineH) return {};
+        for (auto& placed : then.panels)
+            if (! bounds.contains (placed.bounds) || placed.bounds.isEmpty()) return {};
+        drop.preview = *place;
+        return drop;
     }
 
     bool Layout::moveToEdge (Panel p, Side side)

@@ -109,6 +109,17 @@ private:
     void rememberWorkspace();
     void togglePanel (Panel);
 
+    // Moving panels: by dragging a tab or a grip, or from the panel's menu.
+    /** Uses a layout in which `moved` has a new place; it comes back from its own window. */
+    void usePanelPlaces (Panel moved, const Aerion::Workspace::Layout&);
+    /** No target: along that edge of the window. */
+    void movePanel (Panel, std::optional<Panel> target, Aerion::Workspace::Layout::Side);
+    bool canPanelFloat (Panel) const;
+    bool isPanelInWindow (Panel) const;
+    void setPanelInWindow (Panel, bool inWindow, std::optional<juce::Point<int>> screenPosition = {});
+    juce::PopupMenu panelMenu (Panel);
+    bool isTransportAtTop() const;
+
     void updateTitleBar();
     void syncToolbarFromEngine();
     void setActiveTool (EditTool);
@@ -173,7 +184,8 @@ private:
     TimelinePlayheadOverlay playheadOverlay { timeline, audioEngine };
 
     Aerion::Workspace::Host workspace { *this };
-    bool isPanelShown (Panel p) const   { return workspace.isShown (p); }
+    bool isPanelShown (Panel p) const   { return workspace.isShown (p); }   // in the main window
+    bool isPanelOpen (Panel p) const    { return isPanelShown (p) || isPanelInWindow (p); }
 
     std::unique_ptr<PianoRollEditor> embeddedPianoRoll;
     tracktion::MidiClip* embeddedClip = nullptr;
@@ -258,6 +270,9 @@ private:
     class MixerWindow;
     void bringMixerWindowForward();
     std::unique_ptr<MixerWindow> mixerWindow;
+    class SidePanelWindow;
+    std::unique_ptr<SidePanelWindow> inspectorWindow, browserWindow;
+    std::unique_ptr<SidePanelWindow>& sideWindow (Panel p)   { return p == Panel::browser ? browserWindow : inspectorWindow; }
     std::unique_ptr<MidiMappingsWindow> midiMappingsWindow;
     void showMidiMappings();
     std::unique_ptr<ControlSurfacesWindow> controlSurfacesWindow;

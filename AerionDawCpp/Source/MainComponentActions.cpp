@@ -202,8 +202,8 @@ void MainComponent::registerActions()
                  always, [this] { return timeline.isAnyAutomationShown(); });
     actions.add ("view.nextPane",  [this] { focusNextPane(); });
     actions.add ("app.settings",   [this] { showAudioSettings(); });
-    actions.add ("view.inspector", [this] { togglePanel (Panel::inspector); }, always, [this] { return isPanelShown (Panel::inspector); });
-    actions.add ("view.browser",   [this] { togglePanel (Panel::browser); },   always, [this] { return isPanelShown (Panel::browser); });
+    actions.add ("view.inspector", [this] { togglePanel (Panel::inspector); }, always, [this] { return isPanelOpen (Panel::inspector); });
+    actions.add ("view.browser",   [this] { togglePanel (Panel::browser); },   always, [this] { return isPanelOpen (Panel::browser); });
     actions.add ("view.mixerWindow",    [this] { if (mixer.detached) reattachMixer(); else detachMixer(); });
     actions.add ("view.meters",         [this] { showLoudnessMeter(); });
     actions.add ("view.pluginOverview", [this] { showPluginOverview(); });
@@ -217,6 +217,10 @@ void MainComponent::registerActions()
     }, always, [this] { return timeline.rulerShowsTimecode(); });
     actions.add ("view.saveWorkspace",  [this] { saveCurrentWorkspaceLayout(); });
     actions.add ("view.resetWorkspace", [this] { resetWorkspace(); });
+    actions.add ("view.transportTop",   [this]
+    {
+        movePanel (Panel::transport, {}, isTransportAtTop() ? Aerion::Workspace::Layout::Side::below : Aerion::Workspace::Layout::Side::above);
+    }, always, [this] { return isTransportAtTop(); });
 
     //== Tracks ================================================================
     auto repaintTracks = [this] { timeline.repaint(); mixer.repaint(); };
