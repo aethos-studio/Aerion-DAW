@@ -16,6 +16,8 @@
 #include "Updates/Updater.h"
 #include "Views/ConvertToMidiDialog.h"
 #include "Views/AssistantPanel.h"
+#include "Views/CommandPalette.h"
+#include "Actions/ActionRegistry.h"
 
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
@@ -122,6 +124,15 @@ private:
     void pasteClipsAtPlayhead();
     void duplicateSelectedClips();
     void syncMenuBarState();
+
+    /** Gives every action of the catalogue its code (MainComponentActions.cpp). */
+    void registerActions();
+    /** The Piano Roll that note commands act on: the one in the active window,
+        else the docked one, else any that is showing. */
+    PianoRollEditor* getActivePianoRoll() const;
+    /** What M, S and R act on: the Mixer strip with keyboard focus, else the
+        first selected track. */
+    tracktion::Track* getActionTrack() const;
     void attachToCurrentEditState();
     void detachFromObservedEditState();
     void syncInspectorToTrack (tracktion::Track* track);
@@ -266,6 +277,8 @@ private:
     Aerion::AI::ModelRegistry localModels;  // installed with Aerion (Audio > Local AI Models...)
     ProjectData projectData;
 
+    Aerion::ActionRegistry actions;
+    CommandPalette commandPalette { actions, audioEngine.getKeymap() };
     DAWMenuBar menuBar;
     std::unique_ptr<DAWMenuBar::SystemMenuBar> systemMenuBar;   // macOS: the menus at the top of the screen
     DAWToolbar toolbar;

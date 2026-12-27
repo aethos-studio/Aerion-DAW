@@ -4,6 +4,7 @@
 
 #include "ViewShared.h"
 #include "../UI/PanelWindow.h"
+#include "../Actions/ActionRegistry.h"
 #include <array>
 #include <unordered_set>
 
@@ -155,6 +156,7 @@ public:
                      ProjectData& pd, AudioEngineManager& ae)
         : keepClipAlive (&clip), midiClip (clip), edit (edit), projectData (pd), audioEngine (ae)
     {
+        registerActions();
         projectData.getProjectTree().addListener (this);
         midiClip.state.addListener (this);
         snapEnabled = projectData.getProjectTree().getProperty (IDs::snapEnabled);
@@ -425,80 +427,59 @@ public:
 
     bool keyPressed (const juce::KeyPress& key) override
     {
+        using Scope = Aerion::ActionRegistry::Scope;
         auto& km = audioEngine.getKeymap();
+        return actions.performKey (km, key, Scope::pianoRoll) || actions.performKey (km, key, Scope::main);
+    }
 
-        if (km.matches ("edit.undo", key)) { edit.getUndoManager().undo(); repaint(); return true; }
-        if (km.matches ("edit.redo", key)) { edit.getUndoManager().redo(); repaint(); return true; }
+    /** Runs a "pianoRoll." action, for the Command Palette and menus. */
+    bool performAction (const juce::String& id)   { return actions.perform (id); }
 
-        if (km.matches ("pianoRoll.selectAll", key)) { selectAllNotes();    return true; }
-        if (km.matches ("pianoRoll.copy",      key)) { copySelection();     return true; }
-        if (km.matches ("pianoRoll.cut",       key)) { if (canEditMidiClip()) cutSelection();       return true; }
-        if (km.matches ("pianoRoll.paste",     key)) { if (canEditMidiClip()) pasteClipboard();     return true; }
-        if (km.matches ("pianoRoll.duplicate", key)) { if (canEditMidiClip()) duplicateSelection(); return true; }
-
-        if (km.matches ("transport.playStop", key))
+private:
+    void registerActions()
+    {
+        // Changes the notes, unless the track is frozen; the key stays used either way.
+        auto edits = [this] (const char* id, std::function<void()> change)
         {
-            if (audioEngine.isPlaying())
-                audioEngine.stop();
-            else
-                audioEngine.play();
+            actions.add (id, [this, change = std::move (change)] { if (canEditMidiClip()) change(); });
+        };
+        auto nudge = [this] (double direction) { nudgeSelectedNotes (direction * snapInterval * (snapEnabled ? 1.0 : 0.1)); };
+
+        actions.add ("pianoRoll.selectAll", [this] { selectAllNotes(); });
+        actions.add ("pianoRoll.copy",      [this] { copySelection(); });
+        actions.add ("pianoRoll.clearSel",  [this] { clearSelection(); });
+        edits ("pianoRoll.cut",           [this] { cutSelection(); });
+        edits ("pianoRoll.paste",         [this] { pasteClipboard(); });
+        edits ("pianoRoll.duplicate",     [this] { duplicateSelection(); });
+        edits ("pianoRoll.delete",        [this] { deleteSelectedNotes ("Delete MIDI notes"); });
+        edits ("pianoRoll.nudgeLeft",     [nudge] { nudge (-1.0); });
+        edits ("pianoRoll.nudgeRight",    [nudge] { nudge (1.0); });
+        edits ("pianoRoll.transposeUp",   [this] { transposeSelectedNotes (1); });
+        edits ("pianoRoll.transposeDown", [this] { transposeSelectedNotes (-1); });
+        edits ("pianoRoll.quantize",      [this] { quantizeSelectedNotes(); });
+
+        // The rest of Aerion's keys that also work here, on this clip's project.
+        actions.add ("edit.undo", [this] { edit.getUndoManager().undo(); repaint(); });
+        actions.add ("edit.redo", [this] { edit.getUndoManager().redo(); repaint(); });
+        actions.add ("transport.playStop", [this]
+        {
+            if (audioEngine.isPlaying()) audioEngine.stop();
+            else                         audioEngine.play();
             repaint();
-            return true;
-        }
-
-        if (km.matches ("transport.goToStart", key))
+        });
+        actions.add ("transport.goToStart", [this]
         {
-            bool wasPlaying = audioEngine.isPlaying();
+            const bool wasPlaying = audioEngine.isPlaying();
             audioEngine.setTransportPosition (0.0);
             if (wasPlaying)
                 audioEngine.play();
             repaint();
-            return true;
-        }
-
-        if (km.matches ("pianoRoll.clearSel", key)) { clearSelection(); return true; }
-
-        if (km.matches ("pianoRoll.delete", key))
-        {
-            if (canEditMidiClip())
-                deleteSelectedNotes ("Delete MIDI notes");
-            return true;
-        }
-
-        const bool nudgeL = km.matches ("pianoRoll.nudgeLeft",  key);
-        const bool nudgeR = km.matches ("pianoRoll.nudgeRight", key);
-        if (nudgeL || nudgeR)
-        {
-            if (! canEditMidiClip())
-                return true;
-
-            double delta = nudgeL ? -snapInterval : snapInterval;
-            if (! snapEnabled)
-                delta *= 0.1;
-
-            nudgeSelectedNotes (delta);
-            return true;
-        }
-
-        const bool transUp = km.matches ("pianoRoll.transposeUp",   key);
-        const bool transDn = km.matches ("pianoRoll.transposeDown", key);
-        if (transUp || transDn)
-        {
-            if (canEditMidiClip())
-                transposeSelectedNotes (transUp ? 1 : -1);
-            return true;
-        }
-
-        if (km.matches ("pianoRoll.quantize", key))
-        {
-            if (canEditMidiClip())
-                quantizeSelectedNotes();
-            return true;
-        }
-
-        return false;
+        });
     }
 
+    Aerion::ActionRegistry actions;
+
+public:
     bool hasSelectedNotes()   { return ! getSelectedNotes().isEmpty(); }
 
     /** The toolbar's Quantize: the selected notes start on the nearest step in

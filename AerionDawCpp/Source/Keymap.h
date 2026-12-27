@@ -7,7 +7,10 @@
 //
 // AerionActionCatalog defines every shortcut-able action with a stable id and a
 // default key. AerionKeymap holds the (possibly user-customised) bindings,
-// performs conflict detection, and persists to the app PropertiesFile.
+// performs conflict detection, and persists to the app PropertiesFile. What each
+// action does is in Actions/ActionRegistry.h.
+//
+// An id never changes once released: saved keymaps and the presets refer to it.
 
 // Defaults use "command", which JUCE maps to Ctrl on Windows and Linux and to
 // Cmd on macOS, so each platform gets the modifier its users expect.
@@ -54,10 +57,19 @@ struct AerionActionCatalog
         add ("file.new",               "File",       "New Project",          "command + N");
         add ("file.open",              "File",       "Open Project",         "command + O");
         add ("file.save",              "File",       "Save Project",         "command + S");
+        add ("file.saveAs",            "File",       "Save Project As",      "");
+        add ("file.collect",           "File",       "Collect & Save As",    "");
+        add ("file.saveTemplate",      "File",       "Save as Template",     "");
+        add ("file.showTemplates",     "File",       "Show Templates Folder", "");
+        add ("file.import",            "File",       "Import Audio File",    "");
+        add ("file.export",            "File",       "Export Mixdown",       "");
+        add ("file.clearRecent",       "File",       "Clear Recent Projects", "");
 
         add ("edit.undo",              "Edit",       "Undo",                 "command + Z");
         add ("edit.redo",              "Edit",       "Redo",                 "command + shift + Z");
         add ("edit.snap",              "Edit",       "Snap to Grid",         "command + G");
+        add ("edit.adaptiveGrid",      "Edit",       "Adaptive Grid",        "");
+        add ("edit.ripple",            "Edit",       "Ripple Edit On / Off", "");
 
         add ("transport.playStop",     "Transport",  "Play / Stop",          "spacebar");
         add ("transport.record",       "Transport",  "Record",               "command + R");
@@ -66,6 +78,12 @@ struct AerionActionCatalog
         add ("transport.loop",         "Transport",  "Loop On / Off",        "L");
         add ("transport.metronome",    "Transport",  "Metronome On / Off",   "C");
         add ("transport.follow",       "Transport",  "Follow Playback",      "F");
+        add ("transport.stop",         "Transport",  "Stop",                 "");
+        add ("transport.punch",        "Transport",  "Punch In / Out On / Off", "");
+        add ("transport.countInOff",   "Transport",  "Count-In Off",         "");
+        add ("transport.countIn1",     "Transport",  "Count-In 1 Bar",       "");
+        add ("transport.countIn2",     "Transport",  "Count-In 2 Bars",      "");
+        add ("transport.metronomeSettings", "Transport", "Metronome Settings", "");
 
         add ("tool.select",            "Tools",      "Select Tool",          "1");
         add ("tool.razor",             "Tools",      "Razor Tool",           "2");
@@ -73,7 +91,6 @@ struct AerionActionCatalog
         add ("tool.draw",              "Tools",      "Draw Tool",            "4");
         add ("tool.erase",             "Tools",      "Erase Tool",           "5");
         add ("tool.mute",              "Tools",      "Mute Tool",            "6");
-        add ("edit.ripple",            "Edit",       "Ripple Edit On / Off", "");
 
         add ("clip.copy",              "Clip",       "Copy Clip",            "command + C");
         add ("clip.cut",               "Clip",       "Cut Clip",             "command + X");
@@ -93,8 +110,29 @@ struct AerionActionCatalog
         add ("clip.detectChords",      "Clip",       "Detect Chords",        "");
         add ("clip.convertToMidi",     "Clip",       "Convert to MIDI",      "");
         add ("clip.separateStems",     "Clip",       "Separate Stems",       "");
+        add ("clip.normalise",         "Clip",       "Normalise Clip",       "");
+        add ("clip.reverse",           "Clip",       "Reverse Clip",         "");
+        add ("clip.mute",              "Clip",       "Mute Clip",            "");
+        add ("clip.setGain",           "Clip",       "Set Clip Gain",        "");
+        add ("clip.gainEnvelope",      "Clip",       "Show / Hide Gain Envelope", "");
+        add ("clip.clearGainEnvelope", "Clip",       "Clear Gain Envelope",  "");
+        add ("clip.setPitch",          "Clip",       "Set Clip Pitch",       "");
+        add ("clip.setSpeed",          "Clip",       "Set Clip Speed",       "");
+        add ("clip.followTempo",       "Clip",       "Clip Follows Tempo On / Off", "");
+        add ("clip.warp",              "Clip",       "Warp Audio On / Off",  "");
+        add ("clip.resetWarp",         "Clip",       "Reset Warp Markers",   "");
 
         add ("audio.crossfade",        "Audio",      "Force Crossfade",      "X");
+        add ("audio.autoCrossfade",    "Audio",      "Auto Crossfade On / Off", "");
+        add ("audio.automationFollowsClips", "Audio", "Automation Follows Clips", "");
+        add ("audio.delayCompensation", "Audio",     "Plugin Delay Compensation On / Off", "");
+        add ("audio.rescanPlugins",    "Audio",      "Rescan Plugins",       "");
+        add ("audio.midiLearn",        "Audio",      "MIDI Learn On / Off",  "");
+        add ("audio.midiMappings",     "Audio",      "MIDI Mappings",        "");
+        add ("audio.controlSurfaces",  "Audio",      "Control Surfaces",     "");
+        add ("audio.timecodeSync",     "Audio",      "Timecode and Sync",    "");
+        add ("audio.refractModels",    "Audio",      "Refract Models",       "");
+        add ("audio.suggestLoopTempo", "Audio",      "Suggest Tempo for Imported Loops", "");
 
         add ("view.zoomIn",            "View",       "Zoom In (Time)",       "H");
         add ("view.zoomOut",           "View",       "Zoom Out (Time)",      "G");
@@ -106,10 +144,31 @@ struct AerionActionCatalog
         add ("view.automation",        "View",       "Show / Hide All Automation", "");
         add ("view.nextPane",          "View",       "Focus Next Pane",      "F6");
         add ("app.settings",           "View",       "Audio Settings",       "command + ,");
+        add ("view.inspector",         "View",       "Show / Hide Inspector", "");
+        add ("view.browser",           "View",       "Show / Hide Browser",  "");
+        add ("view.mixerWindow",       "View",       "Detach / Dock Mixer",  "");
+        add ("view.meters",            "View",       "Meters",               "");
+        add ("view.pluginOverview",    "View",       "Plugin Overview",      "");
+        add ("view.refract",           "View",       "Refract",              "");
+        add ("view.timecodeRuler",     "View",       "Timecode in the Ruler On / Off", "");
+        add ("view.saveWorkspace",     "View",       "Save Current Layout",  "");
 
         add ("track.mute",             "Track",      "Toggle Mute",          "M");
         add ("track.solo",             "Track",      "Toggle Solo",          "S");
         add ("track.arm",              "Track",      "Toggle Record Arm",    "R");
+        add ("track.addAudio",         "Track",      "Add Audio Track",      "");
+        add ("track.addMidi",          "Track",      "Add MIDI Track",       "");
+        add ("track.addFolder",        "Track",      "Add Folder Track",     "");
+        add ("track.delete",           "Track",      "Delete Track",         "");
+        add ("track.freeze",           "Track",      "Freeze / Unfreeze Track", "");
+        add ("track.addSend",          "Track",      "Add Send to New Bus",  "");
+        add ("track.submix",           "Track",      "Folder Is a Submix On / Off", "");
+        add ("track.phase",            "Track",      "Phase Invert",         "");
+        add ("track.mono",             "Track",      "Mono Sum",             "");
+        add ("track.resetPeak",        "Track",      "Reset Peak",           "");
+        add ("track.reenableAutomation", "Track",    "Re-enable Automation", "");
+        add ("track.saveTemplate",     "Track",      "Save Track as Template", "");
+        add ("track.showTemplates",    "Track",      "Show Track Templates Folder", "");
 
         add ("pianoRoll.selectAll",    "Piano Roll", "Select All Notes",     "command + A");
         add ("pianoRoll.copy",         "Piano Roll", "Copy Notes",           "command + C");
@@ -123,6 +182,13 @@ struct AerionActionCatalog
         add ("pianoRoll.transposeDown","Piano Roll", "Transpose Down",       "cursor down");
         add ("pianoRoll.quantize",     "Piano Roll", "Quantize Notes",       "Q");
         add ("pianoRoll.clearSel",     "Piano Roll", "Clear Selection",      "escape");
+
+        add ("app.commandPalette",     "Help",       "Command Palette",      "command + shift + P");
+        add ("help.manual",            "Help",       "User Manual",          "");
+        add ("help.shortcuts",         "Help",       "Keyboard Shortcuts",   "");
+        add ("help.checkUpdates",      "Help",       "Check for Updates",    "");
+        add ("help.autoUpdate",        "Help",       "Update Automatically", "");
+        add ("help.about",             "Help",       "About Aerion DAW",     "");
 
         // Mouse gestures — shown for reference, not rebindable.
         add ("gesture.loopRange", "Timeline", "Create Loop Range", "Alt+Click Ruler",         false, "Option+Click Ruler");

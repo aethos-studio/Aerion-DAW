@@ -26,6 +26,7 @@ MainComponent::MainComponent()
     addAndMakeVisible (mixerResizer);
     addAndMakeVisible (inspectorToggle);
     addAndMakeVisible (browserToggle);
+    addChildComponent (commandPalette);
 
     inspectorToggle.onClick = [this] {
         toolbar.inspectorVisible = !inspectorToggle.collapsed;
@@ -36,16 +37,6 @@ MainComponent::MainComponent()
         toolbar.browserVisible = !browserToggle.collapsed;
         toolbar.repaint();
         resized(); 
-    };
-
-    toolbar.onToggleInspector = [this] {
-        inspectorToggle.collapsed = !toolbar.inspectorVisible;
-        resized();
-    };
-
-    toolbar.onToggleBrowser = [this] {
-        browserToggle.collapsed = !toolbar.browserVisible;
-        resized();
     };
 
     projectData.getProjectTree().addListener (this);
@@ -109,7 +100,6 @@ MainComponent::MainComponent()
         return t == nullptr ? juce::String()
              : t == audioEngine.getMasterTrack() ? juce::String ("Master") : t->getName();
     };
-    menuBar.onShowPluginOverview = [this] { showPluginOverview(); };
 
     mixer.onDetachRequested = [this] {
         if (mixer.detached) reattachMixer();
@@ -152,40 +142,11 @@ MainComponent::MainComponent()
 
     browser.setDriveClient (&driveClient);
 
-    toolbar.onToggleSnap = [this] {
-        projectData.getProjectTree().setProperty (IDs::snapEnabled, ! (bool)projectData.getProjectTree().getProperty (IDs::snapEnabled), nullptr);
-    };
-
     toolbar.onSnapIntervalChanged = [this] (double interval) { setGrid (interval, false); };
-    toolbar.onAdaptiveGridChosen  = [this] { setGrid (0.0, true); };
     toolbar.onQuantizeIntervalChanged = [this] (double interval)
     {
         projectData.getProjectTree().setProperty (IDs::quantizeInterval, interval, nullptr);
     };
-    toolbar.onQuantize         = [this] { quantizeSelection(); };
-    toolbar.onUndo             = [this] { audioEngine.undo(); };
-    toolbar.onRedo             = [this] { audioEngine.redo(); };
-    toolbar.onToggleRipple     = [this] { toggleRippleEdit(); };
-    toolbar.onToggleAutomation = [this] { timeline.toggleAllAutomation(); };
-    toolbar.onZoomToProject    = [this] { timeline.fitProject(); };
-    toolbar.onZoomToLoop       = [this]
-    {
-        if (! timeline.zoomToLoopRange())
-            showHintFor ("NO LOOP RANGE", "Alt-click the ruler and drag to make a loop range first.");
-    };
-
-    toolbar.onToggleAutoCrossfade = [this]
-    {
-        auto& tree = projectData.getProjectTree();
-        tree.setProperty (IDs::autoCrossfadeEnabled,
-                          ! (bool) tree.getProperty (IDs::autoCrossfadeEnabled, true),
-                          nullptr);
-    };
-
-    toolbar.onToggleMetronome = [this] {
-        audioEngine.toggleMetronome();
-    };
-
     toolbar.onShowMetronomeSettings = [this] {
         auto popup = std::make_unique<MetronomeSettingsPopup> (audioEngine);
         popup->onOpenAudioSettings = [this] { showAudioSettings(); };
@@ -194,41 +155,34 @@ MainComponent::MainComponent()
     };
 
     toolbar.onToolChanged = [this] (EditTool t) { setActiveTool (t); };
-
-    toolbar.onPunchChanged   = [this] (bool on)   { audioEngine.setPunchEnabled (on); };
-    toolbar.onPdcChanged     = [this] (bool on)   { audioEngine.setLatencyCompensationEnabled (on); };
     toolbar.onCountInChanged = [this] (int bars)  { audioEngine.setCountInMode (bars); };
 
+    registerActions();
+    auto button = [this] (const char* id) { return [this, id] { actions.perform (id); }; };
+    toolbar.onToggleInspector      = button ("view.inspector");
+    toolbar.onToggleBrowser        = button ("view.browser");
+    toolbar.onToggleSnap           = button ("edit.snap");
+    toolbar.onAdaptiveGridChosen   = button ("edit.adaptiveGrid");
+    toolbar.onQuantize             = button ("clip.quantize");
+    toolbar.onUndo                 = button ("edit.undo");
+    toolbar.onRedo                 = button ("edit.redo");
+    toolbar.onToggleRipple         = button ("edit.ripple");
+    toolbar.onToggleAutomation     = button ("view.automation");
+    toolbar.onZoomToProject        = button ("view.fitProject");
+    toolbar.onZoomToLoop           = button ("view.zoomToLoop");
+    toolbar.onToggleAutoCrossfade  = button ("audio.autoCrossfade");
+    toolbar.onToggleMetronome      = button ("transport.metronome");
+    toolbar.onToggleFollowPlayback = button ("transport.follow");
+    // These two say which way they were switched.
+    toolbar.onPunchChanged = [this] (bool on) { if (on != audioEngine.isPunchEnabled()) actions.perform ("transport.punch"); };
+    toolbar.onPdcChanged   = [this] (bool on) { if (on != audioEngine.isLatencyCompensationEnabled()) actions.perform ("audio.delayCompensation"); };
+    timeline.onToggleLoop          = button ("transport.loop");
+
+    menuBar.actions          = &actions;
+    menuBar.keymap           = &audioEngine.getKeymap();
     menuBar.recentProjects   = &audioEngine.getRecentProjects();
-    menuBar.onNew      = [this] { createNewProject(); };
-    menuBar.onSaveAsTemplate      = [this] { saveProjectAsTemplate(); };
-    menuBar.onShowTemplatesFolder = [this]
-    {
-        auto folder = audioEngine.getTemplatesFolder();
-        folder.createDirectory();
-        folder.revealToUser();
-    };
-    menuBar.onToggleMidiLearn     = [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); };
-    menuBar.onShowMidiMappings    = [this] { showMidiMappings(); };
-    menuBar.onShowControlSurfaces = [this] { showControlSurfaces(); };
-    menuBar.onShowLocalAIModels   = [this] { showModelManager(); };
-    menuBar.onShowTimecodeSync    = [this] { showSyncWindow(); };
-    menuBar.onRulerTimecodeChanged = [this] (bool showTimecode)
-    {
-        if (auto* s = audioEngine.getUserSettings())
-            s->setValue ("rulerTimecode", showTimecode);
-        timeline.setRulerShowsTimecode (showTimecode);
-        syncMenuBarState();
-    };
     if (auto* s = audioEngine.getUserSettings())
         timeline.setRulerShowsTimecode (s->getBoolValue ("rulerTimecode", false));
-    menuBar.onToggleSuggestLoopTempo = [this]
-    {
-        if (auto* s = audioEngine.getUserSettings())
-            s->setValue ("suggestLoopTempo", ! isLoopTempoSuggestionOn());
-        syncMenuBarState();
-    };
-    menuBar.onShowLoudnessMeter   = [this] { showLoudnessMeter(); };
     toolbar.onStopMidiLearn    = [this] { audioEngine.setMidiLearnActive (false); };
     audioEngine.onMidiLearnChanged = [this]
     {
@@ -242,18 +196,7 @@ MainComponent::MainComponent()
             midiMappingsWindow->refresh();
     };
 
-    menuBar.onSaveTrackAsTemplate = [this]
-    {
-        auto sel = timeline.getSelectedTracks();
-        if (! sel.isEmpty()) saveTrackAsTemplate (sel[0]);
-    };
     menuBar.onInsertTrackTemplate = [this] (juce::File file) { insertTrackTemplate (file); };
-    menuBar.onShowTrackTemplatesFolder = [this]
-    {
-        auto folder = audioEngine.getTrackTemplatesFolder();
-        folder.createDirectory();
-        folder.revealToUser();
-    };
     menuBar.onNewFromTemplate = [this] (juce::File templateFile)
     {
         if (! projectHasUnsavedChanges()) { openTemplate (templateFile); return; }
@@ -271,7 +214,6 @@ MainComponent::MainComponent()
                 openTemplate (templateFile);
             });
     };
-    menuBar.onOpen     = [this] { openProject(); };
     menuBar.onOpenRecent = [this] (juce::File f)
     {
         auto doOpen = [this, f]()
@@ -319,102 +261,17 @@ MainComponent::MainComponent()
                 doOpen();
             });
     };
-    menuBar.onClearRecent   = [this] { audioEngine.clearRecentProjects(); };
-    menuBar.onCollectSaveAs = [this] { collectAndSaveAs(); };
-    menuBar.onSave     = [this] { saveProject(); };
-    menuBar.onSaveAs   = [this] { saveProjectAs(); };
-    menuBar.onImport   = [this] { importAudioFile(); };
-    menuBar.onExportMixdown = [this] { exportMixdown(); };
-    menuBar.onSettings = [this] { showAudioSettings(); };
-
    #if JUCE_MAC
     // Mac users expect the menus at the top of the screen, with About, Check
     // for Updates and Settings in the application menu.
     menuBar.inMacMenuBar = true;
-    menuBar.keymap = &audioEngine.getKeymap();   // the application menu's Settings shortcut
     menuBar.setVisible (false);
     systemMenuBar = std::make_unique<DAWMenuBar::SystemMenuBar> (menuBar);
     const auto applicationMenu = systemMenuBar->applicationMenuItems();
     juce::MenuBarModel::setMacMainMenu (systemMenuBar.get(), &applicationMenu);
    #endif
 
-    menuBar.onUndo = [this] { audioEngine.undo(); };
-    menuBar.onRedo = [this] { audioEngine.redo(); };
-    menuBar.onCopyClips      = [this] { copySelectedClips(); };
-    menuBar.onCutClips       = [this] { cutSelectedClips(); };
-    menuBar.onPasteClips     = [this] { pasteClipsAtPlayhead(); };
-    menuBar.onDuplicateClips = [this] { duplicateSelectedClips(); };
-
-    menuBar.onToggleMetronome       = [this] { audioEngine.toggleMetronome(); syncToolbarFromEngine(); transport.repaint(); };
-    menuBar.onShowMetronomeSettings = [this] {
-        auto popup = std::make_unique<MetronomeSettingsPopup> (audioEngine);
-        popup->onOpenAudioSettings = [this] { showAudioSettings(); };
-        juce::CallOutBox::launchAsynchronously (std::move (popup), menuBar.getScreenBounds(), this);
-    };
-    menuBar.onToggleSnap = [this] {
-        projectData.getProjectTree().setProperty (IDs::snapEnabled,
-            ! (bool) projectData.getProjectTree().getProperty (IDs::snapEnabled), nullptr);
-    };
     menuBar.onSnapIntervalChanged = [this] (double v) { setGrid (v, false); };
-    menuBar.onAdaptiveGridChosen  = [this] { setGrid (0.0, true); };
-    menuBar.onCountInChanged = [this] (int bars) {
-        audioEngine.setCountInMode (bars);
-        syncToolbarFromEngine();
-    };
-
-    menuBar.onAddAudioTrack  = [this] { audioEngine.addAudioTrack();   timeline.repaint(); mixer.repaint(); };
-    menuBar.onAddMidiTrack   = [this] { audioEngine.addMidiTrack();    timeline.repaint(); mixer.repaint(); };
-    menuBar.onAddFolderTrack = [this] { audioEngine.addFolderTrack(); audioEngine.syncFolderRouting(); timeline.repaint(); mixer.repaint(); };
-    menuBar.onDeleteTrack    = [this] {
-        timeline.deleteTracks (timeline.getSelectedTracks());
-        syncInspectorToTrack (nullptr);
-        timeline.repaint(); mixer.repaint();
-    };
-    menuBar.onToggleTrackArm  = [this] {
-        auto sel = timeline.getSelectedTracks();
-        if (sel.isEmpty()) return;
-        auto* t = sel[0];
-        audioEngine.setTrackArmed (t, ! audioEngine.isTrackArmed (t));
-        syncInspectorToTrack (t);
-        timeline.repaint();
-    };
-    menuBar.onToggleTrackMute = [this] {
-        auto sel = timeline.getSelectedTracks();
-        if (! sel.isEmpty()) { audioEngine.toggleTrackMute (sel[0]); timeline.repaint(); }
-    };
-    menuBar.onToggleTrackSolo = [this] {
-        auto sel = timeline.getSelectedTracks();
-        if (! sel.isEmpty()) { audioEngine.toggleTrackSolo (sel[0]); timeline.repaint(); }
-    };
-
-    menuBar.onNudgeLeft  = [this] { nudgeOrTrimClip (false, -1.0); };
-    menuBar.onNudgeRight = [this] { nudgeOrTrimClip (false,  1.0); };
-    menuBar.onTrimLeft   = [this] { nudgeOrTrimClip (true,  -1.0); };
-    menuBar.onTrimRight  = [this] { nudgeOrTrimClip (true,   1.0); };
-    menuBar.onDeleteEvent = [this] {
-        timeline.deleteSelectedClips();
-        syncMenuBarState();
-    };
-
-    menuBar.onRescanPlugins = [this] { audioEngine.scanPlugins(); browser.repaint(); };
-    menuBar.onTogglePdc     = [this] {
-        audioEngine.setLatencyCompensationEnabled (! audioEngine.isLatencyCompensationEnabled());
-        syncToolbarFromEngine();
-    };
-
-    menuBar.onToggleAutoCrossfade = [this]
-    {
-        auto& tree = projectData.getProjectTree();
-        tree.setProperty (IDs::autoCrossfadeEnabled,
-                          ! (bool) tree.getProperty (IDs::autoCrossfadeEnabled, true),
-                          nullptr);
-    };
-
-    menuBar.onToggleAutomationFollowsClips = [this]
-    {
-        audioEngine.setAutomationFollowsClips (! audioEngine.isAutomationFollowingClips());
-        syncMenuBarState();
-    };
 
     menuBar.onAutoCrossfadeMaxChanged = [this] (int ms)
     {
@@ -422,59 +279,7 @@ MainComponent::MainComponent()
         tree.setProperty (IDs::autoCrossfadeMaxMs, ms, nullptr);
     };
 
-    menuBar.onPlay      = [this] { if (audioEngine.isPlaying()) audioEngine.stop(); else audioEngine.play(); transport.repaint(); };
-    menuBar.onStop      = [this] { audioEngine.stop(); transport.repaint(); };
-    menuBar.onRecord    = [this] { audioEngine.record(); transport.repaint(); };
-    menuBar.onGoToStart = [this] {
-        bool wasPlaying = audioEngine.isPlaying();
-        audioEngine.setTransportPosition (0.0);
-        timeline.scrollViewToBarOne();
-        if (wasPlaying)
-            audioEngine.play();
-        timeline.repaint();
-        transport.repaint();
-    };
-    menuBar.onGoToEnd = [this] {
-        audioEngine.setTransportPosition (audioEngine.getEdit().getLength().inSeconds());
-        timeline.repaint();
-        transport.repaint();
-    };
-    menuBar.onViewAction = [this] (const juce::String& id) {
-        if      (id == "view.zoomIn")          timeline.zoomHorizontallyBy (1.25);
-        else if (id == "view.zoomOut")         timeline.zoomHorizontallyBy (0.8);
-        else if (id == "view.zoomInVertical")  timeline.zoomVerticallyBy (1.25);
-        else if (id == "view.zoomOutVertical") timeline.zoomVerticallyBy (0.8);
-        else if (id == "view.fitProject")      timeline.fitProject();
-        else if (id == "view.fitTracks")       timeline.fitAllTracks();
-        else if (id == "view.zoomToLoop")      timeline.zoomToLoopRange();
-    };
-    menuBar.onToggleLoop  = [this] { audioEngine.toggleLoop(); transport.repaint(); };
-    timeline.onToggleLoop = [this] { audioEngine.toggleLoop(); transport.repaint(); syncMenuBarState(); };
-    menuBar.onTogglePunch = [this] {
-        audioEngine.setPunchEnabled (! audioEngine.isPunchEnabled());
-        syncToolbarFromEngine();
-    };
-    menuBar.onToggleFollowPlayback = [this] { setFollowPlayback (! timeline.isFollowingPlayback()); };
-    toolbar.onToggleFollowPlayback = [this] { setFollowPlayback (toolbar.followPlayback); };
-
-    menuBar.onToggleInspector = [this] {
-        inspectorToggle.collapsed = ! inspectorToggle.collapsed;
-        toolbar.inspectorVisible  = ! inspectorToggle.collapsed;
-        toolbar.repaint();
-        resized();
-    };
-    menuBar.onToggleBrowser = [this] {
-        browserToggle.collapsed = ! browserToggle.collapsed;
-        toolbar.browserVisible  = ! browserToggle.collapsed;
-        toolbar.repaint();
-        resized();
-    };
-    menuBar.onToggleMixerDetach = [this] {
-        if (mixer.detached) reattachMixer();
-        else                detachMixer();
-    };
     menuBar.onApplyWorkspace  = [this] (juce::String n) { applyWorkspaceLayoutByName (n); };
-    menuBar.onSaveWorkspace   = [this] { saveCurrentWorkspaceLayout(); };
     menuBar.onDeleteWorkspace = [this] (juce::String n) { deleteWorkspaceLayout (n); };
     menuBar.onLightweightUiChanged = [this] (int choice)
     {
@@ -495,12 +300,6 @@ MainComponent::MainComponent()
             s->setValue (GraphicsEngine::settingsKey, choice);
         syncMenuBarState();
     };
-    menuBar.onShowKeyboardShortcuts = [this] {
-        KeyboardShortcutsDialog::launch (audioEngine.getKeymap(), audioEngine.getUserSettings());
-    };
-
-    menuBar.onCheckForUpdates        = [this] { updater.checkNow(); };
-    menuBar.onAutoUpdateCheckChanged = [this] (bool on) { updater.setAutoCheckEnabled (on); };
     updater.onInstallRequested       = [this] { requestQuit(); };
     updater.onNoticeChanged          = [this]
     {
@@ -828,7 +627,6 @@ MainComponent::MainComponent()
         });
     };
     browser.onAssistantWindowWanted = [this] { showAssistant(); };
-    menuBar.onShowAssistant  = [this] { showAssistant(); };
     if (auto* settings = audioEngine.getUserSettings())
         ModelManagerWindow::turnedOn = settings->getBoolValue (ModelManagerWindow::turnedOnKey, false);
     offerRefract();
@@ -963,8 +761,6 @@ MainComponent::~MainComponent()
 
 bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* origin)
 {
-    auto& km = audioEngine.getKeymap();
-
     if (embeddedPianoRoll != nullptr && embeddedPianoRoll->isVisible())
     {
         const bool keyCameFromPianoRoll =
@@ -976,147 +772,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
             return true;
     }
 
-    if (km.matches ("view.nextPane", key)) { focusNextPane(); return true; }
-    if (km.matches ("app.settings", key))  { showAudioSettings(); return true; }
-
-    if (km.matches ("edit.undo", key)) { audioEngine.undo(); return true; }
-    if (km.matches ("edit.redo", key)) { audioEngine.redo(); return true; }
-    if (km.matches ("file.save", key)) { saveProject(); return true; }
-    if (km.matches ("file.new",  key)) { if (menuBar.onNew)  menuBar.onNew();  return true; }
-    if (km.matches ("file.open", key)) { if (menuBar.onOpen) menuBar.onOpen(); return true; }
-    if (km.matches ("transport.record", key)) { audioEngine.record(); transport.repaint(); return true; }
-
-    if (km.matches ("transport.playStop", key))
-    {
-        if (audioEngine.isPlaying())
-            audioEngine.stop();
-        else
-            audioEngine.play();
-
-        transport.repaint();
-        return true;
-    }
-
-    // Force a crossfade on the selected clip with any overlapping neighbor.
-    if (km.matches ("audio.crossfade", key))
-    {
-        if ((bool) projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true))
-        {
-            if (auto* clip = timeline.selectedClip)
-            {
-                if (isClipTrackFrozenOrFreezing (audioEngine, clip))
-                    return true;
-
-                if (auto* t = clip->getTrack())
-                    timeline.applyAutoCrossfadesForTrack (*t);
-            }
-            timeline.repaint();
-            return true;
-        }
-    }
-
-    const bool nudgeL = km.matches ("clip.nudgeLeft",  key);
-    const bool nudgeR = km.matches ("clip.nudgeRight", key);
-    const bool trimL  = km.matches ("clip.trimLeft",   key);
-    const bool trimR  = km.matches ("clip.trimRight",  key);
-    if ((nudgeL || nudgeR || trimL || trimR) && timeline.selectedClip != nullptr)
-    {
-        nudgeOrTrimClip (trimL || trimR, nudgeL || trimL ? -1.0 : 1.0);
-        return true;
-    }
-
-    if (km.matches ("transport.follow", key)) { setFollowPlayback (! timeline.isFollowingPlayback()); return true; }
-
-    if (km.matches ("transport.loop", key))      { audioEngine.toggleLoop(); transport.repaint(); syncMenuBarState(); return true; }
-    if (km.matches ("transport.metronome", key)) { audioEngine.toggleMetronome(); syncToolbarFromEngine(); syncMenuBarState(); transport.repaint(); return true; }
-    if (km.matches ("edit.snap", key))           { if (menuBar.onToggleSnap) menuBar.onToggleSnap(); syncMenuBarState(); return true; }
-    if (km.matches ("clip.copy", key))           { copySelectedClips();      return true; }
-    if (km.matches ("clip.cut", key))            { cutSelectedClips();       return true; }
-    if (km.matches ("clip.paste", key))          { pasteClipsAtPlayhead();   return true; }
-    if (km.matches ("clip.duplicate", key))      { duplicateSelectedClips(); return true; }
-    if (km.matches ("clip.split", key))          { splitClipsAtPlayhead();   return true; }
-    if (km.matches ("clip.detectTempo", key))    { analyseSelectedClip ("clip.detectTempo"); return true; }
-    if (km.matches ("clip.detectKey", key))      { analyseSelectedClip ("clip.detectKey");   return true; }
-    if (km.matches ("clip.convertToMidi", key))  { analyseSelectedClip ("clip.convertToMidi"); return true; }
-    if (km.matches ("clip.separateStems", key))  { analyseSelectedClip ("clip.separateStems"); return true; }
-    if (km.matches ("clip.detectChords", key))   { analyseSelectedClip ("clip.detectChords"); return true; }
-
-    if (km.matches ("tool.select", key)) { setActiveTool (EditTool::select); return true; }
-    if (km.matches ("tool.razor",  key)) { setActiveTool (EditTool::razor);  return true; }
-    if (km.matches ("tool.comp",   key)) { setActiveTool (EditTool::comp);   return true; }
-    if (km.matches ("tool.draw",   key)) { setActiveTool (EditTool::draw);   return true; }
-    if (km.matches ("tool.erase",  key)) { setActiveTool (EditTool::erase);  return true; }
-    if (km.matches ("tool.mute",   key)) { setActiveTool (EditTool::mute);   return true; }
-    if (km.matches ("edit.ripple", key))     { toggleRippleEdit();  return true; }
-    if (km.matches ("clip.quantize", key))   { quantizeSelection(); return true; }
-    if (km.matches ("view.automation", key)) { timeline.toggleAllAutomation(); return true; }
-
-    for (auto& zoom : DAWMenuBar::kZoomActions)
-        if (km.matches (zoom.id, key)) { menuBar.onViewAction (zoom.id); return true; }
-
-    if (km.matches ("transport.goToEnd", key)) { menuBar.onGoToEnd(); return true; }
-
-    if (km.matches ("transport.goToStart", key))
-    {
-        bool wasPlaying = audioEngine.isPlaying();
-        audioEngine.setTransportPosition (0.0);
-        timeline.scrollViewToBarOne();
-
-        if (wasPlaying)
-            audioEngine.play();
-
-        timeline.repaint();
-        transport.repaint();
-        return true;
-    }
-
-    if (km.matches ("clip.delete", key))
-    {
-        if (timeline.hasSelectedClips())
-        {
-            timeline.deleteSelectedClips();
-            syncMenuBarState();
-            return true;
-        }
-    }
-
-    // With a Mixer strip focused from the keyboard, track keys act on its track.
-    if (auto* strip = mixer.getKeyboardTrack())
-    {
-        if (km.matches ("track.mute", key)) { audioEngine.toggleTrackMute (strip); mixer.repaint(); timeline.repaint(); return true; }
-        if (km.matches ("track.solo", key)) { audioEngine.toggleTrackSolo (strip); mixer.repaint(); timeline.repaint(); return true; }
-        if (km.matches ("track.arm", key))
-        {
-            audioEngine.setTrackArmed (strip, ! audioEngine.isTrackArmed (strip));
-            mixer.repaint();
-            timeline.repaint();
-            return true;
-        }
-    }
-
-    auto selected = timeline.getSelectedTracks();
-    if (selected.isEmpty()) return false;
-
-    auto* t = selected[0];
-
-    if (km.matches ("track.mute", key)) { audioEngine.toggleTrackMute (t); timeline.repaint(); return true; }
-    if (km.matches ("track.solo", key)) { audioEngine.toggleTrackSolo (t); timeline.repaint(); return true; }
-    if (km.matches ("track.arm", key)) {
-        audioEngine.setTrackArmed (t, ! audioEngine.isTrackArmed (t));
-        syncInspectorToTrack (t);
-        timeline.repaint();
-        return true;
-    }
-    if (km.matches ("clip.delete", key))
-    {
-        timeline.deleteTracks (selected);
-        syncInspectorToTrack (nullptr);
-        timeline.repaint();
-        mixer.repaint();
-        return true;
-    }
-
-    return false;
+    return actions.performKey (audioEngine.getKeymap(), key, Aerion::ActionRegistry::Scope::main);
 }
 
 void MainComponent::doCreateNewProject()
@@ -2239,24 +1895,8 @@ void MainComponent::duplicateSelectedClips()
 
 void MainComponent::syncMenuBarState()
 {
-    menuBar.snapEnabled      = (bool)   projectData.getProjectTree().getProperty (IDs::snapEnabled);
     menuBar.snapInterval     = (double) projectData.getProjectTree().getProperty (IDs::snapInterval, 1.0);
-    menuBar.snapAdaptive     = (bool)   projectData.getProjectTree().getProperty (IDs::snapAdaptive, false);
-    menuBar.autoCrossfadeOn  = (bool)   projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true);
     menuBar.autoCrossfadeMaxMs = (int)  projectData.getProjectTree().getProperty (IDs::autoCrossfadeMaxMs, 120);
-    menuBar.automationFollowsClipsOn = audioEngine.isAutomationFollowingClips();
-    menuBar.suggestLoopTempo = isLoopTempoSuggestionOn();
-    menuBar.metronomeOn     = audioEngine.isMetronomeEnabled();
-    menuBar.countInBars      = audioEngine.getCountInBars();
-    menuBar.punchEnabled     = audioEngine.isPunchEnabled();
-    menuBar.pdcEnabled       = audioEngine.isLatencyCompensationEnabled();
-    menuBar.midiLearnOn      = audioEngine.isMidiLearnActive();
-    menuBar.loopEnabled      = audioEngine.isLooping();
-    menuBar.followPlayback   = timeline.isFollowingPlayback();
-    menuBar.rulerTimecode    = timeline.rulerShowsTimecode();
-    menuBar.keymap           = &audioEngine.getKeymap();
-    menuBar.inspectorVisible = ! inspectorToggle.collapsed;
-    menuBar.browserVisible   = ! browserToggle.collapsed;
     menuBar.mixerDetached    = (mixerWindow != nullptr);
 
     menuBar.builtInWorkspaceNames.clearQuick();
@@ -2270,25 +1910,11 @@ void MainComponent::syncMenuBarState()
     menuBar.lightweightUiActive  = Theme::lightweightUi();
     menuBar.uiSizeChoice         = uiSizeChoice;
     menuBar.uiSizePercent        = UiScale::currentPercent();
-    menuBar.autoUpdateCheck      = updater.isAutoCheckEnabled();
     menuBar.graphicsEngineChoice = (int) graphicsEngine.getChoice();
     menuBar.graphicsEngineInUse  = GraphicsEngine::resolvedEngineName (graphicsEngine.getChoice());
 
-    auto sel = timeline.getSelectedTracks();
-    menuBar.hasSelectedTrack = ! sel.isEmpty();
+    menuBar.hasSelectedTrack = ! timeline.getSelectedTracks().isEmpty();
     menuBar.hasSelectedClip  = timeline.hasSelectedClips();
-    menuBar.hasClipClipboard = audioEngine.hasCopiedClips();
-    if (! sel.isEmpty())
-    {
-        auto* t = sel[0];
-        menuBar.trackArmed = audioEngine.isTrackArmed (t);
-        menuBar.trackMuted = t->isMuted (false);
-        menuBar.trackSolo  = t->isSolo  (false);
-    }
-    else
-    {
-        menuBar.trackArmed = menuBar.trackMuted = menuBar.trackSolo = false;
-    }
 }
 
 void MainComponent::doOpenProjectChooser()
@@ -2976,6 +2602,7 @@ void MainComponent::resized()
 
     timeline.setBounds (centerBounds);
     playheadOverlay.setBounds (centerBounds);
+    commandPalette.setBounds (getLocalBounds());
 }
 
 //==============================================================================
@@ -3016,8 +2643,8 @@ void MainComponent::showAssistant()
         assistantWindow->bringForward();
         return;
     }
-    if (browserToggle.collapsed && menuBar.onToggleBrowser)
-        menuBar.onToggleBrowser();
+    if (browserToggle.collapsed)
+        actions.perform ("view.browser");
     browser.showAssistant();
     assistantPanel.focusInput();
 }

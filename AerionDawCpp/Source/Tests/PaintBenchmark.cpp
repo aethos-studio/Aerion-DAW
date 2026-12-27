@@ -1289,6 +1289,20 @@ int main (int argc, char* argv[])
             toolbar.setBounds (0, 0, w, DAWToolbar::kHeight);
             writeSnapshot (toolbar, 1.0f, dir.getChildFile ("toolbar_w" + juce::String (w) + ".png"));
         }
+        {
+            Aerion::ActionRegistry actions;
+            for (auto& a : actions.getActions())
+                if (a.rebindable)
+                    actions.add (a.id, [] {}, [id = a.id] { return id != "clip.paste"; }, [id = a.id] { return id == "transport.loop"; });
+            CommandPalette palette (actions, audioEngine.getKeymap());
+            palette.setBounds (0, 0, 1000, 640);
+            palette.setQuery ({});
+            writeSnapshot (palette, 1.0f, dir.getChildFile ("command_palette.png"));
+            palette.setQuery ("clip");
+            writeSnapshot (palette, 1.25f, dir.getChildFile ("command_palette_clip_125.png"));
+            palette.setQuery ("zzz");
+            writeSnapshot (palette, 1.0f, dir.getChildFile ("command_palette_none.png"));
+        }
         AboutDialog about;
         Inspector inspector (audioEngine, projectData);
         inspector.setBounds (0, 0, 240, 360);
@@ -2043,7 +2057,17 @@ int main (int argc, char* argv[])
                 return out;
             };
 
+            // Every action, so all items are there; Undo and Redo report back.
+            Aerion::ActionRegistry actions;
+            bool undone = false, redone = false;
+            for (auto& a : actions.getActions())
+                if (a.rebindable)
+                    actions.add (a.id, [] {});
+            actions.add ("edit.undo", [&] { undone = true; });
+            actions.add ("edit.redo", [&] { redone = true; });
+
             DAWMenuBar bar;
+            bar.actions = &actions;
             bar.keymap = &audioEngine.getKeymap();
             DAWMenuBar::SystemMenuBar systemMenus (bar);
 
@@ -2076,9 +2100,7 @@ int main (int argc, char* argv[])
             const auto appItems = texts (systemMenus.applicationMenuItems()).joinIntoString (", ");
             check ("mac application menu", appItems == "About Aerion DAW, Check for Updates..., Settings...", appItems);
 
-            bool undone = false;
-            bar.onUndo = [&] { undone = true; };
-            systemMenus.menuItemSelected (1, 1);   // Edit > Undo
+            systemMenus.menuItemSelected (actions.menuIdFor ("edit.undo"), 1);   // Edit > Undo
             check ("mac menus: click runs action", undone, undone ? "Edit > Undo ran" : "nothing ran");
 
             // Native shortcuts: an item with a bound key is tied to the command
@@ -2118,11 +2140,62 @@ int main (int argc, char* argv[])
             keymap.set ("file.save", originalSave);
             check ("mac menus: rebinding updates", rebound, rebound ? "new key shown" : "old key shown");
 
-            bool redone = false;
-            bar.onRedo = [&] { redone = true; };
             if (auto* redo = findItem (editMenu, "Redo"); redo != nullptr && redo->action != nullptr)
                 redo->action();
             check ("mac menus: shortcut item runs", redone, redone ? "Edit > Redo ran" : "nothing ran");
+
+            // Clip and track commands, as the context menus and the palette run them.
+            {
+                bool idsOk = true;
+                for (auto* ids : { &TargetCommands::clipIds(), &TargetCommands::trackIds() })
+                    for (auto& id : *ids)
+                        idsOk = idsOk && Aerion::ActionRegistry::menuIdFor (id) != 0;
+
+                tracktion::WaveAudioClip* wave = nullptr;
+                for (auto* t : tracktion::getAudioTracks (audioEngine.getEdit()))
+                    for (auto* c : t->getClips())
+                        if (wave == nullptr)
+                            wave = dynamic_cast<tracktion::WaveAudioClip*> (c);
+                bool clipOk = false, trackOk = false;
+                if (wave != nullptr)
+                {
+                    const bool was = wave->isMuted();
+                    clipOk = timeline.runClipCommand ("clip.mute", wave->itemID) && wave->isMuted() != was
+                              && TargetCommands::isOn ("clip.mute", *wave) != was
+                              && timeline.runClipCommand ("clip.mute", wave->itemID) && wave->isMuted() == was
+                              && ! timeline.runClipCommand ("clip.resetWarp", wave->itemID);   // nothing to reset
+                    auto& track = *wave->getTrack();
+                    trackOk = TargetCommands::run ("track.mono", track, audioEngine) && TargetCommands::isOn ("track.mono", track, audioEngine)
+                               && TargetCommands::run ("track.mono", track, audioEngine) && ! TargetCommands::isOn ("track.mono", track, audioEngine)
+                               && ! TargetCommands::run ("track.submix", track, audioEngine);   // not a folder
+                }
+                check ("clip and track commands", idsOk && clipOk && trackOk,
+                       juce::String ("ids ") + (idsOk ? "ok" : "missing") + ", clip " + (clipOk ? "ok" : "no") + ", track " + (trackOk ? "ok" : "no"));
+            }
+
+            // The Command Palette: search, run, and what cannot run now.
+            {
+                juce::String ran;
+                bool canPaste = false;
+                actions.add ("clip.split", [&] { ran = "split"; });
+                actions.add ("clip.paste", [&] { ran = "paste"; }, [&] { return canPaste; });
+                juce::Component parent;
+                parent.setSize (1000, 700);
+                CommandPalette palette (actions, audioEngine.getKeymap());
+                parent.addChildComponent (palette);
+                palette.setBounds (parent.getLocalBounds());
+                palette.open();
+                const auto all = palette.getListedIds();
+                palette.setQuery ("split");
+                const bool found = palette.getListedIds()[0] == "clip.split" && all.size() > 60 && ! all.contains ("app.commandPalette");
+                const bool ranSplit = palette.runSelected() && ran == "split" && ! palette.isVisible();
+                palette.open();
+                palette.setQuery ("paste clip");
+                const bool refused = ! palette.runSelected() && ran == "split" && palette.isVisible();
+                check ("command palette: finds, runs, refuses", found && ranSplit && refused,
+                       juce::String (all.size()) + " commands, found " + (found ? "ok" : "no") + ", ran " + (ranSplit ? "ok" : "no")
+                           + ", refused " + (refused ? "ok" : "no"));
+            }
 
             auto appMenu = systemMenus.applicationMenuItems();
             const bool settingsOk = keyShown (findItem (appMenu, "Settings...")) == keymap.get ("app.settings");

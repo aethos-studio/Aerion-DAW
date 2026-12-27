@@ -299,6 +299,9 @@ target_sources(AerionDaw PRIVATE
     Source/UI/GlobalKeys.cpp
     Source/MainComponent.h
     Source/MainComponent.cpp
+    Source/MainComponentActions.cpp
+    Source/Actions/ActionRegistry.h
+    Source/Actions/ActionRegistry.cpp
     Source/UI/ThemeTypefaces.cpp
     Source/AerionTooltipWindow.h
     Source/AerionTooltipWindow.cpp
@@ -581,6 +584,7 @@ if (AERION_BUILD_TESTS)
         Source/ScannerProcesses.h
         Source/ScannerProcesses.cpp
         Source/ProcessExit.cpp
+        Source/Actions/ActionRegistry.cpp
         Source/ProjectData.h
         Source/ProjectData.cpp
         Source/AudioEngine.h
@@ -632,6 +636,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/MetronomeBusTests.cpp
         Source/Tests/ProcessExitTests.cpp
+        Source/Tests/ActionTests.cpp
         Source/Tests/MidiImportTests.cpp
         Source/Tests/TimecodeTests.cpp
     )
@@ -692,6 +697,7 @@ if (AERION_BUILD_TESTS)
         Source/Audio/OutputAnalysers.cpp
         Source/ScannerProcesses.cpp
         Source/ProcessExit.cpp
+        Source/Actions/ActionRegistry.cpp
         Source/Updates/UpdateChecker.cpp
         Source/Updates/Downloader.cpp
         Source/AI/OnnxRuntime.cpp

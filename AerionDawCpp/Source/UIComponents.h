@@ -15,6 +15,7 @@
 #include "Views/KeyboardShortcutsDialog.h"
 #include "Views/InsertMultipleMediaDialog.h"
 #include "Views/MenuBar.h"
+#include "Views/CommandPalette.h"
 #include "Views/Toolbar.h"
 #include "Views/Inspector.h"
 #include "Views/Browser.h"

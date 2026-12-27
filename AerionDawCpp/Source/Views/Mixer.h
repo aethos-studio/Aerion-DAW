@@ -3,6 +3,7 @@
 // Mixer console.
 
 #include "ViewShared.h"
+#include "TargetCommands.h"
 #include "InsertRack.h"
 
 //==============================================================================
@@ -696,16 +697,17 @@ public:
         {
             juce::PopupMenu m;
 
-            bool isPhase = audioEngine.getTrackPhase (t);
-            bool isMono  = audioEngine.getTrackMono (t);
-
-            m.addItem (1, "Phase Invert", true, isPhase);
-            m.addItem (2, "Mono Sum", true, isMono);
+            auto command = [&] (const char* id, const juce::String& text)
+            {
+                TargetCommands::addItem (m, audioEngine.getKeymap(), id, text, true, TargetCommands::isOn (id, *t, audioEngine));
+            };
+            command ("track.phase", "Phase Invert");
+            command ("track.mono",  "Mono Sum");
             m.addSeparator();
 
             if (audioEngine.isTrackAutomationOverridden (t))
             {
-                m.addItem (4, "Re-enable Automation");
+                command ("track.reenableAutomation", "Re-enable Automation");
                 m.addSeparator();
             }
 
@@ -714,10 +716,8 @@ public:
 
             if (auto* f = dynamic_cast<tracktion::FolderTrack*> (t))
             {
-                if (audioEngine.isFolderSubmix (f))
-                    m.addItem (20, "Convert to Folder (organizational)");
-                else
-                    m.addItem (21, "Convert to Submix");
+                TargetCommands::addItem (m, audioEngine.getKeymap(), "track.submix",
+                                         audioEngine.isFolderSubmix (f) ? "Convert to Folder (organizational)" : "Convert to Submix");
                 m.addSeparator();
             }
 
@@ -751,7 +751,7 @@ public:
             m.addSeparator();
             if (t != audioEngine.getMasterTrack())
                 m.addItem (24, "Save Track as Template...");
-            m.addItem (3, "Reset Peak");
+            command ("track.resetPeak", "Reset Peak");
 
             m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
                 [this, t, screenPos] (int result)
@@ -762,14 +762,9 @@ public:
                     if (handleMidiLearnMenuResult (result, audioEngine, t, kMidiLearnMenuId))
                         return;
 
-                    if (result == 1)      audioEngine.setTrackPhase (t, ! audioEngine.getTrackPhase (t));
-                    else if (result == 2) audioEngine.setTrackMono (t, ! audioEngine.getTrackMono (t));
-                    else if (result == 3) audioEngine.clearTrackMaxPeak (t);
-                    else if (result == 4) audioEngine.reenableTrackAutomation (t);
-                    else if (result == 20 || result == 21)
+                    if (const auto id = Aerion::ActionRegistry::actionForMenuId (result); id.isNotEmpty())
                     {
-                        if (auto* f = dynamic_cast<tracktion::FolderTrack*> (t))
-                            audioEngine.setFolderSubmix (f, result == 21);
+                        TargetCommands::run (id, *t, audioEngine);
                     }
                     else if (result == 22 && t == audioEngine.getMasterTrack())
                     {

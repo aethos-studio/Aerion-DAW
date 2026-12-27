@@ -6,31 +6,22 @@
 #include "AboutDialog.h"
 #include "../UI/UiScale.h"
 #include "../UserManual.h"
+#include "../Actions/ActionRegistry.h"
 
 //==============================================================================
 class DAWMenuBar : public juce::Component,
                    private juce::Timer
 {
 public:
-    // === Sync state  -  populated by onBeforeMenuOpen ===
-    bool   snapEnabled      = false;
-    double snapInterval     = 1.0;
-    bool   snapAdaptive     = false;
-    bool   autoCrossfadeOn  = true;
-    bool   automationFollowsClipsOn = true;
-    int    autoCrossfadeMaxMs = 120;
-    bool   metronomeOn      = false;
-    int    countInBars      = 0;
-    bool   punchEnabled     = false;
-    bool   pdcEnabled       = false;
-    bool   midiLearnOn      = false;
-    bool   loopEnabled      = false;
-    bool   followPlayback   = false;
+    // The actions the menus run; their ticks and enabled states come from there.
+    const Aerion::ActionRegistry* actions = nullptr;
 
     // Menu items show the key bound to their action, as the keymap has it.
     const AerionKeymap* keymap = nullptr;
-    bool   inspectorVisible = true;
-    bool   browserVisible   = true;
+
+    // === State of the lists below  -  populated by onBeforeMenuOpen ===
+    double snapInterval     = 1.0;
+    int    autoCrossfadeMaxMs = 120;
     bool   assistantOffered = false;   // only with Refract installed
     bool   mixerDetached    = false;
     juce::StringArray builtInWorkspaceNames;
@@ -42,67 +33,26 @@ public:
     bool         lightweightUiActive  = false;
     int          uiSizeChoice         = 0;   // 0 = Auto, else percent
     int          uiSizePercent        = 100; // what is in use
-    bool         autoUpdateCheck      = true;
     bool   hasSelectedTrack = false;
     bool   hasSelectedClip  = false;
-    bool   hasClipClipboard = false;
-    bool   trackArmed       = false;
-    bool   trackMuted       = false;
-    bool   trackSolo        = false;
     juce::String projectTitle = "My Song";
 
     // === Recent projects ===
     juce::RecentlyOpenedFilesList*    recentProjects     = nullptr;
 
-    // === Callbacks ===
-    std::function<void()> onNew, onOpen, onSave, onSaveAs, onImport, onExportMixdown, onSettings;
-    std::function<void()> onUndo, onRedo;
-    std::function<void()> onCopyClips, onCutClips, onPasteClips, onDuplicateClips;
-    std::function<void()> onToggleMetronome, onShowMetronomeSettings;
-    std::function<void()> onToggleSnap;
+    // === Callbacks for lists of choices; everything else is an action ===
     std::function<void(double)> onSnapIntervalChanged;
-    std::function<void()>       onAdaptiveGridChosen;
-    std::function<void(int)>    onCountInChanged;
-    std::function<void()> onAddAudioTrack, onAddMidiTrack, onAddFolderTrack;
-    std::function<void()> onDeleteTrack;
-    std::function<void()> onToggleTrackArm, onToggleTrackMute, onToggleTrackSolo;
-    std::function<void()> onNudgeLeft, onNudgeRight, onTrimLeft, onTrimRight, onDeleteEvent;
-    std::function<void()> onRescanPlugins, onTogglePdc;
-    std::function<void()> onToggleMidiLearn, onShowMidiMappings, onShowControlSurfaces, onShowLoudnessMeter;
-    std::function<void()> onShowLocalAIModels;
-    std::function<void()> onShowTimecodeSync;       // Audio > Timecode and Sync...
-    std::function<void(bool)> onRulerTimecodeChanged;   // View > Ruler Time
-    bool rulerTimecode = false;
-    std::function<void()> onToggleSuggestLoopTempo;
-    bool suggestLoopTempo = true;   // Audio > Suggest Tempo for Imported Loops
-    std::function<void()> onShowPluginOverview;
-    std::function<void()> onToggleAutoCrossfade;
-    std::function<void()> onToggleAutomationFollowsClips;
     std::function<void(int)> onAutoCrossfadeMaxChanged;
-    std::function<void()> onPlay, onStop, onRecord, onGoToStart;
-    std::function<void()> onToggleLoop, onTogglePunch, onToggleFollowPlayback;
-    std::function<void()> onToggleInspector, onToggleBrowser, onToggleMixerDetach, onShowAssistant;
-    std::function<void()> onGoToEnd;
-    /** A View › Zoom item, by its keymap action id ("view.zoomIn", ...). */
-    std::function<void(const juce::String&)> onViewAction;
     std::function<void(juce::String)> onApplyWorkspace;
-    std::function<void()>             onSaveWorkspace;
     std::function<void(juce::String)> onDeleteWorkspace;
     std::function<void(int)>          onGraphicsEngineChanged;
     std::function<void(int)>          onLightweightUiChanged;
     std::function<void(int)>          onUiSizeChanged;   // 0 = Auto, else percent
     std::function<void(juce::File)>   onOpenRecent;
     std::function<void(juce::File)>   onNewFromTemplate;
-    std::function<void()>             onSaveAsTemplate, onShowTemplatesFolder;
     juce::Array<juce::File>           projectTemplates;
     std::function<void(juce::File)>   onInsertTrackTemplate;
-    std::function<void()>             onSaveTrackAsTemplate, onShowTrackTemplatesFolder;
     juce::Array<juce::File>           trackTemplates;
-    std::function<void()>             onClearRecent;
-    std::function<void()>             onCollectSaveAs;
-    std::function<void()>             onShowKeyboardShortcuts;
-    std::function<void()>             onCheckForUpdates;
-    std::function<void(bool)>         onAutoUpdateCheckChanged;
     std::function<void()> onBeforeMenuOpen;
 
     DAWMenuBar()
@@ -202,17 +152,20 @@ public:
         if (result == 0)
             return;
 
+        if (actions != nullptr)
+            if (const auto id = actions->actionForMenuId (result); id.isNotEmpty())
+            {
+                actions->perform (id);
+                return;
+            }
+
         switch (index)
         {
-            case 0: fileMenuResult (result);      break;
-            case 1: editMenuResult (result);      break;
-            case 2: songMenuResult (result);      break;
-            case 3: trackMenuResult (result);     break;
-            case 4: eventMenuResult (result);     break;
-            case 5: audioMenuResult (result);     break;
-            case 6: transportMenuResult (result); break;
-            case 7: viewMenuResult (result);      break;
-            case 8: helpMenuResult (result);      break;
+            case 0: fileMenuResult (result);  break;
+            case 2: songMenuResult (result);  break;
+            case 3: trackMenuResult (result); break;
+            case 5: audioMenuResult (result); break;
+            case 7: viewMenuResult (result);  break;
             default: break;
         }
     }
@@ -243,9 +196,9 @@ public:
         {
             juce::PopupMenu m;
             m.addItem ("About Aerion DAW", [] { AboutDialog::launch(); });
-            m.addItem ("Check for Updates...", [this] { if (bar.onCheckForUpdates) bar.onCheckForUpdates(); });
+            m.addItem ("Check for Updates...", [this] { bar.run ("help.checkUpdates"); });
             m.addSeparator();
-            m.addItem ("Settings..." + bar.hint ("app.settings"), [this] { if (bar.onSettings) bar.onSettings(); });
+            m.addItem ("Settings..." + bar.hint ("app.settings"), [this] { bar.run ("app.settings"); });
             attachShortcuts (m, -1);
             return m;
         }
@@ -433,10 +386,26 @@ private:
                             : keymap->menuHint (actionId);
     }
 
+    void run (const char* actionId) const
+    {
+        if (actions != nullptr)
+            actions->perform (actionId);
+    }
+
+    /** Adds the item for an action, ticked and enabled as the action is.
+        `available` greys it out for reasons of the menu's own. */
+    void addAction (juce::PopupMenu& m, const char* actionId, const juce::String& text, bool available = true) const
+    {
+        jassert (actions == nullptr || actions->menuIdFor (actionId) != 0);
+        m.addItem (actions != nullptr ? actions->menuIdFor (actionId) : -1, text + hint (actionId),
+                   available && (actions == nullptr || actions->isEnabled (actionId)),
+                   actions != nullptr && actions->isTicked (actionId));
+    }
+
     juce::PopupMenu fileMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "New Project" + hint ("file.new"));
+        addAction (m, "file.new", "New Project");
 
         juce::PopupMenu templateSub;
         for (int i = 0; i < juce::jmin (projectTemplates.size(), 97); ++i)
@@ -444,10 +413,10 @@ private:
         if (projectTemplates.isEmpty())
             templateSub.addItem (-1, "No templates yet: use Save as Template...", false);
         templateSub.addSeparator();
-        templateSub.addItem (399, "Show Templates Folder");
+        addAction (templateSub, "file.showTemplates", "Show Templates Folder");
         m.addSubMenu ("New from Template", templateSub);
 
-        m.addItem (2, "Open Project..." + hint ("file.open"));
+        addAction (m, "file.open", "Open Project...");
 
         // Open Recent submenu
         juce::PopupMenu recentSub;
@@ -461,111 +430,88 @@ private:
             }
             recentSub.addSeparator();
         }
-        recentSub.addItem (299, "Clear Recent");
+        addAction (recentSub, "file.clearRecent", "Clear Recent");
         m.addSubMenu ("Open Recent", recentSub);
 
-        m.addItem (3, "Save Project" + hint ("file.save"));
-        m.addItem (6, "Save Project As...");
-        m.addItem (8, "Collect & Save As...");
-        m.addItem (9, "Save as Template...");
+        addAction (m, "file.save",         "Save Project");
+        addAction (m, "file.saveAs",       "Save Project As...");
+        addAction (m, "file.collect",      "Collect & Save As...");
+        addAction (m, "file.saveTemplate", "Save as Template...");
         m.addSeparator();
-        m.addItem (4, "Import Audio File...");
-        m.addItem (7, "Export Mixdown...");
+        addAction (m, "file.import", "Import Audio File...");
+        addAction (m, "file.export", "Export Mixdown...");
         if (! inMacMenuBar)   // on macOS: Aerion > Settings...
         {
             m.addSeparator();
-            m.addItem (5, "Audio Settings..." + hint ("app.settings"));
+            addAction (m, "app.settings", "Audio Settings...");
         }
         return m;
     }
 
     void fileMenuResult (int r)
     {
-        if (r == 1 && onNew)      onNew();
-        if (r == 2 && onOpen)     onOpen();
-        if (r == 3 && onSave)     onSave();
-        if (r == 6 && onSaveAs)   onSaveAs();
-        if (r == 8 && onCollectSaveAs) onCollectSaveAs();
-        if (r == 4 && onImport)   onImport();
-        if (r == 7 && onExportMixdown) onExportMixdown();
-        if (r == 5 && onSettings) onSettings();
         if (r >= 200 && r < 299 && onOpenRecent && recentProjects != nullptr)
         {
             auto f = recentProjects->getFile (r - 200);
             if (f.existsAsFile()) onOpenRecent (f);
         }
-        if (r == 299 && onClearRecent) onClearRecent();
-        if (r == 9 && onSaveAsTemplate) onSaveAsTemplate();
         if (r >= 300 && r < 300 + projectTemplates.size() && onNewFromTemplate)
             onNewFromTemplate (projectTemplates[r - 300]);
-        if (r == 399 && onShowTemplatesFolder) onShowTemplatesFolder();
     }
 
     juce::PopupMenu editMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Undo" + hint ("edit.undo"));
-        m.addItem (2, "Redo" + hint ("edit.redo"));
+        addAction (m, "edit.undo", "Undo");
+        addAction (m, "edit.redo", "Redo");
         m.addSeparator();
-        m.addItem (3, "Cut" + hint ("clip.cut"),             hasSelectedClip,  false);
-        m.addItem (4, "Copy" + hint ("clip.copy"),           hasSelectedClip,  false);
-        m.addItem (5, "Paste" + hint ("clip.paste"),         hasClipClipboard, false);
-        m.addItem (6, "Duplicate" + hint ("clip.duplicate"), hasSelectedClip,  false);
+        addAction (m, "clip.cut",       "Cut");
+        addAction (m, "clip.copy",      "Copy");
+        addAction (m, "clip.paste",     "Paste");
+        addAction (m, "clip.duplicate", "Duplicate");
         return m;
     }
 
-    void editMenuResult (int r)
+    juce::PopupMenu countInMenu() const
     {
-        if (r == 1 && onUndo)           onUndo();
-        if (r == 2 && onRedo)           onRedo();
-        if (r == 3 && onCutClips)       onCutClips();
-        if (r == 4 && onCopyClips)      onCopyClips();
-        if (r == 5 && onPasteClips)     onPasteClips();
-        if (r == 6 && onDuplicateClips) onDuplicateClips();
+        juce::PopupMenu sub;
+        addAction (sub, "transport.countInOff", "Off");
+        addAction (sub, "transport.countIn1",   "1 Bar");
+        addAction (sub, "transport.countIn2",   "2 Bars");
+        return sub;
     }
 
     juce::PopupMenu songMenu()
     {
+        const bool adaptive = actions != nullptr && actions->isTicked ("edit.adaptiveGrid");
         juce::PopupMenu snapSub;
-        snapSub.addItem (4, "Adaptive (follows the zoom)", true, snapAdaptive);
+        addAction (snapSub, "edit.adaptiveGrid", "Adaptive (follows the zoom)");
         snapSub.addSeparator();
-        Aerion::Grid::addTo (snapSub, 100, snapAdaptive ? -1.0 : snapInterval);
-
-        juce::PopupMenu countInSub;
-        countInSub.addItem (20, "Off",    true, countInBars == 0);
-        countInSub.addItem (21, "1 Bar",  true, countInBars == 1);
-        countInSub.addItem (22, "2 Bars", true, countInBars == 2);
+        Aerion::Grid::addTo (snapSub, 100, adaptive ? -1.0 : snapInterval);
 
         juce::PopupMenu m;
-        m.addItem (1, "Metronome" + hint ("transport.metronome"), true, metronomeOn);
-        m.addItem (2, "Metronome Settings...");
+        addAction (m, "transport.metronome",         "Metronome");
+        addAction (m, "transport.metronomeSettings", "Metronome Settings...");
         m.addSeparator();
-        m.addItem (3, "Snap to Grid" + hint ("edit.snap"), true, snapEnabled);
+        addAction (m, "edit.snap", "Snap to Grid");
         m.addSubMenu ("Snap Interval", snapSub);
         m.addSeparator();
-        m.addSubMenu ("Count-In", countInSub);
+        m.addSubMenu ("Count-In", countInMenu());
         return m;
     }
 
     void songMenuResult (int r)
     {
-        if (r == 1  && onToggleMetronome)       onToggleMetronome();
-        if (r == 2  && onShowMetronomeSettings)  onShowMetronomeSettings();
-        if (r == 3  && onToggleSnap)             onToggleSnap();
-        if (r == 4 && onAdaptiveGridChosen)      onAdaptiveGridChosen();
         if (const double step = Aerion::Grid::stepForId (r, 100); step > 0.0 && onSnapIntervalChanged)
             onSnapIntervalChanged (step);
-        if (r == 20 && onCountInChanged) onCountInChanged (0);
-        if (r == 21 && onCountInChanged) onCountInChanged (1);
-        if (r == 22 && onCountInChanged) onCountInChanged (2);
     }
 
     juce::PopupMenu trackMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Add Audio Track");
-        m.addItem (2, "Add MIDI Track");
-        m.addItem (3, "Add Folder Track");
+        addAction (m, "track.addAudio",  "Add Audio Track");
+        addAction (m, "track.addMidi",   "Add MIDI Track");
+        addAction (m, "track.addFolder", "Add Folder Track");
 
         juce::PopupMenu templateSub;
         for (int i = 0; i < juce::jmin (trackTemplates.size(), 97); ++i)
@@ -573,161 +519,115 @@ private:
         if (trackTemplates.isEmpty())
             templateSub.addItem (-1, "No track templates yet: use Save Track as Template...", false);
         templateSub.addSeparator();
-        templateSub.addItem (399, "Show Track Templates Folder");
+        addAction (templateSub, "track.showTemplates", "Show Track Templates Folder");
         m.addSubMenu ("Insert from Template", templateSub);
-        m.addItem (8, "Save Track as Template...", hasSelectedTrack, false);
+        addAction (m, "track.saveTemplate", "Save Track as Template...");
 
         m.addSeparator();
-        m.addItem (4, "Delete Track", hasSelectedTrack, false);
+        addAction (m, "track.delete", "Delete Track");
         m.addSeparator();
-        m.addItem (5, "Arm",  hasSelectedTrack, trackArmed);
-        m.addItem (6, "Mute", hasSelectedTrack, trackMuted);
-        m.addItem (7, "Solo", hasSelectedTrack, trackSolo);
+        addAction (m, "track.arm",  "Arm",  hasSelectedTrack);
+        addAction (m, "track.mute", "Mute", hasSelectedTrack);
+        addAction (m, "track.solo", "Solo", hasSelectedTrack);
         return m;
     }
 
     void trackMenuResult (int r)
     {
-        if (r == 1 && onAddAudioTrack)   onAddAudioTrack();
-        if (r == 2 && onAddMidiTrack)    onAddMidiTrack();
-        if (r == 3 && onAddFolderTrack)  onAddFolderTrack();
-        if (r == 4 && onDeleteTrack)     onDeleteTrack();
-        if (r == 5 && onToggleTrackArm)  onToggleTrackArm();
-        if (r == 6 && onToggleTrackMute) onToggleTrackMute();
-        if (r == 7 && onToggleTrackSolo) onToggleTrackSolo();
-        if (r == 8 && onSaveTrackAsTemplate) onSaveTrackAsTemplate();
         if (r >= 300 && r < 300 + trackTemplates.size() && onInsertTrackTemplate)
             onInsertTrackTemplate (trackTemplates[r - 300]);
-        if (r == 399 && onShowTrackTemplatesFolder) onShowTrackTemplatesFolder();
     }
 
     juce::PopupMenu eventMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Nudge Left",  hasSelectedClip, false);
-        m.addItem (2, "Nudge Right", hasSelectedClip, false);
+        addAction (m, "clip.nudgeLeft",  "Nudge Left");
+        addAction (m, "clip.nudgeRight", "Nudge Right");
         m.addSeparator();
-        m.addItem (3, "Trim Left",   hasSelectedClip, false);
-        m.addItem (4, "Trim Right",  hasSelectedClip, false);
+        addAction (m, "clip.trimLeft",   "Trim Left");
+        addAction (m, "clip.trimRight",  "Trim Right");
         m.addSeparator();
-        m.addItem (5, "Delete",      hasSelectedClip, false);
+        addAction (m, "clip.delete", "Delete", hasSelectedClip);   // only clips here, though its key deletes tracks too
         return m;
-    }
-
-    void eventMenuResult (int r)
-    {
-        if (r == 1 && onNudgeLeft)   onNudgeLeft();
-        if (r == 2 && onNudgeRight)  onNudgeRight();
-        if (r == 3 && onTrimLeft)    onTrimLeft();
-        if (r == 4 && onTrimRight)   onTrimRight();
-        if (r == 5 && onDeleteEvent) onDeleteEvent();
     }
 
     juce::PopupMenu audioMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Audio Settings..." + hint ("app.settings"));
+        addAction (m, "app.settings", "Audio Settings...");
         m.addSeparator();
-        m.addItem (2, "Rescan Plugins");
+        addAction (m, "audio.rescanPlugins", "Rescan Plugins");
         m.addSeparator();
-        m.addItem (3, "Plugin Delay Compensation", true, pdcEnabled);
-        m.addItem (4, "Auto Crossfade",            true, autoCrossfadeOn);
+        addAction (m, "audio.delayCompensation", "Plugin Delay Compensation");
+        addAction (m, "audio.autoCrossfade",     "Auto Crossfade");
 
         juce::PopupMenu xfadeLen;
         for (auto ms : { 10, 25, 50, 80, 120, 200, 500 })
             xfadeLen.addItem (1000 + ms, juce::String (ms) + " ms", true, autoCrossfadeMaxMs == ms);
-        m.addSubMenu ("Auto Crossfade Length", xfadeLen, autoCrossfadeOn);
-        m.addItem (7, "Automation Follows Clips",  true, automationFollowsClipsOn);
+        m.addSubMenu ("Auto Crossfade Length", xfadeLen,
+                      actions == nullptr || actions->isTicked ("audio.autoCrossfade"));
+        addAction (m, "audio.automationFollowsClips", "Automation Follows Clips");
         m.addSeparator();
-        m.addItem (5, "MIDI Learn", true, midiLearnOn);
-        m.addItem (6, "MIDI Mappings...");
-        m.addItem (8, "Control Surfaces...");
-        m.addItem (11, "Timecode and Sync...");
+        addAction (m, "audio.midiLearn",       "MIDI Learn");
+        addAction (m, "audio.midiMappings",    "MIDI Mappings...");
+        addAction (m, "audio.controlSurfaces", "Control Surfaces...");
+        addAction (m, "audio.timecodeSync",    "Timecode and Sync...");
         m.addSeparator();
-        m.addItem (9, "Refract Models...");
-        m.addItem (10, "Suggest Tempo for Imported Loops", true, suggestLoopTempo);
+        addAction (m, "audio.refractModels",    "Refract Models...");
+        addAction (m, "audio.suggestLoopTempo", "Suggest Tempo for Imported Loops");
         return m;
     }
 
     void audioMenuResult (int r)
     {
-        if (r == 1 && onSettings)      onSettings();
-        if (r == 2 && onRescanPlugins) onRescanPlugins();
-        if (r == 3 && onTogglePdc)     onTogglePdc();
-        if (r == 4 && onToggleAutoCrossfade) onToggleAutoCrossfade();
-        if (r == 5 && onToggleMidiLearn)     onToggleMidiLearn();
-        if (r == 6 && onShowMidiMappings)    onShowMidiMappings();
-        if (r == 8 && onShowControlSurfaces) onShowControlSurfaces();
-        if (r == 9 && onShowLocalAIModels)   onShowLocalAIModels();
-        if (r == 11 && onShowTimecodeSync)   onShowTimecodeSync();
-        if (r == 10 && onToggleSuggestLoopTempo) onToggleSuggestLoopTempo();
-        if (r == 7 && onToggleAutomationFollowsClips) onToggleAutomationFollowsClips();
         if (r >= 1000 && onAutoCrossfadeMaxChanged) onAutoCrossfadeMaxChanged (r - 1000);
     }
 
     juce::PopupMenu transportMenu()
     {
-        juce::PopupMenu countInSub;
-        countInSub.addItem (10, "Off",    true, countInBars == 0);
-        countInSub.addItem (11, "1 Bar",  true, countInBars == 1);
-        countInSub.addItem (12, "2 Bars", true, countInBars == 2);
-
         juce::PopupMenu m;
-        m.addItem (1, "Play / Pause" + hint ("transport.playStop"));
-        m.addItem (2, "Stop");
-        m.addItem (3, "Record" + hint ("transport.record"));
+        addAction (m, "transport.playStop", "Play / Pause");
+        addAction (m, "transport.stop",     "Stop");
+        addAction (m, "transport.record",   "Record");
         m.addSeparator();
-        m.addItem (4, "Go to Start" + hint ("transport.goToStart"));
-        m.addItem (8, "Go to End" + hint ("transport.goToEnd"));
-        m.addItem (7, "Follow Playback" + hint ("transport.follow"), true, followPlayback);
+        addAction (m, "transport.goToStart", "Go to Start");
+        addAction (m, "transport.goToEnd",   "Go to End");
+        addAction (m, "transport.follow",    "Follow Playback");
         m.addSeparator();
-        m.addItem (5, "Loop" + hint ("transport.loop"), true, loopEnabled);
-        m.addItem (6, "Punch In/Out", true, punchEnabled);
-        m.addSubMenu ("Count-In", countInSub);
+        addAction (m, "transport.loop",  "Loop");
+        addAction (m, "transport.punch", "Punch In/Out");
+        m.addSubMenu ("Count-In", countInMenu());
         return m;
-    }
-
-    void transportMenuResult (int r)
-    {
-        if (r == 1  && onPlay)           onPlay();
-        if (r == 2  && onStop)           onStop();
-        if (r == 3  && onRecord)         onRecord();
-        if (r == 4  && onGoToStart)      onGoToStart();
-        if (r == 5  && onToggleLoop)     onToggleLoop();
-        if (r == 6  && onTogglePunch)    onTogglePunch();
-        if (r == 7  && onToggleFollowPlayback) onToggleFollowPlayback();
-        if (r == 8  && onGoToEnd)        onGoToEnd();
-        if (r == 10 && onCountInChanged) onCountInChanged (0);
-        if (r == 11 && onCountInChanged) onCountInChanged (1);
-        if (r == 12 && onCountInChanged) onCountInChanged (2);
     }
 
     juce::PopupMenu viewMenu()
     {
         juce::PopupMenu m;
-        m.addItem (1, "Inspector", true, inspectorVisible);
-        m.addItem (2, "Browser",   true, browserVisible);
+        addAction (m, "view.inspector", "Inspector");
+        addAction (m, "view.browser",   "Browser");
         m.addSeparator();
-        m.addItem (3, mixerDetached ? "Dock Mixer" : "Detach Mixer");
-        m.addItem (4, "Meters");
-        m.addItem (5, "Plugin Overview");
+        addAction (m, "view.mixerWindow",    mixerDetached ? "Dock Mixer" : "Detach Mixer");
+        addAction (m, "view.meters",         "Meters");
+        addAction (m, "view.pluginOverview", "Plugin Overview");
         if (assistantOffered)
-            m.addItem (6, "Refract");
+            addAction (m, "view.refract", "Refract");
         m.addSeparator();
 
-        // Ids 800 + index into kZoomActions; the footer sliders do the same.
         juce::PopupMenu zoomSub;
-        for (int i = 0; i < (int) std::size (kZoomActions); ++i)
-        {
-            if (i == 4)
-                zoomSub.addSeparator();
-            zoomSub.addItem (800 + i, juce::String (kZoomActions[i].name) + hint (kZoomActions[i].id));
-        }
+        addAction (zoomSub, "view.zoomIn",          "Zoom In (Time)");
+        addAction (zoomSub, "view.zoomOut",         "Zoom Out (Time)");
+        addAction (zoomSub, "view.zoomInVertical",  "Zoom In (Track Height)");
+        addAction (zoomSub, "view.zoomOutVertical", "Zoom Out (Track Height)");
+        zoomSub.addSeparator();
+        addAction (zoomSub, "view.fitProject", "Zoom to Project");
+        addAction (zoomSub, "view.fitTracks",  "Fit All Tracks");
+        addAction (zoomSub, "view.zoomToLoop", "Zoom to Loop Range");
         m.addSubMenu ("Zoom", zoomSub);
 
+        const bool timecode = actions != nullptr && actions->isTicked ("view.timecodeRuler");
         juce::PopupMenu rulerSub;
-        rulerSub.addItem (900, "Minutes and Seconds", true, ! rulerTimecode);
-        rulerSub.addItem (901, "Timecode",            true, rulerTimecode);
+        rulerSub.addItem (900, "Minutes and Seconds", true, ! timecode);
+        rulerSub.addItem (901, "Timecode",            true, timecode);
         m.addSubMenu ("Ruler Time", rulerSub);
         m.addSeparator();
 
@@ -745,7 +645,7 @@ private:
         }
 
         wsSub.addSeparator();
-        wsSub.addItem (300, "Save Current Layout...");
+        addAction (wsSub, "view.saveWorkspace", "Save Current Layout...");
 
         if (customWorkspaceNames.size() > 0)
         {
@@ -784,42 +684,20 @@ private:
         return m;
     }
 
-public:
-    /** View › Zoom, by keymap action id; MainComponent runs them for keys too. */
-    struct ZoomAction { const char* id; const char* name; };
-    static constexpr ZoomAction kZoomActions[] = {
-        { "view.zoomIn",           "Zoom In (Time)" },
-        { "view.zoomOut",          "Zoom Out (Time)" },
-        { "view.zoomInVertical",   "Zoom In (Track Height)" },
-        { "view.zoomOutVertical",  "Zoom Out (Track Height)" },
-        { "view.fitProject",       "Zoom to Project" },
-        { "view.fitTracks",        "Fit All Tracks" },
-        { "view.zoomToLoop",       "Zoom to Loop Range" } };
-
-private:
     void viewMenuResult (int r)
     {
-        if (r >= 800 && r < 800 + (int) std::size (kZoomActions) && onViewAction)
-            onViewAction (kZoomActions[r - 800].id);
         if (r >= 700 && r <= 708 && onUiSizeChanged)
             onUiSizeChanged (r == 700 ? 0 : (r - 700) * 25);
         if (r >= 500 && r <= 502 && onGraphicsEngineChanged)
             onGraphicsEngineChanged (r - 500);
         if (r >= 600 && r <= 602 && onLightweightUiChanged)
             onLightweightUiChanged (r - 600);
-        if ((r == 900 || r == 901) && onRulerTimecodeChanged) onRulerTimecodeChanged (r == 901);
-        if (r == 4 && onShowLoudnessMeter) onShowLoudnessMeter();
-        if (r == 5 && onShowPluginOverview) onShowPluginOverview();
-        if (r == 6 && onShowAssistant)      onShowAssistant();
-        if (r == 1 && onToggleInspector)   onToggleInspector();
-        if (r == 2 && onToggleBrowser)     onToggleBrowser();
-        if (r == 3 && onToggleMixerDetach) onToggleMixerDetach();
+        if ((r == 900 || r == 901) && actions != nullptr && actions->isTicked ("view.timecodeRuler") != (r == 901))
+            run ("view.timecodeRuler");
         if (r >= 100 && r < 200 && onApplyWorkspace && (r - 100) < builtInWorkspaceNames.size())
             onApplyWorkspace (builtInWorkspaceNames[r - 100]);
         if (r >= 200 && r < 300 && onApplyWorkspace && (r - 200) < customWorkspaceNames.size())
             onApplyWorkspace (customWorkspaceNames[r - 200]);
-        if (r == 300 && onSaveWorkspace)
-            onSaveWorkspace();
         if (r >= 400 && r < 500 && onDeleteWorkspace && (r - 400) < customWorkspaceNames.size())
             onDeleteWorkspace (customWorkspaceNames[r - 400]);
     }
@@ -827,32 +705,19 @@ private:
     juce::PopupMenu helpMenu()
     {
         juce::PopupMenu m;
-        m.addItem (3, "User Manual");
-        m.addItem (1, "Keyboard Shortcuts...");
+        addAction (m, "app.commandPalette", "Command Palette...");
+        m.addSeparator();
+        addAction (m, "help.manual",    "User Manual");
+        addAction (m, "help.shortcuts", "Keyboard Shortcuts...");
         m.addSeparator();
         if (! inMacMenuBar)   // on macOS: Aerion > Check for Updates..., About Aerion DAW
-            m.addItem (4, "Check for Updates...");
-        m.addItem (5, "Update Automatically", true, autoUpdateCheck);
+            addAction (m, "help.checkUpdates", "Check for Updates...");
+        addAction (m, "help.autoUpdate", "Update Automatically");
         if (! inMacMenuBar)
         {
             m.addSeparator();
-            m.addItem (2, "About Aerion DAW");
+            addAction (m, "help.about", "About Aerion DAW");
         }
         return m;
-    }
-
-    void helpMenuResult (int r)
-    {
-        if (r == 1 && onShowKeyboardShortcuts)
-            onShowKeyboardShortcuts();
-        if (r == 4 && onCheckForUpdates)
-            onCheckForUpdates();
-        if (r == 5 && onAutoUpdateCheckChanged)
-            onAutoUpdateCheckChanged (! autoUpdateCheck);
-        if (r == 2)
-            AboutDialog::launch();
-        if (r == 3 && ! UserManual::open())
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "User Manual",
-                "The manual could not be opened. It is saved at:\n" + UserManual::getFile().getFullPathName());
     }
 };

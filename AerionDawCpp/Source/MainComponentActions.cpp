@@ -1,0 +1,314 @@
+#include "MainComponent.h"
+#include "Views/AboutDialog.h"
+#include "Views/KeyboardShortcutsDialog.h"
+#include "UserManual.h"
+
+// What each action of AerionActionCatalog does in the main window. Keys, menus,
+// toolbar buttons and the Command Palette all run these.
+
+PianoRollEditor* MainComponent::getActivePianoRoll() const
+{
+    for (auto& window : pianoRollWindows)
+        if (window != nullptr && window->isActiveWindow() && window->getEditor() != nullptr)
+            return window->getEditor();
+    if (embeddedPianoRoll != nullptr && embeddedPianoRoll->isShowing())
+        return embeddedPianoRoll.get();
+    for (auto& window : pianoRollWindows)
+        if (window != nullptr && window->getEditor() != nullptr && window->getEditor()->isShowing())
+            return window->getEditor();
+    return nullptr;
+}
+
+tracktion::Track* MainComponent::getActionTrack() const
+{
+    if (auto* strip = mixer.getKeyboardTrack())
+        return strip;
+    return timeline.getSelectedTracks().getFirst();   // null when none is selected
+}
+
+void MainComponent::registerActions()
+{
+    auto always      = std::function<bool()>();
+    auto anyClip     = [this] { return timeline.hasSelectedClips(); };
+    auto oneClip     = [this] { return timeline.selectedClip != nullptr; };
+    auto anySelected = [this] { return ! timeline.getSelectedTracks().isEmpty(); };
+    auto anyTrack    = [this] { return getActionTrack() != nullptr; };
+    auto setting     = [this] (const juce::Identifier& id, bool fallback)
+                       { return (bool) projectData.getProjectTree().getProperty (id, fallback); };
+    auto showFolder  = [] (const juce::File& folder) { folder.createDirectory(); folder.revealToUser(); };
+
+    //== File ==================================================================
+    actions.add ("file.new",           [this] { createNewProject(); });
+    actions.add ("file.open",          [this] { openProject(); });
+    actions.add ("file.save",          [this] { saveProject(); });
+    actions.add ("file.saveAs",        [this] { saveProjectAs(); });
+    actions.add ("file.collect",       [this] { collectAndSaveAs(); });
+    actions.add ("file.saveTemplate",  [this] { saveProjectAsTemplate(); });
+    actions.add ("file.showTemplates", [this, showFolder] { showFolder (audioEngine.getTemplatesFolder()); });
+    actions.add ("file.import",        [this] { importAudioFile(); });
+    actions.add ("file.export",        [this] { exportMixdown(); });
+    actions.add ("file.clearRecent",   [this] { audioEngine.clearRecentProjects(); });
+
+    //== Edit ==================================================================
+    actions.add ("edit.undo", [this] { audioEngine.undo(); }, [this] { return audioEngine.getUndoManager().canUndo(); });
+    actions.add ("edit.redo", [this] { audioEngine.redo(); }, [this] { return audioEngine.getUndoManager().canRedo(); });
+    actions.add ("edit.snap",
+                 [this, setting] { projectData.getProjectTree().setProperty (IDs::snapEnabled, ! setting (IDs::snapEnabled, false), nullptr); },
+                 always, [setting] { return setting (IDs::snapEnabled, false); });
+    actions.add ("edit.adaptiveGrid", [this] { setGrid (0.0, true); },
+                 always, [setting] { return setting (IDs::snapAdaptive, false); });
+    actions.add ("edit.ripple", [this] { toggleRippleEdit(); }, always, [this] { return timeline.rippleEdit; });
+
+    //== Transport =============================================================
+    actions.add ("transport.playStop", [this]
+    {
+        if (audioEngine.isPlaying()) audioEngine.stop();
+        else                         audioEngine.play();
+        transport.repaint();
+    });
+    actions.add ("transport.stop",   [this] { audioEngine.stop();   transport.repaint(); });
+    actions.add ("transport.record", [this] { audioEngine.record(); transport.repaint(); });
+    actions.add ("transport.goToStart", [this]
+    {
+        const bool wasPlaying = audioEngine.isPlaying();
+        audioEngine.setTransportPosition (0.0);
+        timeline.scrollViewToBarOne();
+        if (wasPlaying)
+            audioEngine.play();
+        timeline.repaint();
+        transport.repaint();
+    });
+    actions.add ("transport.goToEnd", [this]
+    {
+        audioEngine.setTransportPosition (audioEngine.getEdit().getLength().inSeconds());
+        timeline.repaint();
+        transport.repaint();
+    });
+    actions.add ("transport.loop", [this] { audioEngine.toggleLoop(); transport.repaint(); },
+                 always, [this] { return audioEngine.isLooping(); });
+    actions.add ("transport.metronome", [this] { audioEngine.toggleMetronome(); syncToolbarFromEngine(); transport.repaint(); },
+                 always, [this] { return audioEngine.isMetronomeEnabled(); });
+    actions.add ("transport.metronomeSettings", [this] { toolbar.onShowMetronomeSettings(); });
+    actions.add ("transport.follow", [this] { setFollowPlayback (! timeline.isFollowingPlayback()); },
+                 always, [this] { return timeline.isFollowingPlayback(); });
+    actions.add ("transport.punch", [this] { audioEngine.setPunchEnabled (! audioEngine.isPunchEnabled()); syncToolbarFromEngine(); },
+                 always, [this] { return audioEngine.isPunchEnabled(); });
+    const std::pair<const char*, int> countIns[] = { { "transport.countInOff", 0 }, { "transport.countIn1", 1 }, { "transport.countIn2", 2 } };
+    for (auto [id, bars] : countIns)
+        actions.add (id, [this, bars = bars] { audioEngine.setCountInMode (bars); syncToolbarFromEngine(); },
+                     always, [this, bars = bars] { return audioEngine.getCountInBars() == bars; });
+
+    //== Tools =================================================================
+    const std::pair<const char*, EditTool> tools[] = {
+        { "tool.select", EditTool::select }, { "tool.razor", EditTool::razor }, { "tool.comp", EditTool::comp },
+        { "tool.draw", EditTool::draw }, { "tool.erase", EditTool::erase }, { "tool.mute", EditTool::mute } };
+    for (auto [id, tool] : tools)
+        actions.add (id, [this, tool = tool] { setActiveTool (tool); },
+                     always, [this, tool = tool] { return toolbar.activeTool == tool; });
+
+    //== Clips =================================================================
+    actions.add ("clip.copy",      [this] { copySelectedClips(); }, anyClip);
+    actions.add ("clip.cut",       [this] { cutSelectedClips(); }, anyClip);
+    actions.add ("clip.paste",     [this] { pasteClipsAtPlayhead(); }, [this] { return audioEngine.hasCopiedClips(); });
+    actions.add ("clip.duplicate", [this] { duplicateSelectedClips(); }, anyClip);
+    actions.add ("clip.split",     [this] { splitClipsAtPlayhead(); });
+    actions.add ("clip.quantize",  [this] { quantizeSelection(); });
+
+    struct Nudge { const char* id; bool trim; double direction; };
+    for (auto n : { Nudge { "clip.nudgeLeft", false, -1.0 }, Nudge { "clip.nudgeRight", false, 1.0 },
+                    Nudge { "clip.trimLeft",  true,  -1.0 }, Nudge { "clip.trimRight",  true,  1.0 } })
+        actions.add (n.id, [this, n]
+        {
+            if (timeline.selectedClip == nullptr)
+                return false;
+            nudgeOrTrimClip (n.trim, n.direction);
+            return true;
+        }, oneClip);
+
+    // Clips if any are selected, else the selected tracks.
+    actions.add ("clip.delete", [this]
+    {
+        if (timeline.hasSelectedClips())
+        {
+            timeline.deleteSelectedClips();
+            syncMenuBarState();
+            return true;
+        }
+        return ! timeline.getSelectedTracks().isEmpty() && actions.perform ("track.delete");
+    }, [anyClip, anySelected] { return anyClip() || anySelected(); });
+
+    for (auto* id : { "clip.detectTempo", "clip.detectKey", "clip.detectChords" })
+        actions.add (id, [this, id] { analyseSelectedClip (id); }, anyClip);
+    for (auto* id : { "clip.convertToMidi", "clip.separateStems" })   // these two need Refract
+        actions.add (id, [this, id] { analyseSelectedClip (id); },
+                     [this, anyClip] { return timeline.localAIInstalled && anyClip(); });
+
+    // The same commands as the clip's context menu, on the selected audio clip.
+    for (auto& id : TargetCommands::clipIds())
+        actions.add (id, [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && timeline.runClipCommand (id, clip->itemID); },
+                     [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && TargetCommands::canRun (id, *clip); },
+                     [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && TargetCommands::isOn (id, *clip); });
+
+    //== Audio =================================================================
+    actions.add ("audio.crossfade", [this, setting]
+    {
+        if (! setting (IDs::autoCrossfadeEnabled, true))
+            return false;
+        if (auto* clip = timeline.selectedClip)
+        {
+            if (isClipTrackFrozenOrFreezing (audioEngine, clip))
+                return true;
+            if (auto* t = clip->getTrack())
+                timeline.applyAutoCrossfadesForTrack (*t);
+        }
+        timeline.repaint();
+        return true;
+    }, [setting, oneClip] { return setting (IDs::autoCrossfadeEnabled, true) && oneClip(); });
+    actions.add ("audio.autoCrossfade",
+                 [this, setting] { projectData.getProjectTree().setProperty (IDs::autoCrossfadeEnabled, ! setting (IDs::autoCrossfadeEnabled, true), nullptr); },
+                 always, [setting] { return setting (IDs::autoCrossfadeEnabled, true); });
+    actions.add ("audio.automationFollowsClips",
+                 [this] { audioEngine.setAutomationFollowsClips (! audioEngine.isAutomationFollowingClips()); },
+                 always, [this] { return audioEngine.isAutomationFollowingClips(); });
+    actions.add ("audio.delayCompensation",
+                 [this] { audioEngine.setLatencyCompensationEnabled (! audioEngine.isLatencyCompensationEnabled()); syncToolbarFromEngine(); },
+                 always, [this] { return audioEngine.isLatencyCompensationEnabled(); });
+    actions.add ("audio.rescanPlugins",   [this] { audioEngine.scanPlugins(); browser.repaint(); });
+    actions.add ("audio.midiLearn",       [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); },
+                 always, [this] { return audioEngine.isMidiLearnActive(); });
+    actions.add ("audio.midiMappings",    [this] { showMidiMappings(); });
+    actions.add ("audio.controlSurfaces", [this] { showControlSurfaces(); });
+    actions.add ("audio.timecodeSync",    [this] { showSyncWindow(); });
+    actions.add ("audio.refractModels",   [this] { showModelManager(); });
+    actions.add ("audio.suggestLoopTempo", [this]
+    {
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("suggestLoopTempo", ! isLoopTempoSuggestionOn());
+    }, always, [this] { return isLoopTempoSuggestionOn(); });
+
+    //== View ==================================================================
+    actions.add ("view.zoomIn",          [this] { timeline.zoomHorizontallyBy (1.25); });
+    actions.add ("view.zoomOut",         [this] { timeline.zoomHorizontallyBy (0.8); });
+    actions.add ("view.zoomInVertical",  [this] { timeline.zoomVerticallyBy (1.25); });
+    actions.add ("view.zoomOutVertical", [this] { timeline.zoomVerticallyBy (0.8); });
+    actions.add ("view.fitProject",      [this] { timeline.fitProject(); });
+    actions.add ("view.fitTracks",       [this] { timeline.fitAllTracks(); });
+    actions.add ("view.zoomToLoop", [this]
+    {
+        if (! timeline.zoomToLoopRange())
+            showHintFor ("NO LOOP RANGE", "Alt-click the ruler and drag to make a loop range first.");
+    });
+    actions.add ("view.automation", [this] { timeline.toggleAllAutomation(); },
+                 always, [this] { return timeline.isAnyAutomationShown(); });
+    actions.add ("view.nextPane",  [this] { focusNextPane(); });
+    actions.add ("app.settings",   [this] { showAudioSettings(); });
+    actions.add ("view.inspector", [this]
+    {
+        inspectorToggle.collapsed = ! inspectorToggle.collapsed;
+        toolbar.inspectorVisible  = ! inspectorToggle.collapsed;
+        toolbar.repaint();
+        resized();
+    }, always, [this] { return ! inspectorToggle.collapsed; });
+    actions.add ("view.browser", [this]
+    {
+        browserToggle.collapsed = ! browserToggle.collapsed;
+        toolbar.browserVisible  = ! browserToggle.collapsed;
+        toolbar.repaint();
+        resized();
+    }, always, [this] { return ! browserToggle.collapsed; });
+    actions.add ("view.mixerWindow",    [this] { if (mixer.detached) reattachMixer(); else detachMixer(); });
+    actions.add ("view.meters",         [this] { showLoudnessMeter(); });
+    actions.add ("view.pluginOverview", [this] { showPluginOverview(); });
+    actions.add ("view.refract",        [this] { if (menuBar.assistantOffered) showAssistant(); }, [this] { return menuBar.assistantOffered; });
+    actions.add ("view.timecodeRuler", [this]
+    {
+        const bool show = ! timeline.rulerShowsTimecode();
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("rulerTimecode", show);
+        timeline.setRulerShowsTimecode (show);
+    }, always, [this] { return timeline.rulerShowsTimecode(); });
+    actions.add ("view.saveWorkspace",  [this] { saveCurrentWorkspaceLayout(); });
+
+    //== Tracks ================================================================
+    auto repaintTracks = [this] { timeline.repaint(); mixer.repaint(); };
+    actions.add ("track.mute", [this, repaintTracks]
+    {
+        auto* t = getActionTrack();
+        if (t == nullptr) return false;
+        audioEngine.toggleTrackMute (t);
+        repaintTracks();
+        return true;
+    }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && t->isMuted (false); });
+    actions.add ("track.solo", [this, repaintTracks]
+    {
+        auto* t = getActionTrack();
+        if (t == nullptr) return false;
+        audioEngine.toggleTrackSolo (t);
+        repaintTracks();
+        return true;
+    }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && t->isSolo (false); });
+    actions.add ("track.arm", [this, repaintTracks]
+    {
+        auto* t = getActionTrack();
+        if (t == nullptr) return false;
+        audioEngine.setTrackArmed (t, ! audioEngine.isTrackArmed (t));
+        if (t == timeline.getSelectedTracks().getFirst())
+            syncInspectorToTrack (t);
+        repaintTracks();
+        return true;
+    }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && audioEngine.isTrackArmed (t); });
+    actions.add ("track.addAudio",  [this, repaintTracks] { audioEngine.addAudioTrack(); repaintTracks(); });
+    actions.add ("track.addMidi",   [this, repaintTracks] { audioEngine.addMidiTrack();  repaintTracks(); });
+    actions.add ("track.addFolder", [this, repaintTracks] { audioEngine.addFolderTrack(); audioEngine.syncFolderRouting(); repaintTracks(); });
+    actions.add ("track.delete", [this, repaintTracks]
+    {
+        if (timeline.getSelectedTracks().isEmpty()) return false;
+        timeline.deleteTracks (timeline.getSelectedTracks());
+        syncInspectorToTrack (nullptr);
+        repaintTracks();
+        return true;
+    }, anySelected);
+    actions.add ("track.saveTemplate",  [this] { if (auto* t = timeline.getSelectedTracks().getFirst()) saveTrackAsTemplate (t); }, anySelected);
+    actions.add ("track.showTemplates", [this, showFolder] { showFolder (audioEngine.getTrackTemplatesFolder()); });
+
+    // The same commands as the track's and the strip's context menus.
+    for (auto& id : TargetCommands::trackIds())
+        actions.add (id, [this, id, repaintTracks]
+        {
+            auto* t = getActionTrack();
+            const bool ran = t != nullptr && TargetCommands::run (id, *t, audioEngine);
+            repaintTracks();
+            return ran;
+        }, [this, id] { auto* t = getActionTrack(); return t != nullptr && TargetCommands::canRun (id, *t, audioEngine); },
+           [this, id] { auto* t = getActionTrack(); return t != nullptr && TargetCommands::isOn (id, *t, audioEngine); });
+
+    //== Piano Roll ============================================================
+    // Its keys go to the editor itself; these are for the Command Palette.
+    for (auto& a : actions.getActions())
+        if (a.id.startsWith ("pianoRoll."))
+            actions.add (a.id, [this, id = a.id] { auto* editor = getActivePianoRoll(); return editor != nullptr && editor->performAction (id); },
+                         [this] { return getActivePianoRoll() != nullptr; });
+
+    //== Help ==================================================================
+    actions.add ("app.commandPalette", [this]
+    {
+        if (commandPalette.isVisible()) commandPalette.close();
+        else                            commandPalette.open();
+    });
+    actions.add ("help.manual", []
+    {
+        if (! UserManual::open())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "User Manual",
+                "The manual could not be opened. It is saved at:\n" + UserManual::getFile().getFullPathName());
+    });
+    actions.add ("help.shortcuts",    [this] { KeyboardShortcutsDialog::launch (audioEngine.getKeymap(), audioEngine.getUserSettings()); });
+    actions.add ("help.checkUpdates", [this] { updater.checkNow(); });
+    actions.add ("help.autoUpdate",   [this] { updater.setAutoCheckEnabled (! updater.isAutoCheckEnabled()); },
+                 always, [this] { return updater.isAutoCheckEnabled(); });
+    actions.add ("help.about",        [] { AboutDialog::launch(); });
+
+    const auto missing = actions.getMissing();
+    jassert (missing.isEmpty());   // an action in the catalogue does nothing
+    if (! missing.isEmpty())
+        juce::Logger::writeToLog ("Actions without code: " + missing.joinIntoString (", "));
+}

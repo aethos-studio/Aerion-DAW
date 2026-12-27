@@ -3,6 +3,7 @@
 // Arranger Timeline and its playhead overlay.
 
 #include "ViewShared.h"
+#include "TargetCommands.h"
 #include "PluginManagerWindow.h"
 #include "PianoRoll.h"
 #include "../AutomationLanes.h"
@@ -5004,6 +5005,7 @@ public:
 
     void showAudioClipContextMenu (tracktion::WaveAudioClip& clip, juce::Point<int> screenPos)
     {
+        auto& km = audioEngine.getKeymap();
         const bool editable = ! isClipTrackFrozenOrFreezing (audioEngine, &clip);
         const float gainDb  = clip.getGainDB();
 
@@ -5013,7 +5015,7 @@ public:
         gainMenu.addItem (12, "-1 dB",  editable);
         gainMenu.addItem (13, "-3 dB",  editable);
         gainMenu.addSeparator();
-        gainMenu.addItem (14, "Set Gain...", editable);
+        TargetCommands::addItem (gainMenu, km, "clip.setGain", "Set Gain...", editable);
         gainMenu.addItem (15, "Reset to 0 dB", editable && gainDb != 0.0f);
 
         const float pitchSt     = clip.getPitchChange();
@@ -5028,7 +5030,7 @@ public:
         pitchMenu.addItem (44, "-7 st",              editable);
         pitchMenu.addItem (45, "-12 st (-1 octave)", editable);
         pitchMenu.addSeparator();
-        pitchMenu.addItem (46, "Set Pitch...",       editable);
+        TargetCommands::addItem (pitchMenu, km, "clip.setPitch", "Set Pitch...", editable);
         pitchMenu.addItem (47, "Reset to 0 st",      editable && std::abs (pitchSt) > 1.0e-4f);
 
         juce::PopupMenu speedMenu;
@@ -5040,9 +5042,8 @@ public:
         speedMenu.addItem (54, "1.50x",                speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 1.5));
         speedMenu.addItem (55, "2.00x (Double speed)", speedEditable, ! followTempo && juce::approximatelyEqual (speedRatio, 2.0));
         speedMenu.addSeparator();
-        speedMenu.addItem (56, "Set Speed...",         speedEditable);
+        TargetCommands::addItem (speedMenu, km, "clip.setSpeed", "Set Speed...", speedEditable);
 
-        auto& km = audioEngine.getKeymap();
         juce::PopupMenu m;
         m.addSectionHeader (clip.getName());
         m.addItem (30, "Cut"       + km.menuHint ("clip.cut"),       editable);
@@ -5052,15 +5053,19 @@ public:
         m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
         m.addSeparator();
         m.addSubMenu ("Clip Gain (" + juce::String (gainDb, 1) + " dB)", gainMenu, editable);
-        m.addItem (16, "Show Gain Envelope", editable, ClipGainEnvelope::isShown (clip));
-        m.addItem (17, "Clear Gain Envelope", editable && ClipGainEnvelope::hasPoints (clip));
-        m.addItem (1, "Normalise", editable);
-        m.addItem (2, "Reverse", editable, clip.getIsReversed());
-        m.addItem (6, "Mute Clip", editable, clip.isMuted());   // Separate Stems mutes the source clip
+        auto command = [&] (const char* id, const juce::String& text)
+        {
+            TargetCommands::addItem (m, km, id, text, editable && TargetCommands::canRun (id, clip), TargetCommands::isOn (id, clip));
+        };
+        command ("clip.gainEnvelope",      "Show Gain Envelope");
+        command ("clip.clearGainEnvelope", "Clear Gain Envelope");
+        command ("clip.normalise",         "Normalise");
+        command ("clip.reverse",           "Reverse");
+        command ("clip.mute",              "Mute Clip");   // Separate Stems mutes the source clip
         m.addSeparator();
-        m.addItem (3, "Follow Tempo", editable, followTempo);
-        m.addItem (4, "Warp Audio", editable, clip.getWarpTime());
-        m.addItem (5, "Reset Warp Markers", editable && clip.getWarpTime() && clip.getWarpTimeManager().getMarkers().size() > 2);
+        command ("clip.followTempo", "Follow Tempo");
+        command ("clip.warp",        "Warp Audio");
+        command ("clip.resetWarp",   "Reset Warp Markers");
         m.addSubMenu (juce::String ("Pitch (") + (pitchSt > 0.0f ? "+" : "") + juce::String (pitchSt, 1) + " st)", pitchMenu, editable);
         m.addSubMenu ("Speed (" + (followTempo ? juce::String ("Follow Tempo") : juce::String (speedRatio, 2) + "x") + ")", speedMenu, speedEditable);
 
@@ -5102,45 +5107,23 @@ public:
                 if (wave == nullptr || isClipTrackFrozenOrFreezing (safe->audioEngine, wave))
                     return;
 
-                if (result == 1)
+                if (const auto command = Aerion::ActionRegistry::actionForMenuId (result); command.isNotEmpty())
                 {
-                    if (! safe->audioEngine.normaliseClip (*wave))
-                        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Normalise",
-                                                                "This clip is silent, or its audio file can't be read.");
+                    safe->runClipCommand (command, id);
+                    return;
                 }
-                else if (result == 2)
-                {
-                    if (! wave->getIsReversed() && wave->getWarpTime())
-                        safe->audioEngine.setClipWarpEnabled (*wave, false);
-                    wave->setIsReversed (! wave->getIsReversed());
-                }
-                else if (result == 6)
-                {
-                    safe->audioEngine.getUndoManager().beginNewTransaction (wave->isMuted() ? "Unmute Clip" : "Mute Clip");
-                    wave->setMuted (! wave->isMuted());
-                }
-                else if (result == 3)  safe->audioEngine.setClipAutoTempo (*wave, ! wave->getAutoTempo());
-                else if (result == 4)  safe->audioEngine.setClipWarpEnabled (*wave, ! wave->getWarpTime());
-                else if (result == 5)  safe->audioEngine.resetClipWarpMarkers (*wave);
-                else if (result == 10) wave->setGainDB (wave->getGainDB() + 3.0f);
+
+                if (result == 10)      wave->setGainDB (wave->getGainDB() + 3.0f);
                 else if (result == 11) wave->setGainDB (wave->getGainDB() + 1.0f);
                 else if (result == 12) wave->setGainDB (wave->getGainDB() - 1.0f);
                 else if (result == 13) wave->setGainDB (wave->getGainDB() - 3.0f);
                 else if (result == 15) wave->setGainDB (0.0f);
-                else if (result == 14) safe->askForClipGain (id);
-                else if (result == 16) ClipGainEnvelope::setShown (*wave, ! ClipGainEnvelope::isShown (*wave));
-                else if (result == 17)
-                {
-                    safe->audioEngine.getUndoManager().beginNewTransaction ("Clear Clip Gain Envelope");
-                    ClipGainEnvelope::clearPoints (*wave, &safe->audioEngine.getUndoManager());
-                }
                 else if (result == 40) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 12.0f);
                 else if (result == 41) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 7.0f);
                 else if (result == 42) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 1.0f);
                 else if (result == 43) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 1.0f);
                 else if (result == 44) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 7.0f);
                 else if (result == 45) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 12.0f);
-                else if (result == 46) safe->askForClipPitch (id);
                 else if (result == 47) safe->audioEngine.setClipPitchSemitones (*wave, 0.0f);
                 else if (result == 50) safe->audioEngine.setClipSpeedRatio (*wave, 0.5);
                 else if (result == 51) safe->audioEngine.setClipSpeedRatio (*wave, 0.75);
@@ -5148,12 +5131,38 @@ public:
                 else if (result == 53) safe->audioEngine.setClipSpeedRatio (*wave, 1.25);
                 else if (result == 54) safe->audioEngine.setClipSpeedRatio (*wave, 1.5);
                 else if (result == 55) safe->audioEngine.setClipSpeedRatio (*wave, 2.0);
-                else if (result == 56) safe->askForClipSpeed (id);
 
                 safe->requestTimelineRefresh (false);
             });
     }
 
+public:
+    /** The audio clip that clip commands from keys and the Command Palette act
+        on, or null when none is selected or its track is frozen. */
+    tracktion::WaveAudioClip* getCommandClip() const
+    {
+        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (selectedClip);
+        return wave != nullptr && ! isClipTrackFrozenOrFreezing (audioEngine, wave) ? wave : nullptr;
+    }
+
+    /** Runs one of TargetCommands::clipIds() on an audio clip. False when the
+        clip is gone, its track is frozen or the command does not apply to it. */
+    bool runClipCommand (const juce::String& id, tracktion::EditItemID clipId)
+    {
+        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipId));
+        if (wave == nullptr || isClipTrackFrozenOrFreezing (audioEngine, wave) || ! TargetCommands::canRun (id, *wave))
+            return false;
+
+        if      (id == "clip.setGain")    askForClipGain (clipId);
+        else if (id == "clip.setPitch")   askForClipPitch (clipId);
+        else if (id == "clip.setSpeed")   askForClipSpeed (clipId);
+        else                              TargetCommands::run (id, *wave, audioEngine);
+
+        requestTimelineRefresh (false);
+        return true;
+    }
+
+public:
     void showClipContextMenu (tracktion::Clip& clip, juce::Point<int> screenPos)
     {
         const bool editable = ! isClipTrackFrozenOrFreezing (audioEngine, &clip);
@@ -5329,24 +5338,22 @@ public:
         }
 
         m.addSeparator();
-        m.addItem (10, "Add Send to New Bus...");
+        TargetCommands::addItem (m, audioEngine.getKeymap(), "track.addSend", "Add Send to New Bus...");
 
         if (auto* at = dynamic_cast<tracktion::AudioTrack*> (track))
         {
             const bool freezing = audioEngine.isTrackFreezing (at);
             const bool frozen = audioEngine.isTrackFrozen (at);
-            m.addItem (11, freezing ? "Freeze in progress..." : (frozen ? "Unfreeze Track" : "Freeze Track"),
-                       ! freezing, false);
+            TargetCommands::addItem (m, audioEngine.getKeymap(), "track.freeze",
+                                     freezing ? "Freeze in progress..." : (frozen ? "Unfreeze Track" : "Freeze Track"), ! freezing);
         }
 
         m.addSeparator();
 
         if (auto* f = dynamic_cast<tracktion::FolderTrack*> (track))
         {
-            if (audioEngine.isFolderSubmix (f))
-                m.addItem (20, "Convert to Folder (organizational)");
-            else
-                m.addItem (21, "Convert to Submix");
+            TargetCommands::addItem (m, audioEngine.getKeymap(), "track.submix",
+                                     audioEngine.isFolderSubmix (f) ? "Convert to Folder (organizational)" : "Convert to Submix");
             m.addSeparator();
         }
 
@@ -5384,6 +5391,13 @@ public:
                         targets.addIfNotAlreadyThere (t);
                 if (TrackColourMenu::handle (chosen, audioEngine, track, targets, { screenPos.x, screenPos.y, 1, 1 }))
                     return;
+
+                if (const auto command = Aerion::ActionRegistry::actionForMenuId (chosen); command.isNotEmpty())
+                {
+                    TargetCommands::run (command, *track, audioEngine);
+                    repaint();
+                    return;
+                }
 
                 if (chosen == 12)
                 {
@@ -5430,28 +5444,6 @@ public:
                 {
                     // A click inside the selection means all of it.
                     deleteTracks (targets);
-                }
-                else if (chosen == 10)
-                {
-                    audioEngine.addSendToNewBus (track);
-                    repaint();
-                }
-                else if (chosen == 11)
-                {
-                    if (auto* at = dynamic_cast<tracktion::AudioTrack*> (track))
-                    {
-                        if (audioEngine.isTrackFrozen (at))
-                            audioEngine.unfreezeTrack (at);
-                        else
-                            audioEngine.freezeTrack (at);
-                    }
-                    repaint();
-                }
-                else if (chosen == 20 || chosen == 21)
-                {
-                    if (auto* f = dynamic_cast<tracktion::FolderTrack*> (track))
-                        audioEngine.setFolderSubmix (f, chosen == 21);
-                    repaint();
                 }
                 else if (chosen == 3)
                 {
