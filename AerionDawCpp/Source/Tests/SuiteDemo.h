@@ -1,0 +1,89 @@
+#pragma once
+#include "../Devices/Device.h"
+#include <iostream>
+
+// AerionBench --demo=<folder>: short pieces played by the Aetheris Suite's
+// instruments, as WAV files to listen to, with their levels.
+namespace SuiteDemo
+{
+struct Note { double beat; int note; float velocity; double length = 0.25; };
+
+inline void render (const juce::File& dir, const juce::String& name, const char* id, const char* preset, double bpm, double beats, std::vector<Note> notes, std::vector<std::pair<const char*, float>> set = {})
+{
+    auto d = Devices::create (id);
+    for (int i = 0; i < d->getNumPrograms(); ++i) if (d->getProgramName (i) == preset) d->setCurrentProgram (i);
+    for (auto& [p, v] : set) if (auto* q = d->findParameter (p)) q->setValueNotifyingHost (q->convertTo0to1 (v));
+    constexpr double rate = 48000;
+    d->setNonRealtime (true);
+    d->setRateAndBufferSizeDetails (rate, 512);
+    d->prepareToPlay (rate, 512);
+    const double perBeat = 60.0 / bpm * rate;
+    juce::MidiBuffer all;
+    for (auto& n : notes)
+    {
+        all.addEvent (juce::MidiMessage::noteOn (1, n.note, juce::jlimit (0.01f, 1.0f, n.velocity)), (int) (n.beat * perBeat));
+        all.addEvent (juce::MidiMessage::noteOff (1, n.note), (int) ((n.beat + n.length) * perBeat) - 1);
+    }
+    const int total = (int) (beats * perBeat + 2 * rate);
+    juce::AudioBuffer<float> out (2, total); out.clear();
+    for (int at = 0; at < total; at += 512)
+    {
+        const int n = juce::jmin (512, total - at);
+        juce::AudioBuffer<float> b (out.getArrayOfWritePointers(), 2, at, n);
+        juce::MidiBuffer m; m.addEvents (all, at, n, -at);
+        d->processBlock (b, m);
+    }
+    const auto file = dir.getChildFile (name + ".wav"); dir.createDirectory(); file.deleteFile();
+    std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (file), rate, 2, 24, {}, 0));
+    w->writeFromAudioSampleBuffer (out, 0, total);
+    std::cout << name.paddedRight (' ', 26) << "peak " << juce::String (Devices::gainToDb (out.getMagnitude (0, total)), 1).paddedLeft (' ', 6)
+              << "  left " << juce::String (Devices::gainToDb (out.getRMSLevel (0, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
+              << "  right " << juce::String (Devices::gainToDb (out.getRMSLevel (1, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6) << std::endl;
+}
+
+inline int run (const juce::File& dir)
+{
+    dir.createDirectory();
+    juce::Random random (3);
+    auto human = [&] (float v) { return v * (0.92f + 0.12f * random.nextFloat()); };
+    std::vector<Note> rock, metal, blast, bass, low;
+    for (int bar = 0; bar < 4; ++bar)
+    {
+        const double b = bar * 4;
+        for (int i = 0; i < 8; ++i) rock.push_back ({ b + i * 0.5, bar == 3 && i == 7 ? 46 : 42, human (i % 2 ? 0.45f : 0.75f) });
+        for (double k : { 0.0, 1.5, 2.0 }) rock.push_back ({ b + k, 36, human (0.88f) });
+        for (double s : { 1.0, 3.0 }) rock.push_back ({ b + s, 38, human (0.92f) });
+        rock.push_back ({ b + 1.75, 38, human (0.22f) }); rock.push_back ({ b + 2.75, 38, human (0.18f) });
+        if (bar == 0) rock.push_back ({ 0, 49, 0.9f });
+
+        for (int i = 0; i < 4; ++i) metal.push_back ({ b + i, bar % 2 ? 51 : 52, human (0.85f) });
+        for (int i = 0; i < 16; ++i) if (i % 4 != 2 || bar == 3) metal.push_back ({ b + i * 0.25, 36, human (0.92f) });
+        metal.push_back ({ b + 2, 38, 1.0f }); if (bar % 2 == 0) metal.push_back ({ b, 49, 0.95f });
+        for (int i = 0; i < 16; ++i) { blast.push_back ({ b + i * 0.25, 36, human (0.85f) }); if (i % 2) blast.push_back ({ b + i * 0.25, 38, human (0.85f) }); else blast.push_back ({ b + i * 0.25, 51, human (0.7f) }); }
+        const int root = std::array { 28, 31, 33, 35 }[(size_t) bar];
+        for (int i = 0; i < 8; ++i) bass.push_back ({ b + i * 0.5, i == 7 ? root + 7 : i == 6 ? root + 12 : root, human (i % 2 ? 0.6f : 0.85f), 0.42 });
+        for (int i = 0; i < 16; ++i) if (i % 4 != 3) low.push_back ({ b + i * 0.25, 28 + (i > 11 ? 1 : 0), human (0.95f), 0.2 });
+    }
+    for (int i = 0; i < 12; ++i) rock.push_back ({ 16 + i / 3.0, std::array { 50, 47, 45, 38 }[(size_t) (i / 3)], human (0.6f + 0.03f * (float) i) });
+    rock.push_back ({ 20, 49, 1.0f }); rock.push_back ({ 20, 36, 1.0f });
+    render (dir, "drums-rock", "drums", "Init", 112, 22, rock);
+    render (dir, "drums-arena", "drums", "Arena Rock", 112, 22, rock);
+    render (dir, "drums-metal", "drums", "Metal", 150, 16, metal);
+    render (dir, "drums-metalcore", "drums", "Metalcore", 150, 16, metal);
+    render (dir, "drums-blast", "drums", "Blast Beats", 210, 16, blast);
+    render (dir, "drums-electronic", "drums", "Electronic", 124, 22, rock);
+    render (dir, "bass-clean", "bass", "Init", 112, 16, bass);
+    render (dir, "bass-rock", "bass", "Classic Rock", 112, 16, bass);
+    render (dir, "bass-mute", "bass", "Motown Mute", 112, 16, bass);
+    render (dir, "bass-grind", "bass", "Metal Grind", 150, 16, low);
+    render (dir, "bass-drop-c", "bass", "Metalcore Low (drop C)", 150, 16, low);
+    std::vector<Note> chords;
+    for (int bar = 0; bar < 4; ++bar) for (int k : std::array { std::array { 57, 60, 64 }, std::array { 53, 57, 60 }, std::array { 48, 55, 64 }, std::array { 55, 59, 62 } }[(size_t) bar]) chords.push_back ({ bar * 4.0, k, 0.8f, 3.8 });
+    for (auto* p : { "Super Saw", "Warm Pad", "Pluck", "Soft Keys", "Rock Organ", "Dark Strings", "Horror Choir" }) render (dir, "synth-" + juce::String (p).toLowerCase().replaceCharacter (' ', '-'), "synth", p, 100, 16, chords);
+    // Every drum by itself, to compare levels.
+    for (int kit = 0; kit < 3; ++kit)
+        for (int note : { 36, 38, 40, 37, 42, 46, 44, 50, 47, 45, 49, 51, 53, 52, 39 })
+            render (dir.getChildFile ("single"), juce::String (kit) + "-" + juce::String (note), "drums", "Init", 120, 1, { { 0, note, 0.85f } }, { { "kit", (float) kit } });
+    return 0;
+}
+}

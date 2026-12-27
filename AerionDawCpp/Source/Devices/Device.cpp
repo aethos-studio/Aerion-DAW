@@ -237,6 +237,10 @@ void Device::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& m
         waiting.forEach ([&] (int i)
         {
             const auto [note, velocity] = auditions[(size_t) i];
+            if (note >= kPitchWheel)
+                receive (note == kPitchWheel ? juce::MidiMessage::pitchWheel (1, juce::jlimit (0, 16383, 8192 + (int) (velocity * 8191.0f)))
+                                             : juce::MidiMessage::controllerEvent (1, 1, juce::jlimit (0, 127, (int) (velocity * 127.0f))));
+            else
             receive (velocity > 0 ? juce::MidiMessage::noteOn (1, note, velocity) : juce::MidiMessage::noteOff (1, note));
         });
     }
@@ -313,7 +317,7 @@ namespace
     {
         static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
                                                entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
-                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>() };
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>() };
         return list;
     }
 
@@ -384,7 +388,7 @@ juce::PluginDescription describe (const Device::Info& i)
     juce::PluginDescription d;
     d.name = d.descriptiveName = i.name;
     d.pluginFormatName  = kFormatName;
-    d.manufacturerName  = "Aerion";
+    d.manufacturerName  = "Aetheris Suite";
     d.category          = i.category;
     d.version           = "1";
     d.fileOrIdentifier  = juce::String ("aerion:") + i.id;

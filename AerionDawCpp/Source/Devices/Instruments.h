@@ -1,5 +1,6 @@
 #pragma once
 #include "Device.h"
+#include "Recordings.h"
 
 // Aerion's own instruments: a synth, a sampler and a drum machine.
 namespace Devices
@@ -105,6 +106,52 @@ struct Voices
     float bend = 0, modWheel = 0;
 };
 
+/** The room around an instrument: eight echoes that feed each other. */
+struct Space
+{
+    void prepare (double sampleRate, float decaySeconds, float size)
+    {
+        static constexpr float kMs[8] = { 21.3f, 26.9f, 31.1f, 37.7f, 43.9f, 51.1f, 58.7f, 67.3f };
+        for (int k = 0; k < 8; ++k)
+        {
+            length[k] = juce::roundToInt (kMs[k] * size * 0.001 * sampleRate);
+            keep[k] = std::pow (10.0f, -3.0f * kMs[k] * size * 0.001f / decaySeconds);
+            lines[k].prepare (length[k] + 4);
+        }
+        for (int k = 0; k < 2; ++k) { spread[k] = juce::roundToInt ((k == 0 ? 0.0047 : 0.0031) * sampleRate); smear[k].prepare (spread[k] + 4); }
+        soft = onePole (0.035f, sampleRate);
+        clear();
+    }
+    void clear()
+    {
+        for (auto& l : lines) l.clear();
+        for (auto& s : smear) s.clear();
+        for (auto& d : dull) d = 0;
+    }
+    /** Adds the room's answer to `x` to l and r. */
+    void process (float x, float& l, float& r) noexcept
+    {
+        for (int k = 0; k < 2; ++k)
+        {
+            const float old = smear[k].read (spread[k] - 1), in = x + 0.6f * old;
+            smear[k].push (in); x = old - 0.6f * in;
+        }
+        float e[8], sum = 0;
+        for (int k = 0; k < 8; ++k)
+        {
+            dull[k] += soft * (lines[k].read (length[k] - 1) - dull[k]);
+            e[k] = dull[k] * keep[k]; sum += e[k];
+        }
+        sum *= 0.25f;
+        for (int k = 0; k < 8; ++k) lines[k].push (x + e[k] - sum + 1.0e-18f);
+        l += 0.35f * (e[0] - e[2] + e[4] - e[6]);
+        r += 0.35f * (e[1] - e[3] + e[5] - e[7]);
+    }
+    DelayLine lines[8], smear[2];
+    int length[8] {}, spread[2] {};
+    float keep[8] {}, dull[8] {}, soft = 1;
+};
+
 //==============================================================================
 class Synth final : public Device
 {
@@ -142,27 +189,32 @@ public:
         lfoRate  = &knob ("lr", "LFO Rate", 0.05f, 20, 5, Unit::slowHz, 3);
         lfoPitch = &knob ("lp", "To Pitch", 0, 100, 0, Unit::cents);
         lfoCut   = &knob ("lc", "To Filter", 0, 100, 0, Unit::percent);
+        section ("Effects");
+        drive    = &knob ("drv", "Drive", 0, 100, 10, Unit::percent);
+        chorus   = &knob ("cho", "Chorus", 0, 100, 0, Unit::percent);
+        delay    = &knob ("dly", "Delay", 0, 100, 0, Unit::percent);
+        reverb   = &knob ("rev", "Reverb", 0, 100, 8, Unit::percent);
         section ("Voice");
         glideMs  = &knob ("gl", "Glide", 0, 1000, 0, Unit::ms, 150);
         mono     = &toggle ("mono", "Mono", false);
         gain     = &knob ("gain", "Gain", -36, 12, -6, Unit::dB);
 
         presets = {
-            { "Sub Bass",     { { "w1", 3 }, { "l2", 0 }, { "sub", 60 }, { "cut", 400 }, { "env", 0 }, { "as", 100 }, { "ar", 90 }, { "mono", 1 }, { "gl", 40 }, { "gain", -4 } } },
-            { "Reese Bass",   { { "det", 30 }, { "uni", 3 }, { "f2", 18 }, { "l2", 100 }, { "cut", 700 }, { "res", 20 }, { "env", 10 }, { "sub", 40 }, { "mono", 1 }, { "gl", 60 } } },
-            { "Acid",         { { "w1", 0 }, { "l2", 0 }, { "cut", 350 }, { "res", 78 }, { "env", 55 }, { "fd", 220 }, { "fs", 0 }, { "mono", 1 }, { "gl", 45 } } },
-            { "Super Saw",    { { "uni", 7 }, { "det", 32 }, { "p2", 12 }, { "l2", 45 }, { "cut", 11000 }, { "ar", 350 }, { "gain", -9 } } },
-            { "Warm Pad",     { { "uni", 3 }, { "det", 18 }, { "l2", 80 }, { "cut", 1400 }, { "env", 20 }, { "fa", 900 }, { "fs", 60 }, { "aa", 700 }, { "as", 90 }, { "ar", 1500 }, { "lc", 12 }, { "lr", 0.3f }, { "gain", -8 } } },
-            { "Pluck",        { { "w1", 1 }, { "cut", 700 }, { "env", 60 }, { "fd", 180 }, { "fs", 0 }, { "ad", 350 }, { "as", 0 }, { "ar", 250 } } },
-            { "Soft Keys",    { { "w1", 2 }, { "w2", 3 }, { "p2", 12 }, { "l2", 35 }, { "cut", 3000 }, { "ad", 1600 }, { "as", 25 }, { "ar", 350 } } },
-            { "Rock Organ",   { { "w1", 3 }, { "w2", 3 }, { "p2", 12 }, { "l2", 80 }, { "sub", 60 }, { "cut", 9000 }, { "env", 0 }, { "as", 100 }, { "ar", 60 }, { "lp", 6 }, { "lr", 6 }, { "gain", -8 } } },
-            { "Dark Strings", { { "uni", 5 }, { "det", 14 }, { "p2", -12 }, { "l2", 60 }, { "cut", 1900 }, { "env", 12 }, { "aa", 260 }, { "as", 95 }, { "ar", 900 }, { "gain", -9 } } },
-            { "Horror Choir", { { "w1", 2 }, { "uni", 5 }, { "det", 26 }, { "p2", 7 }, { "l2", 25 }, { "noise", 10 }, { "ft", 2 }, { "cut", 1100 }, { "res", 20 }, { "env", 0 }, { "aa", 500 }, { "as", 100 }, { "ar", 1800 }, { "lp", 9 }, { "lr", 4.5f } } },
+            { "Sub Bass",     { { "w1", 3 }, { "l2", 0 }, { "sub", 60 }, { "cut", 400 }, { "env", 0 }, { "as", 100 }, { "ar", 90 }, { "mono", 1 }, { "gl", 40 }, { "gain", -4 }, { "rev", 0 } } },
+            { "Reese Bass",   { { "det", 30 }, { "uni", 3 }, { "f2", 18 }, { "l2", 100 }, { "cut", 700 }, { "res", 20 }, { "env", 10 }, { "sub", 40 }, { "mono", 1 }, { "gl", 60 }, { "drv", 35 }, { "rev", 0 } } },
+            { "Acid",         { { "w1", 0 }, { "l2", 0 }, { "cut", 350 }, { "res", 78 }, { "env", 55 }, { "fd", 220 }, { "fs", 0 }, { "mono", 1 }, { "gl", 45 }, { "drv", 60 }, { "dly", 18 } } },
+            { "Super Saw",    { { "uni", 7 }, { "det", 32 }, { "p2", 12 }, { "l2", 45 }, { "cut", 11000 }, { "ar", 350 }, { "gain", -9 }, { "cho", 25 }, { "dly", 15 }, { "rev", 25 } } },
+            { "Warm Pad",     { { "uni", 3 }, { "det", 18 }, { "l2", 80 }, { "cut", 1400 }, { "env", 20 }, { "fa", 900 }, { "fs", 60 }, { "aa", 700 }, { "as", 90 }, { "ar", 1500 }, { "lc", 12 }, { "lr", 0.3f }, { "gain", -8 }, { "cho", 45 }, { "rev", 45 } } },
+            { "Pluck",        { { "w1", 1 }, { "cut", 700 }, { "env", 60 }, { "fd", 180 }, { "fs", 0 }, { "ad", 350 }, { "as", 0 }, { "ar", 250 }, { "dly", 28 }, { "rev", 22 } } },
+            { "Soft Keys",    { { "w1", 2 }, { "w2", 3 }, { "p2", 12 }, { "l2", 35 }, { "cut", 3000 }, { "ad", 1600 }, { "as", 25 }, { "ar", 350 }, { "cho", 40 }, { "rev", 20 } } },
+            { "Rock Organ",   { { "w1", 3 }, { "w2", 3 }, { "p2", 12 }, { "l2", 80 }, { "sub", 60 }, { "cut", 9000 }, { "env", 0 }, { "as", 100 }, { "ar", 60 }, { "lp", 6 }, { "lr", 6 }, { "gain", -8 }, { "drv", 45 }, { "cho", 55 }, { "rev", 18 } } },
+            { "Dark Strings", { { "uni", 5 }, { "det", 14 }, { "p2", -12 }, { "l2", 60 }, { "cut", 1900 }, { "env", 12 }, { "aa", 260 }, { "as", 95 }, { "ar", 900 }, { "gain", -9 }, { "cho", 40 }, { "rev", 40 } } },
+            { "Horror Choir", { { "w1", 2 }, { "uni", 5 }, { "det", 26 }, { "p2", 7 }, { "l2", 25 }, { "noise", 10 }, { "ft", 2 }, { "cut", 1100 }, { "res", 20 }, { "env", 0 }, { "aa", 500 }, { "as", 100 }, { "ar", 1800 }, { "lp", 9 }, { "lr", 4.5f }, { "cho", 50 }, { "rev", 60 } } },
             { "Breakdown Sub Drop", { { "w1", 3 }, { "l2", 0 }, { "sub", 90 }, { "cut", 260 }, { "env", 0 }, { "ad", 3500 }, { "as", 0 }, { "ar", 900 }, { "gain", -2 } } },
             { "Bass Under Guitars", { { "w1", 0 }, { "w2", 1 }, { "p2", -12 }, { "l2", 70 }, { "cut", 950 }, { "res", 10 }, { "env", 25 }, { "fd", 250 }, { "as", 90 }, { "ar", 90 }, { "mono", 1 }, { "gain", -5 } } },
-            { "Lead",         { { "w1", 1 }, { "l2", 70 }, { "uni", 2 }, { "det", 10 }, { "cut", 5000 }, { "res", 25 }, { "lp", 12 }, { "mono", 1 }, { "gl", 70 } } } };
+            { "Lead",         { { "w1", 1 }, { "l2", 70 }, { "uni", 2 }, { "det", 10 }, { "cut", 5000 }, { "res", 25 }, { "lp", 12 }, { "mono", 1 }, { "gl", 70 }, { "drv", 30 }, { "dly", 25 }, { "rev", 15 } } } };
     }
-    double getTailLengthSeconds() const override   { return 0.002 * ar->get() + 0.05; }
+    double getTailLengthSeconds() const override   { return 0.002 * ar->get() + 0.05 + (reverb->get() > 0 ? 2.5 : 0.0) + (delay->get() > 0 ? 3.0 : 0.0); }
 
 private:
     static constexpr int kMaxUnison = 7;
@@ -170,7 +222,7 @@ private:
     {
         int note = 60; float velocity = 0; juce::uint32 order = 0; bool held = false;
         Envelope amp, mod;
-        float pitch = 60;
+        float pitch = 60, drift = 0, wander = 0;
         float phase1[kMaxUnison] {}, phase2 = 0, phaseSub = 0;
         Svf a[2], b[2];
     };
@@ -196,8 +248,15 @@ private:
         }
     }
 
+    void prepare() override
+    {
+        space.prepare (rate, 2.2f, 1.25f);
+        for (int c = 0; c < 2; ++c) { thick[c].prepare ((int) (0.04 * rate)); echo[c].prepare ((int) (2.1 * rate)); }
+    }
     void clear() override
     {
+        space.clear(); swirl = 0;
+        for (int c = 0; c < 2; ++c) { thick[c].clear(); echo[c].clear(); dark[c] = 0; }
         voices.stop(); stack.clear(); lfoPhase = 0; level = dbToGain (gain->get());
         for (auto& v : voices.list) { v.mod.stop(); for (int c = 0; c < 2; ++c) { v.a[c].reset(); v.b[c].reset(); } }
         source = {};
@@ -255,13 +314,16 @@ private:
         const float slide = glideMs->get() > 0.5f ? 1.0f - std::pow (1.0f - onePole (glideMs->get() * 0.33f, rate), (float) n) : 1.0f;
         const int w1 = wave1->getIndex(), w2 = wave2->getIndex(), kind = filter->getIndex();
         const float resonance = reso->get() * 0.01f;
+        const float push = drive->get() < 0.5f ? 1.0f : 1.0f + 0.06f * drive->get(), back = 1.0f / std::pow (push, 0.7f);
         const double q = kind == 1 ? 0.6 + 5.0 * resonance * resonance : 0.6 + 11.0 * resonance * resonance;
 
         for (auto& v : voices.list)
         {
             if (! v.amp.active()) continue;
             v.pitch += slide * ((float) v.note - v.pitch);
-            const float pitch = v.pitch + voices.bend + vibrato;
+            // Analogue oscillators are never quite still.
+            v.wander += 0.002f * (float) n * (source.next() - 0.02f * v.wander); v.drift += 0.01f * (v.wander - v.drift);
+            const float pitch = v.pitch + voices.bend + vibrato + juce::jlimit (-0.018f, 0.018f, 0.015f * v.drift);
 
             float dt[kMaxUnison], gl[kMaxUnison], gr[kMaxUnison];
             for (int u = 0; u < count; ++u)
@@ -292,15 +354,61 @@ private:
                 if (two > 0)  centre += 0.5f * two * oscillator (w2, v.phase2, dt2);
                 if (low > 0)  centre += 0.6f * low * oscillator (3, v.phaseSub, dtSub);
                 if (hiss > 0) centre += hiss * source.next();
-                a = v.a[0].process (a + centre, c); b = v.a[1].process (b + centre, c);
+                a += centre; b += centre;
+                if (push > 1.0f) { a = soften (a * push) * back; b = soften (b * push) * back; }
+                a = v.a[0].process (a, c); b = v.a[1].process (b, c);
                 if (kind == 1) { a = v.b[0].process (a, c); b = v.b[1].process (b, c); }
                 v.mod.next (modRates);
                 const float g = loud * v.amp.next (ampRates);
                 l[i] += a * g; r[i] += b * g;
             }
         }
+        effects (l, r, n);
     }
 
+    /** Close to tanh, and much faster. */
+    static float soften (float x) noexcept
+    {
+        x = juce::jlimit (-3.0f, 3.0f, x);
+        return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+    }
+
+    void effects (float* l, float* r, int n) noexcept
+    {
+        const float wide = chorus->get() * 0.007f, repeat = delay->get() * 0.01f, wet = reverb->get() * 0.01f;
+        const float beat = juce::jlimit (0.05f, 2.0f, (float) (0.75 * 60.0 / juce::jmax (30.0, songBpm))) * (float) rate;   // dotted eighths
+        for (int i = 0; i < n; ++i)
+        {
+            float a = l[i], b = r[i];
+            thick[0].push (a); thick[1].push (b);
+            if (wide > 0)
+            {
+                swirl += (float) (0.6 / rate); if (swirl >= 1) swirl -= 1;
+                const float s = std::sin (swirl * juce::MathConstants<float>::twoPi), t = 0.001f * (float) rate;
+                const float x = thick[0].read ((11.0f + 3.5f * s) * t), y = thick[1].read ((14.0f - 3.5f * s) * t);
+                a += wide * (x - 0.3f * y); b += wide * (y - 0.3f * x);
+            }
+            // Left and right take turns, a little darker every time.
+            const float el = echo[0].read (beat), er = echo[1].read (beat);
+            dark[0] += 0.35f * (er - dark[0]); dark[1] += 0.35f * (el - dark[1]);
+            echo[0].push (0.5f * (a + b) * (repeat > 0 ? 1.0f : 0.0f) + 0.42f * dark[0]); echo[1].push (0.55f * dark[1]);
+            a += repeat * el; b += repeat * er * 1.4f;
+            if (wet > 0 || spaceLeft > 0)
+            {
+                float x = 0, y = 0;
+                space.process (0.5f * (a + b), x, y);
+                a += wet * 1.3f * x; b += wet * 1.3f * y;
+            }
+            l[i] = a; r[i] = b;
+        }
+        spaceLeft = wet > 0 ? (int) rate * 3 : juce::jmax (0, spaceLeft - n);
+    }
+
+    Space space;
+    DelayLine thick[2], echo[2];
+    float dark[2] {}, swirl = 0;
+    int spaceLeft = 0;
+    juce::AudioParameterFloat *drive, *chorus, *delay, *reverb;
     juce::AudioParameterChoice *wave1, *wave2, *filter;
     juce::AudioParameterFloat *unison, *detune, *pitch2, *fine2, *level2, *sub, *noise, *cutoff, *reso, *envAmt, *track,
                               *fa, *fd, *fs, *fr, *aa, *ad, *as, *ar, *lfoRate, *lfoPitch, *lfoCut, *glideMs, *gain;
@@ -566,39 +674,47 @@ private:
 };
 
 //==============================================================================
-/** Drums on the General MIDI notes: modelled kits, or your own sounds on the pads. */
-class Drums final : public Device
+/** Drums on the General MIDI notes: recorded kits, a calculated electronic one,
+    or your own sounds. */
+class Drums final : public Device, private juce::Timer
 {
 public:
-    static Info describeDevice()   { return { "drums", "Drums", "Drums", "Rock, metal and electronic kits; drop your own sounds on the pads", true }; }
+    static Info describeDevice()   { return { "drums", "Drums", "Drums", "Recorded rock and metal kits, an electronic one, and your own sounds", true }; }
 
-    enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china, numPieces };
+    enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china,
+                 midTom, rideBell, sideStick, footHat, rimshot, numPieces };   // the order is saved in projects
     enum Kit { rock, metal, electronic };
-    static constexpr const char* kNames[numPieces] = { "Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Crash", "Ride", "China" };
-    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52 };
+    static constexpr const char* kNames[numPieces] = { "Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Crash", "Ride", "China",
+                                                        "Mid Tom", "Ride Bell", "Side Stick", "Foot Hat", "Rimshot" };
+    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52, 47, 53, 37, 44, 40 };
+    static bool isMetal (int p)   { return p == closedHat || p == openHat || p == footHat || p == crash || p == ride || p == rideBell || p == china; }
 
     Drums() : Device (describeDevice())
     {
         section ("Kit");
         kit  = &choice ("kit", "Kit", { "Rock", "Metal", "Electronic" }, 0);
-        room = &knob ("room", "Room", 0, 100, 25, Unit::percent);
+        closeMics = &knob ("close", "Close Mics", -36, 6, 0, Unit::dB, -8);
+        overheads = &knob ("over", "Overheads", -36, 6, 0, Unit::dB, -8);
+        room  = &knob ("room", "Room", 0, 100, 25, Unit::percent);
+        punch = &knob ("punch", "Punch", 0, 100, 30, Unit::percent);
         for (int i = 0; i < numPieces; ++i)
         {
             const juce::String id ("d" + juce::String (i)), name (kNames[i]);
             section (name);
-            level[i] = &knob ((id + "l").toRawUTF8(), (name + " Level").toRawUTF8(), -36, 6, i >= crash ? -8.0f : i >= closedHat && i <= openHat ? -6.0f : 0.0f, Unit::dB, -8);
+            level[i] = &knob ((id + "l").toRawUTF8(), (name + " Level").toRawUTF8(), -36, 6, 0, Unit::dB, -8);
             tune[i]  = &knob ((id + "t").toRawUTF8(), (name + " Tune").toRawUTF8(), -12, 12, 0, Unit::semitones);
             decay[i] = &knob ((id + "d").toRawUTF8(), (name + " Length").toRawUTF8(), 10, 400, 100, Unit::percent, 100);
         }
         section ("Output");
-        drive = &knob ("drive", "Drive", 0, 24, 3, Unit::dB);
+        drive = &knob ("drive", "Drive", 0, 24, 2, Unit::dB);
         gain  = &knob ("gain", "Gain", -36, 12, -3, Unit::dB);
-        presets = { { "Arena Rock",  { { "room", 60 }, { "d0d", 130 }, { "d1d", 140 }, { "d1t", -1 }, { "d5d", 130 }, { "d6d", 130 }, { "drive", 4 } } },
-                    { "Dry Garage",  { { "room", 8 }, { "d1t", 2 }, { "d1d", 70 }, { "d0d", 70 }, { "drive", 8 } } },
-                    { "Metal",       { { "kit", 1 }, { "room", 22 }, { "drive", 5 } } },
-                    { "Metalcore",   { { "kit", 1 }, { "room", 30 }, { "d1t", 2 }, { "d1d", 120 }, { "d0d", 80 }, { "d9l", -5 }, { "drive", 8 }, { "gain", -4 } } },
+        presets = { { "Arena Rock",  { { "room", 60 }, { "d0d", 130 }, { "d1d", 140 }, { "d1t", -1 }, { "d5d", 130 }, { "d6d", 130 }, { "d10d", 130 }, { "over", 1 }, { "punch", 45 }, { "drive", 4 } } },
+                    { "Jazz Club", { { "room", 45 }, { "close", -7 }, { "over", 3 }, { "punch", 0 }, { "drive", 0 }, { "d0t", 2 }, { "d1t", 2 } } },
+                    { "Dry Garage",  { { "room", 8 }, { "d1t", 2 }, { "d1d", 70 }, { "d0d", 70 }, { "punch", 60 }, { "drive", 8 } } },
+                    { "Metal",       { { "kit", 1 }, { "room", 18 }, { "punch", 45 }, { "drive", 4 } } },
+                    { "Metalcore",   { { "kit", 1 }, { "room", 30 }, { "d1t", 2 }, { "d1d", 120 }, { "d0d", 80 }, { "d9l", 3 }, { "punch", 65 }, { "drive", 7 }, { "gain", -4 } } },
                     { "Blast Beats", { { "kit", 1 }, { "room", 12 }, { "d0d", 55 }, { "d0t", 1 }, { "d1d", 65 }, { "d1t", 3 }, { "drive", 6 } } },
-                    { "Sludge / Doom", { { "kit", 0 }, { "room", 55 }, { "d0t", -3 }, { "d0d", 160 }, { "d1t", -4 }, { "d1d", 150 }, { "d5t", -4 }, { "d6t", -4 }, { "drive", 12 }, { "gain", -6 } } },
+                    { "Sludge / Doom", { { "kit", 0 }, { "room", 55 }, { "d0t", -3 }, { "d10t", -4 }, { "d0d", 160 }, { "d1t", -4 }, { "d1d", 150 }, { "d5t", -4 }, { "d6t", -4 }, { "drive", 12 }, { "gain", -6 } } },
                     { "Electronic",  { { "kit", 2 }, { "room", 0 } } },
                     { "Long 808",    { { "kit", 2 }, { "room", 0 }, { "d0d", 400 }, { "d0t", -3 }, { "d1d", 80 }, { "drive", 8 } } },
                     { "Tight House", { { "kit", 2 }, { "room", 0 }, { "d0d", 70 }, { "d0t", 1 }, { "d3d", 80 }, { "d4d", 70 }, { "drive", 5 } } } };
@@ -610,14 +726,19 @@ public:
         switch (note)
         {
             case 35: case 36: return kick;
-            case 37: case 38: case 40: return snare;
+            case 38: return snare;
+            case 37: return sideStick;
+            case 40: return rimshot;
             case 39: return clap;
-            case 42: case 44: return closedHat;
+            case 42: return closedHat;
+            case 44: return footHat;
             case 46: return openHat;
             case 41: case 43: case 45: return lowTom;
-            case 47: case 48: case 50: return highTom;
+            case 47: case 48: return midTom;
+            case 50: return highTom;
             case 49: case 55: case 57: return crash;
-            case 51: case 53: case 59: return ride;
+            case 51: case 59: return ride;
+            case 53: return rideBell;
             case 52: return china;
             default: return -1;
         }
@@ -632,6 +753,9 @@ public:
         updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
         return true;
     }
+    /** The recorded kits are not on this computer: the calculated ones play. */
+    static bool hasRecordings()   { return RecordingLibrary::installed(); }
+    ~Drums() override   { stopTimer(); }
     bool isMissing (int s) const   { return slots[(size_t) s].file != juce::File() && slots[(size_t) s].loaded == nullptr; }
 
 private:
@@ -653,24 +777,132 @@ private:
         for (int i = 0; i < numPieces; ++i) slots[(size_t) i].restore (xml.getStringAttribute ("file" + juce::String (i)), 20.0);
     }
 
-    static constexpr float kRoomMs[4] = { 23.1f, 31.7f, 39.3f, 47.9f };
-    void prepare() override   { for (auto& r : echoes) r.prepare ((int) (0.06 * rate)); }
+    /** A recorded hit that is ringing. */
+    struct Ring
+    {
+        const Recording* sound = nullptr;   // null: free
+        Recording::Take take;
+        int piece = 0;
+        double position = 0;
+        float close = 0, over = 0, choke = 1, t = 0;
+        bool choked = false;
+        juce::uint32 order = 0;
+    };
+
+    void prepare() override   { hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.75f, 0.8f); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
+    void timerCallback() override   { if (hasRecordingsHere) loadKit(); }
+
+    /** Not on the audio thread, except when a song is exported. */
+    void loadKit()
+    {
+        const int k = kit->getIndex();
+        if (k == electronic || kits[(size_t) k][0].load() != nullptr) return;
+        const juce::ScopedLock sl (loading);
+        if (kits[(size_t) k][0].load() != nullptr) return;
+        static constexpr const char* kSounds[2][numPieces] = {
+            { "rock-kick", "rock-snare", nullptr, "rock-hat", "rock-hat-open", "rock-tom-low", "rock-tom-high", "rock-crash", "rock-ride", "rock-china",
+              "rock-tom-mid", "rock-bell", "rock-stick", "rock-hat-foot", "rock-rim" },
+            { "metal-kick", "metal-snare", nullptr, "metal-hat", "metal-hat-open", "metal-tom-low", "metal-tom-high", "metal-crash", "metal-ride", "rock-china",
+              "metal-tom-mid", "metal-bell", "metal-stick", "metal-hat-foot", "metal-snare-2" } };
+        for (int p = numPieces; --p >= 0;)   // the kick last: it says the kit is there
+            if (kSounds[k][p] != nullptr) { held.add (library->get (kSounds[k][p]).get()); kits[(size_t) k][(size_t) p].store (held.getLast().get(), std::memory_order_release); }
+    }
+
+    /** Null: this piece is calculated. */
+    const Recording* recorded (int style, int p)
+    {
+        if (style == electronic || p == clap || ! hasRecordingsHere) return nullptr;
+        if (isNonRealtime()) loadKit();
+        const Recording* r = kits[(size_t) style][(size_t) p].load (std::memory_order_acquire);
+        if (r != nullptr && isNonRealtime()) RecordingLibrary::wait (*r);
+        return r;
+    }
+
+    bool startRecorded (int p, float velocity)
+    {
+        const int style = kit->getIndex();
+        const auto* sound = recorded (style, p);
+        if (sound == nullptr) return style != electronic && p != clap && hasRecordingsHere;
+        if (! sound->ready.load (std::memory_order_acquire)) return true;   // still loading: better silent than another drum
+        if (! sound->found) return false;
+
+        const float db = juce::jmax (-46.0f, 40.0f * std::log10 (juce::jmax (0.01f, velocity)));
+        const auto* layer = sound->layerFor (0, db);
+        auto& turn = turns[(size_t) p];
+        const int takes = (int) layer->takes.size();
+        turn = (turn + 1 + (takes > 2 && source.next() > 0.3f ? 1 : 0)) % takes;   // never the same one twice running
+
+        Ring* pick = nullptr;
+        int ringing = 0;
+        for (auto& v : rings) if (v.sound != nullptr && v.piece == p) { if (! isMetal (p)) v.choked = true; else if (++ringing > 3) v.choked = true; }
+        for (auto& v : rings) if (v.sound == nullptr) { pick = &v; break; }
+        if (pick == nullptr) for (auto& v : rings) if (pick == nullptr || v.order < pick->order) pick = &v;
+        *pick = {};
+        pick->sound = sound; pick->take = layer->takes[(size_t) turn]; pick->piece = p; pick->order = ++count;
+        pick->close = pick->over = dbToGain (db - layer->level);
+        return true;
+    }
+
+    void playRecorded (float* a, float* b, float* send, int n) noexcept
+    {
+        // Balance of the microphones, kit by kit, and where each drum stands.
+        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.12f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f },
+                                                        { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f } };
+        static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f },
+                                                        { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f } };
+        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.28f, 0.5f, -0.5f, -0.65f, -0.05f, -0.5f, 0.05f, 0.4f, 0.05f };
+        static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f };   // seconds
+        const float nearby = dbToGain (closeMics->get()), above = dbToGain (overheads->get());
+        const float dt = 1.0f / (float) rate, fade = onePole (22.0f, rate);
+
+        for (auto& v : rings)
+        {
+            if (v.sound == nullptr) continue;
+            const int p = v.piece, style = v.sound->name.startsWithChar ('m') ? 1 : 0;
+            const double step = v.sound->rate / rate * std::pow (2.0, tune[p]->get() / 12.0);
+            const float loud = dbToGain (level[p]->get());
+            const float c = v.close * loud * nearby * kClose[style][p], o = v.over * loud * above * kOver[style][p];
+            const float cl = c * std::sqrt (1.0f - kPlace[p]), cr = c * std::sqrt (1.0f + kPlace[p]);
+            // Shorter fades sooner. Longer lifts the end up, within reason.
+            const float bend = (1.0f - 100.0f / juce::jmax (10.0f, decay[p]->get())) * 4.6f / kRing[p];
+            for (int i = 0; i < n; ++i)
+            {
+                const int at = (int) v.position;
+                if (at >= v.take.length - 1) { v.sound = nullptr; break; }
+                const float f = (float) (v.position - at);
+                if (v.choked) v.choke -= fade * v.choke;
+                const float g = v.choke * (bend == 0.0f ? 1.0f : juce::jmin (3.0f, std::exp (v.t * bend)));
+                const float x = v.sound->at (v.take, 0, at, f) * g, y = v.sound->at (v.take, 1, at, f) * g * o, z = v.sound->at (v.take, 2, at, f) * g * o;
+                a[i] += x * cl + y; b[i] += x * cr + z;
+                send[i] += 0.7f * (y + z) + 0.30f * x * c;
+                v.position += step; v.t += dt;
+            }
+            if (v.sound != nullptr && (v.choke < 1.0e-3f || (bend < 0 && v.t * bend < -9.0f))) v.sound = nullptr;
+        }
+    }
+
     void clear() override
     {
         for (auto& h : hits) h = {};
-        for (auto& r : echoes) r.clear();
-        for (auto& d : dull) d = 0;
+        for (auto& v : rings) v = {};
+        turns.fill (0); count = 0; squeeze = 0;
+        space.clear();
         source = {}; push = dbToGain (drive->get()); out = dbToGain (gain->get()); wet = room->get() * 0.01f;
     }
 
     void handleMidi (const juce::MidiMessage& m) override
     {
-        if (m.isAllSoundOff()) { for (auto& h : hits) h.choked = true; return; }
+        if (m.isAllSoundOff()) { for (auto& h : hits) h.choked = true; for (auto& v : rings) v.choked = true; return; }
         if (! m.isNoteOn()) return;   // drums ring out
         const int p = pieceFor (m.getNoteNumber());
         if (p < 0) return;
         slots[(size_t) p].takeNew();   // or process() would find it and stop this hit
-        if (p == closedHat) hits[openHat].choked = true;
+        if (p == closedHat || p == footHat)
+        {
+            hits[openHat].choked = true;
+            for (auto& v : rings) if (v.piece == openHat) v.choked = true;
+        }
+        if (slots[(size_t) p].playing == nullptr && startRecorded (p, m.getFloatVelocity())) return;
         auto& h = hits[(size_t) p];
         h = {};
         h.on = true; h.velocity = m.getFloatVelocity();
@@ -680,11 +912,12 @@ private:
 
     void process (float* l, float* r, const float*, const float*, int n) override
     {
-        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, 0.45f, -0.25f, -0.5f, 0.55f, 0.65f };
+        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.25f, 0.5f, -0.55f, -0.65f, -0.05f, -0.55f, 0, 0.35f, 0 };
+        static constexpr float kTrim[numPieces] = { 1, 1, 1, 0.5f, 0.5f, 1, 1, 0.4f, 0.4f, 0.4f, 1, 0.4f, 0.6f, 0.4f, 1 };
         // Seconds to -40 dB for each kit at 100 % length.
-        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f },
-                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f },
-                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f } };
+        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f, 0.65f, 2.4f, 0.10f, 0.06f, 0.30f },
+                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f, 0.56f, 2.1f, 0.10f, 0.05f, 0.26f },
+                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f, 0.30f, 1.0f, 0.06f, 0.04f, 0.19f } };
         glide (push, dbToGain (drive->get()), n);
         glide (out, dbToGain (gain->get()), n);
         glide (wet, room->get() * 0.01f, n);
@@ -700,7 +933,9 @@ private:
             if (! h.on) continue;
 
             const float ratio = std::pow (2.0f, tune[p]->get() / 12.0f), length = decay[p]->get() * 0.01f;
-            const float loud = dbToGain (level[p]->get()) * h.velocity * h.velocity;
+            const float loud = dbToGain (level[p]->get()) * kTrim[p] * h.velocity * h.velocity;
+            const int like = p == midTom ? highTom : p == rideBell ? ride : p == footHat ? closedHat : p == sideStick || p == rimshot ? snare : p;   // calculated as
+            const float pitch = p == midTom ? ratio * 0.82f : p == sideStick ? ratio * 1.9f : p == rimshot ? ratio * 1.12f : p == rideBell ? ratio * 1.3f : ratio;
             const float gl = loud * std::sqrt (0.5f * (1.0f - kPan[p])) * 1.414f, gr = loud * std::sqrt (0.5f * (1.0f + kPan[p])) * 1.414f;
             const float tau = kLength[style][p] * length / 4.6f;
 
@@ -726,35 +961,40 @@ private:
             }
 
             Svf::Coefficients c1, c2, c3;
-            design (style, p, ratio, c1, c2, c3);
+            design (style, like, pitch, c1, c2, c3);
             for (int i = 0; i < n; ++i)
             {
-                float x = style == electronic ? electronicHit (p, h, ratio, tau, dt, c1, c2) : acousticHit (style == metal, p, h, ratio, tau, dt, c1, c2, c3);
+                float x = style == electronic ? electronicHit (like, h, pitch, tau, dt, c1, c2) : acousticHit (style == metal, like, h, pitch, tau, dt, c1, c2, c3);
                 if (h.choked) h.choke -= fade * h.choke;
                 x *= h.choke * juce::jmin (1.0f, h.t * 5000.0f);
                 a[i] += x * gl; b[i] += x * gr;
-                send[i] += x * loud * (p == kick ? 0.35f : p >= closedHat && p != lowTom && p != highTom ? 0.5f : 1.0f);
+                send[i] += x * loud * (p == kick ? 0.35f : isMetal (p) ? 0.5f : 1.0f);
                 h.t += dt;
             }
             if (h.t > 0.05f && (std::exp (-h.t / tau) < 3.0e-5f || h.choke < 1.0e-3f))
                 h.on = false;
         }
 
-        // The room: four echoes that feed each other, darker each time round.
-        float feed = 0.62f;
+        playRecorded (a, b, send, n);
+
         for (int i = 0; i < n; ++i)
         {
-            float e[4];
-            for (int k = 0; k < 4; ++k)
+            float x = 0, y = 0;
+            space.process (send[i], x, y);
+            a[i] += wet * 1.6f * x; b[i] += wet * 1.6f * y;
+        }
+
+        // Punch: a compressor that lets the stick through, mixed in under the kit.
+        if (const float amount = punch->get() * 0.01f; amount > 0)
+        {
+            const float up = onePole (6.0f, rate), down = onePole (110.0f, rate);
+            for (int i = 0; i < n; ++i)
             {
-                e[k] = echoes[k].read (kRoomMs[k] * 0.001f * (float) rate);
-                dull[k] += 0.45f * (e[k] - dull[k]);
-                e[k] = dull[k];
+                const float over = juce::jmax (0.0f, gainToDb (juce::jmax (std::abs (a[i]), std::abs (b[i]))) + 24.0f) * 0.75f;
+                squeeze += (over > squeeze ? up : down) * (over - squeeze);
+                const float g = 1.0f + amount * (dbToGain (9.0f - squeeze) - 0.45f);
+                a[i] *= g; b[i] *= g;
             }
-            const float sum = 0.5f * (e[0] + e[1] + e[2] + e[3]);
-            for (int k = 0; k < 4; ++k) echoes[k].push (send[i] + feed * (sum - e[k]));
-            a[i] += wet * 0.8f * (e[0] - e[2]);
-            b[i] += wet * 0.8f * (e[1] - e[3]);
         }
 
         // Drive rounds the loud parts off and leaves the level of quiet ones.
@@ -904,9 +1144,190 @@ private:
     juce::AudioParameterFloat *level[numPieces], *tune[numPieces], *decay[numPieces], *drive, *gain, *room;
     std::array<Hit, numPieces> hits;
     std::array<SampleSlot, numPieces> slots;
-    DelayLine echoes[4];
-    float dull[4] {};
+    juce::AudioParameterFloat *closeMics, *overheads, *punch;
+    Space space;
+    juce::SharedResourcePointer<RecordingLibrary> library;
+    juce::CriticalSection loading;
+    juce::ReferenceCountedArray<Recording> held;   // until the plugin goes: the audio thread may be playing them
+    std::array<std::array<std::atomic<Recording*>, numPieces>, 2> kits {};
+    std::array<Ring, 40> rings;
+    std::array<int, numPieces> turns {};
+    juce::uint32 count = 0;
+    bool hasRecordingsHere = false;
     Noise source;
-    float push = 1, out = 1, wet = 0;
+    float push = 1, out = 1, wet = 0, squeeze = 0;
+};
+
+//==============================================================================
+/** A recorded fingered bass guitar with an amp. */
+class Bass final : public Device
+{
+public:
+    static Info describeDevice()   { return { "bass", "Bass", "Bass", "A recorded fingered bass guitar, from clean to grinding", true }; }
+    static constexpr int kStrings[4] = { 28, 33, 38, 43 };   // E A D G
+
+    Bass() : Device (describeDevice())
+    {
+        section ("Strings");
+        mute    = &knob ("mute", "Palm Mute", 0, 100, 0, Unit::percent);
+        finger  = &knob ("fing", "Finger", 0, 100, 40, Unit::percent);
+        slide   = &knob ("gl", "Slide", 0, 400, 0, Unit::ms, 80);
+        release = &knob ("r", "Release", 10, 1000, 70, Unit::ms, 150);
+        tune    = &knob ("tune", "Tune", -12, 12, 0, Unit::semitones);
+        mono    = &toggle ("mono", "One String", true);
+        section ("Amp");
+        grit    = &knob ("grit", "Grit", 0, 100, 10, Unit::percent);
+        low     = &knob ("bass", "Bass", -12, 12, 0, Unit::dB);
+        middle  = &knob ("mid", "Middle", -12, 12, 0, Unit::dB);
+        treble  = &knob ("treb", "Treble", -12, 12, 0, Unit::dB);
+        squash  = &knob ("comp", "Compress", 0, 100, 35, Unit::percent);
+        gain    = &knob ("gain", "Gain", -36, 12, -3, Unit::dB);
+        presets = { { "Classic Rock",  { { "grit", 25 }, { "mid", 2 }, { "comp", 45 } } },
+                    { "Metal Grind",   { { "grit", 75 }, { "fing", 75 }, { "bass", 2 }, { "mid", -3 }, { "treb", 5 }, { "comp", 70 }, { "gain", -10 } } },
+                    { "Metalcore Low (drop C)", { { "tune", -4 }, { "grit", 65 }, { "fing", 85 }, { "bass", 3 }, { "mid", -4 }, { "treb", 6 }, { "comp", 80 }, { "gain", -10 } } },
+                    { "Punk Drive",    { { "grit", 50 }, { "fing", 90 }, { "mid", 4 }, { "treb", 4 }, { "comp", 60 }, { "gain", -7 } } },
+                    { "Motown Mute",   { { "mute", 55 }, { "fing", 15 }, { "treb", -6 }, { "bass", 2 }, { "grit", 12 } } },
+                    { "Round and Deep", { { "fing", 5 }, { "treb", -10 }, { "bass", 4 }, { "grit", 0 }, { "comp", 50 } } },
+                    { "Fretless Slide", { { "gl", 90 }, { "fing", 20 }, { "mid", 3 }, { "treb", -2 } } } };
+    }
+    double getTailLengthSeconds() const override   { return 0.006 * release->get() + 0.1; }
+
+private:
+    struct Voice
+    {
+        int note = 40; float velocity = 0; juce::uint32 order = 0; bool held = false;
+        Envelope amp;
+        const Recording::Layer* layer = nullptr;
+        Recording::Take take;
+        double position = 0;
+        float pitch = 40, loud = 1, t = 0, dull = 0;
+        DelayLine string;    // when the recordings are not here
+        float last = 0;
+        int pluck = 0;
+    };
+
+    void prepare() override
+    {
+        here = RecordingLibrary::installed();
+        if (sound == nullptr && here) sound = library->get ("bass-fingered");
+        for (auto& v : voices.list) v.string.prepare ((int) (rate / 15.0));
+    }
+    void clear() override
+    {
+        voices.stop(); lastPitch = -1; turn = 0; source = {}; squeeze = 0; level = dbToGain (gain->get());
+        for (auto& f : tone) f.reset();
+        for (auto& v : voices.list) { v.layer = nullptr; v.string.clear(); }
+    }
+
+    void handleMidi (const juce::MidiMessage& m) override
+    {
+        if (sound != nullptr && isNonRealtime()) RecordingLibrary::wait (*sound);
+        if (m.isNoteOn() && mono->get())
+            for (auto& v : voices.list) if (v.amp.active() && v.held) { v.held = false; v.amp.release(); }
+        voices.handle (m, [this] (Voice& v, bool) { begin (v); });
+    }
+
+    void begin (Voice& v)
+    {
+        v.pitch = slide->get() > 0.5f && lastPitch >= 0 ? lastPitch : (float) v.note;
+        lastPitch = (float) v.note;
+        v.t = 0; v.position = 0; v.layer = nullptr; v.pluck = 0; v.dull = 0; v.last = 0;
+        v.amp.value = 0;
+        if (sound != nullptr && sound->ready.load (std::memory_order_acquire) && sound->found)
+        {
+            // The recorded note nearest to this one, as hard as it is played.
+            int nearest = 1000, strengths = 0;
+            for (auto& l : sound->layers) nearest = std::abs (l.note - v.note) < std::abs (nearest - v.note) ? l.note : nearest;
+            for (auto& l : sound->layers) if (l.note == nearest) ++strengths;
+            int want = juce::jlimit (0, strengths - 1, (int) (v.velocity * (float) strengths));
+            for (auto& l : sound->layers) if (l.note == nearest && want-- == 0) v.layer = &l;
+            v.take = v.layer->takes[(size_t) (++turn % (int) v.layer->takes.size())];
+            v.loud = dbToGain (-v.layer->level) * (0.25f + 0.75f * v.velocity) * 0.9f;
+        }
+        else if (! here)
+        {
+            v.string.clear();
+            v.pluck = (int) (rate / noteHz ((float) v.note + tune->get()));
+            v.loud = 0.25f + 0.75f * v.velocity;
+        }
+    }
+
+    void process (float* l, float* r, const float*, const float*, int n) override
+    {
+        glide (level, dbToGain (gain->get()), n);
+        const float damp = mute->get() * 0.01f;
+        const auto rates = Envelope::rates (0.5f, 1, 1, release->get(), rate);
+        const float move = slide->get() > 0.5f ? 1.0f - std::pow (1.0f - onePole (slide->get() * 0.33f, rate), (float) n) : 1.0f;
+        const float open = damp > 0 ? 1.0f - std::exp (-juce::MathConstants<float>::twoPi * (3500.0f * std::pow (0.08f, damp)) / (float) rate) : 1.0f;
+        const float dt = 1.0f / (float) rate, click = finger->get() * 0.01f;
+        float x[kRun] {};
+
+        for (auto& v : voices.list)
+        {
+            if (! v.amp.active()) continue;
+            v.pitch += move * ((float) v.note - v.pitch);
+            const float pitch = v.pitch + tune->get() + voices.bend + voices.modWheel * 0.25f * std::sin (v.t * 34.0f);
+            const double step = v.layer != nullptr ? sound->rate / rate * std::pow (2.0, ((double) pitch - v.layer->note - v.take.cents * 0.01) / 12.0) : 0.0;
+            const float period = (float) rate / noteHz (pitch);
+            for (int i = 0; i < n; ++i)
+            {
+                float s = 0;
+                if (v.layer != nullptr)
+                {
+                    const int at = (int) v.position;
+                    if (at >= v.take.length - 1) { v.amp.stop(); v.held = false; break; }
+                    s = sound->at (v.take, 0, at, (float) (v.position - at));
+                    v.position += step;
+                }
+                else if (! here)
+                {
+                    const float back = v.string.read (juce::jmin (period, (float) v.string.mask - 2.0f) - 1.5f);
+                    v.last += 0.55f * (back - v.last);
+                    s = 0.996f * v.last;
+                    if (v.pluck > 0) { --v.pluck; s += 0.5f * source.next(); }
+                    v.string.push (s);
+                }
+                // A muted string is darker and shorter. The finger is the bright first instant.
+                v.dull += open * (s - v.dull);
+                const float quick = std::exp (-v.t * 55.0f);
+                s = v.dull * std::exp (-v.t * 9.0f * damp) + (s - v.dull) * quick * damp * click;
+                x[i] += s * v.loud * (1.0f + 0.9f * (click - 0.4f) * quick) * v.amp.next (rates);
+                v.t += dt;
+                if (! v.amp.active()) break;
+            }
+        }
+
+        // The amp: the lows stay clean under the distortion, as with a real bass rig.
+        const float dirt = grit->get() * 0.01f, push = 1.0f + 45.0f * dirt * dirt, hold = squash->get() * 0.01f;
+        using T = Svf::Type;
+        const auto split = Svf::Coefficients::make (T::highPass, rate, 180, 0.7), cab = Svf::Coefficients::make (T::lowPass, rate, 4800, 0.8);
+        const auto c1 = Svf::Coefficients::make (T::lowShelf, rate, 110, 0.7, low->get()), c2 = Svf::Coefficients::make (T::bell, rate, 700, 0.7, middle->get()),
+                   c3 = Svf::Coefficients::make (T::highShelf, rate, 2200, 0.7, treble->get() + 12.0 * (click - 0.4));
+        const float up = onePole (4.0f, rate), down = onePole (160.0f, rate);
+        for (int i = 0; i < n; ++i)
+        {
+            float s = x[i];
+            const float over = juce::jmax (0.0f, gainToDb (std::abs (s)) + 26.0f) * 0.7f;
+            squeeze += (over > squeeze ? up : down) * (over - squeeze);
+            s *= dbToGain (hold * (10.0f - squeeze));
+            const float top = tone[0].process (s, split);
+            const float dirty = tone[1].process (std::tanh (top * push + 0.15f * dirt) - std::tanh (0.15f * dirt), cab);
+            s = s * (1.0f - 0.45f * dirt) + dirty * dirt * 0.55f;
+            s = tone[4].process (tone[3].process (tone[2].process (s, c1), c2), c3);
+            s = std::tanh (s * level * 1.15f);
+            l[i] += s; r[i] += s;
+        }
+    }
+
+    juce::AudioParameterFloat *mute, *finger, *slide, *release, *tune, *grit, *low, *middle, *treble, *squash, *gain;
+    juce::AudioParameterBool* mono;
+    juce::SharedResourcePointer<RecordingLibrary> library;
+    Recording::Ptr sound;
+    Voices<Voice, 6> voices;
+    Svf tone[5];
+    Noise source;
+    int turn = 0;
+    float lastPitch = -1, squeeze = 0, level = 1;
+    bool here = false;
 };
 }

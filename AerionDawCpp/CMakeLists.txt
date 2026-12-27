@@ -227,6 +227,27 @@ if (AERION_ENABLE_LOCAL_AI)
     message(STATUS "Aerion DAW: ${_n} Local AI model(s) bundled")
 endif()
 
+# ---- Recorded sounds of the Aetheris Suite ---------------------------------------
+# Public-domain drums and bass, made by "AerionBench --make-sounds=<sources>,<folder>"
+# (Source/Tests/MakeSounds.h names the sources). Without them the plugins fall back
+# to calculated sounds.
+set(AERION_SOUNDS_DIR "${CMAKE_BINARY_DIR}/sounds" CACHE PATH "Folder holding the recorded sounds of the Aetheris Suite")
+if (EXISTS "${AERION_SOUNDS_DIR}/sounds.json")
+    if (APPLE)
+        set(_sounds "$<TARGET_BUNDLE_CONTENT_DIR:AerionDaw>/Resources/Sounds")
+    else()
+        set(_sounds "$<TARGET_FILE_DIR:AerionDaw>/Sounds")
+    endif()
+    add_custom_command(TARGET AerionDaw POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${AERION_SOUNDS_DIR}" "${_sounds}"
+        COMMENT "Copying the recorded sounds into the build output")
+    if (WIN32)
+        install(DIRECTORY "${AERION_SOUNDS_DIR}/" DESTINATION "Sounds" COMPONENT core)
+    endif()
+else()
+    message(WARNING "Aerion DAW: no recorded sounds in ${AERION_SOUNDS_DIR}. Drums and Bass will use calculated sounds.")
+endif()
+
 # macOS-specific bundle and signing configuration
 if (APPLE)
     set_target_properties(AerionDaw PROPERTIES
@@ -657,6 +678,7 @@ if (AERION_BUILD_TESTS)
     # format manager is empty and engine construction differs from the real app.
     target_compile_definitions(AerionTests PRIVATE
         JUCE_PLUGINHOST_VST3=1
+        AERION_SOUNDS_DIR="${AERION_SOUNDS_DIR}"
         $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
     )
 
@@ -761,6 +783,7 @@ target_link_libraries(AerionTests PRIVATE
 
     target_compile_definitions(AerionBench PRIVATE
         JUCE_PLUGINHOST_VST3=1
+        AERION_SOUNDS_DIR="${AERION_SOUNDS_DIR}"
         $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
     )
 
@@ -992,7 +1015,7 @@ if (WIN32)
         DISABLED)
     cpack_add_component(plugins_aetheris
         DISPLAY_NAME "Aetheris Plugin Suite"   # longer names are cut off in the list
-        DESCRIPTION "Aethos Studio's own plugins. Coming later: not available yet."
+        DESCRIPTION "More plugins from Aethos Studio. Coming later: not available yet. The Aetheris plugins that exist today are part of Aerion DAW."
         DISABLED REQUIRED)
 endif()
 

@@ -1,13 +1,13 @@
 #include "Help.h"
 #include "Pictures.h"
 
-// The window of Aerion's own plugins: presets on top, a big picture to drag, a
+// The window of the Aetheris Suite's plugins: presets on top, a big picture to drag, a
 // few big controls, and the rest behind "More".
 namespace Devices
 {
 namespace
 {
-    constexpr int kPad = 12, kGap = 8, kHeaderH = 44, kBigW = 84, kBigH = 104, kCellW = 68, kCellH = 82, kTitleH = 20;
+    constexpr int kPad = 12, kGap = 8, kHeaderH = 44, kBigW = 84, kBigH = 104, kCellW = 68, kCellH = 82, kTitleH = 20, kCheek = 20, kFaderW = 34;
 
     /** What a device's window shows first. */
     struct Face
@@ -17,7 +17,9 @@ namespace
         const char* tiles;                // choices shown as a row of buttons
         const char* moreTiles;
         std::vector<const char*> main;    // the big controls
-        bool keys = false;
+        bool keys = false, wheels = false;
+        bool wood = false;                // an instrument: wooden sides
+        bool full = false;                // every control on the panel, no "More"
     };
 
     Face faceFor (const juce::String& id)
@@ -33,9 +35,10 @@ namespace
         if (id == "modulation") return { 0xffb794f4, 680, 200, "type", nullptr, { "sync", "note", "rate", "depth", "fb", "spread", "mix" } };
         if (id == "pump")       return { 0xffd53f8c, 640, 220, nullptr, nullptr, { "note", "depth", "hold", "curve", "off" } };
         if (id == "utility")    return { 0xff90cdf4, 640, 230, nullptr, nullptr, { "gain", "pan", "width", "bass", "mono" } };
-        if (id == "synth")      return { 0xff76a9fa, 850, 270, nullptr, nullptr, { "det", "l2", "sub", "cut", "res", "ar", "mono", "gain" }, true };
-        if (id == "sampler")    return { 0xff4fd1c5, 760, 190, nullptr, nullptr, { "root", "shot", "loop", "rev", "a", "r", "cut", "gain" }, true };
-        if (id == "drums")      return { 0xfff56565, 780, 290, "kit", nullptr, { "room", "drive", "gain" } };
+        if (id == "synth")      return { 0xff76a9fa, 960, 206, nullptr, nullptr, {}, true, true, true, true };
+        if (id == "sampler")    return { 0xff4fd1c5, 820, 200, nullptr, nullptr, { "root", "shot", "loop", "rev", "a", "r", "cut", "gain" }, true, true, true };
+        if (id == "drums")      return { 0xfff56565, 960, 412, "kit", nullptr, { "close", "over", "room", "punch", "drive", "gain" }, false, false, true };
+        if (id == "bass")       return { 0xfff6ad55, 960, 210, nullptr, nullptr, { "fing", "mute", "grit", "comp", "bass", "mid", "treb", "gain" }, true, true, true };
         if (id == "amp")        return { 0xffecc94b, 860, 230, "model", "cab", { "gain", "bass", "mid", "treb", "pres", "depth", "vol", "room" } };
         if (id == "tuner")      return { 0xff48bb78, 600, 270, nullptr, nullptr, { "tun", "a4", "mute" } };
         return { 0xff63b3ed, 640, 0, nullptr, nullptr, {} };
@@ -46,7 +49,7 @@ namespace
         const juce::String id (d.info.id);
         if (auto* p = dynamic_cast<Equaliser*> (&d))  return std::make_unique<EqPicture> (*p, t);
         if (auto* p = dynamic_cast<Sampler*> (&d))    return std::make_unique<SamplePicture> (*p, t);
-        if (auto* p = dynamic_cast<Drums*> (&d))      return std::make_unique<PadsPicture> (*p, t);
+        if (auto* p = dynamic_cast<Drums*> (&d))      return std::make_unique<KitPicture> (*p, t);
         if (auto* p = dynamic_cast<Amp*> (&d))        return std::make_unique<AmpPicture> (*p, t);
         if (id == "compressor") return std::make_unique<LevelPicture> (d, t, LevelPicture::Kind::compressor);
         if (id == "gate")       return std::make_unique<LevelPicture> (d, t, LevelPicture::Kind::gate);
@@ -59,6 +62,7 @@ namespace
         if (id == "pump")       return std::make_unique<PumpPicture> (d, t);
         if (id == "utility")    return std::make_unique<StereoPicture> (d, t);
         if (id == "synth")      return std::make_unique<SynthPicture> (d, t);
+        if (id == "bass")       return std::make_unique<BassPicture> (d, t);
         if (id == "tuner")      return std::make_unique<TunerPicture> (d, t);
         return {};
     }
@@ -90,47 +94,50 @@ namespace
 
         void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s) override
         {
-            const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
-            const float radius = juce::jmin (area.getWidth(), area.getHeight()) * 0.5f - 3.0f, thick = radius > 26 ? 4.5f : 3.0f;
-            const auto centre = area.getCentre();
-            const float angle = start + pos * (end - start);
-            const bool hot = s.isMouseOverOrDragging() || s.hasKeyboardFocus (true);
-            const auto stroke = juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-
-            juce::Path track, value;
-            track.addCentredArc (centre.x, centre.y, radius, radius, 0, start, end, true);
-            g.setColour (Theme::border); g.strokePath (track, stroke);
-            // Fills from zero for a control that goes both ways.
+            // Lights up from zero for a control that goes both ways.
             const float zero = s.getMinimum() < 0 && s.getMaximum() > 0 ? start + (float) s.valueToProportionOfLength (0.0) * (end - start) : start;
-            value.addCentredArc (centre.x, centre.y, radius, radius, 0, juce::jmin (zero, angle), juce::jmax (zero, angle), true);
-            g.setColour (hot ? tint.brighter (0.25f) : tint); g.strokePath (value, stroke);
+            const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
+            Hardware::knob (g, area, start, end, zero, start + pos * (end - start), tint, s.isMouseOverOrDragging() || s.hasKeyboardFocus (true));
+        }
 
-            const auto cap = juce::Rectangle<float> (radius * 1.52f, radius * 1.52f).withCentre (centre);
-            g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillEllipse (cap.translated (0, 2.0f));
-            g.setGradientFill (juce::ColourGradient::vertical (Theme::surface.brighter (hot ? 0.32f : 0.2f), cap.getY(), Theme::surface.darker (0.35f), cap.getBottom())); g.fillEllipse (cap);
-            g.setColour (Theme::border); g.drawEllipse (cap, 1.0f);
-            g.setColour (juce::Colours::white);
-            g.drawLine ({ centre.getPointOnCircumference (radius * 0.3f, angle), centre.getPointOnCircumference (radius * 0.68f, angle) }, thick * 0.7f);
+        void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle, juce::Slider& s) override
+        {
+            const auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
+            const float cx = area.getCentreX();
+            for (int i = 0; i <= 10; ++i) { g.setColour (juce::Colours::white.withAlpha (i % 5 == 0 ? 0.4f : 0.2f)); const float ty = area.getY() + area.getHeight() * (float) i / 10; g.drawLine (cx - 11, ty, cx + 11, ty, 1); }
+            const auto slot = juce::Rectangle<float> (5, area.getHeight() + 6).withCentre (area.getCentre());
+            g.setColour (juce::Colours::black); g.fillRoundedRectangle (slot, 2.5f);
+            g.setColour (tint.withAlpha (0.85f)); g.fillRoundedRectangle (slot.withTop (pos).reduced (1.3f, 0), 1.5f);
+            const auto cap = juce::Rectangle<float> (20, 14).withCentre ({ cx, pos });
+            g.setColour (juce::Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (cap.expanded (1).translated (0, 2.5f), 3);
+            auto metal = juce::ColourGradient::vertical (juce::Colour (0xff9aa3b0), cap.getY(), juce::Colour (0xff2a2e35), cap.getBottom()); metal.addColour (0.45, juce::Colour (0xff4c535f)); metal.addColour (0.55, juce::Colour (0xff666e7a));
+            g.setGradientFill (metal); g.fillRoundedRectangle (cap, 2.5f);
+            g.setColour (s.isMouseOverOrDragging() || s.hasKeyboardFocus (true) ? tint.brighter (0.4f) : juce::Colours::white); g.fillRect (cap.getX() + 1, cap.getCentreY() - 0.8f, cap.getWidth() - 2, 1.6f);
         }
 
         void drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool) override
         {
-            // A switch: which way it is shows without reading.
+            // A rocker switch with a lamp: which way it is shows without reading.
             const auto r = b.getLocalBounds().toFloat().reduced (2.0f);
             const bool on = b.getToggleState();
-            const float round = r.getHeight() * 0.5f;
-            g.setColour (on ? tint : Theme::bgBase); g.fillRoundedRectangle (r, round);
-            g.setColour (over || b.hasKeyboardFocus (true) ? tint.brighter (0.3f) : Theme::border); g.drawRoundedRectangle (r, round, 1.2f);
-            const auto knob = juce::Rectangle<float> (r.getHeight() - 6, r.getHeight() - 6).withCentre ({ on ? r.getRight() - round : r.getX() + round, r.getCentreY() });
-            g.setColour (on ? juce::Colours::white : Theme::textMuted); g.fillEllipse (knob);
+            g.setColour (juce::Colours::black); g.fillRoundedRectangle (r, 4);
+            const auto half = on ? r.withTrimmedLeft (r.getWidth() * 0.5f) : r.withTrimmedRight (r.getWidth() * 0.5f);
+            Hardware::vertical (g, juce::Colour (0xff6a7380), juce::Colour (0xff2b3038), half); g.fillRoundedRectangle (half.reduced (1.5f), 3);
+            const auto rest = on ? r.withTrimmedRight (r.getWidth() * 0.5f) : r.withTrimmedLeft (r.getWidth() * 0.5f);
+            Hardware::led (g, rest.getCentre(), tint, on ? 1.0f : 0.0f, juce::jmin (9.0f, r.getHeight() * 0.4f));
+            g.setColour (over || b.hasKeyboardFocus (true) ? tint.brighter (0.3f) : juce::Colours::white.withAlpha (0.14f)); g.drawRoundedRectangle (r, 4, 1.2f);
         }
 
         void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
         {
             const auto r = b.getLocalBounds().toFloat().reduced (1.0f);
             const bool on = b.getToggleState();
-            g.setColour (on ? tint : down ? Theme::border : over ? Theme::surface.brighter (0.15f) : Theme::surface); g.fillRoundedRectangle (r, 6);
-            g.setColour (b.hasKeyboardFocus (true) ? tint.brighter (0.4f) : on ? tint : Theme::border); g.drawRoundedRectangle (r, 6, 1.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (r.translated (0, 1.5f), 5);
+            if (on) Hardware::vertical (g, tint.brighter (0.25f), tint.darker (0.25f), r);
+            else    Hardware::vertical (g, juce::Colour (down ? 0xff20242b : over ? 0xff505866 : 0xff434a56), juce::Colour (down ? 0xff343a44 : 0xff262a32), r);
+            g.fillRoundedRectangle (r, 5);
+            g.setColour (juce::Colours::white.withAlpha (on ? 0.35f : 0.13f)); g.drawLine (r.getX() + 5, r.getY() + 1, r.getRight() - 5, r.getY() + 1, 1);
+            g.setColour (b.hasKeyboardFocus (true) ? tint.brighter (0.4f) : juce::Colours::black); g.drawRoundedRectangle (r, 5, 1.0f);
         }
         juce::Font getTextButtonFont (juce::TextButton&, int) override   { return uiFont (10.0f, true); }
         void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
@@ -142,17 +149,27 @@ namespace
     };
 
     //==========================================================================
-    class Control final : public juce::Component
+    class Control final : public juce::Component, public juce::SettableTooltipClient
     {
     public:
-        Control (const juce::String& device, juce::RangedAudioParameter& p, bool isBig) : name (p.getName (40)), big (isBig)
+        Control (const juce::String& device, juce::RangedAudioParameter& p, bool isBig, int cell = kCellW, bool isFader = false) : name (p.getName (40)), big (isBig), cellW (cell), fader (isFader)
         {
             const auto help = helpFor (device, p.getParameterID());
             if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (&p))
             {
-                combo.addItemList (choice->choices, 1);
-                show (combo); combo.setTooltip (help);
-                comboAttachment = std::make_unique<juce::ComboBoxParameterAttachment> (p, combo);
+                if (cell < kCellW && choice->choices.size() <= 4)   // on a full panel: a lamp for each
+                {
+                    items = choice->choices;
+                    setTooltip (help); setTitle (name);
+                    lampAttachment = std::make_unique<juce::ParameterAttachment> (p, [this] (float v) { chosen = juce::roundToInt (v); repaint(); });
+                    lampAttachment->sendInitialUpdate();
+                }
+                else
+                {
+                    combo.addItemList (choice->choices, 1);
+                    show (combo); combo.setTooltip (help);
+                    comboAttachment = std::make_unique<juce::ComboBoxParameterAttachment> (p, combo);
+                }
             }
             else if (dynamic_cast<juce::AudioParameterBool*> (&p) != nullptr)
             {
@@ -161,19 +178,30 @@ namespace
             }
             else
             {
-                slider.setSliderStyle (juce::Slider::RotaryVerticalDrag);
-                slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, (big ? kBigW : kCellW) - 2, big ? 19 : 16);
+                slider.setSliderStyle (fader ? juce::Slider::LinearVertical : juce::Slider::RotaryVerticalDrag);
+                slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, (big ? kBigW : fader ? kFaderW : cellW) - 2, big ? 19 : 16);
                 show (slider); slider.setTooltip (help);
                 sliderAttachment = std::make_unique<juce::SliderParameterAttachment> (p, slider);
                 slider.setDoubleClickReturnValue (true, p.convertFrom0to1 (p.getDefaultValue()));
             }
         }
-        int width() const   { return combo.isVisible() ? (big ? 104 : kCellW) + (combo.getNumItems() > 12 ? 90 : 0) : big ? kBigW : kCellW; }
+        int width() const   { return ! items.isEmpty() ? cellW : combo.isVisible() ? (big ? 104 : cellW) + (combo.getNumItems() > 12 ? 90 : 0) : big ? kBigW : fader ? kFaderW : cellW; }
 
         void paint (juce::Graphics& g) override
         {
             g.setColour (big ? Theme::textMain : Theme::textMuted); g.setFont (uiFont (big ? 9.5f : 8.5f, big));
             g.drawFittedText (name, 0, 0, getWidth(), big ? 16 : 14, juce::Justification::centred, 1, 0.75f);
+            for (int i = 0; i < items.size(); ++i)
+            {
+                const auto l = lamp (i);
+                Hardware::led (g, { l.getX() + 6, l.getCentreY() }, findColour (juce::TooltipWindow::outlineColourId), i == chosen ? 1.0f : 0.0f, 6);
+                g.setColour (i == chosen ? juce::Colours::white : Theme::textMuted); g.setFont (uiFont (8.5f, i == chosen));
+                g.drawFittedText (items[i], l.withTrimmedLeft (14).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+            }
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            for (int i = 0; i < items.size(); ++i) if (lamp (i).contains (e.position)) lampAttachment->setValueAsCompleteGesture ((float) i);
         }
         void resized() override
         {
@@ -186,17 +214,24 @@ namespace
         {
             // "Kick Level" under the heading KICK is just "Level".
             if (name.startsWith (sectionTitle + " ")) name = name.substring (sectionTitle.length() + 1);
+            if (fader) name = name.getLastCharacters (name.length() - (name.startsWith ("F ") ? 2 : 0)).substring (0, 3).trim();
         }
 
     private:
+        juce::Rectangle<float> lamp (int i) const   { return { 0, 18 + (float) i * 15, (float) getWidth(), 15 }; }
         void show (juce::Component& c)   { c.setTitle (name); addAndMakeVisible (c); }
         juce::String name;
         const bool big;
+        const int cellW;
+        const bool fader;
         juce::Slider slider;
         juce::ComboBox combo;
         juce::ToggleButton button;
         std::unique_ptr<juce::SliderParameterAttachment> sliderAttachment;
         std::unique_ptr<juce::ComboBoxParameterAttachment> comboAttachment;
+        juce::StringArray items;   // lamps
+        int chosen = 0;
+        std::unique_ptr<juce::ParameterAttachment> lampAttachment;
         std::unique_ptr<juce::ButtonParameterAttachment> buttonAttachment;
     };
 
@@ -256,7 +291,7 @@ namespace
             if (! h.recipes.empty()) head ("Try this");
             for (auto& r : h.recipes) { say (juce::String (r.title) + ": ", 10.5f, true, Theme::textMain); say (juce::String (r.text) + "\n", 10.5f, false, Theme::textMain); }
             head ("Good to know");
-            say ("Rest the mouse on any control to read what it does. Double-click a knob to reset it, or type a value below it. Every control is described in Help > User Manual, under Aerion's own plugins.\n", 10.5f, false, Theme::textMain);
+            say ("Rest the mouse on any control to read what it does. Double-click a knob to reset it, or type a value below it. Every control is described in Help > User Manual, under the Aetheris Suite.\n", 10.5f, false, Theme::textMain);
             text.setCaretPosition (0);
         }
         void paint (juce::Graphics& g) override   { g.fillAll (Theme::bgPanel); }
@@ -272,6 +307,7 @@ namespace
         explicit DeviceEditor (Device& d) : juce::AudioProcessorEditor (d), device (d), face (faceFor (d.info.id)), look (juce::Colour (face.tint))
         {
             setLookAndFeel (&look);
+            page.wooden = face.wood; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase();
             addAndMakeVisible (page);
 
             for (int i = 0; i < device.getNumPrograms(); ++i) presets.addItem (device.getProgramName (i), i + 1);
@@ -294,7 +330,7 @@ namespace
             }
             if (face.tiles != nullptr)     page.addAndMakeVisible (*(tiles = std::make_unique<Tiles> (device.info.id, *device.findParameter (face.tiles))));
             if (face.moreTiles != nullptr) page.addAndMakeVisible (*(moreTiles = std::make_unique<Tiles> (device.info.id, *device.findParameter (face.moreTiles))));
-            if (face.keys)                 page.addAndMakeVisible (*(keys = std::make_unique<Keys> (device, juce::Colour (face.tint))));
+            if (face.keys)                 page.addAndMakeVisible (*(keys = std::make_unique<Keys> (device, juce::Colour (face.tint), face.wheels)));
 
             setResizable (true, true);
             build();
@@ -330,12 +366,38 @@ namespace
         {
             struct Box { juce::Rectangle<int> area; juce::String title; };
             std::vector<Box> boxes;
+            bool wooden = false;
+            juce::Colour tint;
+            juce::String name;
+            int version = 0, nameRight = 0;
+            Hardware::Still panel;
             void paint (juce::Graphics& g) override
             {
+                panel.paint (g, getWidth(), getHeight(), version, [this] (juce::Graphics& ig) { draw (ig); });
+            }
+            void draw (juce::Graphics& g)
+            {
+                using namespace Hardware;
+                auto r = getLocalBounds().toFloat();
+                brushed (g, r, Colour (0xff2b303a));
+                if (wooden)
+                    for (auto side : { r.withWidth ((float) kCheek), r.withLeft (r.getRight() - (float) kCheek) })
+                    {
+                        wood (g, side, Colour (0xff6b3d1f), true, 5);
+                        auto curve = juce::ColourGradient::horizontal (juce::Colours::black.withAlpha (0.35f), side.getX(), juce::Colours::black.withAlpha (0.5f), side.getRight()); curve.addColour (0.4, juce::Colours::white.withAlpha (0.12f));
+                        g.setGradientFill (curve); g.fillRect (side);
+                    }
+
+                // Name plate, between the preset buttons and the right-hand ones.
+                const auto plate = juce::Rectangle<float> (150, 24).withRightX ((float) nameRight).withY (10);
+                g.setColour (juce::Colours::white.withAlpha (0.9f)); g.setFont (uiFont (13.0f, true).withExtraKerningFactor (0.10f)); g.drawFittedText (name, plate.withHeight (15).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
+                g.setColour (tint); g.setFont (uiFont (7.5f, true).withExtraKerningFactor (0.18f)); g.drawText ("AETHERIS SUITE", plate.withTrimmedTop (14), juce::Justification::centredRight);
+
                 for (auto& b : boxes)
                 {
-                    g.setColour (Theme::surface.withAlpha (0.5f)); g.fillRoundedRectangle (b.area.toFloat(), Theme::radiusL);
-                    g.setColour (Theme::textMuted); g.setFont (uiFont (8.5f, true));
+                    well (g, b.area.toFloat());
+                    if (b.title.isEmpty()) continue;
+                    g.setColour (tint.brighter (0.2f)); g.setFont (uiFont (8.5f, true));
                     g.drawText (b.title.toUpperCase(), b.area.withHeight (kTitleH).reduced (8, 0), juce::Justification::centredLeft);
                 }
             }
@@ -358,11 +420,48 @@ namespace
             question.setButtonText (help != nullptr ? "X" : "?");
         }
 
-        Control& add (juce::RangedAudioParameter& p, bool big)
+        Control& add (juce::RangedAudioParameter& p, bool big, int cell = kCellW, bool fader = false)
         {
-            controls.push_back (std::make_unique<Control> (device.info.id, p, big));
+            controls.push_back (std::make_unique<Control> (device.info.id, p, big, cell, fader));
             page.addAndMakeVisible (*controls.back());
             return *controls.back();
+        }
+
+        /** Every section on the panel, in rows as wide as the window. */
+        int panelRows (int y, int left, int inner)
+        {
+            constexpr int cell = 53;
+            struct Part { const Device::Section* section; int width; bool faders; };
+            std::vector<std::vector<Part>> rows (1);
+            int used = 0;
+            for (auto& s : device.getSections())
+            {
+                const bool faders = s.title.endsWith ("Envelope");
+                const int width = (int) s.parameters.size() * (faders ? kFaderW : cell) + 8;
+                if (used > 0 && used + width > inner) { rows.emplace_back(); used = 0; }
+                rows.back().push_back ({ &s, width, faders }); used += width + kGap;
+            }
+            for (auto& row : rows)
+            {
+                int spare = inner + kGap; for (auto& p : row) spare -= p.width + kGap;
+                int x = left;
+                for (size_t i = 0; i < row.size(); ++i)
+                {
+                    auto& p = row[i];
+                    const int extra = juce::jmax (0, spare) / (int) (row.size() - i); spare -= extra;
+                    const int width = p.width + extra, n = (int) p.section->parameters.size(), each = p.faders ? kFaderW : cell;
+                    page.boxes.push_back ({ { x, y, width, kTitleH + kCellH + 6 }, p.section->title });
+                    for (int k = 0; k < n; ++k)
+                    {
+                        auto& c = add (*p.section->parameters[(size_t) k], false, cell, p.faders);
+                        c.shorten (p.section->title);
+                        c.setBounds (x + (width * (2 * k + 1)) / (2 * n) - each / 2, y + kTitleH, each, kCellH);
+                    }
+                    x += width + kGap;
+                }
+                y += kTitleH + kCellH + 6 + kGap;
+            }
+            return y;
         }
 
         /** Lays everything out again, at the zoom the window has now. */
@@ -370,13 +469,13 @@ namespace
         {
             float zoom = base.isEmpty() ? 1.0f : (float) getWidth() / (float) base.getWidth();
             controls.clear(); page.boxes.clear();
-            const int w = face.width, inner = w - 2 * kPad;
+            const int w = face.width, side = kPad + (face.wood ? kCheek : 0), inner = w - 2 * side;
             int y = kHeaderH;
-            if (tiles != nullptr)     { tiles->setBounds (kPad, y, inner, 30); y += 30 + kGap; }
+            if (tiles != nullptr)     { tiles->setBounds (side, y, inner, 30); y += 30 + kGap; }
             if (picture != nullptr)   { // With everything open, the keys must still fit on a small screen.
                                         const int h = keys != nullptr && device.showsEverything ? juce::jmin (190, face.pictureH) : face.pictureH;
-                                        picture->setBounds (kPad, y, inner, h); y += h + kGap; }
-            if (moreTiles != nullptr) { moreTiles->setBounds (kPad, y, inner, 28); y += 28 + kGap; }
+                                        picture->setBounds (side, y, inner, h); y += h + kGap; }
+            if (moreTiles != nullptr) { moreTiles->setBounds (side, y, inner, 28); y += 28 + kGap; }
 
             // The big controls: what is selected in the picture, then the rest.
             std::vector<juce::RangedAudioParameter*> shown, row;
@@ -385,30 +484,31 @@ namespace
             int total = 0; const size_t first = controls.size();
             for (auto* p : row) { total += add (*p, true).width(); shown.push_back (p); }
             const float space = juce::jmin (26.0f, (float) (inner - 16 - total) / (float) juce::jmax (1, (int) row.size() - 1));
-            float x = (float) kPad + ((float) inner - (float) total - space * (float) (row.size() - 1)) * 0.5f;
-            page.boxes.push_back ({ { kPad, y, inner, kBigH + 14 }, {} });
+            float x = (float) side + ((float) inner - (float) total - space * (float) (row.size() - 1)) * 0.5f;
+            if (! row.empty()) page.boxes.push_back ({ { side, y, inner, kBigH + 14 }, {} });
             for (size_t i = first; i < controls.size(); ++i)
             {
                 controls[i]->setBounds (juce::roundToInt (x), y + 8, controls[i]->width(), kBigH);
                 x += (float) controls[i]->width() + space;
             }
-            y += kBigH + 14 + kGap;
+            if (! row.empty()) y += kBigH + 14 + kGap;
+            if (face.full) y = panelRows (y, side, inner);
 
             for (auto* id : { face.tiles, face.moreTiles }) if (id != nullptr) shown.push_back (device.findParameter (id));
             const bool perSelection = picture != nullptr && ! picture->getSelectedControls().empty();   // the rest is reached by selecting
             bool anyMore = false;
-            if (! perSelection)
+            if (! perSelection && ! face.full)
                 for (auto& s : device.getSections()) for (auto* p : s.parameters) anyMore = anyMore || std::find (shown.begin(), shown.end(), p) == shown.end();
             if (anyMore && device.showsEverything)
             {
-                int sx = kPad;
+                int sx = side;
                 for (auto& s : device.getSections())
                 {
                     std::vector<juce::RangedAudioParameter*> rest;
                     for (auto* p : s.parameters) if (std::find (shown.begin(), shown.end(), p) == shown.end()) rest.push_back (p);
                     if (rest.empty()) continue;
                     const int sw = (int) rest.size() * kCellW + 8;
-                    if (sx > kPad && sx + sw > w - kPad) { sx = kPad; y += kTitleH + kCellH + 6 + kGap; }
+                    if (sx > side && sx + sw > w - side) { sx = side; y += kTitleH + kCellH + 6 + kGap; }
                     page.boxes.push_back ({ { sx, y, sw, kTitleH + kCellH + 6 }, s.title });
                     int cx = sx + 4;
                     for (auto* p : rest) { auto& c = add (*p, false); c.shorten (s.title); c.setBounds (cx, y + kTitleH, kCellW, kCellH); cx += kCellW; }
@@ -416,13 +516,14 @@ namespace
                 }
                 y += kTitleH + kCellH + 6 + kGap;
             }
-            if (keys != nullptr) { keys->setBounds (kPad, y, inner, 76); y += 76 + kGap; }
+            if (keys != nullptr) { keys->setBounds (side, y, inner, 76); y += 76 + kGap; }
 
-            previous.setBounds (kPad, 9, 28, 26); presets.setBounds (kPad + 32, 9, 230, 26); next.setBounds (kPad + 266, 9, 28, 26);
-            question.setBounds (w - kPad - 28, 9, 28, 26);
-            more.setVisible (anyMore); more.setButtonText (device.showsEverything ? "Less" : "More"); more.setBounds (w - kPad - 104, 9, 70, 26);
+            previous.setBounds (side, 9, 28, 26); presets.setBounds (side + 32, 9, 230, 26); next.setBounds (side + 266, 9, 28, 26);
+            question.setBounds (w - side - 28, 9, 28, 26);
+            more.setVisible (anyMore); more.setButtonText (device.showsEverything ? "Less" : "More"); more.setBounds (w - side - 104, 9, 70, 26);
 
             base = { 0, 0, w, y - kGap + kPad };
+            ++page.version; page.nameRight = (anyMore ? more.getX() : question.getX()) - 14;
             page.setBounds (base);
             if (auto* screen = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())   // room for title bar and margin
                 zoom = juce::jlimit (0.4f, zoom, (float) (screen->userArea.getHeight() - 80) / (float) base.getHeight());

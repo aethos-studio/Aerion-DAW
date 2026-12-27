@@ -144,7 +144,7 @@ public:
             auto unique = ids;
             unique.removeDuplicates (false);
             expectEquals (unique.size(), ids.size());
-            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner"),
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass"),
                           "saved in projects: ids may be added, never changed");
         }
 
@@ -300,7 +300,7 @@ public:
         beginTest ("Synth: in tune, falls silent, survives too many notes; Mono plays one");
         {
             Synth s;
-            set (s, "w1", 3); set (s, "l2", 0); set (s, "cut", 20000);
+            set (s, "w1", 3); set (s, "l2", 0); set (s, "cut", 20000); set (s, "rev", 0);
             Buffer b (2, 48000 * 2); b.clear();
             run (s, b, note (69, 0.0, 1.0));
             expectWithinAbsoluteError (pitchOf (b, 0.2, 0.9), 440.0, 0.5);
@@ -369,6 +369,7 @@ public:
             for (int n : Drums::kNotes)
             {
                 Drums d;
+                d.setNonRealtime (true);   // waits for the recordings, as an export does
                 set (d, "kit", (float) kit);
                 Buffer b (2, 48000 * 9); b.clear();
                 run (d, b, note (n, 0.0, 0.01));
@@ -377,13 +378,82 @@ public:
                 expect (rms (b, 8.5, 9.0) < 1.0e-4f, "kit " + juce::String (kit) + " note " + juce::String (n) + " ends");
                 if (logKits) logMessage ("kit " + juce::String (kit) + " " + juce::String (n) + ": peak " + juce::String (db (b.getMagnitude (0, 48000)), 1) + " dB, loudness " + juce::String (db (rms (b, 0, 0.2)), 1));
             }
+            for (int kit : { 0, 1, 2 })
+            {
             Drums d;
+            d.setNonRealtime (true);
+            set (d, "kit", (float) kit); set (d, "room", 0);
             auto hats = note (46, 0.0, 0.01);
             Buffer open (2, 48000), shut (2, 48000); open.clear(); shut.clear();
             run (d, open, hats);
             hats.addEvent (juce::MidiMessage::noteOn (1, 42, 0.01f), 4800);
             run (d, shut, hats);
-            expect (rms (shut, 0.13, 0.2) < 0.1f * rms (open, 0.13, 0.2));
+            expect (rms (shut, 0.35, 0.45) < 0.25f * rms (open, 0.35, 0.45), "kit " + juce::String (kit));
+            }
+        }
+
+        beginTest ("Drums: repeated hits are different takes, harder is louder, and an export repeats exactly");
+        if (Drums::hasRecordings())
+        {
+            auto play = [&] (Drums& d, std::initializer_list<float> strengths)
+            {
+                d.setNonRealtime (true); set (d, "room", 0); set (d, "punch", 0);
+                juce::MidiBuffer m; int at = 0;
+                for (float v : strengths) { m.addEvent (juce::MidiMessage::noteOn (1, 38, v), at); at += 48000; }
+                Buffer b (2, at); b.clear(); run (d, b, m); return b;
+            };
+            Drums one, two;
+            const auto same = play (one, { 0.8f, 0.8f, 0.8f }), again = play (two, { 0.8f, 0.8f, 0.8f }), ramp = play (one, { 0.15f, 0.4f, 0.7f, 1.0f });
+            float takes = 0, exports = 0;
+            for (int i = 0; i < 20000; ++i) takes = juce::jmax (takes, std::abs (same.getSample (0, i) - same.getSample (0, 48000 + i)));
+            for (int i = 0; i < same.getNumSamples(); ++i) exports = juce::jmax (exports, std::abs (same.getSample (0, i) - again.getSample (0, i)));
+            expect (takes > 0.01f, "two hits in a row are not the same recording");
+            expectEquals (exports, 0.0f);
+            for (int k = 1; k < 4; ++k) expect (rms (ramp, k, k + 0.2) > 1.3f * rms (ramp, k - 1, k - 0.8), "step " + juce::String (k));
+        }
+
+        beginTest ("Bass: in tune over the neck, a new note ends the last, and it falls silent");
+        for (bool recorded : { true, false })
+        {
+            if (! recorded) RecordingLibrary::otherFolder = folder;   // nothing there: the calculated string
+            Bass d;
+            d.setNonRealtime (true);
+            // A bass note is mostly overtones: find the period, not the crossings.
+            auto periodPitch = [] (const Buffer& b)
+            {
+                const float* x = b.getReadPointer (0) + 16000;
+                std::vector<double> r;
+                for (int lag = 150; lag < 2000; ++lag)
+                {
+                    double xy = 0, xx = 1e-9, yy = 1e-9;
+                    for (int i = 0; i < 8000; ++i) { xy += x[i] * x[i + lag]; xx += x[i] * x[i]; yy += x[i + lag] * x[i + lag]; }
+                    r.push_back (xy / std::sqrt (xx * yy));
+                }
+                const double best = *std::max_element (r.begin(), r.end());
+                for (size_t i = 1; i + 1 < r.size(); ++i)   // the first period that fits, not two of them
+                    if (r[i] > best - 0.04 && r[i] >= r[i - 1] && r[i] >= r[i + 1]) return 48000.0 / (150.0 + (double) i);
+                return 0.0;
+            };
+            for (int n : { 28, 33, 41, 50 })
+            {
+                Buffer b (2, 48000 * 3); b.clear();
+                run (d, b, note (n, 0.0, 1.0));
+                const double hz = 440.0 * std::pow (2.0, (n - 69) / 12.0);
+                expectWithinAbsoluteError (periodPitch (b), hz, hz * 0.015, (recorded ? "note " : "calculated note ") + juce::String (n));
+                expect (rms (b, 0.0, 0.5) > 0.02f && b.getMagnitude (0, 48000) <= 1.0f);
+                expect (rms (b, 2.5, 3.0) < 1.0e-4f, "ends");
+            }
+            RecordingLibrary::otherFolder = juce::File();
+        }
+
+        beginTest ("Drums without the recordings: the calculated kits play");
+        {
+            RecordingLibrary::otherFolder = folder;
+            Drums d;
+            Buffer b (2, 24000); b.clear();
+            run (d, b, note (38, 0.0, 0.01));
+            expect (b.getMagnitude (0, 24000) > 0.05f);
+            RecordingLibrary::otherFolder = juce::File();
         }
 
         beginTest ("Drums: a pad plays its own sound, keeps it when saved, and gives it back");
@@ -407,6 +477,7 @@ public:
         beginTest ("a click on a key or pad plays it");
         {
             Synth s; Drums d;
+            d.setNonRealtime (true);
             for (auto [device, n] : { std::pair<Device*, int> { &s, 60 }, { &d, 38 } })
             {
                 device->setRateAndBufferSizeDetails (kRate, 512);

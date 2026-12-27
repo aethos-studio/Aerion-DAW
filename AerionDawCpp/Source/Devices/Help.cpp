@@ -104,7 +104,7 @@ static const std::map<juce::String, Help>& pages()
     { "synth", {
         "A synthesizer for basses, pads, organs, strings, leads and effects.",
         { "Choose a preset and play the keys at the bottom, or a MIDI clip on the track.", "Click a wave to change it. Drag it for thickness (oscillator 1) or for pitch and level (oscillator 2).",
-          "Drag the filter's point left for a darker sound. The two shapes on the right set how brightness and volume change after a key is pressed.", "All other settings are behind More." },
+          "Drag the filter's point left for a darker sound. The two shapes on the right set how brightness and volume change after a key is pressed.", "Every setting is on the panel. The wheels left of the keys bend the pitch and add vibrato." },
         { { "Under heavy guitars", "The preset Bass Under Guitars doubles the bass guitar and fills the low end." }, { "Before a breakdown", "Breakdown Sub Drop: one long low note on the first hit." }, { "Behind a chorus", "Dark Strings or Rock Organ, quietly, with a Reverb." } },
         { { "w1", "The basic wave. Saw is bright, Square hollow, Triangle soft, Sine pure." }, { "uni", "How many copies of oscillator 1 play together. More is thicker." }, { "det", "How far the copies are out of tune with each other." },
           { "w2", "The second oscillator's wave." }, { "p2", "The second oscillator's pitch against the first." }, { "f2", "Fine tuning of the second oscillator, for a gentle movement." }, { "l2", "How loud the second oscillator is." },
@@ -112,7 +112,7 @@ static const std::map<juce::String, Help>& pages()
           { "res", "Emphasises the area at the cutoff, up to a whistle." }, { "env", "How much the filter shape opens or closes the filter." }, { "key", "Makes higher notes brighter." },
           { "fa", "How long the filter takes to open." }, { "fd", "How long it takes to fall back." }, { "fs", "How open it stays while a key is down." }, { "fr", "How long it takes to close after a key is let go." },
           { "aa", "How long the sound takes to fade in." }, { "ad", "How long it takes to fall to the sustain level." }, { "as", "How loud it stays while a key is down." }, { "ar", "How long it rings after a key is let go." },
-          { "lr", "Speed of the slow wave that moves pitch or filter." }, { "lp", "Vibrato: how much the pitch moves." }, { "lc", "How much the filter moves." }, { "gl", "Notes slide into each other over this time." }, { "mono", "One note at a time, for basses and leads." }, { "gain", "Output level." } } } },
+          { "lr", "Speed of the slow wave that moves pitch or filter." }, { "lp", "Vibrato: how much the pitch moves." }, { "lc", "How much the filter moves." }, { "drv", "Pushes the oscillators into the filter: warm, then rough." }, { "cho", "Makes the sound wide and thick with two moving copies." }, { "dly", "Echoes on dotted eighth notes of the song's tempo, left and right in turn." }, { "rev", "A large room around the sound." }, { "gl", "Notes slide into each other over this time." }, { "mono", "One note at a time, for basses and leads." }, { "gain", "Output level." } } } },
 
     { "sampler", {
         "Plays any sound file on the keys: a drum hit, a chord, a scream, a riser.",
@@ -123,13 +123,23 @@ static const std::map<juce::String, Help>& pages()
           { "r", "How long it rings after a key is let go." }, { "cut", "Takes treble away. Lower is darker." }, { "gain", "Output level." } } } },
 
     { "drums", {
-        "A drum kit: Rock, Metal or Electronic. The kits are made by calculation, not recorded, so they are good for writing and demos. For a finished record, drop your own drum samples on the pads.",
-        { "Choose a kit at the top and click the pads. Clicking higher on a pad hits harder.", "The selected pad's level, tuning and length are the first controls below.", "Drop a sound file on a pad to use it there. Right-click the pad to go back to the kit's sound.",
-          "In a MIDI clip the drums are on the standard notes: kick C2 (36), snare D2 (38), closed hat F#2 (42), open hat A#2 (46), crash C#3 (49), ride D#3 (51), china E3 (52), toms A2 (45) and D3 (50), clap D#2 (39)." },
-        { { "Double kick", "The preset Blast Beats has a short kick, so fast notes stay separate." }, { "Doom and sludge", "Sludge / Doom: tuned down, long and roomy." },
-          { "Louder and closer", "Follow it with a Saturator on Hard Clip and a Compressor with a slow Attack." } },
-        { { "kit", "The kind of drums the pads play." }, { "room", "How much of the room around the kit you hear." }, { "*l", "How loud this drum is." }, { "*t", "Tunes this drum up or down." }, { "*d", "How long this drum rings. 100 % is its normal length." },
+        "A drum kit in a room. Rock and Metal are real drums, recorded with microphones close to each drum and above the kit, soft to hard, several times each, so repeated notes sound like a drummer. Electronic is calculated.",
+        { "Choose a kit at the top and click the drums and cymbals. The buttons under the kit play every sound too; clicking higher on them hits harder.", "What you clicked last is selected: its level, tuning and length are the first controls below.",
+          "Mix it like a recording: Close Mics for attack, Overheads for cymbals and air, Room for size, Punch for weight.", "Drop a sound file on a drum to use it there. Right-click the drum to go back to the kit's sound.",
+          "In a MIDI clip the drums are on the standard notes: kick C2 (36), side stick C#2 (37), snare D2 (38), clap D#2 (39), rimshot E2 (40), closed hat F#2 (42), foot hat G#2 (44), open hat A#2 (46), toms A2 (45), B2 (47) and D3 (50), crash C#3 (49), ride D#3 (51), china E3 (52), ride bell F3 (53)." },
+        { { "Double kick", "The preset Blast Beats has a short kick, so fast notes stay separate." }, { "Doom and sludge", "Sludge / Doom: tuned down, long and roomy." }, { "Programming that sounds played", "Vary the velocity. Every strength is another recording, not the same one at another volume." },
+          { "Louder and closer", "Turn Punch up and Overheads down, or follow it with a Saturator on Hard Clip." } },
+        { { "kit", "The drums that play. Rock is a big, open kit; Metal is tight and bright." }, { "close", "The microphones at each drum: attack and body." }, { "over", "The microphones above the kit: cymbals, air, and the kit as a whole." }, { "room", "How much of the room around the kit you hear." },
+          { "punch", "Adds a squeezed copy of the kit under it, for weight. The attack stays." }, { "*l", "How loud this drum is." }, { "*t", "Tunes this drum up or down." }, { "*d", "How long this drum rings. 100 % is its normal length." },
           { "drive", "Pushes the whole kit into a soft distortion, for more aggression." }, { "gain", "Output level of the whole kit." } } } },
+
+    { "bass", {
+        "A real bass guitar, played with the fingers and recorded note by note, with an amp after it. From clean and round to a metal grind.",
+        { "Click the strings on the neck, play the keys, or use a MIDI clip. The lowest string of a four-string bass is E1 (28); lower notes work too.", "Shape the playing with Finger and Palm Mute, then the amp with Grit and the tone controls.", "Harder notes are different recordings, so vary the velocity in the clip.", "Slide, release and tuning are behind More." },
+        { { "Under heavy guitars", "Metal Grind or Metalcore Low (drop C). Follow the kick drum with short notes." }, { "Old soul", "Motown Mute, with a few notes a bar." }, { "With a bass amp plugin instead", "Set Grit to 0 and put the Guitar Amp after it, on Bass with the Bass 8x10." } },
+        { { "mute", "Rests the hand on the strings: shorter and darker." }, { "fing", "How much of the finger and string noise you hear. Low is round, high is bright and clanky." }, { "gl", "Notes slide into each other over this time." }, { "r", "How long a note rings after it ends." },
+          { "tune", "Tunes the whole bass. -4 is drop C on the lowest string." }, { "mono", "A new note ends the one before, as on one string. Switch it off for chords." }, { "grit", "Distortion on the upper part of the sound. The low end stays clean." }, { "bass", "Low end." }, { "mid", "Middle. Up to be heard on small speakers, down to make room for guitars." },
+          { "treb", "Treble: string and pick noise." }, { "comp", "Evens out loud and soft notes." }, { "gain", "Output level." } } } },
 
     { "amp", {
         "A guitar and bass rig: gate and boost pedals, six amps, a cabinet and a microphone. Record the guitar straight into your interface and shape the sound here, before or after recording.",

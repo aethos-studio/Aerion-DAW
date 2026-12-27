@@ -174,6 +174,8 @@ namespace Devices
         /** Where a device that moves in time is in its cycle, 0 to 1. */
         std::atomic<float> cycle { 0.0f };
 
+        /** For audition() in place of a note: the wheels, -1 to 1 and 0 to 1. */
+        static constexpr int kPitchWheel = 128, kModWheel = 129;
         /** Plays a note from the window (message thread); velocity 0 ends it. */
         void audition (int note, float velocity)
         {

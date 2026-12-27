@@ -816,6 +816,14 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
             pumpMessages (100);
             writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + ".png"));
         }
+        if (juce::String (info.id) == "drums")
+            for (int kit : { 1, 2 })
+            {
+                auto* p = d->findParameter ("kit");
+                p->setValueNotifyingHost (p->convertTo0to1 ((float) kit));
+                if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
+                    writeSnapshot (*editor, 1.0f, dir.getChildFile (kit == 1 ? "drums-metal.png" : "drums-electronic.png"));
+            }
         d->showsEverything = true;
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
             writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + "-more.png"));
@@ -823,6 +831,9 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     return manual.isEmpty() || updateManual (juce::File::getCurrentWorkingDirectory().getChildFile (manual), dir) ? 0 : 1;
 }
+
+#include "MakeSounds.h"
+#include "SuiteDemo.h"
 
 int main (int argc, char* argv[])
 {
@@ -840,6 +851,14 @@ int main (int argc, char* argv[])
 
     if (args.contains ("--audio"))
         return BenchBaseline::finish (args, runAudioBenchmark (args));
+
+    // --make-sounds=<sources>,<output>: the recorded sounds of the Aetheris Suite.
+    if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-sounds"), ",", {}); folders.size() == 2)
+        return MakeSounds::run (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
+
+    // --demo=<folder>: short pieces played by its instruments.
+    if (auto folder = stringArg (args, "--demo"); folder.isNotEmpty())
+        return SuiteDemo::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 
     // --devices=<folder>: Aerion's own plugins, a picture of each and the share
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
