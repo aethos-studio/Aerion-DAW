@@ -8,7 +8,7 @@ namespace Devices
 class Equaliser final : public Device
 {
 public:
-    static Info describeDevice()   { return { "eq", "EQ", "EQ", "Seven bands with a live spectrum" }; }
+    static Info describeDevice()   { return { "eq", "EQ", "EQ", "EQ", "Seven bands with a live spectrum" }; }
 
     /** A band you can drag in the curve. */
     struct Band
@@ -155,7 +155,7 @@ private:
 class Compressor final : public Device
 {
 public:
-    static Info describeDevice()   { return { "compressor", "Compressor", "Dynamics", "Smooth or punchy, with a sidechain", false, true }; }
+    static Info describeDevice()   { return { "compressor", "Compressor", "Compressor", "Dynamics", "Smooth or punchy, with a sidechain", false, true }; }
 
     Compressor() : Device (describeDevice())
     {
@@ -247,7 +247,7 @@ private:
 class Gate final : public Device
 {
 public:
-    static Info describeDevice()   { return { "gate", "Gate", "Dynamics", "Silences what is below the threshold", false, true }; }
+    static Info describeDevice()   { return { "gate", "Gate", "Gate", "Dynamics", "Silences what is below the threshold", false, true }; }
 
     Gate() : Device (describeDevice())
     {
@@ -302,7 +302,7 @@ private:
 class DeEsser final : public Device
 {
 public:
-    static Info describeDevice()   { return { "deesser", "De-Esser", "Dynamics", "Tames sharp S sounds" }; }
+    static Info describeDevice()   { return { "deesser", "De-Esser", "De-Esser", "Dynamics", "Tames sharp S sounds" }; }
 
     DeEsser() : Device (describeDevice())
     {
@@ -353,7 +353,7 @@ private:
 class Limiter final : public Device
 {
 public:
-    static Info describeDevice()   { return { "limiter", "Limiter", "Dynamics", "Louder, and never over the ceiling" }; }
+    static Info describeDevice()   { return { "limiter", "Limiter", "Limiter", "Dynamics", "Louder, and never over the ceiling" }; }
 
     Limiter() : Device (describeDevice())
     {
@@ -444,7 +444,7 @@ private:
 class Saturator final : public Device
 {
 public:
-    static Info describeDevice()   { return { "saturator", "Saturator", "Distortion", "Warmth, clipping and dirt" }; }
+    static Info describeDevice()   { return { "saturator", "Emberbite", "Saturator", "Distortion", "Warmth, clipping and dirt" }; }
 
     Saturator() : Device (describeDevice())
     {
@@ -543,7 +543,7 @@ private:
 class Delay final : public Device
 {
 public:
-    static Info describeDevice()   { return { "delay", "Delay", "Delay", "In time with the song, with ducking" }; }
+    static Info describeDevice()   { return { "delay", "Echowraith", "Delay", "Delay", "In time with the song, with ducking" }; }
 
     Delay() : Device (describeDevice())
     {
@@ -633,7 +633,7 @@ private:
 class Reverb final : public Device
 {
 public:
-    static Info describeDevice()   { return { "reverb", "Reverb", "Reverb", "Rooms, plates and halls" }; }
+    static Info describeDevice()   { return { "reverb", "Stonehall", "Reverb", "Reverb", "Rooms, plates and halls" }; }
 
     Reverb() : Device (describeDevice())
     {
@@ -760,7 +760,7 @@ private:
 class Modulation final : public Device
 {
 public:
-    static Info describeDevice()   { return { "modulation", "Modulation", "Modulation", "Chorus, flanger, phaser, vibrato, tremolo" }; }
+    static Info describeDevice()   { return { "modulation", "Tidewheel", "Modulation", "Modulation", "Chorus, flanger, phaser, vibrato, tremolo" }; }
 
     Modulation() : Device (describeDevice())
     {
@@ -866,7 +866,7 @@ private:
 class Pump final : public Device
 {
 public:
-    static Info describeDevice()   { return { "pump", "Pump", "Dynamics", "Sidechain-style pumping in time, no kick needed" }; }
+    static Info describeDevice()   { return { "pump", "Warpulse", "Pump", "Dynamics", "Sidechain-style pumping in time, no kick needed" }; }
 
     Pump() : Device (describeDevice())
     {
@@ -912,7 +912,7 @@ private:
 class Utility final : public Device
 {
 public:
-    static Info describeDevice()   { return { "utility", "Utility", "Utility", "Gain, width, mono, phase and bass mono" }; }
+    static Info describeDevice()   { return { "utility", "Utility", "Utility", "Utility", "Gain, width, mono, phase and bass mono" }; }
 
     Utility() : Device (describeDevice())
     {

@@ -229,6 +229,24 @@ namespace
         { "celtic", "Frame Drum", "Jig Pulse",       116, -1, "0! 2' 4 0 2' 4 / 0! 2' 4 0 5 9 / 0! 2' 4 0 2' 4 / 0! 5 9 5! 5 9", 3 },
         { "celtic", "Frame Drum", "War March",        84, -1, "0! . . 0 0 . 5 . 0! . 0 0 0 . 9 9 / 0! . . 0 0 . 5 . 0! 0 0 0 5! 5 0! ." },
         { "celtic", "Frame Drum", "Heartbeat",        66, -1, "0! 0' . . . . 4' . / 0! 0' . . . . 5' ." },
+
+        // ---- Soundscapes. Held chords, one to a bar; the world does the rest.
+        { "soundscape", "Journeys", "Homeward Sail",      76, 2, "0+7+15! - - - / -4+8+15 - - - / 3+10+15! - - - / -2+10+14 - - - / 0+7+15! - - - / -4+8+12 - - - / 5+8+12! - - - / 7+10+14 - - -", 4, 0, 8 },
+        { "soundscape", "Journeys", "The King's Road",    84, 7, "0+7+16! - - - / 0+9+17 - - - / -3+7+16! - - - / -5+7+14 - - - / 0+7+16! - - - / 5+9+16 - - - / 5+9+12! - - - / 7+11+14 - - -", 4, 0, 8 },
+        { "soundscape", "Journeys", "Across the Moor",    70, 9, "0+7+15! - - - / 0+7+15 - - - / -2+10+14! - - - / -2+10+14 - - - / -4+8+15! - - - / 3+7+10 - - - / -2+5+14! - - - / 0+7+12 - - -", 4, 0, 8 },
+        { "soundscape", "Journeys", "Seven Bridges",      92, 0, "0+7+16! - - / -3+9+16 - - / 5+9+12! - - / 7+11+14 - - / -3+7+12! - - / 5+9+16 - - / 2+9+17! - - / 7+11+14 - -", 3, 0, 8 },
+        { "soundscape", "Laments", "The Empty Chair",     60, 9, "0+7+15! - - - / 5+8+12 - - - / -4+8+15! - - - / 7+10+14 - - - / 0+7+15! - - - / 3+10+15 - - - / 5+8+15! - - - / 0+7+12 - - -", 4, 0, 8 },
+        { "soundscape", "Laments", "Ashes on the Tide",   58, 4, "0+7+15! - - - / 0+8+15 - - - / 0+5+14! - - - / 0+7+15 - - - / -4+8+12! - - - / -2+10+14 - - - / 0+7+14! - - - / 0+7+15 - - -", 4, 0, 8 },
+        { "soundscape", "Laments", "What the River Kept", 66, 2, "0+7+16! - - - / -1+7+14 - - - / -3+7+12! - - - / -5+7+11 - - - / -7+9+12! - - - / -8+7+12 - - - / -7+5+9! - - - / -5+7+11 - - -", 4, 0, 8 },
+        { "soundscape", "Battles", "Banners Rise",       100, 2, "0+7+12! - - - / 0+7+15 - - - / -4+8+12! - - - / -2+10+14 - - - / 0+7+12! - - - / 3+10+15 - - - / 5+12+17! - - - / 7+14+19 - - -", 4, 0, 8 },
+        { "soundscape", "Battles", "The Wall Holds",     120, 4, "0+7+12! - - - / 0+7+12 - - - / 1+8+13! - - - / 1+8+13 - - - / 0+7+15! - - - / -2+10+14 - - - / -4+8+12! - - - / -5+7+11 - - -", 4, 0, 8 },
+        { "soundscape", "Battles", "Oath of Iron",        88, 0, "0+7+15! - - - / -4+8+15 - - - / 5+8+12! - - - / 7+11+14 - - - / 0+7+15! - - - / -4+8+15 - - - / 1+8+17! - - - / 7+11+19 - - -", 4, 0, 8 },
+        { "soundscape", "Wonders", "The Door in the Hill", 72, 5, "0+7+16! - - - / 2+9+18 - - - / 0+7+16! - - - / 2+9+18 - - - / -3+9+16! - - - / 2+9+18 - - - / 5+12+16! - - - / 7+14+16 - - -", 4, 0, 8 },
+        { "soundscape", "Wonders", "Lights on the Water", 64, 0, "0+7+16! - - - / 3+10+19 - - - / 5+12+21! - - - / 0+7+16 - - - / -4+8+15! - - - / -2+10+17 - - - / 0+7+16! - - - / 0+7+14 - - -", 4, 0, 8 },
+        { "soundscape", "Wonders", "Slow Constellation",  54, 10, "0+7+14! - - - / 0+7+16 - - - / -3+7+16! - - - / -3+4+12 - - - / 5+12+16! - - - / 5+9+14 - - - / 7+14+17! - - - / 7+14+16 - - -", 4, 0, 8 },
+        { "soundscape", "Heavy Intros", "Calm Before",   140, 2, "0+7+15! - - - / 0+7+15 - - - / -4+8+15! - - - / -4+8+15 - - - / 3+10+14! - - - / 3+10+14 - - - / 1+8+15! - - - / 1+8+13 - - -", 4, 0, 8 },
+        { "soundscape", "Heavy Intros", "Rift",          130, 0, "0+7+12! - - - / 0+7+12 - - - / 1+8+13! - - - / 1+8+13 - - - / 0+7+12! - - - / 0+7+12 - - - / 6+13+18! - - - / 5+12+17 - - -", 4, 0, 8 },
+        { "soundscape", "Heavy Intros", "Last Prayer",    76, 1, "0+7+15! - - - / -2+7+15 - - - / -4+8+15! - - - / -5+7+14 - - - / 5+8+12! - - - / 3+7+12 - - - / 1+8+17! - - - / 7+11+14 - - -", 4, 0, 8 },
     };
 
     float jitter (juce::uint32& s)   { s = s * 1664525u + 1013904223u; return (float) (s >> 8) / 16777216.0f * 2.0f - 1.0f; }
@@ -335,8 +353,8 @@ namespace
 }
 
 const std::vector<Riff>& all()                             { static const auto list = build(); return list; }
-juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "synth" || id == "celtic" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
-juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "celtic" ? "Celtic" : "Synth and Keys"; }
+juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "synth" || id == "celtic" || id == "soundscape" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
+juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "celtic" ? "Celtic" : instrument == "soundscape" ? "Soundscapes" : "Synth and Keys"; }
 
 juce::String Riff::title() const   { return style + " - " + name; }
 
@@ -431,6 +449,7 @@ juce::String presetFor (const juce::String& instrument, const juce::String& styl
         { "bass", "Rock", "Classic Rock" }, { "bass", "Punk", "Punk Drive" }, { "bass", "Metal", "Metal Grind" }, { "bass", "Metalcore", "Metal Grind" }, { "bass", "Doom", "Metal Grind" }, { "bass", "Soul", "Motown Mute" }, { "bass", "Hip-Hop", "Round and Deep" }, { "bass", "Trap", "Round and Deep" }, { "bass", "Latin & Reggae", "Round and Deep" },
         { "synth", "Chords", "Warm Pad" }, { "synth", "Rhythm Chords", "Super Saw" }, { "synth", "Arpeggios", "Pluck" }, { "synth", "Piano", "Soft Keys" },
         { "celtic", "Reels", "Village Reel" }, { "celtic", "Jigs", "Shepherd's Whistle" }, { "celtic", "Airs", "Cliffs at Dawn" }, { "celtic", "Harp Patterns", "Harp in the Mist" }, { "celtic", "Marches", "Clan Gathering" }, { "celtic", "Breakdown Melodies", "Widow's Lament" }, { "celtic", "Frame Drum", "War Council" },
+        { "soundscape", "Journeys", "Over the Glen" }, { "soundscape", "Laments", "Harbour Farewell" }, { "soundscape", "Battles", "Shield Wall" }, { "soundscape", "Wonders", "Through the Veil" }, { "soundscape", "Heavy Intros", "Breakdown from Beyond" },
     };
     for (auto& [i, s, p] : table) if (instrument == i && style == s) return p;
     return "Init";
@@ -468,7 +487,7 @@ juce::StringArray mistakes()
 juce::String instrumentFor (const juce::File& f)
 {
     for (auto& root : { libraryFolder(), tempFolder() })
-        for (auto* i : { "drums", "bass", "synth", "celtic" })
+        for (auto* i : { "drums", "bass", "synth", "celtic", "soundscape" })
             if (f.isAChildOf (root.getChildFile (folderName (i)))) return i;
     return {};
 }

@@ -1,9 +1,9 @@
 #pragma once
 #include "MakeSounds.h"
 
-// The recorded instruments of the Celtic plugin, from public-domain (CC0) recordings:
-//   VCSL                  github.com/sgossner/VCSL          harp, strumstick, recorders, frame drum
-//   VSCO 2 CE             github.com/sgossner/VSCO-2-CE     violin, flute
+// The recorded instruments of the Celtic and Soundscapes plugins, from public-domain (CC0) recordings:
+//   VCSL                  github.com/sgossner/VCSL          harp, strumstick, recorders, frame drum, bass drum, chimes, glasses, vibraphone
+//   VSCO 2 CE             github.com/sgossner/VSCO-2-CE     violin, flute, string sections, horns
 //   Cithara Barbarica     github.com/sfzinstruments         zither
 namespace MakeSounds
 {
@@ -82,12 +82,22 @@ inline std::pair<juce::Range<int>, double> loop (juce::AudioBuffer<float>& b, do
     return { { start, end }, best };
 }
 
-inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index)
+/** Which instruments: those of the Celtic plugin and those of Soundscapes. */
+inline std::vector<Folk> folkList()
 {
     const juce::String wind ("VCSL/Aerophones/Edge-blown Aerophones/");
     const std::vector<Eq> breath { { T::highPass, 180, 0.7, 0 } };
-    const std::vector<Folk> all
+    const juce::String strings ("VSCO-2-CE/Strings/"), struck ("VCSL/Idiophones/Struck Idiophones/");
+    return
     {
+        { "land-violins",       strings + "Violin Section/susVib", "*.wav", 12, 6, true, 1, { "_v2_" }, { { T::highPass, 150, 0.7, 0 } } },
+        { "land-violas",        strings + "Viola Section/susvib", "*.wav", 12, 6, true, 1, { "_v2_" }, { { T::highPass, 100, 0.7, 0 } } },
+        { "land-cellos",        strings + "Cello Section/susvib", "*.wav", 12, 6, true, 1, { "_v3_" }, { { T::highPass, 45, 0.7, 0 } } },
+        { "land-horns",         "VSCO-2-CE/Brass/F Horn/sus", "*.wav", 12, 5, true, 1, { "_v2_" }, { { T::highPass, 45, 0.7, 0 } } },
+        { "land-chimes",        struck + "Hand Chimes", "*.wav", 12, 5, false, 1, {} },
+        { "land-bowed",         struck + "Vibraphone/Bowed", "*.wav", 12, 8, false, 1, {} },
+        { "land-glass",         "VCSL/Idiophones/Friction Idiophones/Wine Glasses/Sustains/Slow", "*.wav", 12, 8, false, 1, {}, { { T::highPass, 200, 0.7, 0 } } },
+        { "land-drum",          "VCSL/Membranophones/Struck Membranophones/Bass Drum 2", "*hit*.wav", 0, 4, false, 2, { "_pp", "_mp", "_mf", "_f_", "_ff_" }, {}, { "bassdrum_hit" } },
         { "celtic-harp",        "VCSL/Chordophones/Composite Chordophones/Folk Harp", "*.wav", 12, 7, false, 1, { "_v2", "_v3" } },
         { "celtic-fiddle",      "VSCO-2-CE/Strings/Solo Violin/Arco Vib", "*.wav", 0, 5, true, 1, { "_p", "_f" }, { { T::highPass, 150, 0.7, 0 }, { T::bell, 2600, 0.8, 2 } } },
         { "celtic-whistle",     wind + "Baroque Soprano Recorder/Sustain", "*.wav", 12, 5, true, 1, {}, { { T::highPass, 300, 0.7, 0 }, { T::bell, 3200, 0.8, 4 }, { T::highShelf, 6000, 0.7, 5 } } },
@@ -98,8 +108,13 @@ inline bool folk (const juce::File& sources, const juce::File& out, juce::Dynami
         { "celtic-drum",        "VCSL/Membranophones/Struck Membranophones/Frame Drum", "*.wav", 0, 3, false, 2, { "_v2_", "_v3_" }, { { T::highPass, 35, 0.7, 0 } },
                                 { "HDrumL_Hit_", "HDrumL_HitMuted", "HDrumS_Hit_", "HDrumS_HitMuted" } },
     };
-    for (auto& s : all)
+}
+
+inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index, const juce::String& only)
+{
+    for (auto& s : folkList())
     {
+        if (! s.name.startsWith (only)) continue;
         const auto folder = sources.getChildFile (s.folder);
         auto files = folder.findChildFiles (juce::File::findFiles, true, s.wildcard); files.sort();
         std::vector<Slice> v; std::map<std::pair<int, int>, int> have;
@@ -108,7 +123,7 @@ inline bool folk (const juce::File& sources, const juce::File& out, juce::Dynami
         {
             const auto name = f.getFileNameWithoutExtension();
             int strength = s.strengths.empty() ? 0 : -1, note = -1;
-            for (size_t i = 0; i < s.strengths.size(); ++i) if ((name + "_").contains (s.strengths[i].endsWithChar ('_') ? s.strengths[i] : s.strengths[i] + "_")) strength = (int) i;
+            for (size_t i = 0; i < s.strengths.size(); ++i) if ((name + "_").contains (s.name == "land-drum" || s.strengths[i].endsWithChar ('_') ? s.strengths[i] : s.strengths[i] + "_")) strength = (int) i;
             for (size_t i = 0; i < s.pieces.size(); ++i) if (name.contains (s.pieces[i])) note = (int) i;
             if (s.pieces.empty()) note = noteIn (name);
             if (s.name == "celtic-zither" && note > 80) continue;   // its top string has no clear pitch
@@ -177,11 +192,11 @@ inline bool folk (const juce::File& sources, const juce::File& out, juce::Dynami
 }
 
 /** Only these, next to the sounds that are there. */
-inline int runFolk (const juce::File& sources, const juce::File& out)
+inline int runFolk (const juce::File& sources, const juce::File& out, const juce::String& only)
 {
     const auto file = out.getChildFile ("sounds.json");
     auto all = juce::JSON::parse (file); if (all.getDynamicObject() == nullptr) { std::cout << "no sounds in " << out.getFullPathName() << std::endl; return 1; }
-    if (! folk (sources, out, *all.getDynamicObject())) return 1;
+    if (! folk (sources, out, *all.getDynamicObject(), only)) return 1;
     file.replaceWithText (juce::JSON::toString (all, true));
     return 0;
 }

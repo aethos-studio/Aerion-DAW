@@ -67,7 +67,7 @@ namespace PluginPicker
             juce::PopupMenu sub;
             for (auto& d : list)
             {
-                sub.addItem (id++, d.name);
+                sub.addItem (id++, d.pluginFormatName == "Aerion" ? d.descriptiveName : d.name);   // "Thunderhide (Drums)"
                 descs->add (d);
             }
             menu.addSubMenu (mfg, sub);

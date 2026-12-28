@@ -14,7 +14,7 @@ struct KitScene
     static constexpr int kHead = 40;
     Scene s;
     bool metal;
-    juce::Image logo;
+    juce::Image logo, emblem;
     int chrome, black, rubber, felt, skin, front, shell, bronze, bell, hoop, nickel, wing;
 
     static float bump (float r, float scale, float amount)   { return (hash ((int) std::floor (r * scale), 5) - 0.5f) * amount; }
@@ -26,14 +26,15 @@ struct KitScene
             juce::Graphics g (logo); g.setColour (juce::Colours::white);
             g.setFont (juce::Font (juce::FontOptions (112.0f, juce::Font::bold)).withExtraKerningFactor (0.30f));
             g.drawText ("AETHERIS", 0, 452, 1054, 120, juce::Justification::centred);
-            // The mark: a sharp split wing over the name.
-            for (float m : { -1.0f, 1.0f })
-            {
-                juce::Path p; auto q = [&] (float x, float y) { return juce::Point<float> (512 + m * x, y); };
-                p.startNewSubPath (q (14, 130)); p.lineTo (q (190, 418)); p.lineTo (q (128, 418)); p.lineTo (q (14, 236)); p.closeSubPath();
-                p.startNewSubPath (q (14, 282)); p.lineTo (q (98, 418)); p.lineTo (q (14, 418)); p.closeSubPath(); g.fillPath (p);
-            }
             g.fillRect (222, 600, 580, 5);
+        }
+        // The suite's emblem over the name, in its own colours.
+        emblem = juce::Image (juce::Image::ARGB, 1024, 1024, true, juce::SoftwareImageType());
+        {
+            const auto from = juce::ImageFileFormat::loadFrom (juce::File (AERION_SUITE_PICTURES).getChildFile ("suite-emblem.png"));
+            jassert (from.isValid());
+            juce::Graphics g (emblem); g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            g.drawImage (from, { 322, 68, 380, 380 });
         }
         materials(); stage(); drums(); cymbals(); lights(); s.build();
     }
@@ -67,6 +68,11 @@ struct KitScene
             const float a = x >= 0 && y >= 0 && x < 1023 && y < 1023 ? logo.getPixelAt ((int) x, (int) y).getFloatAlpha() : 0.0f;
             const float worn = std::exp (-(h.local.x * h.local.x + h.local.z * h.local.z) / 0.0016f) * fbm (h.local.x * 50, h.local.z * 50);
             m.colour = mix (m.colour * (1 - 0.5f * worn), metal ? V { 0.62f, 0.64f, 0.66f } : V { 0.05f, 0.05f, 0.055f }, a);
+            if (x >= 0 && y >= 0 && x < 1023 && y < 1023)
+            {
+                const auto e = emblem.getPixelAt ((int) x, (int) y); auto lin = [this] (float v) { return std::pow (v, 2.2f) * (metal ? 1.3f : 0.8f); };
+                m.colour = mix (m.colour, V { lin (e.getFloatRed()), lin (e.getFloatGreen()), lin (e.getFloatBlue()) }, e.getFloatAlpha());
+            }
             m.glow = m.glow * 0.8f;
             n = unit (n + V { fbm (h.local.x * 9, h.local.z * 9, 3) - 0.5f, fbm (h.local.x * 9, h.local.z * 9, 8) - 0.5f, 0 } * 0.012f);
         };

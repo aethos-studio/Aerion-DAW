@@ -11,7 +11,7 @@ struct Note { double beat, length; int note; float velocity; };
 
 struct Riff
 {
-    juce::String instrument;   // the plugin it is written for: "drums", "bass", "synth", "celtic"
+    juce::String instrument;   // the plugin it is written for: "drums", "bass", "synth", "celtic", "soundscape"
     juce::String style, name;
     int bpm = 120, bars = 4;
     double beatsPerBar = 4;    // in quarter notes

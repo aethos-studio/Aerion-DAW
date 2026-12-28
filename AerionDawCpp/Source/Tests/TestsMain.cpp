@@ -461,6 +461,11 @@ public:
         const auto size = file.getSize();
         expect (size > 100000);
 
+        beginTest ("the manual names those whose work is in Aerion");
+        for (auto* who : { "id=\"credits\"", "Raw Material Software", "Tracktion Software", "Olli Parviainen", "Steinberg", "Microsoft", "Spotify", "Meta Platforms",
+                           "Steven Atkinson", "Eigen", "Niels Lohmann", "Karoryfer Samples", "Versilian Studios", "Cinzel", "Claude" })
+            expect (file.loadFileAsString().contains (who), juce::String (who) + " is not in the credits");
+
         beginTest ("a changed or damaged copy is replaced");
         file.replaceWithText ("old manual");
         expect (UserManual::install (file));

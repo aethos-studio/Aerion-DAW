@@ -34,6 +34,7 @@ namespace
         if (id == "saturator")  return { 0xffed8936, 640, 210, "type", nullptr, { "drive", "tone", "mix", "out" } };
         if (id == "delay")      return { 0xff4fd1c5, 700, 230, nullptr, nullptr, { "sync", "note", "time", "fb", "pp", "duck", "mix" } };
         if (id == "reverb")     return { 0xff9f7aea, 700, 240, nullptr, nullptr, { "decay", "size", "pre", "damp", "mix" } };
+        if (id == "ambience")   return { 0xff8fb4ff, 900, 298, "space", nullptr, { "decay", "size", "bloom", "shim", "mot", "pre", "duck", "freeze", "mix" }, false, false, true };
         if (id == "modulation") return { 0xffb794f4, 680, 200, "type", nullptr, { "sync", "note", "rate", "depth", "fb", "spread", "mix" } };
         if (id == "pump")       return { 0xffd53f8c, 640, 220, nullptr, nullptr, { "note", "depth", "hold", "curve", "off" } };
         if (id == "utility")    return { 0xff90cdf4, 640, 230, nullptr, nullptr, { "gain", "pan", "width", "bass", "mono" } };
@@ -41,7 +42,8 @@ namespace
         if (id == "sampler")    return { 0xff4fd1c5, 820, 200, nullptr, nullptr, { "root", "shot", "loop", "rev", "a", "r", "cut", "gain" }, true, true, true };
         if (id == "drums")      return { 0xfff56565, 960, 406, "kit", nullptr, { "mk", "ms", "mt", "mc", "sbite", "cbite", "view", nullptr, "attack", "dyn", "hard", "close", "over", "room", "size", "punch", "bright", "drive", "gain" }, false, false, true };
         if (id == "bass")       return { 0xfff6ad55, 960, 210, nullptr, nullptr, { "fing", "mute", "grit", "comp", "bass", "mid", "treb", "gain" }, true, true, true };
-        if (id == "celtic")     return { 0xff5fd0a5, 960, 300, "kind", nullptr, { "orn", "a", "r", "gl", "vib", "air", "warm", "bright", "tune", nullptr, "drone", "key", "fifth", "mist", "room", "size", "mono", "gain" }, true, true, true, true };
+        if (id == "celtic")     return { 0xff5fd0a5, 960, 262, "kind", nullptr, { "orn", "a", "r", "gl", "vib", "air", "warm", "bright", "tune", nullptr, "drone", "key", "fifth", "mist", "room", "size", "mono", "gain" }, true, true, true };
+        if (id == "soundscape") return { 0xff7fd6c2, 960, 321, "world", nullptr, { "one", "pace", "lead", "a", "r", "dist", "warm", "bright", "tune", "gain" }, true, true, true };
         if (id == "amp")        return { 0xffecc94b, 860, 230, "model", "cab", { "gain", "bass", "mid", "treb", "pres", "depth", "vol", "room" } };
         if (id == "tuner")      return { 0xff48bb78, 600, 270, nullptr, nullptr, { "tun", "a4", "mute" } };
         return { 0xff63b3ed, 640, 0, nullptr, nullptr, {} };
@@ -61,11 +63,14 @@ namespace
         if (id == "saturator")  return std::make_unique<SaturatorPicture> (d, t);
         if (id == "delay")      return std::make_unique<DelayPicture> (d, t);
         if (id == "reverb")     return std::make_unique<ReverbPicture> (d, t);
+        if (auto* p = dynamic_cast<Ambience*> (&d))   return std::make_unique<SpacePicture> (*p, t);
         if (id == "modulation") return std::make_unique<MotionPicture> (d, t);
         if (id == "pump")       return std::make_unique<PumpPicture> (d, t);
         if (id == "utility")    return std::make_unique<StereoPicture> (d, t);
         if (id == "synth")      return std::make_unique<SynthPicture> (d, t);
         if (id == "bass")       return std::make_unique<BassPicture> (d, t);
+        if (id == "celtic")     return std::make_unique<HarpPicture> (d, t);
+        if (auto* p = dynamic_cast<Soundscapes*> (&d)) return std::make_unique<WorldPicture> (*p, t);
         if (id == "tuner")      return std::make_unique<TunerPicture> (d, t);
         return {};
     }
@@ -287,6 +292,7 @@ namespace
             auto head = [&] (const juce::String& s) { say ("\n" + s + "\n", 11.5f, true, t); };
             auto& h = helpFor (i.id);
             say (juce::String (i.name) + "\n", 16.0f, true, Theme::textMain);
+            if (i.hasOwnName()) say (juce::String (i.kind) + "\n", 11.0f, true, t);
             say (juce::String (h.what) + "\n", 11.0f, false, Theme::textMain);
             head ("Getting started");
             int n = 0;
@@ -297,9 +303,17 @@ namespace
             say ("Save keeps the settings as a preset of your own, for every project. Rest the mouse on any control to read what it does. Double-click a knob to reset it, or type a value below it. Every control is described in Help > User Manual, under the Aetheris Suite.\n", 10.5f, false, Theme::textMain);
             text.setCaretPosition (0);
         }
-        void paint (juce::Graphics& g) override   { g.fillAll (Theme::bgPanel); }
-        void resized() override                   { text.setBounds (getLocalBounds().reduced (6)); }
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (Theme::bgPanel);
+            const auto side = getLocalBounds().removeFromRight (kEmblemW).toFloat();
+            Art::draw (g, "suite-emblem.png", juce::Rectangle<float> (104, 104).withCentre ({ side.getCentreX(), 70 }));
+            g.setColour (Theme::textMuted); g.setFont (uiFont (9.0f, true).withExtraKerningFactor (0.16f));
+            g.drawText ("AETHERIS SUITE", side.withY (128).withHeight (16), juce::Justification::centred);
+        }
+        void resized() override                   { text.setBounds (getLocalBounds().withTrimmedRight (kEmblemW).reduced (6)); }
     private:
+        static constexpr int kEmblemW = 136;
         juce::TextEditor text;
     };
 
@@ -604,7 +618,7 @@ namespace
         {
             setLookAndFeel (&look);
             getProperties().set ("aerionFixedColours", true);   // hardware does not follow the program's theme
-            page.cheeks = face.cheeks; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase();
+            page.cheeks = face.cheeks; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase(); if (device.info.hasOwnName()) page.kind = juce::String (device.info.kind).toUpperCase();
             addAndMakeVisible (page);
 
             UserPresets::refresh (device.info.id);
@@ -624,7 +638,7 @@ namespace
             for (auto* c : std::initializer_list<juce::Component*> { &previous, &presets, &next, &save, &more, &question }) page.addAndMakeVisible (*c);
             if (Riffs::listFor (device.info.id).isNotEmpty())
             {
-                library.setButtonText (face.keys ? "Riffs" : "Beats");
+                library.setButtonText (juce::String (device.info.id) == "soundscape" ? "Journeys" : face.keys ? "Riffs" : "Beats");
                 library.setTooltip ("Beats & Riffs: ready-made patterns to listen to and add to your song");
                 library.setClickingTogglesState (true);
                 library.onClick = [this] { showRiffs (library.getToggleState()); };
@@ -676,7 +690,7 @@ namespace
             std::vector<Box> boxes;
             bool cheeks = false;
             juce::Colour tint;
-            juce::String name;
+            juce::String name, kind;
             int version = 0, nameRight = 0;
             Hardware::Still panel;
             void paint (juce::Graphics& g) override
@@ -703,9 +717,10 @@ namespace
                     }
 
                 // Name plate, between the preset buttons and the right-hand ones.
-                const auto plate = juce::Rectangle<float> (150, 24).withRightX ((float) nameRight).withY (10);
+                const auto plate = juce::Rectangle<float> (200, 24).withRightX ((float) nameRight - 40).withY (10);
+                Art::draw (g, "suite-emblem.png", juce::Rectangle<float> (36, 36).withRightX ((float) nameRight).withY (3));
                 g.setColour (juce::Colours::white.withAlpha (0.9f)); g.setFont (uiFont (13.0f, true).withExtraKerningFactor (0.10f)); g.drawFittedText (name, plate.withHeight (15).toNearestInt(), juce::Justification::centredRight, 1, 0.7f);
-                g.setColour (tint); g.setFont (uiFont (7.5f, true).withExtraKerningFactor (0.18f)); g.drawText ("AETHERIS SUITE", plate.withTrimmedTop (14), juce::Justification::centredRight);
+                g.setColour (tint); g.setFont (uiFont (7.5f, true).withExtraKerningFactor (0.18f)); g.drawText (kind.isEmpty() ? juce::String ("AETHERIS SUITE") : kind + "  -  AETHERIS SUITE", plate.withTrimmedTop (14), juce::Justification::centredRight);
 
                 for (auto& b : boxes)
                 {

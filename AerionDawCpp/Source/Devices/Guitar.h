@@ -1,5 +1,6 @@
 #pragma once
 #include "Device.h"
+#include "Capture.h"
 
 // For guitar and bass: an amplifier with its pedals and cabinet, and a tuner.
 namespace Devices
@@ -9,8 +10,10 @@ namespace Devices
 class Amp final : public Device
 {
 public:
-    static Info describeDevice()   { return { "amp", "Guitar Amp", "Amp", "Amps for guitar and bass, with boost, gate, cabinet and mic" }; }
+    static Info describeDevice()   { return { "amp", "Ironmaw", "Guitar Amp", "Amp", "Amps for guitar and bass, with boost, gate, cabinet and mic" }; }
 
+    static constexpr int kCapture = 6;   // the amp that is a capture of a real one
+    enum Slot { cabSlot, captureSlot };
     enum Cab { open1x12, vintage4x12, modern4x12, bass8x10, ownCab, noCab };
 
     Amp() : Device (describeDevice())
@@ -24,7 +27,7 @@ public:
         boostTone  = &knob ("btone", "Boost Tone", 0, 10, 6, Unit::none);
         boostLevel = &knob ("blev", "Boost Level", 0, 24, 10, Unit::dB);
         section ("Amp");
-        model    = &choice ("model", "Amp", { "Clean", "Crunch", "Classic Rock", "High Gain", "Modern Metal", "Bass" }, 2);
+        model    = &choice ("model", "Amp", { "Clean", "Crunch", "Classic Rock", "High Gain", "Modern Metal", "Bass", "Capture" }, 2);
         gain     = &knob ("gain", "Gain", 0, 10, 5);
         bass     = &knob ("bass", "Bass", 0, 10, 5);
         middle   = &knob ("mid", "Middle", 0, 10, 5);
@@ -55,12 +58,21 @@ public:
         };
     }
 
-    int getNumMediaSlots() const override                { return 1; }
-    juce::File getMediaFile (int = 0) const override     { return ownFile; }
-    juce::String getMediaSlotName (int) const override   { return "Cabinet impulse response, heard when Cabinet is Your Own"; }
-    /** An impulse response of a cabinet, for "Your Own". */
-    bool setMediaFile (const juce::File& f, int = 0) override
+    int getNumMediaSlots() const override                     { return 2; }
+    juce::File getMediaFile (int slot = 0) const override     { return slot == captureSlot ? captureFile : ownFile; }
+    juce::String getMediaSlotName (int slot) const override   { return slot == captureSlot ? "Capture of an amp or pedal (.nam file), heard when Amp is Capture" : "Cabinet impulse response, heard when Cabinet is Your Own"; }
+    /** An impulse response of a cabinet for "Your Own", or a capture. */
+    bool setMediaFile (const juce::File& f, int slot = 0) override
     {
+        if (slot == captureSlot)
+        {
+            const bool another = f.getFileName() != captureFile.getFileName();
+            if (! loadCapture (f)) return false;
+            if (another && captureHasCab())   // two cabinets in a row sound like a blanket
+                cab->setValueNotifyingHost (cab->convertTo0to1 ((float) noCab));
+            updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+            return true;
+        }
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader (f.existsAsFile() ? formats.createReaderFor (f) : nullptr);
@@ -78,9 +90,34 @@ public:
         updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
         return true;
     }
-    bool hasOwnCab() const   { return ownLoaded.load(); }
+    bool hasOwnCab() const       { return ownLoaded.load(); }
+    bool hasCapture() const      { return capture != nullptr; }
+    bool captureHasCab() const   { return capture != nullptr && capture->hasCabinet; }
+    /** Why the last file was refused. */
+    juce::String captureError;
 
 private:
+    bool loadCapture (const juce::File& f)
+    {
+        auto next = Capture::load (f, captureError);
+        if (next == nullptr) return false;
+        next->prepare (rate, kRun);
+        {
+            const juce::SpinLock::ScopedLockType sl (captureLock);
+            std::swap (capture, next);
+        }
+        captureFile = f;
+        tellLatency();
+        return true;   // the old one is freed here, not on the audio thread
+    }
+    /** The same whichever amp is on, so that the amps can be compared and automated. */
+    void tellLatency()
+    {
+        const int own = oversampler != nullptr ? juce::roundToInt (oversampler->getLatencyInSamples()) : 0, other = capture != nullptr ? capture->getLatency() : 0;
+        reported.store (juce::jmax (own, other)); ownLatency = own;
+        setLatencySamples (reported.load());
+    }
+
     /** Voicing. Gain is in dB at 0 and 10 on the knob. */
     struct Voice { int stages; float from, to, tight, bias, midHz, midDip, top, power, trim; };
     static const Voice& voice (int i)
@@ -92,8 +129,9 @@ private:
             { 3,    8,  56, 110,  0.30f, 750,   0,  7500, 1.0f,  -8.0f },
             { 4,   20,  76, 140,  0.35f, 650,  -2,  7000, 0.9f,  -9.0f },
             { 4,   28,  84, 190,  0.20f, 800,  -3,  8000, 0.6f, -10.0f },
-            { 2,   -6,  40,  25,  0.30f, 600,  -1,  5000, 0.7f,  -7.5f } };
-        return v[(size_t) juce::jlimit (0, 5, i)];
+            { 2,   -6,  40,  25,  0.30f, 600,  -1,  5000, 0.7f,  -7.5f },
+            { 0,    0,   0,  20,  0,     650,   0, 20000, 0,      5.0f } };   // a capture has its own
+        return v[(size_t) juce::jlimit (0, kCapture, i)];
     }
 
     static float soft (float x) noexcept
@@ -105,9 +143,19 @@ private:
     void saveExtra (juce::XmlElement& xml) const override
     {
         if (ownFile != juce::File()) xml.setAttribute ("file", ownFile.getFullPathName());
+        if (captureFile != juce::File()) xml.setAttribute ("capture", captureFile.getFullPathName());
     }
     void loadExtra (const juce::XmlElement& xml) override
     {
+        if (const auto name = xml.getStringAttribute ("capture"); name != captureFile.getFullPathName() || capture == nullptr)
+            if (! juce::File::isAbsolutePath (name) || ! loadCapture (juce::File (name)))
+            {
+                std::unique_ptr<Capture> none;
+                { const juce::SpinLock::ScopedLockType sl (captureLock); std::swap (capture, none); }
+                captureFile = juce::File::isAbsolutePath (name) ? juce::File (name) : juce::File();
+                tellLatency();
+            }
+
         const auto path = xml.getStringAttribute ("file");
         if (path == ownFile.getFullPathName() && ownLoaded.load()) return;
         if (! juce::File::isAbsolutePath (path) || ! setMediaFile (juce::File (path)))
@@ -122,7 +170,9 @@ private:
     {
         oversampler = std::make_unique<juce::dsp::Oversampling<float>> (1, kUp, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
         oversampler->initProcessing ((size_t) kRun);
-        setLatencySamples (juce::roundToInt (oversampler->getLatencyInSamples()));
+        if (capture != nullptr) capture->prepare (rate, kRun);
+        tellLatency();
+        late.prepare (1024);
         convolution.prepare ({ rate, (juce::uint32) kRun, 1 });
         speaker.prepare ((int) (0.004 * rate));
         walls.prepare ((int) (0.05 * rate));
@@ -131,7 +181,7 @@ private:
     void clear() override
     {
         if (oversampler != nullptr) oversampler->reset();
-        convolution.reset(); speaker.clear(); walls.clear();
+        convolution.reset(); speaker.clear(); walls.clear(); late.clear();
         for (auto* f : { &boostHigh, &boostLow, &tight, &low, &mid, &high, &voicing, &depthFilter, &presenceFilter, &cabHigh, &cabThump, &cabDip, &cabBite, &cabEdge, &cabTop1, &cabTop2, &dc, &air }) f->reset();
         for (auto& s : stage) s = {};
         gate = 0; follower = 0; gateOpen = false;
@@ -169,6 +219,75 @@ private:
                 x[i] = up * boostLow.process (0.35f * x[i] + 0.75f * soft (drive * boostHigh.process (x[i], hp)) / std::sqrt (drive), lp);
         }
 
+        const bool captured = model->getIndex() == kCapture;
+        int behind = reported.load (std::memory_order_relaxed);
+        if (captured)
+        {
+            // Gain is how hard the captured amp is driven, 0 dB in the middle.
+            const float into = dbToGain ((gain->get() - 5.0f) * 4.0f);
+            if (push <= 0) push = into;
+            glide (push, into, n);
+            const juce::SpinLock::ScopedTryLockType sl (captureLock);
+            if (sl.isLocked() && capture != nullptr)
+            {
+                for (int i = 0; i < n; ++i) x[i] *= push;
+                capture->process (x, n);
+                const float trim = dbToGain (capture->trimDb);
+                for (int i = 0; i < n; ++i) x[i] *= trim;
+                behind -= capture->getLatency();
+            }
+        }
+        else
+        {
+            behind -= ownLatency;
+            preamp (x, n, v);
+        }
+        for (int i = 0; i < n; ++i) { late.push (x[i]); x[i] = late.read (juce::jlimit (0, 1000, behind)); }
+
+        // A capture has been through the amp's own controls: these start from flat.
+        const auto cLow  = C::make (T::lowShelf, rate, 130.0, 0.6, (bass->get() - 5.0) * 2.6);
+        const auto cMid  = C::make (T::bell, rate, v.midHz, 0.55, (middle->get() - 5.0) * 2.4 + v.midDip);
+        const auto cHigh = C::make (T::highShelf, rate, 2400.0, 0.6, (treble->get() - 5.0) * 2.4);
+        const auto cDepth = C::make (T::bell, rate, 95.0, 0.9, (depth->get() - (captured ? 4.0 : 0.0)) * 0.9), cPres = C::make (T::highShelf, rate, 3600.0, 0.6, (presence->get() - (captured ? 5.0 : 4.0)) * 1.6);
+        const auto cDc = C::make (T::highPass, rate, 25.0, 0.7);
+        glide (level, dbToGain (volume->get() + v.trim), n);
+        for (int i = 0; i < n; ++i)
+        {
+            float y = high.process (mid.process (low.process (x[i] * g[i], cLow), cMid), cHigh);
+            if (! captured) y = soft (y * v.power) / v.power;
+            y = presenceFilter.process (depthFilter.process (y, cDepth), cPres);
+            x[i] = dc.process (y, cDc);
+        }
+
+        float* channels[] = { x };
+        juce::dsp::AudioBlock<float> block (channels, 1, (size_t) n);
+        const int box = cab->getIndex();
+        if (box == ownCab && ownLoaded.load (std::memory_order_relaxed))
+        {
+            juce::dsp::ProcessContextReplacing<float> context (block);
+            convolution.process (context);
+        }
+        else if (box != noCab)
+            throughSpeaker (x, n, box == ownCab ? vintage4x12 : box);
+
+        // The room is heard from the sides, a little later and darker.
+        const float around = room->get() * 0.01f * 0.55f;
+        const auto cAir = C::make (T::lowPass, rate, 4200.0, 0.6);
+        const float ms = (float) rate * 0.001f;
+        for (int i = 0; i < n; ++i)
+        {
+            walls.push (air.process (x[i], cAir));
+            const float a = walls.read (7.3f * ms) + 0.7f * walls.read (17.9f * ms) - 0.5f * walls.read (31.1f * ms) + 0.35f * walls.read (43.7f * ms);
+            const float b = walls.read (9.7f * ms) - 0.7f * walls.read (21.3f * ms) + 0.5f * walls.read (28.3f * ms) - 0.35f * walls.read (47.1f * ms);
+            l[i] = level * (x[i] + around * a);
+            r[i] = level * (x[i] + around * b);
+        }
+    }
+
+    /** The calculated amps: valve stages at a higher rate. */
+    void preamp (float* x, int n, const Voice& v)
+    {
+        using C = Svf::Coefficients; using T = Svf::Type;
         const auto cTight = C::make (T::highPass, rate, v.tight, 0.6);
         for (int i = 0; i < n; ++i) x[i] = tight.process (x[i], cTight);
 
@@ -196,42 +315,6 @@ private:
             }
         }
         oversampler->processSamplesDown (block);
-
-        const auto cLow  = C::make (T::lowShelf, rate, 130.0, 0.6, (bass->get() - 5.0) * 2.6);
-        const auto cMid  = C::make (T::bell, rate, v.midHz, 0.55, (middle->get() - 5.0) * 2.4 + v.midDip);
-        const auto cHigh = C::make (T::highShelf, rate, 2400.0, 0.6, (treble->get() - 5.0) * 2.4);
-        const auto cDepth = C::make (T::bell, rate, 95.0, 0.9, depth->get() * 0.9), cPres = C::make (T::highShelf, rate, 3600.0, 0.6, (presence->get() - 4.0) * 1.6);
-        const auto cDc = C::make (T::highPass, rate, 25.0, 0.7);
-        glide (level, dbToGain (volume->get() + v.trim), n);
-        for (int i = 0; i < n; ++i)
-        {
-            float y = high.process (mid.process (low.process (x[i] * g[i], cLow), cMid), cHigh);
-            y = soft (y * v.power) / v.power;
-            y = presenceFilter.process (depthFilter.process (y, cDepth), cPres);
-            x[i] = dc.process (y, cDc);
-        }
-
-        const int box = cab->getIndex();
-        if (box == ownCab && ownLoaded.load (std::memory_order_relaxed))
-        {
-            juce::dsp::ProcessContextReplacing<float> context (block);
-            convolution.process (context);
-        }
-        else if (box != noCab)
-            throughSpeaker (x, n, box == ownCab ? vintage4x12 : box);
-
-        // The room is heard from the sides, a little later and darker.
-        const float around = room->get() * 0.01f * 0.55f;
-        const auto cAir = C::make (T::lowPass, rate, 4200.0, 0.6);
-        const float ms = (float) rate * 0.001f;
-        for (int i = 0; i < n; ++i)
-        {
-            walls.push (air.process (x[i], cAir));
-            const float a = walls.read (7.3f * ms) + 0.7f * walls.read (17.9f * ms) - 0.5f * walls.read (31.1f * ms) + 0.35f * walls.read (43.7f * ms);
-            const float b = walls.read (9.7f * ms) - 0.7f * walls.read (21.3f * ms) + 0.5f * walls.read (28.3f * ms) - 0.35f * walls.read (47.1f * ms);
-            l[i] = level * (x[i] + around * a);
-            r[i] = level * (x[i] + around * b);
-        }
     }
 
     void throughSpeaker (float* x, int n, int box)
@@ -274,7 +357,12 @@ private:
     juce::dsp::Convolution convolution { juce::dsp::Convolution::NonUniform { 256 }, *queue };
     juce::File ownFile;
     std::atomic<bool> ownLoaded { false };
-    DelayLine speaker, walls;
+    juce::SpinLock captureLock;                // held only to swap the pointer, or to play
+    std::unique_ptr<Capture> capture;
+    juce::File captureFile;
+    std::atomic<int> reported { 0 };
+    int ownLatency = 0;
+    DelayLine speaker, walls, late;
     float gate = 0, follower = 0, level = 1, push = 0;
     bool gateOpen = false;
 };
@@ -283,7 +371,7 @@ private:
 class Tuner final : public Device
 {
 public:
-    static Info describeDevice()   { return { "tuner", "Tuner", "Amp", "For guitar and bass, with drop tunings" }; }
+    static Info describeDevice()   { return { "tuner", "Tuner", "Tuner", "Amp", "For guitar and bass, with drop tunings" }; }
 
     struct Tuning { const char* name; std::vector<int> strings; };
     static const std::vector<Tuning>& tunings()

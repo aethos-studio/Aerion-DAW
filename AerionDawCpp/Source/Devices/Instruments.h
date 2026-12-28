@@ -156,7 +156,7 @@ struct Space
 class Synth final : public Device
 {
 public:
-    static Info describeDevice()   { return { "synth", "Synth", "Synth", "Two oscillators, unison, filter and LFO", true }; }
+    static Info describeDevice()   { return { "synth", "Nightspire", "Synth", "Synth", "Two oscillators, unison, filter and LFO", true }; }
 
     Synth() : Device (describeDevice())
     {
@@ -538,7 +538,7 @@ private:
 class Sampler final : public Device
 {
 public:
-    static Info describeDevice()   { return { "sampler", "Sampler", "Sampler", "Drop in any sound and play it on the keys", true }; }
+    static Info describeDevice()   { return { "sampler", "Shardkeeper", "Sampler", "Sampler", "Drop in any sound and play it on the keys", true }; }
 
     Sampler() : Device (describeDevice())
     {
@@ -679,7 +679,7 @@ private:
 class Drums final : public Device, private juce::Timer
 {
 public:
-    static Info describeDevice()   { return { "drums", "Drums", "Drums", "Recorded rock and metal kits, an electronic one, and your own sounds", true }; }
+    static Info describeDevice()   { return { "drums", "Thunderhide", "Drums", "Drums", "Recorded rock and metal kits, an electronic one, and your own sounds", true }; }
 
     enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china,
                  midTom, rideBell, sideStick, footHat, rimshot,
@@ -1415,7 +1415,7 @@ private:
 class Bass final : public Device
 {
 public:
-    static Info describeDevice()   { return { "bass", "Bass", "Bass", "A recorded fingered bass guitar, from clean to grinding", true }; }
+    static Info describeDevice()   { return { "bass", "Grimroot", "Bass", "Bass", "A recorded fingered bass guitar, from clean to grinding", true }; }
     static constexpr int kStrings[4] = { 28, 33, 38, 43 };   // E A D G
 
     Bass() : Device (describeDevice())

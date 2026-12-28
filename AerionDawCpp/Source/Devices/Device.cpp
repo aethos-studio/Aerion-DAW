@@ -2,6 +2,8 @@
 #include "Effects.h"
 #include "Instruments.h"
 #include "Celtic.h"
+#include "Soundscapes.h"
+#include "Ambience.h"
 #include "Guitar.h"
 #include "UserPresets.h"
 
@@ -386,7 +388,7 @@ namespace
     {
         static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
                                                entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
-                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>() };
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>(), entry<Soundscapes>(), entry<Ambience>() };
         return list;
     }
 
@@ -455,7 +457,8 @@ std::unique_ptr<Device> create (const juce::String& id)
 juce::PluginDescription describe (const Device::Info& i)
 {
     juce::PluginDescription d;
-    d.name = d.descriptiveName = i.name;
+    d.name = i.name;
+    d.descriptiveName = i.fullName();
     d.pluginFormatName  = kFormatName;
     d.manufacturerName  = "Aetheris Suite";
     d.category          = i.category;

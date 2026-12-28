@@ -1,6 +1,6 @@
 // Renders the pictures of the Aetheris Suite into Resources/Suite.
 // Built with -DAERION_BUILD_SUITE_ART=ON; run only when the pictures change.
-//   AerionSuiteArt --out=<folder> [--only=metal] [--samples=400] [--scale=1]
+//   AerionSuiteArt --out=<folder> [--only=metal|land|land:winter-loch] [--samples=400] [--scale=1]
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Tracer.h"
 #include "Kit.h"
@@ -16,6 +16,7 @@ void save (const juce::Image& im, const juce::File& f)
     else { juce::PNGImageFormat p; p.writeImageToStream (im, o); }
 }
 }
+#include "Lands.h"
 
 int main (int argc, char* argv[])
 {
@@ -36,5 +37,7 @@ int main (int argc, char* argv[])
             else Art::renderKit (n, out, samples, scale);
             std::cout << name << " " << (juce::Time::getMillisecondCounter() - start) / 1000 << " s\n";
         }
+    if (only.isEmpty() || only.contains ("land"))   // --only=land: all of them; --only=land:winter-loch: one
+        Art::renderLands (out, only.fromFirstOccurrenceOf (":", false, false), std::max (1, samples / 25), scale);
     return 0;
 }

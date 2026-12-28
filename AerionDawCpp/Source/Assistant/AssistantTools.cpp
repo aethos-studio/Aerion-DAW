@@ -49,7 +49,7 @@ namespace Aerion::Assistant
  "properties":{"action":{"type":"string","enum":["play","stop","locate","loop","loop_off"]},"seconds":{"type":"number","minimum":0,"description":"For locate"},"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","minimum":0}},"required":["action"]},
 {"name":"add_marker","title":"Add a marker","description":"Adds a named marker to the timeline, such as Verse or Chorus.",
  "properties":{"name":{"type":"string"},"seconds":{"type":"number","minimum":0}},"required":["name","seconds"]},
-{"name":"find_plugins","title":"Find installed plugins","description":"The installed plugins whose name, maker or category contains the text; all of them for an empty text. At most 100.","readOnly":true,
+{"name":"find_plugins","title":"Find installed plugins","description":"The installed plugins whose name, kind, maker or category contains the text. The Aetheris Suite has names of its own; full_name says what each is, as in Thunderhide (Drums), and both words find it; all of them for an empty text. At most 100.","readOnly":true,
  "properties":{"text":{"type":"string"}}},
 {"name":"add_plugin","title":"Add a plugin","description":"Adds an installed plugin after the ones on the track, before its fader. Give the plugin_id from find_plugins.",
  "properties":{"track_id":{"type":"string"},"plugin_id":{"type":"string"}},"required":["track_id","plugin_id"]},
@@ -70,9 +70,9 @@ namespace Aerion::Assistant
 {"name":"get_plugin_sounds","title":"List a plugin's sound files","description":"The places of an Aetheris Suite plugin that take the user's own sound file, with the file's name: every drum of Drums, the sample of the Sampler, the cabinet of the Guitar Amp.","readOnly":true,
  "properties":{"plugin_id":{"type":"string"}},"required":["plugin_id"]},
 {"name":"set_plugin_sound","title":"Load a sound file into a plugin","description":"Loads a sound file from the user's computer into a place from get_plugin_sounds. Use only a path the user gave you. Without file, a drum gets the kit's own sound back. Undo does not take it back.",
- "properties":{"plugin_id":{"type":"string"},"slot":{"type":"integer","minimum":0},"file":{"type":"string","description":"Full path of a WAV, AIFF, FLAC, OGG or MP3 file"}},"required":["plugin_id","slot"]},
+ "properties":{"plugin_id":{"type":"string"},"slot":{"type":"integer","minimum":0},"file":{"type":"string","description":"Full path of a WAV, AIFF, FLAC, OGG or MP3 file, or of a .nam file for an amp capture"}},"required":["plugin_id","slot"]},
 {"name":"find_beats","title":"Find beats and riffs","description":"Aerion's ready-made MIDI patterns for Drums, Bass, Synth and Celtic whose style or name contains the text. Without text: the styles and how many each has.","readOnly":true,
- "properties":{"text":{"type":"string"},"instrument":{"type":"string","enum":["drums","bass","synth","celtic"]}}},
+ "properties":{"text":{"type":"string"},"instrument":{"type":"string","enum":["drums","bass","synth","celtic","soundscape"]}}},
 {"name":"add_beat","title":"Add a beat or riff","description":"Puts a pattern from find_beats on a MIDI track as a clip.",
  "properties":{"track_id":{"type":"string"},"beat_id":{"type":"string","description":"From find_beats"},"start_beat":{"type":"number","minimum":0,"description":"Where the clip starts in the song"},"key":{"type":"string","description":"The root to play it from, e.g. F#. Not for drums."}},"required":["track_id","beat_id","start_beat"]},
 {"name":"measure_mix","title":"Measure the sound","description":"Renders a part of the song in the background, unheard, and measures the whole mix: loudness (LUFS), true peak, crest factor, stereo, and how the energy is spread over the frequency bands, in dB relative to the whole. With track_ids also each of those tracks alone, after its plugins and fader but before folder and master. Muted tracks are silent; solo is ignored. Pick a part where everything that matters plays, such as a chorus.","readOnly":true,
@@ -497,9 +497,9 @@ namespace Aerion::Assistant
                 juce::Array<juce::var> found;
                 int total = 0;
                 for (auto& d : engine.getEngine().getPluginManager().knownPluginList.getTypes())
-                    if (text ("text").isEmpty() || (d.name + " " + d.manufacturerName + " " + d.category).containsIgnoreCase (text ("text")))
+                    if (text ("text").isEmpty() || (d.name + " " + d.descriptiveName + " " + d.manufacturerName + " " + d.category).containsIgnoreCase (text ("text")))
                         if (++total <= 100)
-                            found.add (object ({ { "plugin_id", d.createIdentifierString() }, { "name", d.name }, { "maker", d.manufacturerName },
+                            found.add (object ({ { "plugin_id", d.createIdentifierString() }, { "name", d.name }, { "full_name", d.descriptiveName }, { "maker", d.manufacturerName },
                                                  { "category", d.category }, { "format", d.pluginFormatName }, { "instrument", d.isInstrument } }));
                 return object ({ { "found", total }, { "plugins", found } });
             }
@@ -670,9 +670,9 @@ namespace Aerion::Assistant
                 const auto path = text ("file").trim();
                 if (path.isNotEmpty() && ! juce::File::isAbsolutePath (path)) throw Problem { "Give the full path of the file, as the user wrote it." };
                 const auto file = path.isEmpty() ? juce::File() : juce::File (path);
-                if (path.isNotEmpty() && (! file.existsAsFile() || ! file.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))) throw Problem { "There is no sound file at this path. Nothing was changed." };
+                if (path.isNotEmpty() && (! file.existsAsFile() || ! file.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3;nam"))) throw Problem { "There is no sound file at this path. Nothing was changed." };
                 const auto before = sound (d, slot);
-                if (! d.setMediaFile (file, slot)) throw Problem { path.isEmpty() ? "This place has no sound of its own to go back to." : "The file cannot be read as sound. Nothing was changed." };
+                if (! d.setMediaFile (file, slot)) throw Problem { path.isEmpty() ? "This place has no sound of its own to go back to." : "This place cannot use the file " + file.getFileName() + ". Nothing was changed." };
                 engine.getEdit().pluginChanged (plugin());
                 return object ({ { "before", before }, { "now", sound (d, slot) } });
             }

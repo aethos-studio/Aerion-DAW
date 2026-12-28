@@ -59,6 +59,8 @@ public:
 
         rescan.onClick = [this] { if (onRescanRequested) onRescanRequested(); refresh(); };
         addAndMakeVisible (rescan);
+        suite.onClick = [this] { rebuild(); list.scrollToEnsureRowIsOnscreen (0); };
+        addAndMakeVisible (suite);
 
         list.setTitle ("Browser");
         list.onToggle   = [this] (const Row& r) { setOpen (r.key, ! r.open); };
@@ -100,6 +102,7 @@ public:
         searchBox.setVisible (lists);
         list.setVisible (lists);
         rescan.setVisible (tab == Tab::plugins);
+        suite.setVisible (tab == Tab::plugins);
         if (assistant != nullptr)
             assistant->setVisible (! lists);
         for (int i = 0; i < tabButtons.size(); ++i)
@@ -227,6 +230,8 @@ public:
             bar.removeFromRight (6);
         }
         searchBox.setBounds (bar);
+        if (suite.isVisible())
+            suite.setBounds (r.removeFromTop (38).reduced (8, 0).withTrimmedBottom (4));
 
         previewArea = tab == Tab::files && selectedFile.existsAsFile() ? r.removeFromBottom (84) : juce::Rectangle<int>();
         list.setBounds (r.reduced (1, 0).withTrimmedBottom (4));
@@ -330,7 +335,9 @@ private:
     {
         using namespace BrowserUI;
         shownSignature = signature();
-        const auto known = audioEngine.getEngine().getPluginManager().knownPluginList.getTypes();
+        auto known = audioEngine.getEngine().getPluginManager().knownPluginList.getTypes();
+        if (suite.getToggleState())
+            known.removeIf ([] (const auto& d) { return ! Devices::isDevice (d); });
         const auto found = filterPlugins (known, search);
 
         struct Entry { juce::PluginDescription plugin; bool itself; };
@@ -339,7 +346,7 @@ private:
             groups[groupOf (d)].push_back ({ d, true });
 
         // A preset's name finds the plugin it belongs to.
-        auto fits = [&] (const juce::PluginDescription& d, const juce::String& preset) { return matches (d.name + " " + preset, search); };
+        auto fits = [&] (const juce::PluginDescription& d, const juce::String& preset) { return matches (d.name + " " + d.descriptiveName + " " + preset, search); };
         if (search.isNotEmpty())
             for (auto& d : known)
                 if (const auto id = deviceIdOf (d); id.isNotEmpty())
@@ -387,7 +394,11 @@ private:
                     r.sign = id;
                     r.detail = shortTextFor (id);
                     for (auto& i : Devices::all())
-                        if (id == i.id) r.tooltip = i.summary;
+                        if (id == i.id)
+                        {
+                            r.tooltip = i.fullName() + ": " + i.summary;
+                            if (i.hasOwnName()) r.detail = i.kind;
+                        }
                     r.opens = true;
                     r.open = ! itself || isOpen (r.key);
                 }
@@ -431,7 +442,7 @@ private:
     void addBeatRows (std::vector<Row>& rows, const juce::String& search)
     {
         using BrowserUI::Group;
-        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "synth", Group::instruments }, { "celtic", Group::space } })
+        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "synth", Group::instruments }, { "celtic", Group::space }, { "soundscape", Group::space } })
         {
             std::vector<std::pair<juce::String, std::vector<int>>> styles;   // in the order they are written
             int total = 0;
@@ -766,6 +777,7 @@ private:
     juce::OwnedArray<BrowserUI::TabButton> tabButtons;
     juce::TextEditor        searchBox;
     BrowserUI::RescanButton rescan;
+    BrowserUI::SuiteButton suite;
     BrowserUI::List         list;
 
     std::set<juce::String> toggled;

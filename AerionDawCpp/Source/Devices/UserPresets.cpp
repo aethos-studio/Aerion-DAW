@@ -40,7 +40,7 @@ namespace
 juce::File folderFor (const juce::String& id)
 {
     juce::String name (id);
-    for (auto& i : all()) if (id == i.id) name = i.name;
+    for (auto& i : all()) if (id == i.id) name = i.kind;
     auto root = otherFolder;
     if (root == juce::File())
         root = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)

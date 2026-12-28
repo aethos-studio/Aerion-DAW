@@ -227,11 +227,28 @@ if (AERION_ENABLE_LOCAL_AI)
     message(STATUS "Aerion DAW: ${_n} Local AI model(s) bundled")
 endif()
 
+# ---- Whose work is in Aerion ------------------------------------------------------
+# The credits and the licence texts travel with every copy (CREDITS.md at the root).
+set(AERION_NOTICES "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE" "${CMAKE_CURRENT_SOURCE_DIR}/../CREDITS.md" "${CMAKE_CURRENT_SOURCE_DIR}/../THIRD-PARTY-LICENSES.txt")
+if (AERION_ENABLE_LOCAL_AI)
+    configure_file("${onnxruntime_prebuilt_SOURCE_DIR}/ThirdPartyNotices.txt" "${CMAKE_BINARY_DIR}/notices/ONNXRuntime-ThirdPartyNotices.txt" COPYONLY)
+    list(APPEND AERION_NOTICES "${CMAKE_BINARY_DIR}/notices/ONNXRuntime-ThirdPartyNotices.txt")
+endif()
+if (APPLE)
+    add_custom_command(TARGET AerionDaw POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:AerionDaw>/Resources/Licences"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_NOTICES} "$<TARGET_BUNDLE_CONTENT_DIR:AerionDaw>/Resources/Licences"
+        COMMENT "Copying the credits and licences into the app bundle")
+elseif (WIN32)
+    install(FILES ${AERION_NOTICES} DESTINATION "Licences" COMPONENT core)
+endif()
+
 # ---- Recorded sounds of the Aetheris Suite ---------------------------------------
 # Public-domain drums and bass, made by "AerionBench --make-sounds=<sources>,<folder>"
-# (Source/Tests/MakeSounds.h names the sources). Without them the plugins fall back
+# (Tools/Sounds/fetch_sources.sh fetches the sources). Without them the plugins fall back
 # to calculated sounds.
 set(AERION_SOUNDS_DIR "${CMAKE_BINARY_DIR}/sounds" CACHE PATH "Folder holding the recorded sounds of the Aetheris Suite")
+option(AERION_REQUIRE_SOUNDS "Fail the configure step when the recorded sounds are missing (release packaging)" OFF)
 if (EXISTS "${AERION_SOUNDS_DIR}/sounds.json")
     if (APPLE)
         set(_sounds "$<TARGET_BUNDLE_CONTENT_DIR:AerionDaw>/Resources/Sounds")
@@ -244,6 +261,8 @@ if (EXISTS "${AERION_SOUNDS_DIR}/sounds.json")
     if (WIN32)
         install(DIRECTORY "${AERION_SOUNDS_DIR}/" DESTINATION "Sounds" COMPONENT core)
     endif()
+elseif (AERION_REQUIRE_SOUNDS)
+    message(FATAL_ERROR "Aerion DAW: no recorded sounds in ${AERION_SOUNDS_DIR}")
 else()
     message(WARNING "Aerion DAW: no recorded sounds in ${AERION_SOUNDS_DIR}. Drums and Bass will use calculated sounds.")
 endif()
@@ -332,6 +351,7 @@ target_sources(AerionDaw PRIVATE
     Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
+    Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
     Source/Devices/Riffs.cpp
@@ -631,6 +651,7 @@ if (AERION_BUILD_TESTS)
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
+    Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
     Source/Devices/Riffs.cpp
@@ -770,6 +791,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
+    Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
     Source/Devices/Riffs.cpp
@@ -892,6 +914,34 @@ if (AERION_BUILD_PITCH_SPIKE)
     target_compile_definitions(AerionPitchSpike PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 _USE_MATH_DEFINES NOMINMAX)
 endif()
 
+# --- Amp captures ------------------------------------------------------------------
+# Neural Amp Modeler Core (MIT, Steven Atkinson), with Eigen (MPL 2) and JSON for
+# Modern C++ (MIT): plays .nam files in the Aetheris Suite's guitar amp. An object
+# library, because its model types sign themselves up when the program starts and
+# a linker leaves unused files of a static library out.
+FetchContent_Declare(
+    nam_core
+    GIT_REPOSITORY https://github.com/sdatkinson/NeuralAmpModelerCore.git
+    GIT_TAG        c52bc01c510fefeb466b674a6f4441719f690177   # v0.6.2
+    GIT_SUBMODULES Dependencies/eigen
+    SOURCE_SUBDIR  none   # its CMakeLists.txt builds tools: only the files are wanted
+)
+FetchContent_MakeAvailable(nam_core)
+file(GLOB_RECURSE _aerion_nam_sources "${nam_core_SOURCE_DIR}/NAM/*.cpp")
+add_library(AerionNam OBJECT ${_aerion_nam_sources})
+target_compile_features(AerionNam PUBLIC cxx_std_20)
+target_include_directories(AerionNam SYSTEM PUBLIC "${nam_core_SOURCE_DIR}" "${nam_core_SOURCE_DIR}/NAM" "${nam_core_SOURCE_DIR}/Dependencies/eigen" "${nam_core_SOURCE_DIR}/Dependencies/nlohmann")
+target_compile_definitions(AerionNam PUBLIC NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST NOMINMAX EIGEN_MPL2_ONLY)
+target_compile_options(AerionNam PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/w /bigobj $<$<CONFIG:Release>:/O2>> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w $<$<CONFIG:Release>:-O3>>)
+foreach (_aerion_target AerionDaw AerionTests AerionBench)
+    if (TARGET ${_aerion_target})
+        target_link_libraries(${_aerion_target} PRIVATE AerionNam)
+    endif()
+endforeach()
+if (TARGET AerionTests)
+    target_compile_definitions(AerionTests PRIVATE AERION_NAM_EXAMPLES="${nam_core_SOURCE_DIR}/example_models")
+endif()
+
 # --- Pictures of the Aetheris Suite -------------------------------------------------
 # Renders Resources/Suite (Tools/SuiteArt). Only needed when the pictures change.
 option(AERION_BUILD_SUITE_ART "Build the AerionSuiteArt picture renderer" OFF)
@@ -902,7 +952,8 @@ if (AERION_BUILD_SUITE_ART)
     target_link_libraries(AerionSuiteArt PRIVATE juce::juce_core juce::juce_events juce::juce_graphics juce::juce_gui_basics)
     target_compile_features(AerionSuiteArt PRIVATE cxx_std_20)
     target_compile_options(AerionSuiteArt PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/fp:fast /arch:AVX2>)
-    target_compile_definitions(AerionSuiteArt PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 NOMINMAX)
+    target_compile_definitions(AerionSuiteArt PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 NOMINMAX
+        AERION_SUITE_PICTURES="${CMAKE_CURRENT_SOURCE_DIR}/Resources/Suite")
 endif()
 
 # Linked as a file: Source/Devices/Art.h declares the one function it needs.

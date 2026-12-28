@@ -4,6 +4,7 @@
 // of plugin or file. What the rows are is up to the Browser.
 
 #include "ViewShared.h"
+#include "../Devices/Art.h"
 
 namespace BrowserUI
 {
@@ -70,7 +71,8 @@ namespace BrowserUI
             { "saturator", "Warmth and grit" },  { "delay", "Echoes in time" },         { "reverb", "Rooms and halls" },
             { "modulation", "Chorus and more" }, { "utility", "Gain and width" },       { "amp", "Amps and cabinets" },
             { "tuner", "Tune your guitar" },     { "synth", "Leads, pads, keys" },      { "sampler", "Play any sound" },
-            { "drums", "Kits and pads" },        { "bass", "Electric bass" },         { "celtic", "Harp, pipes, whistles" } };
+            { "drums", "Kits and pads" },        { "bass", "Electric bass" },         { "celtic", "Harp, pipes, whistles" },
+            { "soundscape", "Cinematic worlds" }, { "ambience", "Vast, slow spaces" } };
         const auto it = texts.find (deviceId);
         return it != texts.end() ? it->second : "";
     }
@@ -119,6 +121,11 @@ namespace BrowserUI
             for (float r : { 3.5f, 7.0f, 10.5f })
                 p.addCentredArc (2.5f, 13.5f, r, r, 0, 0, juce::MathConstants<float>::halfPi, true);
         }
+        else if (id == "ambience")
+        {
+            // Rings on still water, and a light above.
+            p.addEllipse (6.6f, 2.0f, 2.8f, 2.8f); p.addEllipse (5.5f, 9.6f, 5.0f, 1.8f); p.addEllipse (1.5f, 7.6f, 13.0f, 5.8f);
+        }
         else if (id == "modulation")  { wave (1.5f, 14.5f, 8, 4.5f, 1); wave (1.5f, 14.5f, 8, -4.5f, 1); }
         else if (id == "utility" || id == "tools")
         {
@@ -141,6 +148,11 @@ namespace BrowserUI
             p.startNewSubPath (2, 11); p.cubicTo (3, 14.3f, 13, 14.3f, 14, 11); line ({ { 8, 6 }, { 14, 1.5f } });
         }
         else if (id == "bass")        { for (float x : { 4.0f, 8.0f, 12.0f }) line ({ { x, 2 }, { x, 14 } }); line ({ { 2, 5 }, { 14, 5 } }); line ({ { 2, 10 }, { 14, 10 } }); }
+        else if (id == "soundscape")
+        {
+            // Two peaks and the moon.
+            p.startNewSubPath (1.5f, 13.5f); p.lineTo (6, 5.5f); p.lineTo (9, 10.5f); p.lineTo (11, 7.5f); p.lineTo (14.5f, 13.5f); p.closeSubPath(); p.addEllipse (10.5f, 1.8f, 3.2f, 3.2f);
+        }
         else if (id == "celtic")
         {
             // A harp: the pillar, the neck, the body and three strings.
@@ -425,6 +437,38 @@ namespace BrowserUI
             g.setColour (on ? Theme::accent : over ? Theme::textMain : Theme::textMuted);
             g.setFont (Theme::uiSize (10.5f).withStyle (juce::Font::bold));
             g.drawFittedText (getName(), getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.8f);
+        }
+    };
+
+    /** The Aetheris Suite's emblem and name: shows only its plugins while on. */
+    class SuiteButton : public juce::Button
+    {
+    public:
+        SuiteButton() : juce::Button ("Aetheris Suite")
+        {
+            setTitle ("Show only the Aetheris Suite");
+            setTooltip ("Aerion's own plugins. Click to show only them, or every plugin again.");
+            setClickingTogglesState (true);
+        }
+
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (0.5f);
+            const bool on = getToggleState();
+            g.setColour (on ? Theme::accent.withAlpha (0.18f) : over || down ? Theme::surface.brighter (0.1f) : Theme::surface);
+            g.fillRoundedRectangle (r, 6.0f);
+            if (on || hasKeyboardFocus (false)) { g.setColour (Theme::accent.withAlpha (on ? 0.6f : 1.0f)); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
+
+            auto area = getLocalBounds().reduced (6, 2);
+            const int size = area.getHeight();
+            Devices::Art::draw (g, "suite-emblem.png", area.removeFromLeft (size).toFloat());
+            area.removeFromLeft (8);
+            g.setColour (on ? Theme::accent : Theme::textMain);
+            g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
+            g.drawFittedText ("Aetheris Suite", area.removeFromLeft (area.getWidth() * 6 / 10), juce::Justification::centredLeft, 1, 0.8f);
+            g.setColour (on ? Theme::accent : Theme::textMuted);
+            g.setFont (Theme::uiSize (9.0f));
+            g.drawFittedText (on ? "Show all" : "Show only", area, juce::Justification::centredRight, 1, 0.8f);
         }
     };
 

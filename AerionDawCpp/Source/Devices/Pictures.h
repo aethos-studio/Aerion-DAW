@@ -2,6 +2,8 @@
 #include "Effects.h"
 #include "Instruments.h"
 #include "Guitar.h"
+#include "Soundscapes.h"
+#include "Ambience.h"
 #include "Hardware.h"
 
 // The pictures in the windows of Aerion's own plugins: what the sound is doing,
@@ -551,6 +553,109 @@ private:
 };
 
 //==============================================================================
+/** The place the Ambient Reverb stands for. Its light is Decay and Size; sound
+    leaves it in rings, shimmer rises from it, and Freeze turns it to ice. */
+class SpacePicture final : public Picture
+{
+public:
+    SpacePicture (Ambience& a, juce::Colour t) : Picture (a, t, true), space (a)   { setTitle ("The space"); }
+    void mouseDown (const juce::MouseEvent& e) override   { grab ({ "decay", "size" }); mouseDrag (e); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto a = field(); putNorm ("decay", (e.position.x - a.getX()) / a.getWidth()); putNorm ("size", 1 - (e.position.y - a.getY()) / a.getHeight());
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override   { setOnce ("freeze", isOn ("freeze") ? 0.0f : 1.0f); }
+private:
+    struct Ring { float age = -1, strength = 0; };
+    struct Mote { float x = 0, y = 0, size = 1, life = 0, whole = 1, turn = 0; };
+    juce::Rectangle<float> field() const   { return getLocalBounds().toFloat().reduced (34, 38); }
+
+    void tick() override
+    {
+        const float now = space.fill.load (std::memory_order_relaxed), dt = 1.0f / 30;
+        clock += dt; ice += (isOn ("freeze") ? 0.08f : 0.12f) * ((isOn ("freeze") ? 1.0f : 0.0f) - ice);
+        if (now > heard + 0.05f && sinceRing > 0.22f) { rings[(size_t) nextRing] = { 0, now }; nextRing = (nextRing + 1) % (int) rings.size(); sinceRing = 0; }
+        sinceRing += dt; heard += (now > heard ? 0.6f : 0.10f) * (now - heard);
+        const float lasts = 1.2f + 3.0f * norm ("decay");
+        for (auto& r : rings) if (r.age >= 0 && ice < 0.5f) if ((r.age += dt / lasts) > 1) r.age = -1;
+        const float shimmer = norm ("shim");
+        for (auto& m : motes)
+        {
+            if ((m.life -= dt) <= 0) { m = { random.nextFloat(), 0.35f + 0.65f * random.nextFloat(), 0.4f + 0.6f * random.nextFloat(), 2 + 4 * random.nextFloat(), 1, random.nextFloat() * 6.28f }; m.whole = m.life; }
+            const float move = (1 - ice) * (0.25f + norm ("mot"));
+            m.y -= dt * (0.012f + 0.11f * shimmer * heard) * m.size * (1 - ice); m.x += dt * 0.014f * move * std::sin (clock * 0.7f + m.turn);
+        }
+    }
+
+    void draw (juce::Graphics& g, juce::Rectangle<float> r) override
+    {
+        const float high = r.getWidth() * 561.0f / 1564.0f;
+        Art::draw (g, Ambience::places()[(size_t) index ("space")].picture, { r.getX(), r.getY() - 0.45f * juce::jmax (0.0f, high - r.getHeight()), r.getWidth(), high });
+
+        const auto a = field(); const float decay = norm ("decay"), size = norm ("size"), shimmer = norm ("shim");
+        const juce::Point<float> light (a.getX() + decay * a.getWidth(), a.getBottom() - size * a.getHeight());
+
+        // Rings of sound: they lie in the place, so they are flat.
+        for (auto& ring : rings)
+            if (ring.age >= 0)
+            {
+                const float wide = (60 + 520 * (0.3f + 0.7f * size)) * (1 - std::pow (1 - ring.age, 1.8f)), alpha = ring.strength * std::pow (1 - ring.age, 1.5f);
+                for (int k = 0; k < 3; ++k)
+                {
+                    const float w = wide - 16.0f * (float) k; if (w <= 4) continue;
+                    g.setColour (tint.brighter (0.7f).withAlpha (alpha * (0.42f - 0.12f * (float) k)));
+                    g.drawEllipse (juce::Rectangle<float> (2 * w, 0.62f * w).withCentre (light), 1.6f - 0.4f * (float) k);
+                }
+            }
+
+        const auto dust = tint.interpolatedWith (juce::Colour (0xffffe2b0), 0.5f * shimmer).brighter (0.7f);
+        for (auto& m : motes)
+        {
+            const float alpha = (0.18f + 0.35f * heard + 0.45f * shimmer) * juce::jmin (1.0f, 3 * m.life / m.whole, 4 * (1 - m.life / m.whole)), s = (1.3f + 1.5f * shimmer) * m.size;
+            const juce::Point<float> p (r.getX() + m.x * r.getWidth(), r.getY() + m.y * r.getHeight());
+            if (shimmer > 0.02f) { g.setColour (dust.withAlpha (0.20f * alpha)); g.fillEllipse (juce::Rectangle<float> (5 * s, 5 * s).withCentre (p)); }
+            g.setColour (dust.withAlpha (juce::jlimit (0.0f, 1.0f, alpha))); g.fillEllipse (juce::Rectangle<float> (s, s).withCentre (p));
+        }
+
+        if (ice > 0.01f)
+        {   // Frost from the edges, and everything stands still.
+            juce::ColourGradient c (juce::Colour (0xffd8ecff).withAlpha (0.05f * ice), r.getCentreX(), r.getCentreY(), juce::Colour (0xffd8ecff).withAlpha (0.42f * ice), r.getX(), r.getY(), true);
+            g.setGradientFill (c); g.fillRect (r);
+            juce::Random edge (11);
+            for (int i = 0; i < 90; ++i)
+            {
+                const bool side = i % 3 == 0; const float at = edge.nextFloat(), len = (18 + 60 * edge.nextFloat()) * ice, lean = 0.5f - edge.nextFloat();
+                const bool far = edge.nextBool();
+                juce::Point<float> p, q;
+                if (side) { p = { far ? r.getRight() : r.getX(), r.getY() + at * r.getHeight() }; q = p.translated (far ? -len : len, lean * len); }
+                else      { p = { r.getX() + at * r.getWidth(), far ? r.getBottom() : r.getY() }; q = p.translated (lean * len, far ? -len * 0.7f : len * 0.7f); }
+                g.setColour (juce::Colours::white.withAlpha (0.20f * ice)); g.drawLine ({ p, q }, 0.9f);
+                for (float t : { 0.35f, 0.6f, 0.8f })
+                {
+                    const auto m = p + (q - p) * t, d = (q - p) * (0.30f * (1 - t));
+                    g.drawLine ({ m, m + juce::Point<float> (d.x * 0.6f - d.y * 0.8f, d.y * 0.6f + d.x * 0.8f) }, 0.7f); g.drawLine ({ m, m + juce::Point<float> (d.x * 0.6f + d.y * 0.8f, d.y * 0.6f - d.x * 0.8f) }, 0.7f);
+                }
+            }
+        }
+
+        const float glow = 42 + 46 * size + 26 * heard;
+        juce::ColourGradient c (tint.brighter (0.8f).withAlpha (0.42f + 0.30f * heard), light.x, light.y, tint.withAlpha (0.0f), light.x + glow, light.y, true); c.addColour (0.25, tint.withAlpha (0.24f));
+        g.setGradientFill (c); g.fillEllipse (juce::Rectangle<float> (2 * glow, 2 * glow).withCentre (light));
+        g.setColour (juce::Colours::white.withAlpha (0.95f)); g.fillEllipse (juce::Rectangle<float> (9, 9).withCentre (light));
+        g.setColour (juce::Colours::white.withAlpha (0.6f)); g.drawEllipse (juce::Rectangle<float> (21, 21).withCentre (light), 1.2f);
+        bubble (g, light.translated (0, light.y > r.getHeight() * 0.3f ? -26.0f : 26.0f), text ("decay") + "   size " + text ("size"));
+        hint (g, isOn ("freeze") ? "Frozen: the sound stands still. Double-click to let it go." : "Drag sideways for a longer tail, up for a larger space. Double-click to freeze.");
+    }
+
+    Ambience& space;
+    std::array<Ring, 6> rings {};
+    std::array<Mote, 70> motes {};
+    juce::Random random { 3 };
+    float clock = 0, ice = 0, heard = 0, sinceRing = 1;
+    int nextRing = 0;
+};
+
+//==============================================================================
 class MotionPicture final : public Picture
 {
 public:
@@ -919,12 +1024,12 @@ public:
     void open (juce::Component& owner, Device& device, const juce::File& f, int slot)
     {
         if (! device.setMediaFile (f, slot))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, device.getName(), "This audio file can't be read:\n" + f.getFileName());
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, device.getName(), (f.hasFileExtension ("nam") ? "This capture can't be played:\n" : "This audio file can't be read:\n") + f.getFileName());
         owner.repaint();
     }
-    void choose (juce::Component& owner, Device& device, const juce::String& title, int slot)
+    void choose (juce::Component& owner, Device& device, const juce::String& title, int slot, const juce::String& kinds = "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3")
     {
-        chooser = std::make_unique<juce::FileChooser> (title, device.getMediaFile (slot).getParentDirectory(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser = std::make_unique<juce::FileChooser> (title, device.getMediaFile (slot).getParentDirectory(), kinds);
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this, safe = juce::Component::SafePointer<juce::Component> (&owner), &device, slot] (const juce::FileChooser& c)
                               {
@@ -1391,15 +1496,244 @@ private:
 };
 
 //==============================================================================
+/** The harp by the water. Its strings sound the instrument that is chosen, in
+    the scale of the drone's key, and shake with every note that arrives. */
+class HarpPicture final : public Picture
+{
+public:
+    HarpPicture (Device& d, juce::Colour t) : Picture (d, t, true)   { setTitle ("Harp strings"); hits = counts(); }
+    ~HarpPicture() override   { play (-1, 0); }
+    void mouseMove (const juce::MouseEvent& e) override   { setMouseCursor (stringAt (e.position, 5) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseDown (const juce::MouseEvent& e) override   { last = e.position; play (stringAt (e.position, 6), strength (e)); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {   // every string the mouse has crossed since
+        const auto from = std::exchange (last, e.position); const bool right = last.x >= from.x;
+        for (int k = 0; k < kStrings; ++k)
+        {
+            const int s = right ? k : kStrings - 1 - k; const auto l = line (s); const float x = l.getStartX();
+            if ((from.x < x) == (last.x < x)) continue;
+            const float y = from.y + (last.y - from.y) * (x - from.x) / (last.x - from.x);
+            if (y >= l.getStartY() - 8 && y <= l.getEndY() + 8) play (s, juce::jlimit (0.35f, 1.0f, 0.45f + std::abs (last.x - from.x) / 90.0f));
+        }
+    }
+    void mouseUp (const juce::MouseEvent&) override       { play (-1, 0); }
+private:
+    static constexpr int kStrings = 22;
+    static float strength (const juce::MouseEvent& e)   { return e.mods.isShiftDown() ? 1.0f : 0.75f; }
+    /** Where a point of the harp is, in the harp's own measure (Tools/SuiteArt/Lands.h, "fey-harp"). */
+    juce::Point<float> at (float x, float y) const
+    {
+        const float unit = (float) getWidth() * 0.5f / 7.9f;
+        return { (float) getWidth() * 0.5f + x * unit, (float) getHeight() * 0.5f - (2.05f + y - 3.9f) * unit };
+    }
+    /** From neck to body, the longest at the pillar. */
+    juce::Line<float> line (int s) const
+    {
+        static constexpr float kNeck[][2] { { -1.10f, 2.50f }, { -0.80f, 2.93f }, { -0.10f, 2.80f }, { 0.55f, 3.00f }, { 1.28f, 3.62f } };
+        const float x = -0.86f + 1.72f * (float) s / (kStrings - 1); int i = 0; while (i < 3 && x > kNeck[i + 1][0]) ++i;
+        const float t = (x - kNeck[i][0]) / (kNeck[i + 1][0] - kNeck[i][0]), top = kNeck[i][1] + t * (kNeck[i + 1][1] - kNeck[i][1]);
+        return { at (x, top - 0.08f), at (x, 0.10f + (0.98f - x) * 2.40f / 2.08f + 0.20f) };
+    }
+    int stringAt (juce::Point<float> p, float near) const
+    {
+        int best = -1; for (int s = 0; s < kStrings; ++s) { const auto l = line (s); if (const float d = std::abs (p.x - l.getStartX()); d < near && p.y >= l.getStartY() - 8 && p.y <= l.getEndY() + 8) { near = d; best = s; } }
+        return best;
+    }
+    int noteOf (int s) const
+    {
+        static constexpr int kMajor[] { 0, 2, 4, 5, 7, 9, 11 };
+        const int step = kStrings - 1 - s; return 48 + index ("key") + 12 * (step / 7) + kMajor[step % 7];
+    }
+    void play (int s, float velocity)
+    {
+        if (down >= 0) device.audition (down, 0);
+        down = s >= 0 ? noteOf (s) : -1;
+        if (down >= 0) device.audition (down, velocity);
+    }
+    std::array<int, 128> counts() const   { std::array<int, 128> a; for (size_t i = 0; i < 128; ++i) a[i] = device.noteHits[i].load (std::memory_order_relaxed); return a; }
+
+    void tick() override
+    {
+        clock += 1.0f / 30; const auto now = counts();
+        for (auto& s : shake) s *= 0.90f;
+        for (int n = 0; n < 128; ++n) if (now[(size_t) n] != hits[(size_t) n])
+        {
+            int best = 0; for (int s = 1; s < kStrings; ++s) if (std::abs (noteOf (s) - n) < std::abs (noteOf (best) - n)) best = s;
+            shake[(size_t) best] = 1; const auto l = line (best);
+            for (int k = 0; k < 5; ++k) { auto& m = motes[next++ % motes.size()]; m = { l.getPointAlongLineProportionally (random.nextFloat()), { random.nextFloat() - 0.5f, -0.25f - 0.6f * random.nextFloat() }, 1, 1.4f + 1.8f * random.nextFloat() }; }
+        }
+        hits = now;
+        for (auto& m : motes)
+        {
+            if (m.life > 0) { m.life -= 0.014f; m.p += m.go; m.go.x += 0.02f * (random.nextFloat() - 0.5f); }
+            else if (random.nextFloat() < 0.006f) m = { { random.nextFloat() * (float) getWidth(), (float) getHeight() * (0.45f + 0.5f * random.nextFloat()) }, { 0.3f * (random.nextFloat() - 0.5f), -0.12f * random.nextFloat() }, 1, 1.0f + 1.2f * random.nextFloat() };
+        }
+    }
+    void draw (juce::Graphics& g, juce::Rectangle<float> r) override
+    {
+        const float high = r.getWidth() * 561.0f / 1564.0f;
+        Art::draw (g, "land-fey-harp.jpg", { r.getX(), r.getCentreY() - high * 0.5f, r.getWidth(), high });
+        const float mist = 0.01f * get ("mist");
+        for (int i = 0; i < 4; ++i)
+        {
+            const float wide = r.getWidth() * 0.8f, x = std::fmod (clock * (6.0f + 3.0f * (float) i) + 330.0f * (float) i, r.getWidth() + wide) - wide * 0.5f, y = r.getHeight() * (0.62f + 0.10f * (float) i);
+            juce::ColourGradient c (tint.brighter (0.9f).withAlpha (0.04f + 0.20f * mist), 0, 0, tint.withAlpha (0.0f), 1, 0, true);
+            juce::Graphics::ScopedSaveState s (g); g.addTransform (juce::AffineTransform::scale (wide * 0.5f, 26 + 26 * mist).translated (x, y)); g.setGradientFill (c); g.fillEllipse (-1, -1, 2, 2);
+        }
+        for (int s = 0; s < kStrings; ++s)
+        {
+            const auto l = line (s); const float a = shake[(size_t) s], swing = a * 2.6f * std::sin (clock * 60 + (float) s);
+            juce::Path p; p.startNewSubPath (l.getStart()); p.quadraticTo (l.getPointAlongLineProportionally (0.5f).translated (swing, 0), l.getEnd());
+            if (a > 0.03f) { g.setColour (tint.brighter (0.6f).withAlpha (0.35f * a)); g.strokePath (p, juce::PathStrokeType (5)); }
+            const auto rest = s % 7 == 0 ? juce::Colour (0xffe8a08c) : juce::Colour (0xffe9dfc4);   // the root is marked, as on a real harp
+            g.setColour (rest.interpolatedWith (juce::Colours::white, a).withAlpha (0.62f + 0.38f * a)); g.strokePath (p, juce::PathStrokeType (0.9f + 0.6f * a));
+        }
+        for (auto& m : motes) if (m.life > 0)
+        {
+            const float a = juce::jmin (1.0f, 2.2f * m.life, 6 * (1 - m.life));
+            g.setColour (tint.brighter (0.9f).withAlpha (0.16f * a)); g.fillEllipse (juce::Rectangle<float> (4 * m.size, 4 * m.size).withCentre (m.p));
+            g.setColour (juce::Colour (0xfff4ffe0).withAlpha (0.85f * a)); g.fillEllipse (juce::Rectangle<float> (m.size, m.size).withCentre (m.p));
+        }
+        hint (g, RecordingLibrary::installed() ? "Sweep across the strings to play. They are tuned to the drone's key." : "The recorded instruments are not installed: you hear a calculated version.");
+    }
+    struct Mote { juce::Point<float> p, go; float life = 0, size = 1; };
+    std::array<Mote, 60> motes {};
+    std::array<float, kStrings> shake {};
+    std::array<int, 128> hits {};
+    juce::Point<float> last;
+    float clock = 0; int down = -1; size_t next = 0;
+    juce::Random random { 5 };
+};
+
+//==============================================================================
+/** The world a soundscape plays in. The light in the air is Intensity and
+    Motion; the layers stand along the bottom, each lit as loud as it is. */
+class WorldPicture final : public Picture
+{
+public:
+    WorldPicture (Soundscapes& s, juce::Colour t) : Picture (s, t, true), scape (s)   { setTitle ("The world, with its layers"); setWantsKeyboardFocus (false); }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const int now = layerAt (e.position); if (std::exchange (over, now) != now) repaint();
+        setMouseCursor (now >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::PointingHandCursor);
+    }
+    void mouseExit (const juce::MouseEvent&) override   { over = -1; repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        layer = layerAt (e.position);
+        if (layer >= 0) { const char* id = Soundscapes::kLayerIds[layer]; grab ({ id }); from = get (id); return; }
+        grab ({ "mot", "int" }); mouseDrag (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (layer >= 0) { put (Soundscapes::kLayerIds[layer], juce::jlimit (0.0f, 200.0f, from - 1.6f * (float) e.getDistanceFromDragStartY())); return; }
+        const auto a = air(); putNorm ("mot", (e.position.x - a.getX()) / a.getWidth()); putNorm ("int", 1 - (e.position.y - a.getY()) / a.getHeight());
+    }
+    void mouseUp (const juce::MouseEvent& e) override   { layer = -1; Picture::mouseUp (e); }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {   // off, and back as the world has it
+        if (const int l = layerAt (e.position); l >= 0) { const char* id = Soundscapes::kLayerIds[l]; setOnce (id, get (id) > 0 ? 0.0f : 100.0f); }
+    }
+private:
+    static constexpr float kStrip = 62;
+    juce::Rectangle<float> air() const          { return getLocalBounds().toFloat().withTrimmedBottom (kStrip).reduced (26, 24); }
+    juce::Rectangle<float> cell (int i) const   { const float w = ((float) getWidth() - 16) / (float) Soundscapes::numLayers; return { 8 + w * (float) i, (float) getHeight() - kStrip, w, kStrip - 6 }; }
+    int layerAt (juce::Point<float> p) const    { for (int i = 0; i < Soundscapes::numLayers; ++i) if (cell (i).contains (p)) return i; return -1; }
+    const Soundscapes::World& world() const     { return Soundscapes::worlds()[(size_t) index ("world")]; }
+
+    void tick() override
+    {
+        clock += 1.0f / 30;
+        for (int i = 0; i < Soundscapes::numLayers; ++i) shine[i] = juce::jmax (shine[i] * 0.88f, juce::jlimit (0.0f, 1.0f, 1.0f + gainToDb (scape.activity[(size_t) i].load (std::memory_order_relaxed)) / 42.0f));
+        const auto& w = world(); const float move = 0.4f + 0.012f * get ("mot");
+        if (w.thunder > 0) { flash *= 0.80f; if (random.nextFloat() < 0.004f + 0.02f * shine[Soundscapes::drums] * shine[Soundscapes::drums]) flash = 0.5f + 0.5f * random.nextFloat(); } else flash = 0;
+        flicker += 0.35f * (random.nextFloat() - flicker);
+        for (auto& p : bits)
+        {
+            if ((p.life -= 1.0f / 30) <= 0) { p = { random.nextFloat() * 1.1f - 0.05f, random.nextFloat(), 0.4f + 0.6f * random.nextFloat(), random.nextFloat() * 6.28f, 2 + 5 * random.nextFloat() }; p.whole = p.life; if (w.fire > 0) { p.x = (index ("world") == 5 ? 0.78f : 0.495f) + 0.05f * (random.nextFloat() - 0.5f); p.y = index ("world") == 5 ? 0.66f : 0.80f; p.life = p.whole = 1 + 2.5f * random.nextFloat(); } }
+            if (w.rain > 0)      { p.x -= 0.003f * p.size; p.y += 0.055f * p.size; if (p.y > 1) { p.y = -0.05f; p.x = random.nextFloat() * 1.1f; } }
+            else if (w.fire > 0) { p.y -= 0.0045f * p.size; p.x += 0.0012f * std::sin (clock * 2 + p.turn); }
+            else if (index ("world") == 4) { p.y += 0.0022f * p.size * move; p.x += 0.0011f * std::sin (clock * 0.8f + p.turn) + 0.0008f; }
+            else                 { p.y -= 0.0006f * p.size * move; p.x += 0.0010f * move * std::sin (clock * 0.5f + p.turn); }
+        }
+    }
+
+    void draw (juce::Graphics& g, juce::Rectangle<float> r) override
+    {
+        static constexpr const char* kFiles[Soundscapes::kWorlds] = { "land-highland-dawn.jpg", "land-sea-cliffs.jpg", "land-old-forest.jpg", "land-stone-circle.jpg", "land-winter-loch.jpg", "land-great-hall.jpg", "land-storm-ridge.jpg", "land-otherworld.jpg" };
+        const int which = index ("world"); const auto& w = world(); const float force = 0.01f * get ("int");
+        // The picture keeps its shape: when there is less room, the sky and the foreground are cut.
+        const float high = r.getWidth() * 561.0f / 1564.0f;
+        Art::draw (g, kFiles[which], { r.getX(), r.getY() - 0.45f * juce::jmax (0.0f, high - r.getHeight()), r.getWidth(), high });
+        if (flash > 0.02f) { g.setColour (juce::Colour (0xffc9dcff).withAlpha (0.30f * flash)); g.fillRect (r); }
+        // Mist drifts through, thicker when little is going on.
+        for (int i = 0; i < 4; ++i)
+        {
+            const float wide = r.getWidth() * 0.9f, x = std::fmod (clock * (5.0f + 3.0f * (float) i) + 370.0f * (float) i, r.getWidth() + wide) - wide * 0.5f, y = r.getHeight() * (0.55f + 0.09f * (float) i);
+            juce::ColourGradient c (juce::Colours::white.withAlpha (0.055f + 0.05f * (1 - force)), 0, 0, juce::Colours::transparentWhite, 1, 0, true);
+            juce::Graphics::ScopedSaveState s (g); g.addTransform (juce::AffineTransform::scale (wide * 0.5f, 34).translated (x, y)); g.setGradientFill (c); g.fillEllipse (-1, -1, 2, 2);
+        }
+        for (auto& p : bits)
+        {
+            const float x = r.getX() + p.x * r.getWidth(), y = r.getY() + p.y * r.getHeight(), a = juce::jmin (1.0f, 3 * p.life / juce::jmax (0.1f, p.whole), 6 * (1 - p.life / juce::jmax (0.1f, p.whole)));
+            if (w.rain > 0)      { g.setColour (juce::Colours::white.withAlpha (0.16f * p.size)); g.drawLine (x, y, x - 1.5f * p.size, y + 17 * p.size, 0.9f); }
+            else if (w.fire > 0) { g.setColour (juce::Colour (0xffffa040).withAlpha (0.9f * a)); g.fillEllipse (juce::Rectangle<float> (2.2f * p.size, 2.2f * p.size).withCentre ({ x, y })); }
+            else                 { const auto c = which == 4 ? juce::Colours::white : which == 7 ? juce::Colour (0xffa8f4ff) : juce::Colour (0xffffe9c0); const float size = (which == 4 ? 3.0f : 2.2f) * p.size;
+                                   g.setColour (c.withAlpha ((which == 7 ? 0.75f : which == 4 ? 0.6f : 0.35f) * a)); g.fillEllipse (juce::Rectangle<float> (size, size).withCentre ({ x, y })); }
+        }
+
+        const auto a = air(); const juce::Point<float> light (a.getX() + norm ("mot") * a.getWidth(), a.getBottom() - norm ("int") * a.getHeight());
+        {
+            const float size = 46 + 60 * force + 5 * flicker * (float) (w.fire > 0);
+            juce::ColourGradient c (tint.brighter (0.8f).withAlpha (0.55f), light.x, light.y, tint.withAlpha (0.0f), light.x + size, light.y, true); c.addColour (0.25, tint.withAlpha (0.28f));
+            g.setGradientFill (c); g.fillEllipse (juce::Rectangle<float> (2 * size, 2 * size).withCentre (light));
+            g.setColour (juce::Colours::white.withAlpha (0.95f)); g.fillEllipse (juce::Rectangle<float> (9, 9).withCentre (light));
+            g.setColour (juce::Colours::white.withAlpha (0.6f)); g.drawEllipse (juce::Rectangle<float> (21, 21).withCentre (light), 1.2f);
+        }
+        if (layer < 0 && isMouseButtonDown()) bubble (g, light.translated (0, -24), "Intensity " + text ("int") + "   Motion " + text ("mot"));
+
+        g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::transparentBlack, r.getBottom() - kStrip - 34, juce::Colours::black.withAlpha (0.80f), r.getBottom() - 12));
+        g.fillRect (r.withTop (r.getBottom() - kStrip - 34));
+        for (int i = 0; i < Soundscapes::numLayers; ++i)
+        {
+            const auto c = cell (i).reduced (5, 0); const float v = get (Soundscapes::kLayerIds[i]) / 200, lit = shine[i];
+            const bool hot = i == over || i == layer;
+            g.setColour (juce::Colours::white.withAlpha (v > 0 ? hot ? 1.0f : 0.86f : 0.40f)); g.setFont (uiFont (9.5f, true));
+            g.drawText (hot ? text (Soundscapes::kLayerIds[i]) : juce::String (Soundscapes::kLayerNames[i]), c.withHeight (18), juce::Justification::centred);
+            const auto bar = juce::Rectangle<float> (c.getX() + 4, c.getY() + 26, c.getWidth() - 8, 7);
+            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (bar.expanded (1), 4.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.14f)); g.fillRoundedRectangle (bar, 3.5f);
+            if (v > 0)
+            {
+                const auto on = bar.withWidth (juce::jmax (7.0f, bar.getWidth() * v));
+                g.setColour (tint.withAlpha (0.55f)); g.fillRoundedRectangle (on, 3.5f);
+                g.setColour (tint.brighter (0.9f).withAlpha (0.9f * lit)); g.fillRoundedRectangle (on, 3.5f);
+                if (lit > 0.05f) { g.setColour (tint.withAlpha (0.22f * lit)); g.fillRoundedRectangle (on.expanded (4), 7); }
+            }
+            g.setColour (juce::Colours::white.withAlpha (hot ? 1.0f : 0.75f)); g.fillRoundedRectangle (juce::Rectangle<float> (3, 13).withCentre ({ bar.getX() + bar.getWidth() * v, bar.getCentreY() }), 1.5f);
+            g.setColour (juce::Colours::white.withAlpha (0.35f)); g.drawVerticalLine (juce::roundToInt (bar.getCentreX()), bar.getBottom() + 3, bar.getBottom() + 7);   // as the world has it
+        }
+        hint (g, ! RecordingLibrary::installed() ? "The recorded instruments are not installed: you hear a calculated version." : scape.loadingNow.load() ? "Loading the instruments..." : "Hold a chord. Drag the light: up for more power, right for more movement. Drag a layer up or down, double-click to mute it.");
+    }
+    struct Bit { float x = 0, y = 0, size = 1, turn = 0, life = 0, whole = 1; };
+    Soundscapes& scape;
+    std::array<Bit, 70> bits {};
+    float shine[Soundscapes::numLayers] {}, clock = 0, flash = 0, flicker = 0, from = 0;
+    int layer = -1, over = -1;
+    juce::Random random { 11 };
+};
+
+//==============================================================================
 /** Pedals, the amp and a cabinet with a microphone in front of it. */
 class AmpPicture final : public Picture, public juce::FileDragAndDropTarget
 {
 public:
     AmpPicture (Amp& a, juce::Colour t) : Picture (a, t, true), amp (a)   { setTitle ("Amp and cabinet"); }
-    void mouseMove (const juce::MouseEvent& e) override   { setMouseCursor (pedal (0).contains (e.position) || pedal (1).contains (e.position) || cabinet().contains (e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseMove (const juce::MouseEvent& e) override   { setMouseCursor (pedal (0).contains (e.position) || pedal (1).contains (e.position) || cabinet().contains (e.position) || (index ("model") == Amp::kCapture && head().contains (e.position)) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
     void mouseDown (const juce::MouseEvent& e) override
     {
         what = pedal (0).contains (e.position) ? 0 : pedal (1).contains (e.position) ? 1 : cabinet().contains (e.position) ? 2 : -1;
+        if (index ("model") == Amp::kCapture && head().contains (e.position)) { loader.choose (*this, amp, "Load a Capture of an Amp", Amp::captureSlot, "*.nam"); return; }
         if (what == 0 || what == 1) { id = what == 0 ? "gthr" : "bdrv"; grab ({ id }); from = norm (id); }
         if (what == 2)
         {
@@ -1418,10 +1752,15 @@ public:
         Picture::mouseUp (e);
         if ((was == 0 || was == 1) && ! e.mouseWasDraggedSinceMouseDown()) { const char* on = was == 0 ? "gon" : "bon"; setOnce (on, isOn (on) ? 0.0f : 1.0f); }
     }
-    bool isInterestedInFileDrag (const juce::StringArray& f) override       { return isSoundFile (f); }
-    void filesDropped (const juce::StringArray& f, int, int) override       { loader.open (*this, amp, juce::File (f[0]), 0); if (amp.hasOwnCab()) setOnce ("cab", (float) Amp::ownCab); }
+    bool isInterestedInFileDrag (const juce::StringArray& f) override       { return isSoundFile (f) || isCapture (f); }
+    void filesDropped (const juce::StringArray& f, int, int) override       
+    {
+        if (isCapture (f)) { loader.open (*this, amp, juce::File (f[0]), Amp::captureSlot); if (amp.hasCapture()) setOnce ("model", (float) Amp::kCapture); return; }
+        loader.open (*this, amp, juce::File (f[0]), Amp::cabSlot); if (amp.hasOwnCab()) setOnce ("cab", (float) Amp::ownCab);
+    }
 
 private:
+    static bool isCapture (const juce::StringArray& f)   { return f.size() == 1 && juce::File (f[0]).hasFileExtension ("nam"); }
     bool hasMic() const   { return index ("cab") < Amp::ownCab; }
     juce::Rectangle<float> pedal (int i) const   { return { 18.0f + (float) i * 104.0f, 40, 92, (float) getHeight() - 62 }; }
     juce::Rectangle<float> head() const          { return { 236, 40, (float) getWidth() - 236 - (float) getHeight() - 34, (float) getHeight() - 62 }; }
@@ -1450,7 +1789,7 @@ private:
         g.setColour (juce::Colour (0xffff8a34).withAlpha (0.30f + 0.25f * norm ("gain") + 0.45f * heat));
         g.drawImage (Art::light ("amp-glow.jpg"), whole, juce::RectanglePlacement::stretchToFit, true);
         const auto badge = juce::Rectangle<float> (196, 22).withCentre ({ h.getCentreX(), h.getBottom() - 25 });
-        g.setColour (juce::Colour (0xffe6eaf0)); g.setFont (uiFont (12.0f, true).withExtraKerningFactor (0.14f)); g.drawFittedText (text ("model").toUpperCase(), badge.toNearestInt(), juce::Justification::centred, 1);
+        g.setColour (juce::Colour (0xffe6eaf0)); g.setFont (uiFont (12.0f, true).withExtraKerningFactor (0.14f)); g.drawFittedText (badgeText(), badge.toNearestInt(), juce::Justification::centred, 1, 0.6f);
         led (g, { h.getRight() - 20, h.getBottom() - 25 }, juce::Colour (0xffff5a3c), 0.7f + 0.3f * heat, 9);
 
         const auto c = cabinet(), s = speaker();
@@ -1468,7 +1807,14 @@ private:
         if (box == Amp::ownCab) below = amp.hasOwnCab() ? amp.getMediaFile().getFileNameWithoutExtension() : amp.getMediaFile() != juce::File() ? "Missing: " + amp.getMediaFile().getFileName() : juce::String ("Click to load an IR");
         else if (hasMic()) below << (norm ("mic") < 0.33f ? ": bright" : norm ("mic") < 0.66f ? ": balanced" : ": dark");
         g.setColour (Theme::textMain); g.setFont (uiFont (9.5f, true)); g.drawFittedText (below, c.withTop (c.getBottom() - 19).withHeight (15).toNearestInt(), juce::Justification::centred, 1);
-        hint (g, "Click a pedal to switch it on, drag it to adjust it. Drag the mic across the speaker: middle is bright, edge is dark.");
+        if (index ("model") == Amp::kCapture) hint (g, amp.captureHasCab() && box != Amp::noCab ? "This capture has a cabinet of its own: set Cabinet to None." : "Click the amp to load a capture (.nam), or drop one here. Gain is how hard it is driven.");
+        else hint (g, "Click a pedal to switch it on, drag it to adjust it. Drag the mic across the speaker: middle is bright, edge is dark.");
+    }
+    juce::String badgeText() const
+    {
+        if (index ("model") != Amp::kCapture) return text ("model").toUpperCase();
+        const auto f = amp.getMediaFile (Amp::captureSlot);
+        return amp.hasCapture() ? f.getFileNameWithoutExtension() : f != juce::File() ? "Missing: " + f.getFileName() : juce::String ("CLICK TO LOAD");
     }
     Amp& amp;
     FileLoader loader;

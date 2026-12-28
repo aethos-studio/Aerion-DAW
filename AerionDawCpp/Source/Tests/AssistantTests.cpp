@@ -441,13 +441,16 @@ public:
                 std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (wav.getFile()), 44100, 1, 16, {}, 0));
                 w->writeFromAudioSampleBuffer (b, 0, 4410);
             }
-            const auto path = wav.getFile().getFullPathName();
-            for (auto [device, slots] : { std::pair { "drums", (int) Devices::create ("drums")->getNumMediaSlots() }, { "sampler", 1 }, { "amp", 1 } })
+            for (auto [device, slots] : { std::pair { "drums", (int) Devices::create ("drums")->getNumMediaSlots() }, { "sampler", 1 }, { "amp", 2 } })
             {
+                const bool amp = juce::String (device) == "amp";   // its last place takes a capture, and no sound
+                const auto file = amp ? juce::File (AERION_NAM_EXAMPLES).getChildFile ("wavenet.nam") : wav.getFile();
+                const auto path = file.getFullPathName();
                 expectEquals (run ("get_plugin_sounds", args ({ { "plugin_id", ids[device] } }))["sounds"].size(), slots);
                 const auto r = run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", slots - 1 }, { "file", path } }));
-                expect (! got.isError && r["now"]["file"].toString() == wav.getFile().getFileName(), got.text);
-                expect (! got.text.contains (wav.getFile().getParentDirectory().getFileName()), "the folder stays here");
+                expect (! got.isError && r["now"]["file"].toString() == file.getFileName(), got.text);
+                expect (! got.text.contains (file.getParentDirectory().getFileName()), "the folder stays here");
+                if (amp) { run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", 1 }, { "file", wav.getFile().getFullPathName() } })); expect (got.isError, "a sound is no capture"); }
                 run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", 0 }, { "file", path + "x" } })); expect (got.isError);
                 run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", slots }, { "file", path } }));   expect (got.isError);
             }

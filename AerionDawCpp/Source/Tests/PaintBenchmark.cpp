@@ -699,13 +699,13 @@ static juce::String pluginChapter (const juce::File& pictures)
     auto esc = [] (const juce::String& s) { return s.replace ("&", "&amp;").replace ("<", "&lt;").replace (">", "&gt;"); };
     juce::String h, index;
     for (auto& info : Devices::all())
-        index << (index.isEmpty() ? "" : " &middot; ") << "<a href=\"#plugin-" << info.id << "\">" << info.name << "</a>";
+        index << (index.isEmpty() ? "" : " &middot; ") << "<a href=\"#plugin-" << info.id << "\">" << info.name << "</a>" << (info.hasOwnName() ? " (" + juce::String (info.kind) + ")" : juce::String());
     h << "  <p>Jump to: " << index << "</p>\n";
 
     for (auto& info : Devices::all())
     {
         auto& help = Devices::helpFor (info.id);
-        h << "\n  <h3 id=\"plugin-" << info.id << "\">" << info.name << "</h3>\n  <p>" << esc (help.what) << "</p>\n";
+        h << "\n  <h3 id=\"plugin-" << info.id << "\">" << info.name << (info.hasOwnName() ? " <small>" + juce::String (info.kind) + "</small>" : juce::String()) << "</h3>\n  <p>" << esc (help.what) << "</p>\n";
         juce::MemoryOutputStream jpeg;
         juce::JPEGImageFormat format;
         format.setQuality (0.85f);
@@ -806,6 +806,8 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
         {
             pumpMessages (300);
+            if (juce::String (info.id) == "soundscape")   // its instruments load in the background
+                for (int i = 0; i < 30; ++i) { juce::MidiBuffer none; d->processBlock (b, none); pumpMessages (100); }
             for (int i = 0; i < 20; ++i)   // some sound for the pictures to show
             {
                 for (int k = 0; k < 40; ++k)
@@ -828,6 +830,16 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
                 if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
                     writeSnapshot (*editor, 1.0f, dir.getChildFile (kit == 1 ? "drums-metal.png" : "drums-electronic.png"));
             }
+        if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
+        {
+            std::vector<juce::Component*> parts { editor.get() };
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                for (auto* c : parts[i]->getChildren()) parts.push_back (c);
+                if (auto* t = dynamic_cast<juce::Button*> (parts[i])) if (t->getTitle() == "Help" && t->onClick) { t->onClick(); break; }
+            }
+            writeSnapshot (*editor, 1.0f, dir.getChildFile (juce::String (info.id) + "-help.png"));
+        }
         // The page of patterns, with one playing.
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
         {
@@ -835,7 +847,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
             for (size_t i = 0; i < parts.size(); ++i)
             {
                 for (auto* c : parts[i]->getChildren()) parts.push_back (c);
-                if (auto* t = dynamic_cast<juce::TextButton*> (parts[i])) if (t->getButtonText() == "Beats" || t->getButtonText() == "Riffs") library = t;
+                if (auto* t = dynamic_cast<juce::TextButton*> (parts[i])) if (t->getButtonText() == "Beats" || t->getButtonText() == "Riffs" || t->getButtonText() == "Journeys") library = t;
             }
             if (library != nullptr)
             {
@@ -884,9 +896,11 @@ int main (int argc, char* argv[])
     // --make-sounds=<sources>,<output>: the recorded sounds of the Aetheris Suite.
     if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-sounds"), ",", {}); folders.size() == 2)
         return MakeSounds::run (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
-    if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-folk-sounds"), ",", {}); folders.size() == 2)   // only the Celtic ones, into a folder that has the others
-        return MakeSounds::runFolk (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
+    if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-folk-sounds"), ",", {}); folders.size() >= 2)   // only the folk ones (or those whose name begins with a third word), into a folder that has the others
+        return MakeSounds::runFolk (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]), folders[2]);
 
+    if (auto folder = stringArg (args, "--demo-worlds"); folder.isNotEmpty())
+        return SuiteDemo::runWorlds (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     // --demo=<folder>: short pieces played by its instruments.
     if (auto folder = stringArg (args, "--demo"); folder.isNotEmpty())
         return SuiteDemo::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
@@ -1756,6 +1770,9 @@ int main (int argc, char* argv[])
                 shot (browser, "browser_search");
                 browser.setSearchText ("nothing like this");
                 shot (browser, "browser_none");
+                browser.setSearchText ({});
+                for (auto* c : browser.getChildren())
+                    if (auto* suite = dynamic_cast<BrowserUI::SuiteButton*> (c)) { suite->setToggleState (true, juce::dontSendNotification); browser.rebuild(); shot (browser, "browser_suite"); }
 
                 Aerion::PanelWindow window ("Mixer - Aerion DAW", nullptr, {});
                 window.setContentNonOwned (&mixer, false);

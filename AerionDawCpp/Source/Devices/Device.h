@@ -128,11 +128,16 @@ namespace Devices
         struct Info
         {
             const char* id;            // never changes: saved in projects
-            const char* name;
+            const char* name;          // may change
+            const char* kind;          // what it is, in plain words: "Drums". Never changes: the user's presets are in a folder of this name
             const char* category;      // "EQ", "Dynamics", ...
             const char* summary;
             bool instrument = false;
             bool sidechain  = false;
+
+            bool hasOwnName() const              { return juce::String (name) != kind; }
+            /** "Thunderhide (Drums)" or "EQ". */
+            juce::String fullName() const        { return hasOwnName() ? juce::String (name) + " (" + kind + ")" : juce::String (name); }
         };
 
         Device (const Info& i)

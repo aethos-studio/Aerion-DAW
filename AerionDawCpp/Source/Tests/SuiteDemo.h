@@ -1,5 +1,6 @@
 #pragma once
 #include "../Devices/Device.h"
+#include "../Devices/Soundscapes.h"
 #include <iostream>
 
 // AerionBench --demo=<folder>: short pieces played by the Aetheris Suite's
@@ -65,6 +66,24 @@ inline void render (const juce::File& dir, const juce::String& name, const char*
               << "  left " << juce::String (Devices::gainToDb (out.getRMSLevel (0, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
               << "  right " << juce::String (Devices::gainToDb (out.getRMSLevel (1, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
               << "  tone" << tone (out, (int) (beats * perBeat), rate) << std::endl;
+}
+
+/** Every world of Soundscapes over a chord progression, then its layers one by one. */
+inline int runWorlds (const juce::File& dir)
+{
+    dir.createDirectory();
+    std::vector<Note> chords; int bar = 0;
+    for (auto& c : { std::array { 50, 57, 65 }, std::array { 46, 53, 62 }, std::array { 53, 57, 60 }, std::array { 48, 55, 64 } }) { for (int k : c) chords.push_back ({ bar * 8.0, k, 0.8f, 7.9 }); ++bar; }
+    const auto device = Devices::create ("soundscape");
+    for (auto& p : device->getPresets()) render (dir, juce::String (p.name).toLowerCase().replaceCharacter (' ', '-'), "soundscape", p.name, 84, 40, chords);
+    for (int w = 0; w < Devices::Soundscapes::kWorlds; ++w)
+        for (int k = 0; k < Devices::Soundscapes::numLayers; ++k)
+        {
+            std::vector<std::pair<const char*, float>> values { { "world", (float) w }, { "int", 60.0f } };
+            for (int o = 0; o < Devices::Soundscapes::numLayers; ++o) if (o != k) values.push_back ({ Devices::Soundscapes::kLayerIds[o], 0.0f });
+            render (dir.getChildFile ("layers"), juce::String (w) + "-" + Devices::Soundscapes::kLayerIds[k], "soundscape", "Init", 84, 32, chords, values);
+        }
+    return 0;
 }
 
 inline int run (const juce::File& dir)

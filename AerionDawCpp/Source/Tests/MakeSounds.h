@@ -146,7 +146,7 @@ inline double pitchOf (const juce::AudioBuffer<float>& b, double low, double hig
     return where > 0 ? 44100 / where : 0;
 }
 
-inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index);   // MakeFolkSounds.h
+inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index, const juce::String& only = {});   // MakeFolkSounds.h
 
 inline int run (const juce::File& sources, const juce::File& out)
 {

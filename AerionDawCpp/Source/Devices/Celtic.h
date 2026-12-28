@@ -8,7 +8,7 @@ namespace Devices
 class Celtic final : public Device, private juce::Timer
 {
 public:
-    static Info describeDevice()   { return { "celtic", "Celtic", "Folk", "Harp, fiddle, whistles, pipes and frame drum, with drone and mist", true }; }
+    static Info describeDevice()   { return { "celtic", "Feywind", "Celtic", "Folk", "Harp, fiddle, whistles, pipes and frame drum, with drone and mist", true }; }
     enum Kind { harp, fiddle, whistle, lowWhistle, flute, pipes, dulcimer, zither, drum, numKinds };
 
     Celtic() : Device (describeDevice())
