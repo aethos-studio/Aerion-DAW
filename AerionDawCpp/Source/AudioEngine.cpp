@@ -4335,6 +4335,18 @@ void AudioEngineManager::saveProject (const juce::File& file, class ProjectData*
 {
     if (edit == nullptr) return;
 
+    auto root = createProjectXml (projectData);
+
+    // Append the EDIT block
+    if (auto editXml = edit->state.createXml())
+        root->addChildElement (editXml.release());
+
+    root->writeTo (file);
+}
+
+std::unique_ptr<juce::XmlElement> AudioEngineManager::createProjectXml (ProjectData* projectData)
+{
+
     // Plugins only write their current settings into the Edit on a flush.
     edit->flushState();
 
@@ -4408,11 +4420,7 @@ void AudioEngineManager::saveProject (const juce::File& file, class ProjectData*
         root->addChildElement(settings.release());
     }
 
-    // Append the EDIT block
-    if (auto editXml = edit->state.createXml())
-        root->addChildElement (editXml.release());
-
-    root->writeTo (file);
+    return root;
 }
 
 juce::File AudioEngineManager::getTemplatesFolder()
@@ -5912,9 +5920,37 @@ juce::File AudioEngineManager::getRecoveryFile() const
 
 void AudioEngineManager::autoSave (ProjectData* pd)
 {
-    auto f = getRecoveryFile();
-    f.getParentDirectory().createDirectory();
-    saveProject(f, pd);
+    if (edit == nullptr || autoSaver.getNumJobs() > 0)   // the one before is still being written
+        return;
+
+    // Only the copy is made here. Turning it into text and writing it takes far
+    // longer, and has a thread of its own.
+    std::shared_ptr<juce::XmlElement> root = createProjectXml (pd);
+    autoSaver.addJob ([this, root, state = edit->state.createCopy(), file = getRecoveryFile()]
+    {
+        if (auto editXml = state.createXml())
+            root->addChildElement (editXml.release());
+
+        const auto text = root->toString();
+        const auto hash = text.hashCode64();
+        if (hash == autoSavedHash && file.existsAsFile())
+            return;
+
+        // Through a file beside it, so the last good copy survives a crash while writing.
+        file.getParentDirectory().createDirectory();
+        if (file.replaceWithText (text))
+            autoSavedHash = hash;
+        else
+            juce::Logger::writeToLog ("Auto-save: could not write " + file.getFullPathName());
+    });
+}
+
+bool AudioEngineManager::finishAutoSave (int waitMs)
+{
+    const auto until = juce::Time::getMillisecondCounter() + (juce::uint32) waitMs;
+    while (autoSaver.getNumJobs() > 0 && juce::Time::getMillisecondCounter() < until)
+        juce::Thread::sleep (2);
+    return autoSaver.getNumJobs() == 0;
 }
 
 int AudioEngineManager::getAutoSaveIntervalMins() const

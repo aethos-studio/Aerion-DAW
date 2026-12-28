@@ -862,6 +862,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
 #include "MakeSounds.h"
 #include "SuiteDemo.h"
 #include "MemoryCheck.h"
+#include "LargeProjectCheck.h"
 
 int main (int argc, char* argv[])
 {
@@ -895,6 +896,10 @@ int main (int argc, char* argv[])
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
     // --manual=<file> also writes their chapter into the user manual.
     // --own-presets: the user's presets for Aerion's plugins, as the plugins read them.
+    for (auto& a : args)
+        if (a == "--large" || a.startsWith ("--large="))
+            return LargeProjectCheck::run (a.fromFirstOccurrenceOf ("=", false, false));
+
     if (args.contains ("--own-presets"))
     {
         for (auto& info : Devices::all())

@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "UI/StartupMark.h"
 #include "UndoStep.h"
 #include "Actions/Macros.h"
 #include "Audio/Scales.h"
@@ -367,7 +368,11 @@ public:
     // Auto-save & Crash Recovery
     bool hasCrashRecovery() const;
     juce::File getRecoveryFile() const;
+    /** Keeps a copy of the project for after a crash. Writes in the background,
+        and only when something is different from the copy before. */
     void autoSave (class ProjectData* pd);
+    /** Waits for a copy that is being written. False if it takes longer. */
+    bool finishAutoSave (int waitMs);
     int getAutoSaveIntervalMins() const;
     void setAutoSaveIntervalMins (int mins);
 
@@ -870,6 +875,7 @@ private:
     static std::unique_ptr<tracktion::EngineBehaviour> makeEngineBehaviour();
 
     tracktion::Engine engine { profileName (ProjectInfo::projectName), makeUIBehaviour (*this), makeEngineBehaviour() };
+    Aerion::StartupMark markTracktion { "Tracktion Engine" };
     tracktion::SelectionManager selectionManager { engine };
     juce::ListenerList<PluginWindowListener> pluginWindowListeners;
     PluginFaultMonitor* pluginFaults = nullptr; // owned by the engine's behaviour
@@ -1023,6 +1029,11 @@ private:
     bool audioDevicesConnected = false;
 
     void setupInitialEdit();
+    /** A project file without its Edit. */
+    std::unique_ptr<juce::XmlElement> createProjectXml (class ProjectData*);
+
+    juce::int64 autoSavedHash = 0;      // only the auto-save's thread uses it
+    juce::ThreadPool autoSaver { 1 };   // last, so it ends before what it writes to
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (AudioEngineManager)
 };

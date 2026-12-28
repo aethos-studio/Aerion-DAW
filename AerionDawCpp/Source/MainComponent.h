@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "UI/StartupMark.h"
 #include "ProjectData.h"
 #include "Workspace/Profile.h"
 #include "AudioEngine.h"
@@ -168,7 +169,9 @@ private:
     void detachFromObservedEditState();
     void syncInspectorToTrack (tracktion::Track* track);
 
+    Aerion::StartupMark markStart  { "opening the window" };
     AudioEngineManager audioEngine;
+    Aerion::StartupMark markEngine { "the audio engine" };
     GoogleDriveClient driveClient;
     // Declared before the service so they outlive its jobs.
     Aerion::AI::AnalysisCache analysisCache;   // tempo / key results per audio file
@@ -179,6 +182,7 @@ private:
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     Aerion::AI::ModelRegistry localModels;  // installed with Aerion (Audio > Local AI Models...)
     ProjectData projectData;
+    Aerion::StartupMark markLocalAI { "Local AI" };
 
     Aerion::ActionRegistry actions;
     CommandPalette commandPalette { actions, audioEngine.getKeymap() };
@@ -187,12 +191,14 @@ private:
     DAWToolbar toolbar;
     Inspector  inspector { audioEngine, projectData };
     Browser    browser   { audioEngine };
+    Aerion::StartupMark markBrowser { "the menus, Inspector and Browser" };
 
     // The assistant: a tab of the Browser, or a window of its own. Offered only
     // with Refract installed.
     class AssistantWindow;
     Aerion::Assistant::Session assistant { audioEngine, audioEngine.getUserSettings() };
     AssistantPanel assistantPanel { assistant };
+    Aerion::StartupMark markAssistant { "Refract" };
     std::unique_ptr<AssistantWindow> assistantWindow;
     void showAssistant();
     void detachAssistant();
@@ -202,6 +208,7 @@ private:
     Mixer      mixer     { audioEngine, projectData };
     Transport  transport { audioEngine, projectData };
     TimelinePlayheadOverlay playheadOverlay { timeline, audioEngine };
+    Aerion::StartupMark markPanels { "the Timeline, Mixer and Transport" };
 
     Aerion::Workspace::Host workspace { *this };
     bool isPanelShown (Panel p) const   { return workspace.isShown (p); }   // in the main window
@@ -363,6 +370,7 @@ private:
     bool pendingQuitAfterSave = false;
 
     int autoSaveElapsedMs = 0;
+    bool autoSaveNeeded = true;   // once more after saving or opening, then only while there are unsaved changes
     int autoSaveIntervalMs = 5 * 60 * 1000;  // 5 min default
 
     std::vector<WorkspaceLayout> customLayouts;

@@ -10,6 +10,7 @@ namespace te = tracktion;
 MainComponent::MainComponent()
 {
     const auto ctorStartMs = juce::Time::getMillisecondCounterHiRes();
+    Aerion::StartupMark markRest { "the other members" };
 
     juce::LookAndFeel::setDefaultLookAndFeel (&metalLookAndFeel);
     tooltipWindow = std::make_unique<AerionTooltipWindow> (this, 500);
@@ -2618,8 +2619,12 @@ void MainComponent::timerCallback()
         if (autoSaveElapsedMs >= autoSaveIntervalMs)
         {
             autoSaveElapsedMs = 0;
-            if (! audioEngine.isRecording())
-                audioEngine.autoSave(&projectData);
+            const bool unsaved = projectHasUnsavedChanges();
+            if ((unsaved || autoSaveNeeded) && ! audioEngine.isRecording())
+            {
+                autoSaveNeeded = unsaved;
+                audioEngine.autoSave (&projectData);
+            }
         }
     }
 }
@@ -3303,6 +3308,7 @@ bool MainComponent::projectHasUnsavedChanges() const
 void MainComponent::markProjectClean()
 {
     hasUnsavedChanges = false;
+    autoSaveNeeded = true;
     audioEngine.markEditSaved();
 }
 

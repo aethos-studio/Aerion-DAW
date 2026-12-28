@@ -689,6 +689,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/ScaleTests.cpp
         Source/Tests/PitchTests.cpp
+        Source/Tests/AutoSaveTests.cpp
         Source/Tests/MacroTests.cpp
         Source/Tests/MetronomeBusTests.cpp
         Source/Tests/ProcessExitTests.cpp

@@ -3,14 +3,18 @@
 #include "UI/ThemeTypefaces.h"
 
 // Splash screen: logo emerges from a misty fog like a spectre from darkness.
-// Phase 1 (0-90f  / 1.5s): fog materialises from black
-// Phase 2 (40-120f/ 2.0s): logo rises out of the fog
-// Phase 3 (110-165f/2.8s): "AERION" and subtitle fade in
-// Phase 4 (165f+        ): hold until setReady(), then fade to black
+// The intro runs through 180 steps in kIntroMs, by the clock, so a slow computer
+// shows fewer pictures instead of taking longer:
+// Phase 1 (0-90)   : fog materialises from black
+// Phase 2 (40-120) : logo rises out of the fog
+// Phase 3 (110-180): "AERION" and subtitle fade in
+// Then it holds until setReady(), and fades away.
 
 class SplashWindow : public juce::Component, private juce::Timer
 {
 public:
+    static constexpr int kIntroMs = 900;
+
     // onFinished is called on the message thread once the splash has fully faded.
     SplashWindow (std::function<void()> onFinishedCallback)
         : onFinished (onFinishedCallback)
@@ -202,21 +206,19 @@ public:
 private:
     void timerCallback() override
     {
-        elapsedFrames++;
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (startedAt == 0.0)
+            startedAt = now;
+        const double shownFor = now - startedAt;
+        elapsedFrames = (float) (shownFor < kIntroMs ? 180.0 * shownFor / kIntroMs : 180.0 + (shownFor - kIntroMs) * 0.06);
         repaint();
 
-        // Require the intro to have reached at least past the subtitle reveal
-        // (frame 180) so the user always sees the full animation, even on fast hardware.
-        const int minFrames    = 180;
-        const int fadeDuration = 18;
-
-        if (isReady && elapsedFrames >= minFrames)
+        if (isReady && shownFor >= kIntroMs)
         {
-            if (fadeBeginFrame == 0)
-                fadeBeginFrame = elapsedFrames;
+            if (fadeStartedAt == 0.0)
+                fadeStartedAt = now;
 
-            const float progress = juce::jmin (1.0f,
-                (float) (elapsedFrames - fadeBeginFrame) / fadeDuration);
+            const float progress = juce::jmin (1.0f, (float) ((now - fadeStartedAt) / 200.0));
             setAlpha (1.0f - progress);
 
             if (progress >= 1.0f)
@@ -236,8 +238,8 @@ private:
     std::function<void()> onFinished;
     juce::CriticalSection statusLock;
     juce::String currentStatus;
-    int  elapsedFrames  = 0;
-    int  fadeBeginFrame = 0;
+    float  elapsedFrames = 0.0f;   // steps of the animation, 60 a second after the intro
+    double startedAt = 0.0, fadeStartedAt = 0.0;
     bool isReady        = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SplashWindow)

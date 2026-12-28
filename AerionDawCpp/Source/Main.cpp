@@ -70,32 +70,15 @@ public:
 
         splashWindow->setStatus ("Starting up...");
 
-        // IMPORTANT:
-        // Creating the main window (and therefore MainComponent / Tracktion Engine) can
-        // briefly block the message thread. If that happens before the splash intro has
-        // revealed the logo and text, the animation visibly freezes or skips frames.
-        // Keep construction behind the full intro, then hold/fade once the DAW is ready.
-        constexpr int kSplashIntroMs = 3000; // matches SplashWindow's 180-frame intro at 60 Hz
-
-        juce::Timer::callAfterDelay (350, [this]
+        // Building the main window blocks the message thread for about half a second,
+        // which would freeze the animation: it waits for the short intro to end.
+        juce::Timer::callAfterDelay (SplashWindow::kIntroMs / 2, [this]
         {
             if (splashWindow != nullptr)
                 splashWindow->setStatus ("Loading audio engine...");
         });
 
-        juce::Timer::callAfterDelay (1150, [this]
-        {
-            if (splashWindow != nullptr)
-                splashWindow->setStatus ("Preparing UI...");
-        });
-
-        juce::Timer::callAfterDelay (2050, [this]
-        {
-            if (splashWindow != nullptr)
-                splashWindow->setStatus ("Initialising modules...");
-        });
-
-        juce::Timer::callAfterDelay (kSplashIntroMs, [this]
+        juce::Timer::callAfterDelay (SplashWindow::kIntroMs, [this]
         {
             const auto constructStart = juce::Time::getMillisecondCounterHiRes();
             mainWindow = std::make_unique<MainWindow> (getApplicationName());
