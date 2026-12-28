@@ -1869,6 +1869,7 @@ public:
     {
         AERION_PROFILE_SCOPE ("Timeline::paint");
 
+        trimWaveformCache();
         trackButtonCache.clear();  // Clear button bounds cache before repainting
         currentTooltip.isValid = false;
 
@@ -3188,6 +3189,7 @@ public:
                                 samplesNow = audioEngine.getThumbnailForClip (*wave, *this).getNumSamplesFinished();
 
                             auto& entry = waveformCache[wave->itemID.getRawID()];
+                            entry.lastPaint = paintCount;
                             const auto source = recThumb != nullptr ? 0 : wave->state[tracktion::IDs::source].toString().hashCode64();
                             const bool softwareCtx = isSoftwareContext (g);
                             const float scale = physicalScaleOf (g);
@@ -6751,6 +6753,7 @@ private:
     struct WaveformCacheEntry {
         juce::int64 source = 0;   // pitch edits give a clip another file of the same length
         std::map<int, juce::Image> tiles;      // tile index -> image
+        juce::int64   lastPaint     = 0;
         juce::Colour  colour;                  // the track's, baked into the tiles
         double        pxPerSec      = 0.0;
         double        offset        = 0.0;     // clip offset into the source, seconds
@@ -6766,6 +6769,40 @@ private:
         tracktion::HashCode warpHash = 0;      // non-zero when warped, tracks marker positions
     };
     std::map<uint64_t, WaveformCacheEntry> waveformCache;
+    juce::int64 paintCount = 0;
+
+    /** Thousands of clips scrolled past would keep hundreds of MB of pictures,
+        and deleted clips theirs: past a limit, those not drawn for longest go. */
+    void trimWaveformCache()
+    {
+        constexpr juce::int64 most = 96 << 20, enough = 64 << 20;
+        if (++paintCount % 32 != 0)
+            return;
+
+        juce::int64 total = 0;
+        std::vector<std::pair<juce::int64, uint64_t>> byAge;
+        std::map<uint64_t, juce::int64> sizes;
+        for (const auto& [id, entry] : waveformCache)
+        {
+            juce::int64 bytes = 0;
+            for (const auto& [index, image] : entry.tiles)
+                bytes += (juce::int64) image.getWidth() * image.getHeight() * 4;
+            total += bytes;
+            sizes[id] = bytes;
+            byAge.push_back ({ entry.lastPaint, id });
+        }
+        if (total <= most)
+            return;
+
+        std::sort (byAge.begin(), byAge.end());
+        for (const auto& [age, id] : byAge)
+        {
+            if (total <= enough || age >= paintCount - 32)
+                break;
+            total -= sizes[id];
+            waveformCache.erase (id);
+        }
+    }
     // The bar and beat lines of the repaint that is running: x and how strong.
     std::vector<std::pair<int, float>> gridLines;
     void drawGridLines (juce::Graphics& g, int top, int height, float strength) const

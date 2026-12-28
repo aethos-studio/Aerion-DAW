@@ -173,7 +173,29 @@ namespace LargeProjectCheck
         say ("close", timed ([&] { engine.createNewProject(); data.syncWithEngine (engine.getEdit()); timeline.repaint(); paint (timeline); }));
         pumpMessages (500);
         sayMemory ("closed");
+
+        // Opened and closed many times, with its waveforms shown: memory must level off.
+        // It rises in steps for the first 30 or so, then stays (watched for 160).
+        const int rounds = numbers.size() > 3 ? numbers[3].getIntValue() : 50;
+        double early = 0;
+        for (int i = 1; i <= rounds; ++i)
+        {
+            engine.loadProject (project, &data);
+            data.syncWithEngine (engine.getEdit());
+            timeline.repaint();
+            paint (timeline);
+            engine.createNewProject();
+            data.syncWithEngine (engine.getEdit());
+            timeline.repaint();
+            paint (timeline);
+            pumpMessages (20);
+            if (i == rounds * 3 / 5) early = MemoryCheck::megabytes();
+            if (i % 10 == 0) sayMemory ("opened and closed " + juce::String (i) + " times");
+        }
+        const double grown = MemoryCheck::megabytes() - early;
+        const bool level = grown < 20.0;
+        std::cout << "  grown after the first " << rounds * 3 / 5 << " times: " << juce::String (grown, 1) << " MB: " << (level ? "ok" : "FAILED") << std::endl;
         folder.deleteRecursively();
-        return 0;
+        return level ? 0 : 2;
     }
 }
