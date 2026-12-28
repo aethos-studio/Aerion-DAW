@@ -32,6 +32,23 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 - **MIDI file import** (`.mid`): drag in or import, one track per part
 - **Automation** of volume, pan, sends and any plugin parameter, in several lanes per track, drawn or recorded (Read / Touch / Latch / Write), following clips when they are moved, copied, cut, pasted or duplicated
 
+### Compose
+- **Chord Track**: write, copy and transpose chords on their own lane, hear them, and turn them into MIDI with one command
+- **Keys and scales** that can change along the song; the Piano Roll highlights the scale, hides other rows or snaps notes to it
+- **Pitch Editor**: move, tune and stretch the single notes of a voice or instrument, or correct a selection to the key. The recording itself is never changed
+
+### Aetheris Suite
+Twenty instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
+- **Thunderhide** (drums), **Grimroot** (bass) and **Feywind** (Celtic instruments), played from public-domain recordings
+- **Veilwalker**: hold a chord and hear a cinematic landscape; **Nightspire** (synth) and **Shardkeeper** (sampler)
+- **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
+- **Everdeep** (very long, swelling reverb), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
+- **Beats & Riffs**: ready-made MIDI patterns by style, to drag onto a track
+
+### Make it yours
+- **Workspaces**: dock, tab, resize and detach every panel; themes (dark, light, high contrast) and a theme editor; presets for users of other DAWs
+- **Command Palette** for every command, and **macros** that run several as one undo step
+
 ### Analyse (Refract)
 
 - **Detect Tempo** and **Detect Key** on audio and MIDI clips, with one-click Set for the project; a tempo suggestion for imported loops
