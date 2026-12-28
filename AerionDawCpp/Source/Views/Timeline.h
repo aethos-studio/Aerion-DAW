@@ -8,6 +8,7 @@
 #include "TargetCommands.h"
 #include "PluginManagerWindow.h"
 #include "PianoRoll.h"
+#include "ChordLane.h"
 #include "../AutomationLanes.h"
 #include "../Audio/ClipGainEnvelope.h"
 #include <set>
@@ -181,6 +182,8 @@ public:
             selectedClipState.removeListener (this);
 
         const bool changed = clip != selectedClip;
+        if (clip != nullptr)
+            chords.clearSelection();
         selectedClip = clip;
         if (changed && onClipSelected)
             onClipSelected (clip);
@@ -488,7 +491,7 @@ public:
         {
             lastMouseX = e.x;
 
-            auto newHover = getChordEdgeAt (e.getPosition()) != nullptr ? DragMode::chordEdge : getLoopPartAt (e.getPosition());
+            auto newHover = chords.isEdgeAt (e.getPosition()) ? DragMode::chordEdge : getLoopPartAt (e.getPosition());
             if (e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom() && e.x < getWidth() - kVScrollW)
             {
                 if (auto* clip = getClipAt (e.getPosition()))
@@ -539,17 +542,6 @@ public:
 
     void commitRulerValueEdit()
     {
-        if (rulerValueEditor.isVisible() && editingChord.isValid())
-        {
-            auto* chord = audioEngine.findChord (std::exchange (editingChord, tracktion::EditItemID()));
-            const auto name = rulerValueEditor.getText();
-            cancelRulerValueEdit();
-            if (chord != nullptr)
-                audioEngine.renameChord (*chord, name);
-            repaint();
-            return;
-        }
-
         if (! rulerValueEditor.isVisible())
             return;
 
@@ -578,7 +570,6 @@ public:
     void cancelRulerValueEdit()
     {
         rulerValueEditor.setVisible (false);
-        editingChord = {};
         editingTempoIndex = -1;
         editingTimeSigIndex = -1;
     }
@@ -615,7 +606,7 @@ public:
         rulerValueEditor.selectAll();
     }
 
-    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge };
+    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge, chordLane };
     DragMode dragMode = DragMode::none;
     DragMode hoverDragMode = DragMode::none;
     double loopGrabOffset = 0.0;    // from the loop range's start to the mouse, in seconds
@@ -641,7 +632,7 @@ public:
     }
     tracktion::MarkerClip* draggingMarker = nullptr;
     bool chordLaneShown = false;                      // see syncChordLane
-    tracktion::EditItemID draggingChord, editingChord;
+    juce::String chordLaneMode { "auto" };
     double dragOffset = 0;
     double dragStartVal = 0;
     tracktion::TimeRange clipMoveStartRange;          // a clip move's start: automation follows it
@@ -967,6 +958,8 @@ public:
 
     juce::String getTooltip() override
     {
+        if (const auto text = chords.getTooltip (getMouseXYRelative()); text.isNotEmpty())
+            return text;
         if (getLoopPartAt (getMouseXYRelative()) == DragMode::none)
             return {};
         return juce::String ("Loop range (") + (audioEngine.isLooping() ? "on" : "off")
@@ -981,108 +974,35 @@ public:
                  chordLaneShown ? kChordLaneH : 0 };
     }
 
-    /** Shows the lane once the song has a chord, and hides it with the last one. */
+    /** "auto": while the song has chords. "on" and "off": as the user chose in the View menu. */
+    void setChordLaneMode (const juce::String& mode)
+    {
+        chordLaneMode = mode;
+        syncChordLane();
+    }
+
+    bool isChordLaneShown() const noexcept   { return chordLaneShown; }
+
     void syncChordLane()
     {
-        const bool wanted = ! audioEngine.getChords().empty();
+        const bool wanted = chordLaneMode == "on" || (chordLaneMode != "off" && ! audioEngine.getChords().empty());
         if (wanted == chordLaneShown)
             return;
         chordLaneShown = wanted;
+        if (! wanted)
+            chords.clearSelection();
+        chords.area = chordLaneArea();
         resized();
         repaint();
     }
 
-    /** A chord's block, up to the next chord. */
-    juce::Rectangle<float> chordBounds (const std::vector<tracktion::MarkerClip*>& chords, size_t i) const
+    /** The first selected MIDI track. */
+    tracktion::AudioTrack* getSelectedMidiTrack() const
     {
-        const float x0 = timeToX (chords[i]->getPosition().getStart().inSeconds());
-        float x1 = timeToX (chords[i]->getPosition().getEnd().inSeconds());
-        if (i + 1 < chords.size())
-            x1 = juce::jmin (x1, timeToX (chords[i + 1]->getPosition().getStart().inSeconds()));
-        const auto area = chordLaneArea().toFloat();
-        return { x0, area.getY() + 2.0f, juce::jmax (1.0f, x1 - x0), area.getHeight() - 5.0f };
-    }
-
-    tracktion::MarkerClip* getChordAt (juce::Point<int> p) const
-    {
-        if (! chordLaneArea().contains (p))
-            return nullptr;
-        const auto chords = audioEngine.getChords();
-        for (size_t i = 0; i < chords.size(); ++i)
-            if (const auto b = chordBounds (chords, i); (float) p.x >= b.getX() && (float) p.x < b.getRight())
-                return chords[i];
+        for (auto* t : getSelectedTracks())
+            if (auto* at = dynamic_cast<tracktion::AudioTrack*> (t); at != nullptr && (bool) at->state.getProperty (IDs::isMidiTrack, false))
+                return at;
         return nullptr;
-    }
-
-    /** The chord whose left edge is under `p`, for dragging the change. */
-    tracktion::MarkerClip* getChordEdgeAt (juce::Point<int> p) const
-    {
-        if (! chordLaneArea().contains (p))
-            return nullptr;
-        const auto chords = audioEngine.getChords();
-        for (size_t i = 0; i < chords.size(); ++i)
-        {
-            const auto b = chordBounds (chords, i);
-            if ((float) p.x >= b.getX() - 4.0f && (float) p.x <= b.getX() + juce::jmin (4.0f, b.getWidth() * 0.4f))
-                return chords[i];
-        }
-        return nullptr;
-    }
-
-    /** The same root has the same colour throughout the song. */
-    static juce::Colour chordColour (const juce::String& name)
-    {
-        static constexpr int fromA[] = { 9, 11, 0, 2, 4, 5, 7 };
-        const auto letter = juce::CharacterFunctions::toUpperCase (name[0]);
-        if (letter < 'A' || letter > 'G')
-            return Theme::textMuted;
-        int root = fromA[(int) (letter - 'A')];
-        if (name[1] == '#')  root += 1;
-        if (name[1] == 'b')  root += 11;
-        return Theme::trackPalette[root % 12].colour;
-    }
-
-    void drawChordLane (juce::Graphics& g)
-    {
-        const auto area = chordLaneArea();
-        if (area.isEmpty() || ! g.clipRegionIntersects (area.withLeft (0)))
-            return;
-
-        g.setColour (Theme::textMuted);
-        g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-        g.drawText ("CHORDS", area.withX (0).withWidth (kHeaderWidth - 12), juce::Justification::centredRight, false);
-
-        juce::Graphics::ScopedSaveState clip (g);
-        g.reduceClipRegion (area);
-        g.setColour (Theme::bgBase.withAlpha (0.6f));
-        g.fillRect (area);
-
-        const auto font = Theme::uiSize (10.0f).withStyle (juce::Font::bold);
-        g.setFont (font);
-        const auto chords = audioEngine.getChords();
-        for (size_t i = 0; i < chords.size(); ++i)
-        {
-            const auto b = chordBounds (chords, i);
-            if (b.getRight() < (float) area.getX())   continue;
-            if (b.getX() > (float) area.getRight())   break;
-
-            const auto name = chords[i]->getName();
-            const auto colour = chordColour (name);
-            const auto block = b.withTrimmedRight (b.getWidth() > 4.0f ? 1.0f : 0.0f);
-            const float corner = juce::jmin (3.0f, block.getWidth() * 0.5f);
-            g.setColour (Theme::bgBase.interpolatedWith (colour, 0.45f));
-            g.fillRoundedRectangle (block, corner);
-            g.setColour (colour);
-            g.fillRect (block.withWidth (juce::jmin (2.0f, block.getWidth())));
-
-            // The name stays readable while the chord's start is scrolled off.
-            const auto text = block.withLeft (juce::jmax (block.getX(), (float) area.getX())).reduced (6.0f, 0.0f);
-            if (font.getStringWidthFloat (name) <= text.getWidth())
-            {
-                g.setColour (Theme::textMain);
-                g.drawText (name, text, juce::Justification::centredLeft, false);
-            }
-        }
     }
 
     double snapTime (double t) const
@@ -1092,69 +1012,6 @@ public:
         auto& ts = audioEngine.getEdit().tempoSequence;
         const double beat = ts.toBeats (tracktion::TimePosition::fromSeconds (t)).inBeats();
         return ts.toTime (tracktion::BeatPosition::fromBeats (std::round (beat / snapInterval) * snapInterval)).inSeconds();
-    }
-
-    void beginChordEdit (tracktion::MarkerClip& chord)
-    {
-        const auto chords = audioEngine.getChords();
-        const auto it = std::find (chords.begin(), chords.end(), &chord);
-        if (it == chords.end())
-            return;
-
-        trackNameEditor.setVisible (false);
-        cancelRulerValueEdit();
-        editingChord = chord.itemID;
-        const auto b = chordBounds (chords, (size_t) std::distance (chords.begin(), it)).getSmallestIntegerContainer();
-        const int x = juce::jmax (kHeaderWidth, b.getX());
-        rulerValueEditor.setInputRestrictions (24);
-        rulerValueEditor.setText (chord.getName(), false);
-        rulerValueEditor.setBounds (x, b.getY() - 1, juce::jlimit (64, 120, b.getRight() - x), b.getHeight() + 2);
-        rulerValueEditor.setVisible (true);
-        rulerValueEditor.grabKeyboardFocus();
-        rulerValueEditor.selectAll();
-    }
-
-    /** Double-click in the lane: rename the chord there, or add one for a bar. */
-    void editOrAddChordAt (juce::Point<int> p)
-    {
-        auto* chord = getChordAt (p);
-        if (chord == nullptr)
-        {
-            auto& ts = audioEngine.getEdit().tempoSequence;
-            const double start = snapTime (juce::jmax (0.0, xToTime ((float) p.x)));
-            const auto beat = ts.toBeats (tracktion::TimePosition::fromSeconds (start));
-            const int beatsPerBar = juce::jmax (1, (int) ts.getTimeSigAt (tracktion::TimePosition::fromSeconds (start)).numerator);
-            chord = audioEngine.addChord (start, ts.toTime (beat + tracktion::BeatDuration::fromBeats (beatsPerBar)).inSeconds(), "C");
-        }
-        if (chord != nullptr)
-            beginChordEdit (*chord);
-        repaint();
-    }
-
-    void showChordMenu (tracktion::MarkerClip* chord)
-    {
-        juce::PopupMenu menu;
-        if (chord != nullptr)
-        {
-            menu.addSectionHeader (chord->getName());
-            menu.addItem (1, "Rename...");
-            menu.addItem (2, "Delete Chord");
-            menu.addSeparator();
-        }
-        menu.addItem (3, "Clear All Chords");
-        const auto id = chord != nullptr ? chord->itemID : tracktion::EditItemID();
-        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
-            [safe = juce::Component::SafePointer<Timeline> (this), id] (int result)
-            {
-                if (safe == nullptr || result == 0)
-                    return;
-                auto* target = safe->audioEngine.findChord (id);
-                if (result == 1 && target != nullptr)   safe->beginChordEdit (*target);
-                if (result == 2 && target != nullptr)   safe->audioEngine.deleteChord (*target);
-                if (result == 3)                        safe->audioEngine.clearChords();
-                safe->syncChordLane();
-                safe->repaint();
-            });
     }
 
     juce::Rectangle<int> beatRulerArea() const
@@ -2112,7 +1969,8 @@ public:
 
         drawTimeSigLane (g);
         drawTempoLane (g);
-        drawChordLane (g);
+        chords.area = chordLaneArea();
+        chords.paint (g);
         drawLoopBar (g);
         AERION_PROFILE_SECTION_END (rulerZone);
 
@@ -4448,23 +4306,10 @@ public:
         if (e.y < rulerH()) {
             if (chordLaneArea().contains (e.getPosition()))
             {
-                if (e.mods.isPopupMenu())
-                {
-                    showChordMenu (getChordAt (e.getPosition()));
-                }
-                else if (auto* edge = getChordEdgeAt (e.getPosition()))
-                {
-                    audioEngine.getEdit().getUndoManager().beginNewTransaction ("Move Chord");
-                    draggingChord = edge->itemID;
-                    dragMode = DragMode::chordEdge;
-                }
-                else
-                {
-                    auto* chord = getChordAt (e.getPosition());
-                    audioEngine.setTransportPosition (chord != nullptr ? chord->getPosition().getStart().inSeconds()
-                                                                       : juce::jmax (0.0, xToTime ((float) e.x)));
-                    repaint();
-                }
+                trackNameEditor.setVisible (false);
+                cancelRulerValueEdit();
+                chords.mouseDown (e);
+                dragMode = DragMode::chordLane;
                 return;
             }
 
@@ -5692,11 +5537,9 @@ public:
             return;
         }
 
-        if (dragMode == DragMode::chordEdge)
+        if (dragMode == DragMode::chordLane)
         {
-            if (auto* chord = audioEngine.findChord (draggingChord))
-                audioEngine.setChordStart (*chord, snapTime (juce::jmax (0.0, xToTime ((float) e.x))));
-            repaint();
+            chords.mouseDrag (e);
             return;
         }
 
@@ -5996,6 +5839,13 @@ public:
 
         toolGesture = false;
 
+        if (dragMode == DragMode::chordLane)
+        {
+            dragMode = DragMode::none;
+            chords.mouseUp (e);
+            return;
+        }
+
         if (automationGestureActive)
         {
             automationGestureActive = false;
@@ -6161,7 +6011,7 @@ public:
 
             if (chordLaneArea().contains (e.getPosition()))
             {
-                editOrAddChordAt (e.getPosition());
+                chords.mouseDoubleClick (e);
                 return;
             }
 
@@ -6551,6 +6401,11 @@ private:
     int  pluginDragTargetRow = -1;
 
     AudioEngineManager& audioEngine;
+public:
+    ChordLane chords { audioEngine, { this, [this] (double t) { return timeToX (t); }, [this] (float x) { return xToTime (x); },
+                                      [this] (double t) { return snapTime (t); }, [this] { return getSelectedMidiTrack(); },
+                                      [this] { if (hasSelectedClips()) clearSelectedClip(); } } };
+private:
     ProjectData& projectData;
     int lastMouseX = -1;
     juce::StringArray selectedIds;

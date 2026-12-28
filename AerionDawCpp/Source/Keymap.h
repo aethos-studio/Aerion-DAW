@@ -110,6 +110,9 @@ struct AerionActionCatalog
         add ("clip.detectChords",      "Clip",       "Detect Chords",        "");
         add ("clip.convertToMidi",     "Clip",       "Convert to MIDI",      "");
         add ("clip.separateStems",     "Clip",       "Separate Stems",       "");
+        add ("chord.toMidi",           "Clip",       "Chords to MIDI",       "");
+        add ("chord.transposeUp",      "Clip",       "Transpose Chords Up",  "");
+        add ("chord.transposeDown",    "Clip",       "Transpose Chords Down", "");
         add ("clip.normalise",         "Clip",       "Normalise Clip",       "");
         add ("clip.reverse",           "Clip",       "Reverse Clip",         "");
         add ("clip.mute",              "Clip",       "Mute Clip",            "");
@@ -151,6 +154,7 @@ struct AerionActionCatalog
         add ("view.pluginOverview",    "View",       "Plugin Overview",      "");
         add ("view.refract",           "View",       "Refract",              "");
         add ("view.timecodeRuler",     "View",       "Timecode in the Ruler On / Off", "");
+        add ("view.chordLane",         "View",       "Show / Hide Chord Lane", "");
         add ("view.saveWorkspace",     "View",       "Save Current Layout",  "");
         add ("view.resetWorkspace",    "View",       "Reset Workspace",      "");
         add ("view.editTheme",         "View",       "Edit Theme",           "");

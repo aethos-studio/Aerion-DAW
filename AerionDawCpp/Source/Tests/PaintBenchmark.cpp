@@ -1871,6 +1871,19 @@ int main (int argc, char* argv[])
             timeline.syncChordLane();
             for (float scale : { 1.0f, 1.25f })
                 writeSnapshot (timeline, scale, dir.getChildFile (scale > 1.0f ? "timeline_chords_125.png" : "timeline_chords_100.png"));
+            // Two chords selected, and a name that is not a chord.
+            audioEngine.renameChord (*audioEngine.getChords()[1], "Fmaj7/A");
+            audioEngine.renameChord (*audioEngine.getChords()[2], "riff");
+            timeline.chords.selectAll();
+            writeSnapshot (timeline, 1.25f, dir.getChildFile ("timeline_chords_selected_125.png"));
+            timeline.chords.clearSelection();
+            for (int i = 0; i < 2; ++i)
+                audioEngine.getUndoManager().undo();
+            {
+                ChordPicker picker ("F#m7b5/E", { 9, true });
+                for (float scale : { 1.0f, 1.25f })
+                    writeSnapshot (picker, scale, dir.getChildFile (scale > 1.0f ? "chord_picker_125.png" : "chord_picker_100.png"));
+            }
             const double oldStart = timeline.getStartTime(), oldEnd = timeline.getStartTime() + 16.0;
             timeline.zoomToTimeRange (0.0, 180.0);   // the whole song in view
             writeSnapshot (timeline, 1.0f, dir.getChildFile ("timeline_chords_song_100.png"));

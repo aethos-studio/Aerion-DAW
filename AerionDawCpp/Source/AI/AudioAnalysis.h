@@ -161,6 +161,19 @@ namespace Aerion::AI::Analysis
     juce::String chordName (int root, ChordQuality quality, int bass = -1);
     juce::String chordName (const ChordSegment&);
 
+    /** The reverse of chordName, with the usual other spellings: "CM7",
+        "C-7", "Bbmin7", "F#ø", "Eb+", "Gsus", "A#o7", "D7(b9)/F#". Only root,
+        quality and bass are set; root -1 is "N.C.". Empty if it is no chord. */
+    std::optional<ChordSegment> parseChord (const juce::String& name);
+
+    /** MIDI notes to play the chord with: the bass around octave 2, the rest
+        close together around middle C, extensions on top. */
+    std::vector<int> chordNotes (const ChordSegment&);
+
+    /** The seven triads or sevenths of a key, from its first degree up. A
+        minor key's fifth degree has the major third players use there. */
+    std::vector<ChordSegment> chordsOfKey (int root, bool minor, bool sevenths);
+
     struct TempoResult
     {
         double bpm  = 0.0;     // 0 = no tempo found

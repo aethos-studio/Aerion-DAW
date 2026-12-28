@@ -901,6 +901,29 @@ private:
         }), false);
     }
 
+    /** After a change such as C major to D major. Not from major to minor,
+        where moving every chord by the same step would be wrong. */
+    void offerToTransposeChords (AudioEngineManager::ProjectKey before, AudioEngineManager::ProjectKey now)
+    {
+        const auto chords = audioEngine.getChords();
+        if (before.minor != now.minor || before.root == now.root || chords.empty())
+            return;
+        const int steps = (now.root - before.root + 18) % 12 - 6;
+        std::vector<tracktion::EditItemID> ids;
+        for (auto* c : chords)
+            ids.push_back (c->itemID);
+        juce::Component::SafePointer<Transport> safe (this);
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Transpose the Chords Too?",
+            "The key is now " + AudioEngineManager::getKeyName (now) + ". Move the song's chords "
+                + juce::String (steps > 0 ? "up " : "down ") + juce::String (std::abs (steps)) + (std::abs (steps) == 1 ? " semitone" : " semitones") + " as well?",
+            "Transpose Chords", "Leave Them", this,
+            juce::ModalCallbackFunction::create ([safe, ids, steps] (int ok)
+            {
+                if (safe != nullptr && ok != 0)
+                    safe->audioEngine.transposeChords (ids, steps);
+            }));
+    }
+
     void showKeyMenu()
     {
         const auto current = audioEngine.getProjectKey();
@@ -922,8 +945,11 @@ private:
                          {
                              if (chosen <= 0 || safe == nullptr)
                                  return;
-                             safe->audioEngine.setProjectKey ({ (chosen - 1) % 12, chosen > 12 });
+                             const auto before = safe->audioEngine.getProjectKey();
+                             const AudioEngineManager::ProjectKey now { (chosen - 1) % 12, chosen > 12 };
+                             safe->audioEngine.setProjectKey (now);
                              safe->repaint();
+                             safe->offerToTransposeChords (before, now);
                          });
     }
 };

@@ -196,6 +196,22 @@ public:
     /** Moves where a chord starts, with the end of the one before it if they
         touch. Between those two only. The caller begins the undo step. */
     void setChordStart (tracktion::MarkerClip&, double start);
+    void deleteChords (const std::vector<tracktion::EditItemID>&);
+    /** Chords by their beats, to copy, paste and move them. */
+    struct ChordInBeats { double beat = 0.0, length = 0.0; juce::String name; };
+    std::vector<ChordInBeats> getChordsInBeats (const std::vector<tracktion::EditItemID>&) const;
+    /** Writes chords over whatever chords are there, after taking `replacing`
+        away. What a new chord covers in part keeps the rest of its length. */
+    std::vector<tracktion::EditItemID> placeChords (const std::vector<ChordInBeats>&, const juce::String& undoName,
+                                                    const std::vector<tracktion::EditItemID>& replacing = {});
+    /** Names that cannot be read as a chord stay as they are. */
+    void transposeChords (const std::vector<tracktion::EditItemID>&, int semitones);
+    /** Writes the chords as notes to a new clip on `track`. Null if there is
+        nothing to write. */
+    tracktion::MidiClip* chordsToMidi (const std::vector<tracktion::EditItemID>&, tracktion::AudioTrack& track);
+    /** Plays the chord for a moment through `track`, or through the first MIDI
+        track. Its notes, or empty if it cannot be read or nothing can play it. */
+    std::vector<int> playChord (const juce::String& name, tracktion::AudioTrack* track);
     tracktion::FolderTrack* addFolderTrack();
     tracktion::FolderTrack* groupTracks (const juce::Array<tracktion::Track*>& tracks);
     void deleteTrack (tracktion::Track*);

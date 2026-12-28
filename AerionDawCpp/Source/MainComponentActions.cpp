@@ -108,9 +108,28 @@ void MainComponent::registerActions()
                      always, [this, tool = tool] { return toolbar.activeTool == tool; });
 
     //== Clips =================================================================
-    actions.add ("clip.copy",      [this] { copySelectedClips(); }, anyClip);
-    actions.add ("clip.cut",       [this] { cutSelectedClips(); }, anyClip);
-    actions.add ("clip.paste",     [this] { pasteClipsAtPlayhead(); }, [this] { return audioEngine.hasCopiedClips(); });
+    // Chords selected in the chord lane take these before clips do; Paste
+    // puts back whichever of the two was copied last.
+    auto clipOrChord = [this] { return timeline.hasSelectedClips() || timeline.chords.hasSelection(); };
+    actions.add ("clip.copy", [this]
+    {
+        if (pasteChords = timeline.chords.hasSelection()) timeline.chords.copy();
+        else                                              copySelectedClips();
+    }, clipOrChord);
+    actions.add ("clip.cut", [this]
+    {
+        if (pasteChords = timeline.chords.hasSelection()) { timeline.chords.copy(); timeline.chords.remove(); }
+        else                                              cutSelectedClips();
+    }, clipOrChord);
+    actions.add ("clip.paste", [this]
+    {
+        if (pasteChords) timeline.chords.paste (audioEngine.getTransportPosition());
+        else             pasteClipsAtPlayhead();
+    }, [this] { return pasteChords ? timeline.chords.canPaste() : audioEngine.hasCopiedClips(); });
+    auto anyChord = [this] { return ! audioEngine.getChords().empty(); };
+    actions.add ("chord.toMidi",        [this] { timeline.chords.toMidi(); }, anyChord);
+    actions.add ("chord.transposeUp",   [this] { timeline.chords.transpose (1); }, anyChord);
+    actions.add ("chord.transposeDown", [this] { timeline.chords.transpose (-1); }, anyChord);
     actions.add ("clip.duplicate", [this] { duplicateSelectedClips(); }, anyClip);
     actions.add ("clip.split",     [this] { splitClipsAtPlayhead(); });
     actions.add ("clip.quantize",  [this] { quantizeSelection(); });
@@ -129,6 +148,11 @@ void MainComponent::registerActions()
     // Clips if any are selected, else the selected tracks.
     actions.add ("clip.delete", [this]
     {
+        if (timeline.chords.hasSelection())
+        {
+            timeline.chords.remove();
+            return true;
+        }
         if (timeline.hasSelectedClips())
         {
             timeline.deleteSelectedClips();
@@ -136,7 +160,7 @@ void MainComponent::registerActions()
             return true;
         }
         return ! timeline.getSelectedTracks().isEmpty() && actions.perform ("track.delete");
-    }, [anyClip, anySelected] { return anyClip() || anySelected(); });
+    }, [clipOrChord, anySelected] { return clipOrChord() || anySelected(); });
 
     for (auto* id : { "clip.detectTempo", "clip.detectKey", "clip.detectChords" })
         actions.add (id, [this, id] { analyseSelectedClip (id); }, anyClip);
@@ -216,6 +240,13 @@ void MainComponent::registerActions()
             s->setValue ("rulerTimecode", show);
         timeline.setRulerShowsTimecode (show);
     }, always, [this] { return timeline.rulerShowsTimecode(); });
+    actions.add ("view.chordLane", [this]
+    {
+        const juce::String mode = timeline.isChordLaneShown() ? "off" : "on";
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("chordLane", mode);
+        timeline.setChordLaneMode (mode);
+    }, always, [this] { return timeline.isChordLaneShown(); });
     actions.add ("view.saveWorkspace",  [this] { saveCurrentWorkspaceLayout(); });
     actions.add ("view.resetWorkspace", [this] { resetWorkspace(); });
     actions.add ("view.editTheme",      [this] { showThemeEditor(); });

@@ -9,6 +9,7 @@
 #include "Audio/OutputTap.h"
 #include "Audio/MasterTap.h"
 #include "Audio/ClipGainEnvelope.h"
+#include "AI/AudioAnalysis.h"
 #include "Devices/Device.h"
 #include "Devices/Riffs.h"
 #include "UI/ThemeTokens.h"
@@ -2201,6 +2202,152 @@ void AudioEngineManager::setChordStart (te::MarkerClip& chord, double start)
     chord.setStart (t, false, false);
     if (touching)
         previous->setEnd (t, false);
+}
+
+void AudioEngineManager::deleteChords (const std::vector<te::EditItemID>& ids)
+{
+    if (edit == nullptr || ids.empty())
+        return;
+    edit->getUndoManager().beginNewTransaction (ids.size() == 1 ? "Delete Chord" : "Delete Chords");
+    for (auto id : ids)
+        if (auto* chord = findChord (id))
+            chord->removeFromParent();
+    broadcastChange();
+}
+
+std::vector<AudioEngineManager::ChordInBeats> AudioEngineManager::getChordsInBeats (const std::vector<te::EditItemID>& ids) const
+{
+    std::vector<ChordInBeats> out;
+    for (auto* chord : getChords())
+        if (std::find (ids.begin(), ids.end(), chord->itemID) != ids.end())
+        {
+            const auto pos = chord->getPosition();
+            const double a = edit->tempoSequence.toBeats (pos.getStart()).inBeats();
+            out.push_back ({ a, edit->tempoSequence.toBeats (pos.getEnd()).inBeats() - a, chord->getName() });
+        }
+    return out;
+}
+
+std::vector<te::EditItemID> AudioEngineManager::placeChords (const std::vector<ChordInBeats>& chords, const juce::String& undoName,
+                                                             const std::vector<te::EditItemID>& replacing)
+{
+    std::vector<te::EditItemID> placed;
+    if (edit == nullptr || chords.empty())
+        return placed;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction (undoName);
+    edit->ensureMarkerTrack();
+    auto* mt = edit->getMarkerTrack();
+    if (mt == nullptr)
+        return placed;
+    for (auto id : replacing)
+        if (auto* chord = findChord (id))
+            chord->removeFromParent();
+
+    auto timeOf = [this] (double beat) { return edit->tempoSequence.toTime (te::BeatPosition::fromBeats (beat)); };
+    auto insert = [&] (const juce::String& name, te::TimeRange range)
+    {
+        auto clip = mt->insertNewClip (te::TrackItem::Type::marker, name, range, nullptr);
+        if (clip != nullptr)
+            clip->state.setProperty (IDs::chordMarker, true, &um);
+        return clip;
+    };
+
+    constexpr auto hair = te::TimeDuration::fromSeconds (0.001);
+    for (const auto& c : chords)
+    {
+        const auto start = timeOf (juce::jmax (0.0, c.beat)), end = timeOf (c.beat + c.length);
+        if (end - start < hair)
+            continue;
+        for (auto* other : getChords())
+        {
+            const auto pos = other->getPosition();
+            if (pos.getEnd() <= start + hair || pos.getStart() >= end - hair)
+                continue;
+            const bool before = pos.getStart() < start - hair, after = pos.getEnd() > end + hair;
+            if (before && after)
+                insert (other->getName(), { end, pos.getEnd() });
+            if (before)      other->setEnd (start, false);
+            else if (after)  other->setStart (end, false, false);
+            else             other->removeFromParent();
+        }
+        if (auto clip = insert (c.name, { start, end }))
+            placed.push_back (clip->itemID);
+    }
+    broadcastChange();
+    return placed;
+}
+
+void AudioEngineManager::transposeChords (const std::vector<te::EditItemID>& ids, int semitones)
+{
+    namespace A = Aerion::AI::Analysis;
+    if (edit == nullptr || ids.empty() || semitones == 0)
+        return;
+    edit->getUndoManager().beginNewTransaction ("Transpose Chords");
+    auto moved = [semitones] (int note) { return ((note + semitones) % 12 + 12) % 12; };
+    for (auto id : ids)
+        if (auto* marker = findChord (id))
+            if (auto chord = A::parseChord (marker->getName()); chord && chord->isChord())
+            {
+                chord->root = moved (chord->root);
+                if (chord->bass >= 0)
+                    chord->bass = moved (chord->bass);
+                marker->setName (A::chordName (*chord));
+            }
+    broadcastChange();
+}
+
+te::MidiClip* AudioEngineManager::chordsToMidi (const std::vector<te::EditItemID>& ids, te::AudioTrack& track)
+{
+    namespace A = Aerion::AI::Analysis;
+    std::vector<std::pair<ChordInBeats, std::vector<int>>> toWrite;
+    for (const auto& c : getChordsInBeats (ids))
+        if (const auto chord = A::parseChord (c.name); chord && chord->isChord())
+            toWrite.push_back ({ c, A::chordNotes (*chord) });
+    if (toWrite.empty())
+        return nullptr;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Chords to MIDI");
+    auto& tempo = edit->tempoSequence;
+    const double first = toWrite.front().first.beat, last = toWrite.back().first.beat + toWrite.back().first.length;
+    auto clip = track.insertMIDIClip ("Chords", { tempo.toTime (te::BeatPosition::fromBeats (first)), tempo.toTime (te::BeatPosition::fromBeats (last)) }, nullptr);
+    if (clip == nullptr)
+        return nullptr;
+    for (const auto& [c, notes] : toWrite)
+        for (int note : notes)
+            clip->getSequence().addNote (note, te::BeatPosition::fromBeats (c.beat - first), te::BeatDuration::fromBeats (c.length), 90, 0, &um);
+    broadcastChange();
+    return clip.get();
+}
+
+std::vector<int> AudioEngineManager::playChord (const juce::String& name, te::AudioTrack* track)
+{
+    namespace A = Aerion::AI::Analysis;
+    const auto chord = A::parseChord (name);
+    if (edit == nullptr || ! chord || ! chord->isChord())
+        return {};
+    if (track == nullptr)
+        for (auto* t : te::getAudioTracks (*edit))
+            if ((bool) t->state.getProperty (IDs::isMidiTrack, false))
+            {
+                track = t;
+                break;
+            }
+    if (track == nullptr)
+        return {};
+
+    const auto notes = A::chordNotes (*chord);
+    for (int note : notes)
+        track->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, note, 0.7f), te::MPESourceID());
+    juce::Timer::callAfterDelay (900, [target = te::SafeSelectable<te::AudioTrack> (track), notes]
+    {
+        if (auto* t = target.get())
+            for (int note : notes)
+                t->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, note), te::MPESourceID());
+    });
+    return notes;
 }
 
 te::FolderTrack* AudioEngineManager::addFolderTrack()

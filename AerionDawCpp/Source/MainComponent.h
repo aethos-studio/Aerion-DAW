@@ -354,6 +354,7 @@ private:
 
     std::vector<WorkspaceLayout> customLayouts;
     juce::String activeLayoutName;
+    bool pasteChords = false;   // chords were copied last, not clips
 
     // Help -> Check for Updates, and the quiet check after startup.
     Updater updater { audioEngine.getUserSettings() };

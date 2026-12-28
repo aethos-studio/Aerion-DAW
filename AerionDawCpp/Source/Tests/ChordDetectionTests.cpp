@@ -129,6 +129,55 @@ public:
             expect (! A::isMinorQuality (A::ChordQuality::sus4));
         }
 
+        beginTest ("reading chord names: every type, root and bass as Aerion writes them, and other people's spellings");
+        {
+            for (int root = 0; root < 12; ++root)
+                for (int q = 0; q < A::numChordQualities; ++q)
+                    for (int bass = -1; bass < 12; ++bass)
+                    {
+                        const auto written = A::chordName (root, (A::ChordQuality) q, bass);
+                        const auto read = A::parseChord (written);
+                        if (! read || A::chordName (*read) != written || read->root != root || (int) read->quality != q)
+                            expect (false, written);
+                    }
+            const std::pair<const char*, const char*> spellings[] {
+                { "CM7", "Cmaj7" }, { "Cma7", "Cmaj7" }, { "CMaj7", "Cmaj7" }, { "C-7", "Cm7" }, { "Cmin7", "Cm7" }, { "Cmi7", "Cm7" }, { "Bb", "Bb" }, { "A#", "Bb" },
+                { "Db-", "C#m" }, { "am", "Am" }, { "CM", "C" }, { "C major", "C" }, { "A minor", "Am" }, { "C+", "Caug" }, { "Bo7", "Bdim7" }, { "Gsus", "Gsus4" },
+                { "D7(b9)/F#", "D7b9/F#" }, { "D7-9", "D7b9" }, { "CmM7", "Cm(maj7)" }, { "C-maj7", "Cm(maj7)" }, { "C69", "C6/9" }, { "C6/9/E", "C6/9/E" },
+                { "Cadd2", "Cadd9" }, { "Cmadd9", "Cmadd9" }, { "E7sus", "E7sus4" }, { "C/C", "C" }, { "B#", "C" }, { "Cb", "B" }, { "C maj 9", "Cmaj9" }, { "n.c.", "N.C." } };
+            for (auto [text, meant] : spellings)
+            {
+                const auto read = A::parseChord (text);
+                expectEquals (read ? A::chordName (*read) : juce::String ("unread"), juce::String (meant), text);
+            }
+            expectEquals (A::chordName (*A::parseChord (juce::String (juce::CharPointer_UTF8 ("F\xe2\x99\xaf\xc3\xb8")))), juce::String ("F#m7b5"));
+            expectEquals (A::chordName (*A::parseChord (juce::String (juce::CharPointer_UTF8 ("E\xe2\x99\xad\xce\x94")))), juce::String ("Ebmaj7"));
+            for (auto* text : { "", "Verse", "Chorus", "H", "C/", "C/X", "Cfoo", "riff 2", "Bridge", "Drop", "C7b13x" })
+                expect (! A::parseChord (text), text);
+        }
+
+        beginTest ("a chord's notes are its own, above its bass, in a comfortable range; a key's chords");
+        {
+            for (int root = 0; root < 12; ++root)
+                for (int q = 0; q < A::numChordQualities; ++q)
+                {
+                    const auto c = segment (0, 1, root, (A::ChordQuality) q, (root + 7) % 12);
+                    const auto notes = A::chordNotes (c);
+                    const auto shape = A::chordShape (c.quality);
+                    int heard = 0;
+                    for (size_t i = 1; i < notes.size(); ++i)
+                        heard |= 1 << (notes[i] - root + 120) % 12;
+                    expectEquals (heard, shape.required | shape.optional, A::chordName (c));
+                    expectEquals (notes.front() % 12, (root + 7) % 12);
+                    expect (notes.front() >= 40 && notes[1] >= 52 && notes.back() <= 90, A::chordName (c));
+                }
+            juce::StringArray c, am;
+            for (const auto& x : A::chordsOfKey (0, false, false))  c.add (A::chordName (x));
+            for (const auto& x : A::chordsOfKey (9, true, true))    am.add (A::chordName (x));
+            expectEquals (c.joinIntoString (" "), juce::String ("C Dm Em F G Am Bdim"));
+            expectEquals (am.joinIntoString (" "), juce::String ("Am7 Bm7b5 Cmaj7 Dm7 E7 Fmaj7 G7"));
+        }
+
         beginTest ("every chord type on every root, from notes, with and without its optional notes");
         {
             int wrong = 0;
@@ -411,6 +460,58 @@ public:
             engine.clearChords();
             expectEquals (mt->getClips().size(), 1, "only the user's Verse marker is left");
             undoRestores();
+
+            // C 0-2, G 2-4, Am 4-6.3, F 6.3-8 s. Two beats are a second.
+            auto ids = [&] (std::vector<size_t> which)
+            {
+                std::vector<tracktion::EditItemID> out;
+                for (auto i : which) out.push_back (engine.getChords()[i]->itemID);
+                return out;
+            };
+            auto copied = engine.getChordsInBeats (ids ({ 0, 1 }));
+            for (auto& ch : copied) ch.beat += 9.0;   // C at 4.5 s, G at 6.5 s to 8.5 s
+            expectEquals ((int) engine.placeChords (copied, "Paste").size(), 2);
+            expectEquals (chordMarkers(), juce::String ("Am@4.00 C@0.00 C@4.50 G@2.00 G@6.50"));
+            expectWithinAbsoluteError (engine.getChords()[2]->getPosition().getEnd().inSeconds(), 4.5, 1.0e-6);
+            undoRestores();
+
+            auto small = engine.getChordsInBeats (ids ({ 0 }));
+            small[0].beat = 5.0; small[0].length = 1.0;   // inside G: G goes on after it
+            engine.placeChords (small, "Paste");
+            expectEquals (chordMarkers(), juce::String ("Am@4.00 C@0.00 C@2.50 F@6.30 G@2.00 G@3.00"));
+            undoRestores();
+
+            const auto moving = ids ({ 1 });
+            auto moved = engine.getChordsInBeats (moving);
+            moved[0].beat -= 4.0;                         // G over C, and G's old place is free
+            engine.placeChords (moved, "Move", moving);
+            expectEquals (chordMarkers(), juce::String ("Am@4.00 F@6.30 G@0.00"));
+            undoRestores();
+
+            engine.renameChord (*engine.getChords()[3], "Outro riff");
+            engine.renameChord (*engine.getChords()[1], "G7/B");
+            engine.transposeChords (ids ({ 0, 1, 2, 3 }), -1);
+            expectEquals (engine.getChords()[0]->getName() + " " + engine.getChords()[1]->getName() + " " + engine.getChords()[2]->getName() + " " + engine.getChords()[3]->getName(),
+                          juce::String ("B F#7/Bb Ab" "m Outro riff"));
+
+            auto* track = engine.addMidiTrack();
+            const int clipsBefore = track->getClips().size();
+            auto* midi = engine.chordsToMidi (ids ({ 0, 1, 2, 3 }), *track);
+            expect (midi != nullptr);
+            if (midi != nullptr)
+            {
+                expectWithinAbsoluteError (midi->getPosition().getEnd().inSeconds(), 6.3, 1.0e-6, "the unreadable one is left out");
+                expectEquals (midi->getSequence().getNumNotes(), 4 + 5 + 4);
+                engine.getUndoManager().undo();
+                expectEquals (track->getClips().size(), clipsBefore, "one undo step");
+            }
+            for (int i = 0; i < 4 && chordMarkers() != before; ++i) engine.getUndoManager().undo();   // transposing and two names
+            expectEquals (chordMarkers(), before);
+
+            engine.setTempo (60.0);
+            expectEquals (chordMarkers(), juce::String ("Am@8.00 C@0.00 F@12.60 G@4.00"), "chords stay on their bars");
+            engine.setTempo (120.0);
+            expectEquals (chordMarkers(), before);
             engine.clearChords();
         }
 

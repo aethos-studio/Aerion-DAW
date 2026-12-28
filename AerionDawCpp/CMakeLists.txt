@@ -755,6 +755,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/ScannerProcesses.cpp
         Source/ProcessExit.cpp
         Source/Actions/ActionRegistry.cpp
+        Source/AI/AudioAnalysis.cpp
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp

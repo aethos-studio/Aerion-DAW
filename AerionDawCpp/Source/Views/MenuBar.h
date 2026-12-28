@@ -631,6 +631,7 @@ private:
         rulerSub.addItem (900, "Minutes and Seconds", true, ! timecode);
         rulerSub.addItem (901, "Timecode",            true, timecode);
         m.addSubMenu ("Ruler Time", rulerSub);
+        addAction (m, "view.chordLane", "Chord Lane");
         m.addSeparator();
 
         juce::PopupMenu wsSub;

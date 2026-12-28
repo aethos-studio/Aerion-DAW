@@ -765,6 +765,144 @@ namespace Aerion::AI::Analysis
         return chordName (c.root, c.quality, c.bass);
     }
 
+    namespace
+    {
+        /** One spelling for every way to write a chord type. */
+        juce::String plainSuffix (juce::String s)
+        {
+            const auto sharp = juce::String::charToString (0x266f), flat = juce::String::charToString (0x266d);
+            s = s.removeCharacters (" (),").replace (sharp, "#").replace (flat, "b");
+            for (juce::juce_wchar delta : { (juce::juce_wchar) 0x0394, (juce::juce_wchar) 0x2206, (juce::juce_wchar) 0x25b3, (juce::juce_wchar) '^' })
+                if (const int at = s.indexOfChar (delta); at >= 0)
+                    s = s.substring (0, at) + (juce::CharacterFunctions::isDigit (s[at + 1]) ? "maj" : "maj7") + s.substring (at + 1);
+            s = s.replace (juce::String::charToString (0x00b0), "o").replace (juce::String::charToString (0x00d8), "h")
+                 .replace (juce::String::charToString (0x00f8), "h");
+
+            // A capital M is major unless it begins "Maj" or "Min".
+            juce::String t;
+            for (int i = 0; i < s.length(); ++i)
+            {
+                const auto next = juce::CharacterFunctions::toLowerCase (s[i + 1]);
+                if (s[i] == 'M' && next != 'a' && next != 'i')  t << "maj";
+                else                                            t << juce::String::charToString (s[i]);
+            }
+            t = t.toLowerCase().replace ("major", "maj").replace ("minor", "m").replace ("min", "m").replace ("dom", "");
+            if (t.startsWith ("mi"))
+                t = "m" + t.substring (2);
+            if (t.contains ("ma") && ! t.contains ("maj") && ! t.contains ("madd"))
+                t = t.replace ("ma", "maj");
+            if (t.startsWithChar ('-'))
+                t = "m" + t.substring (1);
+            return t.replace ("-", "b").replace ("add2", "add9");
+        }
+
+        int readNote (const juce::String& s, int& length)
+        {
+            static constexpr int fromA[] = { 9, 11, 0, 2, 4, 5, 7 };
+            const auto letter = juce::CharacterFunctions::toUpperCase (s[0]);
+            length = 0;
+            if (letter < 'A' || letter > 'G')
+                return -1;
+            int note = fromA[(int) (letter - 'A')];
+            length = 1;
+            if (s[1] == '#' || s[1] == (juce::juce_wchar) 0x266f)  { note += 1;  length = 2; }
+            if (s[1] == 'b' || s[1] == (juce::juce_wchar) 0x266d)  { note += 11; length = 2; }
+            return note % 12;
+        }
+
+        const std::map<juce::String, ChordQuality>& suffixes()
+        {
+            static const auto table = []
+            {
+                using Q = ChordQuality;
+                std::map<juce::String, Q> t {
+                    { "maj", Q::major }, { "o", Q::diminished }, { "mb5", Q::diminished }, { "+", Q::augmented }, { "#5", Q::augmented },
+                    { "sus", Q::sus4 }, { "maj6", Q::sixth }, { "o7", Q::diminished7 }, { "h", Q::halfDiminished7 }, { "h7", Q::halfDiminished7 },
+                    { "7sus", Q::dominant7sus4 }, { "aug7", Q::augmented7 }, { "+7", Q::augmented7 }, { "7+", Q::augmented7 }, { "7aug", Q::augmented7 },
+                    { "augmaj7", Q::augmentedMajor7 }, { "+maj7", Q::augmentedMajor7 }, { "maj7+", Q::augmentedMajor7 },
+                    { "2", Q::add9 }, { "69", Q::sixNine }, { "6add9", Q::sixNine }, { "m69", Q::minorSixNine }, { "m6add9", Q::minorSixNine },
+                    { "9sus", Q::dominant9sus4 }, { "7sus49", Q::dominant9sus4 } };
+                for (int i = 0; i < numChordQualities; ++i)
+                    t[plainSuffix (qualities[i].suffix)] = (Q) i;
+                return t;
+            }();
+            return table;
+        }
+    }
+
+    std::optional<ChordSegment> parseChord (const juce::String& name)
+    {
+        ChordSegment chord;
+        auto text = name.trim();
+        if (const auto t = text.removeCharacters (". ").toUpperCase(); t == "NC" || t == "NOCHORD")
+            return chord;
+
+        int length = 0;
+        if (const int slash = text.lastIndexOfChar ('/'); slash > 0)
+        {
+            const auto bass = text.substring (slash + 1).trim();
+            if (const int note = readNote (bass, length); note >= 0 && length == bass.length())
+            {
+                chord.bass = note;
+                text = text.substring (0, slash).trim();
+            }
+        }
+        chord.root = readNote (text, length);
+        if (chord.root < 0)
+            return {};
+        const auto it = suffixes().find (plainSuffix (text.substring (length)));
+        if (it == suffixes().end())
+            return {};
+        chord.quality = it->second;
+        if (chord.bass == chord.root)
+            chord.bass = -1;
+        return chord;
+    }
+
+    std::vector<int> chordNotes (const ChordSegment& c)
+    {
+        if (! c.isChord())
+            return {};
+        const auto shape = chordShape (c.quality);
+        const int all = shape.required | shape.optional;
+        const bool third = (all & bits ({ 3, 4 })) != 0, seventh = (all & bits ({ 10, 11 })) != 0;
+        const int base = c.root > 6 ? 48 + c.root : 60 + c.root;   // G below middle C to the F# above
+        const int bass = c.bass >= 0 ? c.bass : c.root;
+        std::vector<int> notes { bass < 4 ? 48 + bass : 36 + bass };   // from the E a bass guitar starts on
+        for (int i = 0; i < 12; ++i)
+        {
+            if (((all >> i) & 1) == 0)
+                continue;
+            const bool above = ((i == 1 || i == 2 || i == 5) && third)
+                            || (i == 3 && (all & bits ({ 4 })) != 0)
+                            || (i == 6 && (all & bits ({ 7 })) != 0)
+                            || (i == 9 && seventh);
+            notes.push_back (base + i + (above ? 12 : 0));
+        }
+        std::sort (notes.begin(), notes.end());
+        notes.erase (std::unique (notes.begin(), notes.end()), notes.end());
+        return notes;
+    }
+
+    std::vector<ChordSegment> chordsOfKey (int root, bool minor, bool sevenths)
+    {
+        using Q = ChordQuality;
+        struct Degree { int step; Q triad, seventh; };
+        static constexpr Degree inMajor[] { { 0, Q::major, Q::major7 }, { 2, Q::minor, Q::minor7 }, { 4, Q::minor, Q::minor7 }, { 5, Q::major, Q::major7 },
+                                            { 7, Q::major, Q::dominant7 }, { 9, Q::minor, Q::minor7 }, { 11, Q::diminished, Q::halfDiminished7 } };
+        static constexpr Degree inMinor[] { { 0, Q::minor, Q::minor7 }, { 2, Q::diminished, Q::halfDiminished7 }, { 3, Q::major, Q::major7 }, { 5, Q::minor, Q::minor7 },
+                                            { 7, Q::major, Q::dominant7 }, { 8, Q::major, Q::major7 }, { 10, Q::major, Q::dominant7 } };
+        std::vector<ChordSegment> out;
+        for (const auto& d : minor ? inMinor : inMajor)
+        {
+            ChordSegment c;
+            c.root = (root + d.step) % 12;
+            c.quality = sevenths ? d.seventh : d.triad;
+            out.push_back (c);
+        }
+        return out;
+    }
+
     juce::String keyName (int root, bool minor)
     {
         static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };

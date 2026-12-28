@@ -208,7 +208,10 @@ MainComponent::MainComponent()
     menuBar.keymap           = &audioEngine.getKeymap();
     menuBar.recentProjects   = &audioEngine.getRecentProjects();
     if (auto* s = audioEngine.getUserSettings())
+    {
         timeline.setRulerShowsTimecode (s->getBoolValue ("rulerTimecode", false));
+        timeline.setChordLaneMode (s->getValue ("chordLane", "auto"));
+    }
     toolbar.onStopMidiLearn    = [this] { audioEngine.setMidiLearnActive (false); };
     audioEngine.onMidiLearnChanged = [this]
     {
@@ -1238,6 +1241,8 @@ void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& re
         for (const auto& c : result.placedChords)
             markers.push_back ({ c.start, c.end, c.name });
         const int written = audioEngine.writeChordMarkers (clip->getEditTimeRange(), markers);
+        if (written > 0 && ! timeline.isChordLaneShown())
+            timeline.setChordLaneMode ("auto");   // hidden by hand: show what was found
         timeline.syncChordLane();
         timeline.repaint();
 

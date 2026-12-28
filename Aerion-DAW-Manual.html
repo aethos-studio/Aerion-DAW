@@ -1695,13 +1695,20 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h3>Detect Chords</h3>
   <p>Writes the chords of a clip into the <span class="ui">CHORDS</span> lane, which opens between the ruler and the tracks: one block per chord, as long as the chord lasts, such as <em>Am</em>, <em>Cmaj7</em>, <em>G/B</em> or <em>E7#9</em>. It knows triads, sus and power chords, sixths, sevenths, ninths, elevenths, thirteenths and altered chords, and writes inversions as slash chords. Where nothing is played, or only a melody, it writes no chord. Running it again on the same clip replaces the chords under it; your markers stay. Blocks with the same root have the same colour. Zoom in to read every name. It's one undo step. Detect Chords doesn't work on looped clips yet.</p>
-  <p>You can correct the chords in the lane, each change being one undo step:</p>
+  <p>What you can do with the chords is under The Chord Track, next.</p>
+
+  <h3>The Chord Track</h3>
+  <p>You don't need Detect Chords to use the lane: <span class="menu">View › Chord Lane</span> shows it in an empty song. Each change below is one undo step.</p>
   <ul>
-    <li><strong>Click</strong> a chord to move the playhead to its start.</li>
-    <li><strong>Double-click</strong> a chord to rename it, or an empty part of the lane to add one.</li>
-    <li><strong>Drag</strong> the left edge of a chord to move the change. It follows the grid when snap is on.</li>
-    <li><strong>Right-click</strong> for <span class="ui">Rename…</span>, <span class="ui">Delete Chord</span> and <span class="ui">Clear All Chords</span>. The lane closes with the last chord.</li>
+    <li><strong>Click</strong> a chord to select it, move the playhead there and hear it. It plays on the selected MIDI track, or on the first one in the song. During playback a click only moves the playhead.</li>
+    <li><strong>Double-click</strong> a chord to change it, or an empty part of the lane to add one. The picker lists the chords of the song's key first, then every root, type and bass note. You can also type a name; <em>CM7</em>, <em>C-7</em> and <em>Bbmin7</em> are understood too.</li>
+    <li><strong>Select several</strong> by dragging over an empty part of the lane, with <kbd>Shift</kbd>-click for a range or <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>-click one by one.</li>
+    <li><strong>Drag</strong> a chord to move the selection; hold <kbd>Alt</kbd> as you let go to leave a copy. Drag its left edge to move only the change. Both follow the grid when snap is on.</li>
+    <li><strong>Cut, copy, paste and delete</strong> work with the usual keys. Paste puts the chords at the playhead.</li>
+    <li><strong>Right-click</strong> to transpose the chords, turn them into notes, select or clear them all.</li>
   </ul>
+  <p><span class="ui">Chords to MIDI</span> writes the selected chords, or all of them, as notes into a new clip on the selected MIDI track. When you change the song's key in the transport bar, for example from C major to D major, Aerion offers to transpose the chords with it.</p>
+  <p>Chords stay on their bars when you change the tempo. A name Aerion can't read as a chord stays as you typed it, in italics with a question mark; it isn't transposed or turned into notes.</p>
 
   <h3>Convert to MIDI</h3>
   <p>Turns an audio clip into MIDI notes: a sung or played melody, a bass line or chords. Aerion listens to the clip with the Basic Pitch model, then shows the notes it found in a preview. Adjust them before you commit:</p>
