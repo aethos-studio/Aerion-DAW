@@ -24,10 +24,10 @@ public:
         chord = Aerion::AI::Analysis::parseChord (name).value_or (none());
         addAndMakeVisible (text);
         text.setTitle ("Chord name");
-        text.setText (name, false);
         text.setFont (Theme::uiSize (15.0f));
         text.setInputRestrictions (24);
         text.setJustification (juce::Justification::centredLeft);
+        text.setText (name, false);
         text.setSelectAllWhenFocused (true);
         text.onReturnKey = [this] { typed(); close(); };
         text.onFocusLost = [this] { typed(); };

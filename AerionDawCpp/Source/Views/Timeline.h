@@ -2129,7 +2129,7 @@ public:
             if (top.isEmpty()) {
                 g.setColour (Theme::textMuted);
                 g.setFont (Theme::uiSize (13.0f));
-                g.drawText ("No tracks yet. Click  + Track  to begin.",
+                g.drawText ("No tracks yet. Add one with the buttons above, or drop a file here.",
                             0, rulerH(), getWidth(), 60, juce::Justification::centred);
             }
 
@@ -6539,9 +6539,11 @@ private:
                 return nullptr;
             if (auto* a = dynamic_cast<tracktion::AudioTrack*> (row.track)) {
                 double time = xToTime ((float) p.x);
-                for (auto* c : a->getClips())
-                    if (c->getPosition().time.contains (tracktion::TimePosition::fromSeconds (time)))
-                        return c;
+                // Clips drawn later lie on top: take the one that is seen.
+                const auto clips = a->getClips();
+                for (int i = clips.size(); --i >= 0;)
+                    if (clips.getUnchecked (i)->getPosition().time.contains (tracktion::TimePosition::fromSeconds (time)))
+                        return clips.getUnchecked (i);
             }
             return nullptr;
         }

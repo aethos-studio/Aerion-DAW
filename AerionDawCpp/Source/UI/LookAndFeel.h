@@ -67,9 +67,13 @@ public:
 
     void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area,
                             bool isSeparator, bool isActive, bool isHighlighted, bool isTicked, bool hasSubMenu,
-                            const juce::String& text, const juce::String& shortcutKeyText,
+                            const juce::String& fullText, const juce::String& shortcutKeyDescription,
                             const juce::Drawable* icon, const juce::Colour* textColourToUse) override
     {
+        // Aerion's menus put the shortcut after a tab (AerionKeymap::menuHint).
+        const auto text = fullText.upToFirstOccurrenceOf ("\t", false, false);
+        const auto shortcutKeyText = shortcutKeyDescription.isNotEmpty() ? shortcutKeyDescription : fullText.fromFirstOccurrenceOf ("\t", false, false);
+
         if (isSeparator)
         {
             const auto line = area.reduced (10, 0).toFloat();
@@ -161,7 +165,59 @@ public:
         const auto font = getPopupMenuFont();
         idealHeight = standardMenuItemHeight > 0 ? standardMenuItemHeight
                                                  : Theme::dense (juce::roundToInt (font.getHeight() * 1.9f));
-        idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + 12 + 22 + 12 + 24;
+        idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + 12 + 22 + 12 + 24 + (text.containsChar ('\t') ? 18 : 0);   // room between a name and its shortcut
+    }
+
+    /** Tabs along the top, flat like the Browser's: the open one on a tinted plate. */
+    void drawTabButton (juce::TabBarButton& tab, juce::Graphics& g, bool over, bool down) override
+    {
+        const auto area = tab.getActiveArea().toFloat().reduced (2.0f, 4.0f);
+        const bool open = tab.isFrontTab();
+        if (open || over || down)
+        {
+            g.setColour (open ? Theme::accent.withAlpha (0.2f) : Theme::textMuted.withAlpha (0.1f));
+            g.fillRoundedRectangle (area, 5.0f);
+        }
+        g.setColour (open ? Theme::accent : Theme::textMain.withMultipliedAlpha (tab.isEnabled() ? 0.85f : 0.4f));
+        g.setFont (Theme::uiSize (12.5f).withStyle (open ? juce::Font::bold : juce::Font::plain));
+        g.drawFittedText (tab.getButtonText(), area.toNearestInt().reduced (4, 0), juce::Justification::centred, 1, 0.8f);
+    }
+    void drawTabAreaBehindFrontButton (juce::TabbedButtonBar&, juce::Graphics& g, int w, int h) override
+    {
+        g.setColour (Theme::border.withAlpha (0.7f));
+        g.fillRect (0, h - 1, w, 1);
+    }
+
+    /** Message boxes: a small round badge beside the text. JUCE's own is a huge
+        sign cut off by the corner. The text stays where JUCE measured it. */
+    void drawAlertBox (juce::Graphics& g, juce::AlertWindow& alert,
+                       const juce::Rectangle<int>& textArea, juce::TextLayout& textLayout) override
+    {
+        juce::ignoreUnused (textArea);
+        const auto all = alert.getLocalBounds().toFloat();
+        g.setColour (alert.findColour (juce::AlertWindow::backgroundColourId));
+        g.fillRoundedRectangle (all, 4.0f);
+        g.setColour (alert.findColour (juce::AlertWindow::outlineColourId));
+        g.drawRoundedRectangle (all.reduced (0.5f), 4.0f, 1.0f);
+
+        int indent = 0;
+        if (alert.getAlertType() != juce::MessageBoxIconType::NoIcon)
+        {
+            indent = 80;
+            const bool warning = alert.getAlertType() == juce::MessageBoxIconType::WarningIcon;
+            const auto colour = warning ? Theme::recordRed : Theme::accent;
+            const juce::Rectangle<float> badge (24.0f, 28.0f, 36.0f, 36.0f);
+            g.setColour (colour.withAlpha (0.16f));
+            g.fillEllipse (badge);
+            g.setColour (colour);
+            g.drawEllipse (badge.reduced (0.75f), 1.5f);
+            g.setFont (Theme::uiSize (20.0f).withStyle (juce::Font::bold));
+            g.drawText (warning ? "!" : alert.getAlertType() == juce::MessageBoxIconType::InfoIcon ? "i" : "?",
+                        badge, juce::Justification::centred, false);
+        }
+
+        g.setColour (alert.findColour (juce::AlertWindow::textColourId));
+        textLayout.draw (g, juce::Rectangle<int> (1 + indent, 30, alert.getWidth() - 2, alert.getHeight() - 2 - getAlertWindowButtonHeight() - 20).toFloat());
     }
 
     /** Minimise, Maximise / Restore and Close: flat, as tall as the title bar,

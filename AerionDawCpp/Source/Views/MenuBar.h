@@ -35,6 +35,7 @@ public:
     int          uiSizePercent        = 100; // what is in use
     bool   hasSelectedTrack = false;
     bool   hasSelectedClip  = false;
+    bool   hasSelectedChord = false;
     juce::String projectTitle = "My Song";
 
     // === Recent projects ===
@@ -557,7 +558,11 @@ private:
         addAction (m, "clip.trimLeft",   "Trim Left");
         addAction (m, "clip.trimRight",  "Trim Right");
         m.addSeparator();
-        addAction (m, "clip.delete", "Delete", hasSelectedClip);   // only clips here, though its key deletes tracks too
+        addAction (m, "clip.delete", "Delete", hasSelectedClip || hasSelectedChord);   // not tracks, though its key deletes those too
+        m.addSeparator();
+        addAction (m, "chord.transposeUp",   "Transpose Chords Up");
+        addAction (m, "chord.transposeDown", "Transpose Chords Down");
+        addAction (m, "chord.toMidi",        "Chords to MIDI");
         return m;
     }
 

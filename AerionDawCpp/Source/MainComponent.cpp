@@ -2023,6 +2023,7 @@ void MainComponent::syncMenuBarState()
 
     menuBar.hasSelectedTrack = ! timeline.getSelectedTracks().isEmpty();
     menuBar.hasSelectedClip  = timeline.hasSelectedClips();
+    menuBar.hasSelectedChord = timeline.chords.hasSelection();
 }
 
 void MainComponent::doOpenProjectChooser()

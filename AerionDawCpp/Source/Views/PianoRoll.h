@@ -224,7 +224,6 @@ public:
         scaleBtn.onClick = [this] { showScaleMenu(); };
         addAndMakeVisible (scaleBtn);
         updateKeys();
-        scrollY = rowOf[24] * kRowH;   // open near C1
 
         setWantsKeyboardFocus (true);
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -404,7 +403,25 @@ public:
         scaleBtn.setBounds (kKeyW + 420, 4, 96, kToolbarH - 8);
         scaleBtn.setVisible (scaleBtn.getRight() < (detachBtn.isVisible() ? detachBtn.getX() : getWidth()));
         ccTypeCombo.setBounds (kKeyW + 2, ccLaneArea().getY() + 2, 118, 18);
+        if (! notesShown && getHeight() > 0)
+            showNotes();
         updateScrollRanges();
+    }
+
+    /** Opens on the clip's notes, or around middle C while there are none. */
+    void showNotes()
+    {
+        notesShown = true;
+        std::vector<int> notes;
+        for (auto* n : midiClip.getSequence().getNotes())
+            notes.push_back (n->getNoteNumber());
+        std::sort (notes.begin(), notes.end());
+        const int view = gridArea().getHeight();
+        int middle = 60;
+        if (! notes.empty())   // all of them if they fit, otherwise where most of them are
+            middle = (rowOf[(size_t) notes.front()] - rowOf[(size_t) notes.back()] + 1) * kRowH <= view ? (notes.front() + notes.back()) / 2
+                                                                                                        : notes[notes.size() / 2];
+        scrollY = juce::jlimit (0, juce::jmax (0, (int) rows.size() * kRowH - view), rowOf[(size_t) middle] * kRowH + kRowH / 2 - view / 2);
     }
 
     void scrollBarMoved (juce::ScrollBar* bar, double v) override
@@ -1012,8 +1029,8 @@ public:
         {
             dragMode = PRDragMode::laneSplitter;
             splitterDragStartY = e.y;
-            splitterStartCcH = kCCLaneH;
-            splitterStartVelH = kVelocityLaneH;
+            splitterStartCcH = laneH (kCCLaneH);
+            splitterStartVelH = laneH (kVelocityLaneH);
             return;
         }
 
@@ -1114,6 +1131,7 @@ public:
                     newCc = juce::jmax (40, newCc - over);
             }
             kCCLaneH = newCc;
+            lanesSetByHand = true;
             kVelocityLaneH = newVel;
             resized();
             repaint();
@@ -1306,6 +1324,7 @@ private:
 
     double viewBeat = 0.0;
     int    scrollY  = 0;
+    bool   notesShown = false, lanesSetByHand = false;
     double pxPerBeat = 80.0;
 
     double playheadBeat = 0.0;
@@ -1349,7 +1368,12 @@ private:
     int    splitterStartVelH = 80;
     double lastCCPaintBeat = -1.0e9;
 
-    int bottomStackH() const noexcept { return kCCLaneH + kSplitterH + kVelocityLaneH + kBottomScrollH; }
+    /** The lanes under the notes give way in a low panel, so that the notes keep most of it. */
+    int laneH (int full) const noexcept
+    {
+        return lanesSetByHand ? full : juce::jlimit (juce::jmin (40, full), full, (getHeight() - kGridTop - kSplitterH - kBottomScrollH) * 22 / 100);
+    }
+    int bottomStackH() const noexcept { return laneH (kCCLaneH) + kSplitterH + laneH (kVelocityLaneH) + kBottomScrollH; }
 
     juce::Rectangle<int> gridArea() const
     {
@@ -1361,7 +1385,7 @@ private:
     juce::Rectangle<int> ccLaneArea() const
     {
         auto g = gridArea();
-        return { g.getX(), g.getBottom(), g.getWidth(), kCCLaneH };
+        return { g.getX(), g.getBottom(), g.getWidth(), laneH (kCCLaneH) };
     }
 
     juce::Rectangle<int> laneSplitterArea() const
@@ -1373,7 +1397,7 @@ private:
     juce::Rectangle<int> velocityArea() const
     {
         auto s = laneSplitterArea();
-        return { s.getX(), s.getBottom(), s.getWidth(), kVelocityLaneH };
+        return { s.getX(), s.getBottom(), s.getWidth(), laneH (kVelocityLaneH) };
     }
 
     void syncCCSelectorFromClipState()

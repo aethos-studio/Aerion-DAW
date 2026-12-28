@@ -495,6 +495,14 @@ public:
                           juce::String ("B F#7/Bb Ab" "m Outro riff"));
 
             auto* track = engine.addMidiTrack();
+            auto addClip = [&] (const char* name, double end)
+            {
+                return track->insertMIDIClip (name, tracktion::TimeRange (tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (end)), nullptr);
+            };
+            addClip ("Empty", 2.0);
+            addClip ("Empty but longer", 9.0);
+            addClip ("Played", 2.0)->getSequence().addNote (60, tracktion::BeatPosition(), tracktion::BeatDuration::fromBeats (1.0), 90, 0, nullptr);
+            auto has = [&] (const char* name) { for (auto* cl : track->getClips()) if (cl->getName() == name) return true; return false; };
             const int clipsBefore = track->getClips().size();
             auto* midi = engine.chordsToMidi (ids ({ 0, 1, 2, 3 }), *track);
             expect (midi != nullptr);
@@ -502,6 +510,7 @@ public:
             {
                 expectWithinAbsoluteError (midi->getPosition().getEnd().inSeconds(), 6.3, 1.0e-6, "the unreadable one is left out");
                 expectEquals (midi->getSequence().getNumNotes(), 4 + 5 + 4);
+                expect (! has ("Empty") && has ("Empty but longer") && has ("Played"), "only an empty clip under the chords goes");
                 engine.getUndoManager().undo();
                 expectEquals (track->getClips().size(), clipsBefore, "one undo step");
             }
