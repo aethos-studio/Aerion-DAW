@@ -99,7 +99,7 @@ namespace Aerion::Assistant
                 return args[name];
             }
 
-            void begin (const juce::String& what) const   { engine.getUndoManager().beginNewTransaction ("Refract: " + what); }
+            void begin (const juce::String& what) const   { Aerion::UndoStep::begin (engine.getUndoManager(), "Refract: " + what); }
 
             te::Track& track (const juce::String& id) const
             {

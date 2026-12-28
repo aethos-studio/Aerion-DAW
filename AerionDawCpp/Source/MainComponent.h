@@ -216,6 +216,9 @@ private:
     std::unique_ptr<PitchEditor> embeddedPitch;
     std::vector<PitchWindow> pitchWindows;
     void setUpPitchEditing();
+    void registerMacros();
+    void showMacroEditor();
+    juce::Component::SafePointer<juce::DialogWindow> macroWindow;
     void openPitchEditor (tracktion::WaveAudioClip& clip, bool correct = false);
     PitchEditor* openPitchWindow (tracktion::WaveAudioClip& clip);
     void closePitchWindow (PitchEditorWindow* window, bool dock);

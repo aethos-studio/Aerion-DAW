@@ -62,16 +62,27 @@ namespace Aerion
         return missing;
     }
 
-    static const juce::StringArray& catalogueIds()
+    static juce::StringArray readCatalogue()
     {
-        static const auto ids = []
-        {
-            juce::StringArray all;
-            for (auto& a : AerionActionCatalog::actions())
-                all.add (a.id);
-            return all;
-        }();
+        juce::StringArray all;
+        for (auto& a : AerionActionCatalog::actions())
+            all.add (a.id);
+        return all;
+    }
+
+    static juce::StringArray& catalogueIds()
+    {
+        static auto ids = readCatalogue();
         return ids;
+    }
+
+    void ActionRegistry::catalogueChanged()   { catalogueIds() = readCatalogue(); }
+
+    void ActionRegistry::refreshMacros()
+    {
+        actions = AerionActionCatalog::actions();
+        for (auto it = handlers.begin(); it != handlers.end();)
+            it = it->first.startsWith ("macro.") ? handlers.erase (it) : std::next (it);
     }
 
     int ActionRegistry::menuIdFor (const juce::String& id)

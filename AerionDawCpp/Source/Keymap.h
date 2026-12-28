@@ -44,6 +44,9 @@ struct AerionAction
 
 struct AerionActionCatalog
 {
+    /** The user's macros, listed after everything else (Actions/Macros.h). */
+    static std::vector<AerionAction>& macros()   { static std::vector<AerionAction> list; return list; }
+
     static juce::Array<AerionAction> actions()
     {
         juce::Array<AerionAction> a;
@@ -69,6 +72,7 @@ struct AerionActionCatalog
         add ("edit.redo",              "Edit",       "Redo",                 "command + shift + Z");
         add ("edit.snap",              "Edit",       "Snap to Grid",         "command + G");
         add ("edit.adaptiveGrid",      "Edit",       "Adaptive Grid",        "");
+        add ("edit.macros",            "Edit",       "Edit Macros",          "");
         add ("edit.ripple",            "Edit",       "Ripple Edit On / Off", "");
 
         add ("transport.playStop",     "Transport",  "Play / Stop",          "spacebar");
@@ -216,6 +220,7 @@ struct AerionActionCatalog
         add ("gesture.addTempo",  "Timeline", "Add Tempo Node",    "Double-click Tempo Lane", false);
         add ("gesture.delTempo",  "Timeline", "Delete Tempo Node", "Right-click Tempo Node",  false);
 
+        for (auto& m : macros()) a.add (m);
         return a;
     }
 };
@@ -398,10 +403,17 @@ public:
     void applyPreset (const juce::String& id, bool mac)
     {
         // Defaults for `mac` rather than this platform, so tests can check both.
+        const auto before = bindings;
         resetToDefaults();
         for (auto& a : AerionActionCatalog::actions())
             if (a.rebindable)
                 bindings[a.id] = juce::KeyPress::createFromDescription (a.defaultKeyFor (mac));
+        const juce::ScopeGuard keepMacroKeys { [&]
+        {
+            // No preset knows the user's macros: they keep their keys where they can.
+            for (auto& [macro, key] : before)
+                if (macro.startsWith ("macro.") && key.isValid() && conflicts (key, macro).isEmpty()) bindings[macro] = key;
+        } };
 
         auto* preset = AerionKeymapPreset::find (id);
         if (preset == nullptr)

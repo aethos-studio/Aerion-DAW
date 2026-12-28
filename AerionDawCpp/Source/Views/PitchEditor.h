@@ -45,7 +45,7 @@ public:
         button (onBtn, "Plays the clip with these edits, or as it was recorded", [this]
         {
             if (! canEdit()) return;
-            engine.getUndoManager().beginNewTransaction ("Pitch Edits On / Off");
+            Aerion::UndoStep::begin (engine.getUndoManager(), "Pitch Edits On / Off");
             Edits::setOn (clip, ! Edits::isOn (clip), &engine.getUndoManager());
             pitch.update();
         });
@@ -679,7 +679,7 @@ private:
     {
         if (! canEdit()) { reload(); return; }
         auto& um = engine.getUndoManager();
-        um.beginNewTransaction (name);
+        Aerion::UndoStep::begin (um, name);
         Edits::setNotes (clip, notes, &um);
         cancelPendingUpdate();
         pitch.update();
@@ -745,7 +745,7 @@ private:
             if (r == 4) p.resetSelected();
             if (r == 5)
             {
-                p.engine.getUndoManager().beginNewTransaction ("Remove Pitch Edits");
+                Aerion::UndoStep::begin (p.engine.getUndoManager(), "Remove Pitch Edits");
                 Edits::removeEdits (p.clip, &p.engine.getUndoManager());
                 p.pitch.update();
             }

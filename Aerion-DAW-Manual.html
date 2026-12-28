@@ -1887,6 +1887,15 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><span class="menu">View › Lightweight UI</span> uses flat colours and slower animations to save work. <span class="ui">Auto</span> turns it on for weaker machines.</li>
   </ul>
 
+  <h3>Macros</h3>
+  <p>A macro runs several actions one after the other, with one key or one click. Choose <span class="menu">Edit › Macros › Edit Macros…</span>, click <span class="ui">New</span>, give it a name, then find actions on the right and add them. <span class="ui">Up</span>, <span class="ui">Down</span> and <span class="ui">Remove</span> change the order, <span class="ui">Run</span> tries it, and <span class="ui">Set Key…</span> opens the keyboard shortcuts, where your macros are at the end of the list.</p>
+  <ul>
+    <li>Everything a macro changes is <strong>one undo step</strong>.</li>
+    <li>If a step cannot run, for example because no clip is selected, the macro stops there and says which step it was.</li>
+    <li>Actions that open a window or a file, or work in the background, cannot be steps.</li>
+    <li>Your macros are in <span class="menu">Edit › Macros</span> and in the Command Palette. They belong to you, not to the project. <span class="ui">Export…</span> and <span class="ui">Import…</span> take them to another computer.</li>
+  </ul>
+
   <h3>Keyboard shortcuts</h3>
   <p><span class="menu">Help › Keyboard Shortcuts…</span> lists every command and its key.</p>
   <p><strong>Coming from another DAW?</strong> Choose it under <span class="ui">Preset</span> at the top: Cubase, Pro Tools, Logic Pro, Ableton Live, Studio One or REAPER. Aerion then uses that program's keys for the commands it has too, such as record, loop, split, zoom and tools. Commands the other program has no key for keep Aerion's key, and an Aerion key the preset gives to another command is left unassigned. Keys are those programs' factory defaults, so if you changed yours there, change them here too.</p>

@@ -1702,7 +1702,7 @@ private:
 
     void beginUndo (const juce::String& name)
     {
-        edit.getUndoManager().beginNewTransaction (name);
+        Aerion::UndoStep::begin (edit.getUndoManager(), name);
     }
 
     void setAuditionNote (int note)

@@ -68,13 +68,13 @@ namespace TargetCommands
         }
         else if (id == "clip.mute")
         {
-            engine.getUndoManager().beginNewTransaction (clip.isMuted() ? "Unmute Clip" : "Mute Clip");
+            Aerion::UndoStep::begin (engine.getUndoManager(), clip.isMuted() ? "Unmute Clip" : "Mute Clip");
             clip.setMuted (! clip.isMuted());
         }
         else if (id == "clip.gainEnvelope")       ClipGainEnvelope::setShown (clip, ! ClipGainEnvelope::isShown (clip));
         else if (id == "clip.clearGainEnvelope")
         {
-            engine.getUndoManager().beginNewTransaction ("Clear Clip Gain Envelope");
+            Aerion::UndoStep::begin (engine.getUndoManager(), "Clear Clip Gain Envelope");
             ClipGainEnvelope::clearPoints (clip, &engine.getUndoManager());
         }
         else if (id == "clip.followTempo")        engine.setClipAutoTempo (clip, ! clip.getAutoTempo());

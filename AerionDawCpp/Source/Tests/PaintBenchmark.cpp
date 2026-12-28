@@ -1176,6 +1176,7 @@ int main (int argc, char* argv[])
         startupFailures += runThemeChecks();
         startupFailures += runCustomiseChecks();
         startupFailures += runPitchChecks (audioEngine, nullptr);
+        startupFailures += runMacroChecks (nullptr);
 
         // Manage Plugins redraws from its track all the time: deleting the track
         // under it crashed the withdrawn v0.6.0.
@@ -1669,6 +1670,7 @@ int main (int argc, char* argv[])
                 runAssistantChecks (audioEngine, shot);
                 runBrowserChecks (audioEngine, shot);
                 runPitchChecks (audioEngine, shot);
+                runMacroChecks (shot);
 
                 // Panels as a user might arrange them.
                 {

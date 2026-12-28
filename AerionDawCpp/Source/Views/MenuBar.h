@@ -471,6 +471,14 @@ private:
         addAction (m, "clip.copy",      "Copy");
         addAction (m, "clip.paste",     "Paste");
         addAction (m, "clip.duplicate", "Duplicate");
+        m.addSeparator();
+        juce::PopupMenu macros;
+        for (auto& macro : AerionActionCatalog::macros())
+            addAction (macros, macro.id.toRawUTF8(), macro.name);
+        if (! AerionActionCatalog::macros().empty())
+            macros.addSeparator();
+        addAction (macros, "edit.macros", "Edit Macros...");
+        m.addSubMenu ("Macros", macros);
         return m;
     }
 

@@ -329,7 +329,7 @@ public:
         }
         if (auto* edge = edgeAt (p))
         {
-            engine.getEdit().getUndoManager().beginNewTransaction ("Move Chord");
+            Aerion::UndoStep::begin (engine.getEdit().getUndoManager(), "Move Chord");
             grabbed = edge->itemID;
             drag = Drag::edge;
             return;

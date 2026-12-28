@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include "UndoStep.h"
+#include "Actions/Macros.h"
 #include "Audio/Scales.h"
 #include <map>
 #include <optional>
@@ -55,6 +57,8 @@ public:
     void setSelectedTracks (const juce::Array<tracktion::Track*>&);
 
     AerionKeymap& getKeymap()                   { return keymap; }
+    /** The user's macros. After a change: Aerion::Macros::save, and MainComponent::registerMacros. */
+    Aerion::MacroList macros;
     juce::PropertiesFile* getUserSettings()     { return appProperties.getUserSettings(); }
     /** The name of the folders with settings, the plugin list and recovery files.
         With AERION_PROFILE set, others: for trying Aerion out without touching

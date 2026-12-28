@@ -65,6 +65,12 @@ namespace Aerion
         /** Rebindable actions of the catalogue that nothing runs (for tests). */
         juce::StringArray getMissing() const;
 
+        /** The user's macros changed: forgets the code of the old ones. The owner
+            then adds the new ones. */
+        void refreshMacros();
+        /** AerionActionCatalog::macros() changed, for menu ids. */
+        static void catalogueChanged();
+
         /** A menu item ID for an action; the same for the whole session, and
             above every ID the menus use for their own items. 0 when unknown. */
         static int menuIdFor (const juce::String& id);

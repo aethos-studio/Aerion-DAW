@@ -293,7 +293,7 @@ public:
         if (editable.isEmpty())
             return false;
 
-        audioEngine.getUndoManager().beginNewTransaction ("Delete Clips");
+        Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Delete Clips");
         clearSelectedClip();
         if (rippleEdit)
             audioEngine.rippleDelete (editable);
@@ -4289,7 +4289,7 @@ public:
                 {
                     if (hit >= 0)
                     {
-                        audioEngine.getUndoManager().beginNewTransaction ("Erase Automation Point");
+                        Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Erase Automation Point");
                         curve.removePoint (hit);
                         repaint();
                     }
@@ -4298,7 +4298,7 @@ public:
 
                 if (activeTool == EditTool::draw)
                 {
-                    audioEngine.getUndoManager().beginNewTransaction ("Draw Automation");
+                    Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Draw Automation");
                     drawingAutomation = true;
                     drawLastX = e.x;
                 }
@@ -4692,7 +4692,7 @@ public:
                 if (auto* clip = getClipAt (e.getPosition()))
                 {
                     const bool erase = activeTool == EditTool::erase;
-                    audioEngine.getUndoManager().beginNewTransaction (erase ? "Erase Clips" : "Mute Clips");
+                    Aerion::UndoStep::begin (audioEngine.getUndoManager(), erase ? "Erase Clips" : "Mute Clips");
                     muteToolState = ! clip->isMuted();
                     applyClipTool (e.getPosition());
                     // Dragging goes on to the next clips; not while rippling, where
@@ -4727,7 +4727,7 @@ public:
 
                     if (e.mods.isPopupMenu())
                     {
-                        audioEngine.getUndoManager().beginNewTransaction ("Remove Clip Gain Point");
+                        Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Remove Clip Gain Point");
                         ClipGainEnvelope::removePoint (*clickedWave, hitPt, &audioEngine.getUndoManager());
                         dragMode = DragMode::none;
                         repaint();
@@ -4735,7 +4735,7 @@ public:
                     }
 
                     const auto pts = ClipGainEnvelope::getPoints (*clickedWave);
-                    audioEngine.getUndoManager().beginNewTransaction ("Edit Clip Gain Envelope");
+                    Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Edit Clip Gain Envelope");
                     draggingGainEnvClipID   = clickedWave->itemID;
                     draggingGainEnvPointIdx = hitPt;
                     gainEnvDragStartY       = e.y;
@@ -4762,7 +4762,7 @@ public:
                         return;
                     }
 
-                    audioEngine.getUndoManager().beginNewTransaction ("Move Warp Marker");
+                    Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Move Warp Marker");
                     draggingWarpClipID    = clickedWave->itemID;
                     draggingWarpMarkerIdx = hitMarker;
                     dragMode = DragMode::warpMarker;
@@ -4948,7 +4948,7 @@ public:
             const auto start  = tracktion::BeatPosition::fromBeats (snapEnabled ? std::floor (raw / step + 1.0e-6) * step : raw);
             const tracktion::TimeRange range (ts.toTime (start), ts.toTime (start + tracktion::BeatDuration::fromBeats (step)));
 
-            audioEngine.getUndoManager().beginNewTransaction ("Draw MIDI Clip");
+            Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Draw MIDI Clip");
             if (auto clip = track->insertMIDIClip (range, nullptr))
             {
                 setSelectedClip (clip.get(), false);
@@ -5672,7 +5672,7 @@ public:
             if (draggingKey > 0 && e.mouseWasDraggedSinceMouseDown())
             {
                 if (! std::exchange (keyDragged, true))
-                    audioEngine.getEdit().getUndoManager().beginNewTransaction ("Move Key Change");
+                    Aerion::UndoStep::begin (audioEngine.getEdit().getUndoManager(), "Move Key Change");
                 audioEngine.moveKeyChange (draggingKey, getBarStartBeatForX ((float) e.x));
                 repaint();
             }
@@ -6333,7 +6333,7 @@ public:
                                 const auto pts = ClipGainEnvelope::getPoints (*wave);
                                 if (hitPt < (int) pts.size())
                                 {
-                                    audioEngine.getUndoManager().beginNewTransaction ("Reset Clip Gain Point");
+                                    Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Reset Clip Gain Point");
                                     ClipGainEnvelope::movePoint (*wave, hitPt, pts[(size_t) hitPt].timeSecs, 0.0f, &audioEngine.getUndoManager());
                                 }
                             }
@@ -6342,7 +6342,7 @@ public:
                                 const double clipLen = wave->getPosition().getLength().inSeconds();
                                 const double relT    = clipGainXToTime ((float) e.x, clipLen, envArea);
                                 const float db       = clipGainYToDb ((float) e.y, envArea);
-                                audioEngine.getUndoManager().beginNewTransaction ("Add Clip Gain Point");
+                                Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Add Clip Gain Point");
                                 ClipGainEnvelope::addPoint (*wave, relT, db, &audioEngine.getUndoManager());
                             }
                         }
@@ -6360,7 +6360,7 @@ public:
                         else if (Aerion::Behaviour::is ("double.audio", "split"))
                             if (auto* ct = plain->getClipTrack())
                             {
-                                audioEngine.getUndoManager().beginNewTransaction ("Split Clip");
+                                Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Split Clip");
                                 ct->splitClip (*plain, tracktion::TimePosition::fromSeconds (snappedTimeAt ((float) e.x)));
                             }
                         repaint();

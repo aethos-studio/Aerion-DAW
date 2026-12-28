@@ -1,5 +1,28 @@
 #pragma once
 #include "../AI/ClipPitch.h"
+#include "../Views/MacroEditor.h"
+
+/** Edit > Macros: making a macro step by step. */
+inline int runMacroChecks (std::function<void (juce::Component&, const juce::String&)> snapshot)
+{
+    AerionKeymap keymap;
+    Aerion::MacroList told;
+    MacroEditor editor ({}, keymap, [&] (const Aerion::MacroList& l) { told = l; }, [] (const Aerion::Macro&) { return juce::String(); }, [] {});
+    editor.addMacro();
+    for (auto* action : { "duplicate clip", "reverse clip", "zoom to project", "toggle mute" })
+    {
+        editor.setSearch (action);
+        editor.addStep();
+    }
+    editor.moveStep (-1);
+    editor.removeStep();
+    editor.setSearch ("clip");
+    const auto steps = told.empty() ? juce::String() : told[0].steps.joinIntoString (" ");
+    const bool ok = steps == "clip.duplicate clip.reverse view.fitProject";
+    std::cout << "  " << juce::String ("Macro editor builds a macro").paddedRight (' ', 48) << (ok ? "ok" : "FAILED") << " (" << steps << ")" << std::endl;
+    if (snapshot) snapshot (editor, "macro_editor");
+    return ok ? 0 : 1;
+}
 
 /** The Pitch Editor on a sung line: dragging, splitting, correcting, undo.
     Returns how many checks failed; `snapshot` is optional. */

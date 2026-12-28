@@ -3578,7 +3578,7 @@ void MainComponent::setUpPitchEditing()
             return;
         }
         auto& um = audioEngine.getUndoManager();
-        um.beginNewTransaction ("Pitch Edits On / Off");
+        Aerion::UndoStep::begin (um, "Pitch Edits On / Off");
         Aerion::AI::ClipPitch::setOn (clip, ! Aerion::AI::ClipPitch::isOn (clip), &um);
         updateClipPitch();
     };

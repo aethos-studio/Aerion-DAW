@@ -2,6 +2,7 @@
 #include "Views/AboutDialog.h"
 #include "Views/KeyboardShortcutsDialog.h"
 #include "Views/ThemeEditor.h"
+#include "Views/MacroEditor.h"
 #include "UserManual.h"
 
 // What each action of AerionActionCatalog does in the main window. Keys, menus,
@@ -338,8 +339,59 @@ void MainComponent::registerActions()
                  always, [this] { return updater.isAutoCheckEnabled(); });
     actions.add ("help.about",        [] { AboutDialog::launch(); });
 
+    actions.add ("edit.macros", [this] { showMacroEditor(); });
+    registerMacros();
+
     const auto missing = actions.getMissing();
     jassert (missing.isEmpty());   // an action in the catalogue does nothing
     if (! missing.isEmpty())
         juce::Logger::writeToLog ("Actions without code: " + missing.joinIntoString (", "));
+}
+
+/** Puts the user's macros among the actions: keys, the Edit menu and the Command Palette. */
+void MainComponent::registerMacros()
+{
+    actions.refreshMacros();
+    for (auto& macro : audioEngine.macros)
+        actions.add (macro.id, [this, id = macro.id]
+        {
+            const auto& all = audioEngine.macros;
+            const auto it = std::find_if (all.begin(), all.end(), [&] (auto& m) { return m.id == id; });
+            if (it == all.end()) return;
+            const auto name = it->name;
+            const auto outcome = Aerion::Macros::run (*it, actions, audioEngine.getUndoManager());
+            if (! outcome.ok())
+                showHintFor ("MACRO STOPPED", name + " stopped at step " + juce::String (outcome.failedStep + 1) + ", " + outcome.failedName
+                                                + ": it cannot run right now. Undo takes back the steps before it.");
+        });
+}
+
+void MainComponent::showMacroEditor()
+{
+    if (macroWindow == nullptr)
+    {
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (new MacroEditor (audioEngine.macros, audioEngine.getKeymap(),
+            [this] (const Aerion::MacroList& list)
+            {
+                audioEngine.macros = list;
+                Aerion::Macros::save (list, audioEngine.getUserSettings());
+                registerMacros();
+            },
+            [this] (const Aerion::Macro& macro) -> juce::String
+            {
+                if (macro.steps.isEmpty()) return "This macro has no steps yet.";
+                const auto outcome = Aerion::Macros::run (macro, actions, audioEngine.getUndoManager());
+                return outcome.ok() ? juce::String ("All steps ran.")
+                                    : "Stopped at step " + juce::String (outcome.failedStep + 1) + ", " + outcome.failedName + ": it cannot run right now.";
+            },
+            [this] { actions.perform ("help.shortcuts"); }));
+        o.dialogTitle                  = "Macros";
+        o.dialogBackgroundColour       = Theme::bgPanel;
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar            = Theme::nativeTitleBars;
+        o.resizable                    = false;
+        macroWindow = o.launchAsync();
+    }
+    macroWindow->toFront (true);
 }

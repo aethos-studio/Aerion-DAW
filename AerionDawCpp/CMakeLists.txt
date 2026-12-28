@@ -328,6 +328,7 @@ target_sources(AerionDaw PRIVATE
     Source/MainComponentActions.cpp
     Source/Actions/ActionRegistry.h
     Source/Actions/ActionRegistry.cpp
+    Source/Actions/Macros.cpp
     Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
@@ -626,6 +627,7 @@ if (AERION_BUILD_TESTS)
         Source/ScannerProcesses.cpp
         Source/ProcessExit.cpp
         Source/Actions/ActionRegistry.cpp
+        Source/Actions/Macros.cpp
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
@@ -687,6 +689,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/ScaleTests.cpp
         Source/Tests/PitchTests.cpp
+        Source/Tests/MacroTests.cpp
         Source/Tests/MetronomeBusTests.cpp
         Source/Tests/ProcessExitTests.cpp
         Source/Tests/ActionTests.cpp
@@ -761,6 +764,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/ScannerProcesses.cpp
         Source/ProcessExit.cpp
         Source/Actions/ActionRegistry.cpp
+        Source/Actions/Macros.cpp
         Source/AI/AudioAnalysis.cpp
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp

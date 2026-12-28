@@ -553,6 +553,7 @@ AudioEngineManager::AudioEngineManager()
     recentProjects.restoreFromString (
         appProperties.getUserSettings()->getValue ("recentProjects"));
 
+    macros = Aerion::Macros::load (appProperties.getUserSettings());   // first: the keymap has their keys
     keymap.loadFrom (appProperties.getUserSettings());
     midiLearnWatcher = std::make_unique<MidiLearnWatcher> (*this);
     engine.getPluginManager().createBuiltInType<ClipGainEnvelope::Plugin>();
@@ -1476,7 +1477,7 @@ void AudioEngineManager::setTrackColour (const juce::Array<te::Track*>& tracks, 
         return;
 
     if (newUndoStep)
-        edit->getUndoManager().beginNewTransaction ("Track Colour");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Track Colour");
     for (auto* t : tracks)
         if (t != nullptr && t != edit->getMasterTrack())
             t->setColour (colour.withAlpha (1.0f));
@@ -1784,7 +1785,7 @@ te::MidiClip* AudioEngineManager::importMidiFile (const juce::File& file, te::Au
     const auto end = tempo.toTime (tempo.toBeats (start) + te::BeatDuration::fromBeats (lengthBeats));
 
     auto* um = &edit->getUndoManager();
-    um->beginNewTransaction ("Import MIDI File");
+    Aerion::UndoStep::begin (*um, "Import MIDI File");
 
     auto canTake = [this] (te::AudioTrack* t)
     {
@@ -1847,7 +1848,7 @@ te::AudioTrack* AudioEngineManager::createMidiTrackFromNotes (te::Track& source,
         return nullptr;
 
     auto* um = &edit->getUndoManager();
-    um->beginNewTransaction ("Convert to MIDI");
+    Aerion::UndoStep::begin (*um, "Convert to MIDI");
 
     auto t = edit->insertNewAudioTrack (te::TrackInsertPoint (source, false), nullptr);
     auto* at = t.get();
@@ -1901,7 +1902,7 @@ te::FolderTrack* AudioEngineManager::insertStemsForClip (te::WaveAudioClip& clip
             return nullptr;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Separate Stems");
+    Aerion::UndoStep::begin (um, "Separate Stems");
 
     auto folder = edit->insertNewFolderTrack (te::TrackInsertPoint (*source, false), nullptr, false);
     if (folder == nullptr)
@@ -1947,7 +1948,7 @@ int AudioEngineManager::writeChordMarkers (te::TimeRange range, const std::vecto
         return 0;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Detect Chords");
+    Aerion::UndoStep::begin (um, "Detect Chords");
     edit->ensureMarkerTrack();
     auto* mt = edit->getMarkerTrack();
     if (mt == nullptr)
@@ -2003,7 +2004,7 @@ int AudioEngineManager::quantizeMidiClips (const juce::Array<te::Clip*>& clips, 
         if (midi == nullptr || midi->getSequence().getNumNotes() == 0)
             continue;
         if (count == 0)
-            um.beginNewTransaction ("Quantize Notes");
+            Aerion::UndoStep::begin (um, "Quantize Notes");
 
         // Notes are placed from the clip's content start, which need not be on
         // the grid: snap where they play in the song.
@@ -2123,7 +2124,7 @@ te::MarkerClip* AudioEngineManager::addChord (double start, double end, const ju
         return nullptr;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Add Chord");
+    Aerion::UndoStep::begin (um, "Add Chord");
     edit->ensureMarkerTrack();
     auto* mt = edit->getMarkerTrack();
     if (mt == nullptr)
@@ -2153,14 +2154,14 @@ void AudioEngineManager::renameChord (te::MarkerClip& chord, const juce::String&
 {
     if (name.trim().isEmpty() || name.trim() == chord.getName())
         return;
-    edit->getUndoManager().beginNewTransaction ("Rename Chord");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Rename Chord");
     chord.setName (name.trim());
     broadcastChange();
 }
 
 void AudioEngineManager::deleteChord (te::MarkerClip& chord)
 {
-    edit->getUndoManager().beginNewTransaction ("Delete Chord");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Delete Chord");
     chord.removeFromParent();
     broadcastChange();
 }
@@ -2170,7 +2171,7 @@ void AudioEngineManager::clearChords()
     const auto chords = getChords();
     if (chords.empty())
         return;
-    edit->getUndoManager().beginNewTransaction ("Clear Chords");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Clear Chords");
     for (auto* chord : chords)
         chord->removeFromParent();
     broadcastChange();
@@ -2210,7 +2211,7 @@ void AudioEngineManager::deleteChords (const std::vector<te::EditItemID>& ids)
 {
     if (edit == nullptr || ids.empty())
         return;
-    edit->getUndoManager().beginNewTransaction (ids.size() == 1 ? "Delete Chord" : "Delete Chords");
+    Aerion::UndoStep::begin (edit->getUndoManager(), ids.size() == 1 ? "Delete Chord" : "Delete Chords");
     for (auto id : ids)
         if (auto* chord = findChord (id))
             chord->removeFromParent();
@@ -2238,7 +2239,7 @@ std::vector<te::EditItemID> AudioEngineManager::placeChords (const std::vector<C
         return placed;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction (undoName);
+    Aerion::UndoStep::begin (um, undoName);
     edit->ensureMarkerTrack();
     auto* mt = edit->getMarkerTrack();
     if (mt == nullptr)
@@ -2286,7 +2287,7 @@ void AudioEngineManager::transposeChords (const std::vector<te::EditItemID>& ids
     namespace A = Aerion::AI::Analysis;
     if (edit == nullptr || ids.empty() || semitones == 0)
         return;
-    edit->getUndoManager().beginNewTransaction ("Transpose Chords");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Transpose Chords");
     auto moved = [semitones] (int note) { return ((note + semitones) % 12 + 12) % 12; };
     for (auto id : ids)
         if (auto* marker = findChord (id))
@@ -2311,7 +2312,7 @@ te::MidiClip* AudioEngineManager::chordsToMidi (const std::vector<te::EditItemID
         return nullptr;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Chords to MIDI");
+    Aerion::UndoStep::begin (um, "Chords to MIDI");
     auto& tempo = edit->tempoSequence;
     const double first = toWrite.front().first.beat, last = toWrite.back().first.beat + toWrite.back().first.length;
     auto clip = track.insertMIDIClip ("Chords", { tempo.toTime (te::BeatPosition::fromBeats (first)), tempo.toTime (te::BeatPosition::fromBeats (last)) }, nullptr);
@@ -2414,7 +2415,7 @@ void AudioEngineManager::deleteTracks (const juce::Array<te::Track*>& tracks)
     if (roots.isEmpty())
         return;
 
-    edit->getUndoManager().beginNewTransaction (roots.size() > 1 ? "Delete Tracks" : "Delete Track");
+    Aerion::UndoStep::begin (edit->getUndoManager(), roots.size() > 1 ? "Delete Tracks" : "Delete Track");
 
     juce::Array<int> deletedBuses;
     for (auto& t : doomed)
@@ -3184,7 +3185,7 @@ int AudioEngineManager::thinAutomation (te::AutomatableParameter& param, float t
         }
     }
 
-    edit->getUndoManager().beginNewTransaction ("Thin Automation");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Thin Automation");
     int removed = 0;
     for (int i = n - 2; i >= 1; --i)
         if (! keep[(size_t) i])
@@ -3203,7 +3204,7 @@ void AudioEngineManager::clearAutomation (te::AutomatableParameter& param)
     if (param.getCurve().getNumPoints() == 0)
         return;
 
-    edit->getUndoManager().beginNewTransaction ("Clear Automation");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Clear Automation");
     param.getCurve().clear();
     param.getCurve().bypass = false;
     broadcastChange();
@@ -3655,7 +3656,7 @@ void AudioEngineManager::applyDetectedTempo (double bpm)
 {
     if (edit == nullptr || bpm <= 0.0)
         return;
-    edit->getUndoManager().beginNewTransaction ("Set Tempo from Clip");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Set Tempo from Clip");
     setTempo (juce::jlimit (20.0, 999.0, bpm));
 }
 
@@ -3958,7 +3959,7 @@ void AudioEngineManager::setKeyAtIndex (int index, ProjectKey key)
     if (auto* p = edit->pitchSequence.getPitch (index); p != nullptr && ! (readKey (*p) == key))
     {
         auto& um = edit->getUndoManager();
-        um.beginNewTransaction ("Set Key");
+        Aerion::UndoStep::begin (um, "Set Key");
         writeKey (*p, key, um);
         broadcastChange();
     }
@@ -3973,7 +3974,7 @@ void AudioEngineManager::addKeyChange (double beat, ProjectKey key)
     if (const int i = getKeyIndexAt (beat); i > 0 && std::abs (getKeyChanges()[(size_t) i].beat - beat) < kSameBeat)
         return setKeyAtIndex (i, key);
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Add Key Change");
+    Aerion::UndoStep::begin (um, "Add Key Change");
     writeKey (*edit->pitchSequence.insertPitch (te::BeatPosition::fromBeats (beat), 60 + key.root), key, um);
     broadcastChange();
 }
@@ -3984,7 +3985,7 @@ void AudioEngineManager::removeKeyChange (int index)
         return;
     if (auto* p = edit->pitchSequence.getPitch (index))
     {
-        edit->getUndoManager().beginNewTransaction ("Remove Key Change");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Remove Key Change");
         p->removeFromEdit();
         broadcastChange();
     }
@@ -4012,7 +4013,7 @@ void AudioEngineManager::setKeyForRange (double start, double end, ProjectKey ke
     const auto after = getKeyChanges()[(size_t) getKeyIndexAt (b)].key;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Set Key for Clip");
+    Aerion::UndoStep::begin (um, "Set Key for Clip");
     for (int i = seq.getNumPitches(); --i > 0;)
         if (const double at = seq.getPitch (i)->getStartBeatNumber().inBeats(); at > a - kSameBeat && at < b + kSameBeat)
             seq.getPitch (i)->removeFromEdit();
@@ -4093,7 +4094,7 @@ void AudioEngineManager::setTimecodeSettings (TimecodeSettings s)
         return;
 
     auto& um = edit->getUndoManager();
-    um.beginNewTransaction ("Set Timecode");
+    Aerion::UndoStep::begin (um, "Set Timecode");
     edit->state.setProperty (kTimecodeRateID, (int) s.rate, &um);
     edit->state.setProperty (kTimecodeStartID,
                              juce::String::formatted ("%02d:%02d:%02d:%02d", s.start.hours, s.start.minutes,
@@ -4909,7 +4910,7 @@ void AudioEngineManager::matchClipToProjectTempo (te::WaveAudioClip& clip, doubl
     if (edit == nullptr || sourceBpm <= 0.0 || srcSecs <= 0.0)
         return;
 
-    edit->getUndoManager().beginNewTransaction ("Match Loop to Project Tempo");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Match Loop to Project Tempo");
 
     const auto start = clip.getPosition().getStart();
     const bool wholeFile = std::abs (clip.getPosition().getLength().inSeconds() - srcSecs) < 0.01
@@ -4952,7 +4953,7 @@ void AudioEngineManager::setClipAutoTempo (te::WaveAudioClip& clip, bool followT
         }
 
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction (followTempo ? "Enable Follow Tempo" : "Disable Follow Tempo");
+        Aerion::UndoStep::begin (edit->getUndoManager(), followTempo ? "Enable Follow Tempo" : "Disable Follow Tempo");
 
     if (followTempo)
     {
@@ -4987,7 +4988,7 @@ void AudioEngineManager::setClipSpeedRatio (te::WaveAudioClip& clip, double spee
         return;
 
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction ("Change Clip Speed");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Change Clip Speed");
 
     const double oldSpeed = juce::jmax (0.01, clip.getSpeedRatio());
     const double factor   = oldSpeed / speedRatio;
@@ -5006,7 +5007,7 @@ void AudioEngineManager::setClipPitchSemitones (te::WaveAudioClip& clip, float s
         return;
 
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction ("Change Clip Pitch");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Change Clip Pitch");
 
     if (clip.getAutoPitch())
         clip.setAutoPitch (false);
@@ -5022,7 +5023,7 @@ void AudioEngineManager::setClipWarpEnabled (te::WaveAudioClip& clip, bool enabl
         return;
 
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction (enabled ? "Enable Audio Warp" : "Disable Audio Warp");
+        Aerion::UndoStep::begin (edit->getUndoManager(), enabled ? "Enable Audio Warp" : "Disable Audio Warp");
 
     if (enabled && clip.getIsReversed())
         clip.setIsReversed (false);
@@ -5038,7 +5039,7 @@ void AudioEngineManager::setClipWarpEnabled (te::WaveAudioClip& clip, bool enabl
 int AudioEngineManager::insertClipWarpMarker (te::WaveAudioClip& clip, double sourceTimeSecs, double warpTimeSecs)
 {
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction ("Add Warp Marker");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Add Warp Marker");
 
     if (! clip.getWarpTime())
     {
@@ -5059,7 +5060,7 @@ double AudioEngineManager::moveClipWarpMarker (te::WaveAudioClip& clip, int mark
                                                double newWarpTimeSecs, bool startTransaction)
 {
     if (startTransaction && edit != nullptr)
-        edit->getUndoManager().beginNewTransaction ("Move Warp Marker");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Move Warp Marker");
 
     const auto moved = clip.getWarpTimeManager().moveMarker (
         markerIndex, te::TimePosition::fromSeconds (juce::jmax (0.0, newWarpTimeSecs)));
@@ -5073,7 +5074,7 @@ double AudioEngineManager::moveClipWarpMarker (te::WaveAudioClip& clip, int mark
 void AudioEngineManager::removeClipWarpMarker (te::WaveAudioClip& clip, int markerIndex)
 {
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction ("Remove Warp Marker");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Remove Warp Marker");
 
     clip.getWarpTimeManager().removeMarker (markerIndex);
     broadcastChange();
@@ -5082,7 +5083,7 @@ void AudioEngineManager::removeClipWarpMarker (te::WaveAudioClip& clip, int mark
 void AudioEngineManager::resetClipWarpMarkers (te::WaveAudioClip& clip)
 {
     if (edit != nullptr)
-        edit->getUndoManager().beginNewTransaction ("Reset Warp Markers");
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Reset Warp Markers");
 
     clip.getWarpTimeManager().removeAllMarkers();
     broadcastChange();
@@ -5306,7 +5307,7 @@ bool AudioEngineManager::cutClips (const juce::Array<te::Clip*>& clips)
     if (! copyClips (editable))
         return false;
 
-    edit->getUndoManager().beginNewTransaction ("Cut Clips");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Cut Clips");
 
     if (isAutomationFollowingClips())
         for (auto* c : editable)
@@ -5385,7 +5386,7 @@ juce::Array<te::Clip*> AudioEngineManager::pasteClips (te::Track* startTrack, do
             return pasted;
     }
 
-    edit->getUndoManager().beginNewTransaction ("Paste Clips");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Paste Clips");
 
     auto clipTracks = te::getClipTracks (*edit);
     if (clipTracks.isEmpty())
@@ -5549,7 +5550,7 @@ juce::Array<te::Clip*> AudioEngineManager::duplicateClips (const juce::Array<te:
     if (span <= te::TimeDuration())
         return created;
 
-    edit->getUndoManager().beginNewTransaction ("Duplicate Clips");
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Duplicate Clips");
 
     juce::Array<te::TrackAutomationSection> autoSections;
     if (isAutomationFollowingClips())
