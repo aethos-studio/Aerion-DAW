@@ -587,6 +587,35 @@ public:
             for (int k = 1; k < 4; ++k) expect (rms (ramp, k, k + 0.2) > 1.3f * rms (ramp, k - 1, k - 0.8), "step " + juce::String (k));
         }
 
+        beginTest ("Drums: everything at full strength stays clean, and a tom rings out without flapping");
+        {
+            // Loud and quiet, the same hits have the same overtones, as long as Drive is off.
+            for (int kit = 0; kit < 3; ++kit)
+            {
+                Drums d; d.setNonRealtime (true); set (d, "kit", (float) kit); set (d, "drive", 0); set (d, "dyn", 200); set (d, "punch", 100); set (d, "room", 60); set (d, "gain", 0);
+                juce::MidiBuffer m;
+                for (int i = 0; i < 16; ++i) for (int p : { Drums::kick, Drums::floorTom, Drums::snare, Drums::crash, Drums::china }) m.addEvent (juce::MidiMessage::noteOn (1, Drums::kNotes[p], 1.0f), i * 6000);
+                Buffer b (2, 48000 * 3); b.clear(); run (d, b, m);
+                const float peak = b.getMagnitude (0, b.getNumSamples()); int flat = 0;
+                for (int i = 2; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > 0.8f * peak && std::abs (b.getSample (0, i) - b.getSample (0, i - 1)) < 1.0e-3f && std::abs (b.getSample (0, i - 1) - b.getSample (0, i - 2)) < 1.0e-3f) ++flat;
+                expect (peak > 0.3f && peak < 1.45f && flat < 60, "kit " + juce::String (kit) + ": peak " + juce::String (peak, 2) + ", samples pressed flat " + juce::String (flat));
+            }
+            if (Drums::hasRecordings())
+                for (int p : { Drums::floorTom, Drums::lowTom, Drums::midTom })
+                {
+                    auto tail = [&] (float attack)
+                    {
+                        Drums d; d.setNonRealtime (true); set (d, "room", 0); set (d, "punch", 0); set (d, "attack", attack);
+                        Buffer b (2, 48000); b.clear(); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, Drums::kNotes[p], 0.9f), 0); run (d, b, m);
+                        float last = 0, sum = 0;   // the treble
+                        for (int i = 9600; i < 28800; ++i) { const float x = b.getSample (0, i), h = x - last; last = x; if (i > 9600) sum += h * h; }
+                        return db (std::sqrt (sum));
+                    };
+                    const float without = tail (0), with = tail (100);
+                    expectWithinAbsoluteError (with, without, 1.0f, juce::String (Drums::kNames[p]) + ": Attack leaves the tail alone");
+                }
+        }
+
         beginTest ("Drums: kick, snare and toms have stick and air, and Attack, Brightness and Room Size do what they say");
         if (Drums::hasRecordings())
         {

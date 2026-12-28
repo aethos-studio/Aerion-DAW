@@ -676,6 +676,45 @@ private:
 //==============================================================================
 /** Drums on the General MIDI notes: recorded kits, a calculated electronic one,
     or your own sounds. */
+/** Keeps two channels under a ceiling without distorting them: it sees a peak coming and
+    turns it down in time. Loud peaks still come out a little louder than less loud ones. */
+class PeakGuard
+{
+public:
+    static int windowFor (double rate)   { return juce::jmax (8, (int) (0.0013 * rate)); }   // how much later the sound comes out
+    void prepare (double rate, float top, float releaseMs)
+    {
+        ceiling = top; release = onePole (releaseMs, rate);
+        gains.resize ((size_t) windowFor (rate)); left.resize (gains.size()); right.resize (gains.size());
+        clear();
+    }
+    void clear()
+    {
+        std::fill (gains.begin(), gains.end(), 1.0f); std::fill (left.begin(), left.end(), 0.0f); std::fill (right.begin(), right.end(), 0.0f);
+        sum = (double) gains.size(); at = 0; hold = 0; held = 1;
+    }
+    void process (float* l, float* r, int n) noexcept
+    {
+        const int size = (int) gains.size(); const float knee = 0.5f * ceiling;
+        for (int i = 0; i < n; ++i)
+        {
+            const float peak = juce::jmax (std::abs (l[i]), std::abs (r[i]));
+            const float need = peak > knee ? (knee + (ceiling - knee) * (1.0f - std::exp ((knee - peak) / (ceiling - knee)))) / peak : 1.0f;
+            if (need <= held)    { held = need; hold = size; }
+            else if (hold > 0)   --hold;
+            else                 held += release * (need - held);
+            // The mean of a whole window: the gain has arrived when the peak does.
+            auto& g = gains[(size_t) at]; sum += (double) held - (double) g; g = held;
+            const float x = std::exchange (left[(size_t) at], l[i]), y = std::exchange (right[(size_t) at], r[i]), now = (float) (sum / size);
+            l[i] = x * now; r[i] = y * now;
+            if (++at == size) at = 0;
+        }
+    }
+private:
+    std::vector<float> gains, left, right;
+    double sum = 1; float ceiling = 1, release = 0, held = 1; int at = 0, hold = 0;
+};
+
 class Drums final : public Device, private juce::Timer
 {
 public:
@@ -918,7 +957,7 @@ private:
 
     static int microphoneFor (int p)   { return isKick (p) ? 0 : isTom (p) ? 2 : isMetal (p) ? 3 : 1; }
 
-    void prepare() override   { hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.45f, 0.55f); hall.prepare (rate, 1.5f, 1.35f); designMicrophones(); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
+    void prepare() override   { skinsGuard.prepare (rate, 0.8f, 70.0f); cymbalsGuard.prepare (rate, 0.6f, 120.0f); setLatencySamples (PeakGuard::windowFor (rate)); hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.45f, 0.55f); hall.prepare (rate, 1.5f, 1.35f); designMicrophones(); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
     void timerCallback() override   { if (hasRecordingsHere) loadKit(); }
 
     /** Every recording there is; soundFor() names them by place. */
@@ -1032,10 +1071,10 @@ private:
         return true;
     }
 
-    void playRecorded (float* a, float* b, float* send, int n) noexcept
+    void playRecorded (float* skinsLeft, float* skinsRight, float* cymbalsLeft, float* cymbalsRight, float* send, int n) noexcept
     {
         // Balance of the microphones, kit by kit, and where each drum stands.
-        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.12f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f, 0.80f, 0.72f, 0.64f, 0.60f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f },
+        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.34f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f, 0.80f, 0.72f, 0.64f, 0.60f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f },
                                                         { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f, 0.88f, 0.78f, 0.70f, 0.66f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f } };
         static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f, 0.35f, 0.60f, 0.62f, 0.45f, 0.62f, 1.10f, 1.00f, 0.75f, 1.10f, 0.85f },
                                                         { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f, 0.16f, 0.55f, 0.40f, 0.30f, 0.62f, 1.05f, 1.00f, 0.70f, 1.05f, 0.75f } };
@@ -1053,11 +1092,14 @@ private:
             const int p = v.piece, style = v.sound->name.startsWithChar ('m') ? 1 : 0;
             const double step = v.sound->rate / rate * std::pow (2.0, tune[p]->get() / 12.0);
             const float loud = dbToGain (level[p]->get());
+            float* const a = isMetal (p) ? cymbalsLeft : skinsLeft; float* const b = isMetal (p) ? cymbalsRight : skinsRight;
             const float c = v.close * loud * nearby * kClose[style][p], o = v.over * loud * above * kOver[style][p];
             const bool other = p == crash2 || p == stack;   // recorded on the side where another cymbal stands
             const float cl = c * std::sqrt (1.0f - kPlace[p]), cr = c * std::sqrt (1.0f + kPlace[p]);
             // Shorter fades sooner. Longer lifts the end up, within reason.
             const float bend = (1.0f - 100.0f / juce::jmax (10.0f, decay[p]->get())) * 4.6f / kRing[p];
+            // The two heads of the recorded floor tom ring slightly apart, so that it swells up again and again: damped, unless it is made longer.
+            const float damping = p == floorTom ? 9.0f * juce::jlimit (0.0f, 1.0f, 1.0f - (decay[p]->get() - 100.0f) / 150.0f) : 0.0f;
             const int mic = microphoneFor (p);
             const auto& tone = closeTone[style][mic];
             const auto& tickBand = tickTone[style][mic];
@@ -1071,11 +1113,13 @@ private:
                 if (at >= v.take.length - 1) { v.sound = nullptr; break; }
                 const float f = (float) (v.position - at);
                 if (v.choked) v.choke -= fade * v.choke;
-                const float g = v.choke * (bend == 0.0f ? 1.0f : juce::jmin (3.0f, std::exp (v.t * bend)));
+                const float g = v.choke * (bend == 0.0f ? 1.0f : juce::jmin (3.0f, std::exp (v.t * bend)))
+                              * (damping > 0 && v.t > 0.15f ? std::exp ((0.15f - v.t) * damping) : 1.0f);
                 const float raw = v.sound->at (v.take, 0, at, f), size = std::abs (raw);
                 v.fast = size > v.fast ? size : v.fast + letGo * (size - v.fast);
                 v.slow += follow * (v.fast - v.slow);
-                const float strike = juce::jmax (0.0f, v.fast - v.slow);
+                // Only the hit itself: a low drum swings so slowly that every swing would count as another one, and its tail would flap.
+                const float strike = v.t < 0.045f ? juce::jmax (0.0f, v.fast - v.slow) * (v.t < 0.02f ? 1.0f : 1.0f - (v.t - 0.02f) * 40.0f) : 0.0f;
                 float x = raw;
                 for (int k = 0; k < 4; ++k) x = v.shape[k].process (x, tone[(size_t) k]);
                 const float onset = strike / (v.fast + 1.0e-6f);
@@ -1105,7 +1149,8 @@ private:
         for (auto& v : rings) v = {};
         turns.fill (0); count = 0; squeeze = 0;
         space.clear(); hall.clear(); roomCrush = 0;
-        for (auto* f : { &roomLeft, &roomRight, &skyLeft, &skyRight }) *f = {};
+        for (auto* f : { &roomLeft, &roomRight, &skyLeft, &skyRight, &skyLeftCymbals, &skyRightCymbals }) *f = {};
+        skinsGuard.clear(); cymbalsGuard.clear();
         bite[0] = snareBite->get() * 0.01f; bite[1] = cymbalBite->get() * 0.01f; sharpen();
         grit = {}; away = roomSize->get() * 0.01f; sky = bright->get(); skyTone = Svf::Coefficients::make (Svf::Type::highShelf, rate, 5500, 0.6, sky);
         roomTone = Svf::Coefficients::make (Svf::Type::highPass, rate, 140, 0.71);
@@ -1153,6 +1198,7 @@ private:
         // Everything is placed as the audience hears it and turned round at the end; the user's own sounds keep their sides.
         const bool turned = view->getIndex() == 0;
         float a[kRun] {}, b[kRun] {}, send[kRun] {};
+        float c[kRun] {}, d[kRun] {};   // the cymbals, so that no kick turns them down
 
         for (int p = 0; p < numPieces; ++p)
         {
@@ -1170,6 +1216,8 @@ private:
             const float tau = kLength[style][p] * length / 4.6f;
             const auto* bites = teethFor (p);
 
+            float* const first = isMetal (p) ? c : a; float* const second = isMetal (p) ? d : b;
+
             if (auto* s = slot.playing.get())   // the user's own sound
             {
                 const double step = s->rate / rate * ratio;
@@ -1186,7 +1234,7 @@ private:
                     float x = Sample::hermite (dl, at, s->length, t), y = Sample::hermite (dr, at, s->length, t);
                     if (bites != nullptr) { x = chew (x * kHot, *bites, h.bite[0], h.bite[1]) / kHot; y = chew (y * kHot, *bites, h.bite[2], h.bite[3]) / kHot; }
                     x *= g; y *= g;
-                    a[i] += turned ? y : x; b[i] += turned ? x : y; send[i] += 0.5f * (x + y);
+                    first[i] += turned ? y : x; second[i] += turned ? x : y; send[i] += 0.5f * (x + y);
                     h.position += step; h.t += dt;
                     if (h.choke < 1.0e-3f) h.on = false;
                 }
@@ -1201,7 +1249,7 @@ private:
                 if (bites != nullptr) x = chew (x * kHot, *bites, h.bite[0], h.bite[1]) / kHot;
                 if (h.choked) h.choke -= fade * h.choke;
                 x *= h.choke * juce::jmin (1.0f, h.t * 5000.0f) * (1.0f + 0.8f * hit * std::exp (-h.t * 110.0f));
-                a[i] += x * gl; b[i] += x * gr;
+                first[i] += x * gl; second[i] += x * gr;
                 send[i] += x * loud * (isKick (p) ? 0.35f : isMetal (p) ? 0.5f : 1.0f);
                 h.t += dt;
             }
@@ -1209,7 +1257,7 @@ private:
                 h.on = false;
         }
 
-        playRecorded (a, b, send, n);
+        playRecorded (a, b, c, d, send, n);
 
         // The room: a small one and a hall, blended, through microphones that are squeezed hard so that it breathes.
         const float close = std::cos (away * juce::MathConstants<float>::halfPi), wide = std::sin (away * juce::MathConstants<float>::halfPi);
@@ -1232,21 +1280,28 @@ private:
             const float up = onePole (6.0f, rate), down = onePole (110.0f, rate);
             for (int i = 0; i < n; ++i)
             {
-                const float over = juce::jmax (0.0f, gainToDb (juce::jmax (std::abs (a[i]), std::abs (b[i]))) + 24.0f) * 0.75f;
+                const float over = juce::jmax (0.0f, gainToDb (juce::jmax (std::abs (a[i] + c[i]), std::abs (b[i] + d[i]))) + 24.0f) * 0.75f;
                 squeeze += (over > squeeze ? up : down) * (over - squeeze);
                 const float g = 1.0f + amount * (dbToGain (9.0f - squeeze) - 0.45f);
-                a[i] *= g; b[i] *= g;
+                a[i] *= g; b[i] *= g; c[i] *= g; d[i] *= g;
             }
         }
 
         if (std::abs (sky) > 0.01f)
-            for (int i = 0; i < n; ++i) { a[i] = skyLeft.process (a[i], skyTone); b[i] = skyRight.process (b[i], skyTone); }
+            for (int i = 0; i < n; ++i) 
+            {
+                a[i] = skyLeft.process (a[i], skyTone); b[i] = skyRight.process (b[i], skyTone);
+                c[i] = skyLeftCymbals.process (c[i], skyTone); d[i] = skyRightCymbals.process (d[i], skyTone);
+            }
 
-        // Drive rounds the loud parts off and leaves the level of quiet ones.
+        // However hard everything is hit, it stays clean: only Drive distorts, and it leaves the level of quiet parts.
+        skinsGuard.process (a, b, n); cymbalsGuard.process (c, d, n);
+        const float lift = std::sqrt (push), dirt = 1.0f - 1.0f / push;
+        auto shape = [&] (float x) { return lift * (x + dirt * (std::tanh (push * x) / push - x)); };
         for (int i = 0; i < n; ++i)
         {
-            (turned ? r : l)[i] += out * std::tanh (a[i] * push) * (1.0f / std::sqrt (push));
-            (turned ? l : r)[i] += out * std::tanh (b[i] * push) * (1.0f / std::sqrt (push));
+            (turned ? r : l)[i] += out * (shape (a[i]) + shape (c[i]));
+            (turned ? l : r)[i] += out * (shape (b[i]) + shape (d[i]));
         }
     }
 
@@ -1394,7 +1449,8 @@ private:
     Space space, hall;
     std::array<Svf::Coefficients, 4> closeTone[2][4];
     Svf::Coefficients tickTone[2][4], overTone[2][2], skyTone, roomTone;
-    Svf roomLeft, roomRight, skyLeft, skyRight;
+    Svf roomLeft, roomRight, skyLeft, skyRight, skyLeftCymbals, skyRightCymbals;
+    PeakGuard skinsGuard, cymbalsGuard;
     Teeth teeth[2];   // snare, cymbals
     float bite[2] {}, away = 0, sky = 0, roomCrush = 0;
     Noise grit;

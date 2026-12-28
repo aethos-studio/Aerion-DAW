@@ -901,6 +901,10 @@ int main (int argc, char* argv[])
 
     if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-guitar-sounds"), ",", {}); folders.size() == 2)
         return MakeSounds::runGuitar (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
+    if (args.contains ("--tails"))
+        return SuiteDemo::drumTails();
+    if (auto what = stringArg (args, "--play-drums"); what.isNotEmpty())
+        return SuiteDemo::playDrums (juce::File (what.upToFirstOccurrenceOf (",", false, false)), juce::File (what.fromFirstOccurrenceOf (",", false, false)));
     if (auto folder = stringArg (args, "--demo-guitar"); folder.isNotEmpty())
         return SuiteDemo::runGuitar (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 

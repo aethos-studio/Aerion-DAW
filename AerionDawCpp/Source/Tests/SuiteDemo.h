@@ -34,11 +34,9 @@ inline juce::String tone (const juce::AudioBuffer<float>& b, int n, double rate)
     return s;
 }
 
-inline void render (const juce::File& dir, const juce::String& name, const char* id, const char* preset, double bpm, double beats, std::vector<Note> notes, std::vector<std::pair<const char*, float>> set = {})
+inline void render (const juce::File& dir, const juce::String& name, Devices::Device& device, double bpm, double beats, const std::vector<Note>& notes)
 {
-    auto d = Devices::create (id);
-    for (int i = 0; i < d->getNumPrograms(); ++i) if (d->getProgramName (i) == preset) d->setCurrentProgram (i);
-    for (auto& [p, v] : set) if (auto* q = d->findParameter (p)) q->setValueNotifyingHost (q->convertTo0to1 (v));
+    auto* d = &device;
     constexpr double rate = 48000;
     d->setNonRealtime (true);
     d->setRateAndBufferSizeDetails (rate, 512);
@@ -66,6 +64,98 @@ inline void render (const juce::File& dir, const juce::String& name, const char*
               << "  left " << juce::String (Devices::gainToDb (out.getRMSLevel (0, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
               << "  right " << juce::String (Devices::gainToDb (out.getRMSLevel (1, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
               << "  tone" << tone (out, (int) (beats * perBeat), rate) << std::endl;
+}
+
+inline void render (const juce::File& dir, const juce::String& name, const char* id, const char* preset, double bpm, double beats, std::vector<Note> notes, std::vector<std::pair<const char*, float>> set = {})
+{
+    auto d = Devices::create (id);
+    for (int i = 0; i < d->getNumPrograms(); ++i) if (d->getProgramName (i) == preset) d->setCurrentProgram (i);
+    for (auto& [p, v] : set) if (auto* q = d->findParameter (p)) q->setValueNotifyingHost (q->convertTo0to1 (v));
+    render (dir, name, *d, bpm, beats, notes);
+}
+
+/** --tails: what is left of each drum after the strike, by the settings that shape it. For every
+    stretch of time: the level, the level above 1.5 kHz, and how much that flutters. */
+inline int drumTails()
+{
+    using F = Devices::Svf;
+    constexpr double rate = 48000;
+    static constexpr int kPieces[] = { 45, 47, 50, 41, 60, 36, 38 };
+    static constexpr const char* kSettings[][2] = { { "plain", "" }, { "attack 75", "attack" }, { "punch 60", "punch" }, { "hard 80", "hard" } };
+    for (int kit = 0; kit < 2; ++kit)
+        for (int note : kPieces)
+            for (auto& s : kSettings)
+            {
+                auto d = Devices::create ("drums");
+                auto set = [&] (const char* id, float v) { auto* q = d->findParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+                set ("kit", (float) kit); for (auto* id : { "room", "punch", "drive", "attack", "hard" }) set (id, 0);
+                if (*s[1] != 0) set (s[1], juce::String (s[0]).getTrailingIntValue());
+                d->setNonRealtime (true); d->setRateAndBufferSizeDetails (rate, 512); d->prepareToPlay (rate, 512);
+                juce::AudioBuffer<float> out (2, 512 * 100); out.clear();
+                for (int at = 0; at < out.getNumSamples(); at += 512)
+                {
+                    juce::AudioBuffer<float> b (out.getArrayOfWritePointers(), 2, at, 512); juce::MidiBuffer m;
+                    if (at == 0) m.addEvent (juce::MidiMessage::noteOn (1, note, 0.9f), 0);
+                    d->processBlock (b, m);
+                }
+                std::cout << "kit " << kit << " note " << note << "  " << juce::String (s[0]).paddedRight (' ', 10);
+                F hp[2]; const auto c = F::Coefficients::make (F::Type::highPass, rate, 1500, 0.71);
+                std::vector<float> low, high;   // every 2 ms
+                for (int i = 0; i + 96 <= out.getNumSamples(); i += 96)
+                {
+                    float x2 = 0, h2 = 0;
+                    for (int k = 0; k < 96; ++k) { const float x = 0.5f * (out.getSample (0, i + k) + out.getSample (1, i + k)); const float h = hp[1].process (hp[0].process (x, c), c); x2 += x * x; h2 += h * h; }
+                    low.push_back (std::sqrt (x2 / 96)); high.push_back (std::sqrt (h2 / 96));
+                }
+                for (auto [from, to] : { std::pair (0, 25), std::pair (50, 100), std::pair (100, 200), std::pair (200, 400) })
+                {
+                    double l = 0, h = 0, jump = 0;
+                    for (int i = from; i < to; ++i) { l += low[(size_t) i] * low[(size_t) i]; h += high[(size_t) i] * high[(size_t) i]; if (i > from) jump += std::abs (Devices::gainToDb (high[(size_t) i] + 1e-7f) - Devices::gainToDb (high[(size_t) i - 1] + 1e-7f)); }
+                    std::cout << "  | " << juce::String (from * 2).paddedLeft (' ', 3) << " ms " << juce::String (10 * std::log10 (l / (to - from) + 1e-14), 0).paddedLeft (' ', 4)
+                              << juce::String (10 * std::log10 (h / (to - from) + 1e-14), 0).paddedLeft (' ', 5) << juce::String (jump / (to - from), 1).paddedLeft (' ', 5);
+                }
+                std::cout << "  | every 25 ms";
+                for (int i = 0; i + 12 <= 300; i += 12) { double l = 0; for (int k = 0; k < 12; ++k) l += low[(size_t) (i + k)] * low[(size_t) (i + k)]; std::cout << " " << juce::roundToInt (10 * std::log10 (l / 12 + 1e-14)); }
+                std::cout << std::endl;
+            }
+    return 0;
+}
+
+/** --play-drums=<project>,<wav>: the drum tracks of a project with their settings, without anything after the plugin. */
+inline int playDrums (const juce::File& project, const juce::File& wav)
+{
+    const auto xml = juce::parseXML (project);
+    if (xml == nullptr) return 1;
+    const auto edit = juce::ValueTree::fromXml (*xml);
+    std::function<juce::ValueTree (juce::ValueTree)> find = [&] (juce::ValueTree t) -> juce::ValueTree
+    {
+        if (t.hasType ("TRACK")) for (auto c : t) if (c["filename"].toString() == "aerion:drums") return t;
+        for (auto c : t) if (auto f = find (c); f.isValid()) return f;
+        return {};
+    };
+    const auto track = find (edit);
+    if (! track.isValid()) return 1;
+    std::vector<Note> notes; double beats = 0, bpm = 120;
+    std::function<void (juce::ValueTree)> tempo = [&] (juce::ValueTree t) { if (t.hasType ("TEMPO") && (double) t["startBeat"] == 0) bpm = t["bpm"]; for (auto c : t) tempo (c); };
+    tempo (edit);
+    juce::MemoryBlock state;
+    for (auto c : track)
+    {
+        if (c["filename"].toString() == "aerion:drums")
+        {
+            if (auto* block = c["state"].getBinaryData()) state = *block; else state.fromBase64Encoding (c["state"].toString());
+        }
+        if (! c.hasType ("MIDICLIP")) continue;
+        const double start = (double) c["start"] * bpm / 60;
+        for (auto n : c.getChildWithName ("SEQUENCE"))
+            if (n.hasType ("NOTE")) { notes.push_back ({ start + (double) n["b"], (int) n["p"], (float) (int) n["v"] / 127.0f, 0.2 }); beats = juce::jmax (beats, notes.back().beat + 2); }
+    }
+    auto d = Devices::create ("drums");
+    d->setStateInformation (state.getData(), (int) state.getSize());
+    std::cout << notes.size() << " notes, " << bpm << " BPM, preset " << d->getProgramName (d->getCurrentProgram()) << "\n";
+    for (auto* p : d->getParameters()) if (auto* r = dynamic_cast<juce::AudioProcessorParameterWithID*> (p); r != nullptr && std::abs (p->getValue() - p->getDefaultValue()) > 1.0e-4f) std::cout << "  " << r->paramID << " = " << p->getCurrentValueAsText() << "\n";
+    render (wav.getParentDirectory(), wav.getFileNameWithoutExtension(), *d, bpm, beats, notes);
+    return 0;
 }
 
 /** Ravenstring: chords, a chugging riff and a melody; then Voidtide behind a few notes. */
