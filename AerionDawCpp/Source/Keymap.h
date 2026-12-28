@@ -193,6 +193,11 @@ struct AerionActionCatalog
         add ("pianoRoll.transposeUp",  "Piano Roll", "Transpose Up",         "cursor up");
         add ("pianoRoll.transposeDown","Piano Roll", "Transpose Down",       "cursor down");
         add ("pianoRoll.quantize",     "Piano Roll", "Quantize Notes",       "Q");
+        add ("pianoRoll.snapToScale",    "Piano Roll", "Snap Notes to Scale",  "");
+        add ("pianoRoll.highlightScale", "Piano Roll", "Highlight Scale On / Off", "");
+        add ("pianoRoll.onlyScale",      "Piano Roll", "Show Only Scale Notes On / Off", "");
+        add ("pianoRoll.stayInScale",    "Piano Roll", "Stay in Scale On / Off", "");
+        add ("pianoRoll.chordNotes",     "Piano Roll", "Highlight Chord Notes On / Off", "");
         add ("pianoRoll.clearSel",     "Piano Roll", "Clear Selection",      "escape");
 
         add ("app.commandPalette",     "Help",       "Command Palette",      "command + shift + P");

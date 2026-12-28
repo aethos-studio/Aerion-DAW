@@ -1324,6 +1324,13 @@ void MainComponent::showAnalysisResult (const Aerion::AI::ClipAnalysisResult& re
         addChoice ("Set " + Analysis::keyName (k.root, k.minor), [setKey, k] { setKey (k.root, k.minor); });
         if (k.isRelativeAmbiguous())
             addChoice ("Set " + Analysis::keyName (k.altRoot, k.altMinor), [setKey, k] { setKey (k.altRoot, k.altMinor); });
+        addChoice ("Only for This Clip", [this, k, id = result.clipID]
+        {
+            if (auto* c = tracktion::findClipForID (audioEngine.getEdit(), id))
+                audioEngine.setKeyForRange (c->getPosition().getStart().inSeconds(), c->getPosition().getEnd().inSeconds(), { k.root, k.minor });
+            timeline.repaint();
+            transport.repaint();
+        });
     }
 
     if (result.fromCache)
@@ -2527,6 +2534,7 @@ void MainComponent::onDisplayFrame (double nowSec)
         // Follow Playback pages the Timeline first, so the overlay draws the
         // playhead at its new place.
         timeline.followPlayhead (pos, playing);
+        transport.syncKey();
         playheadOverlay.update();
 
         if (embeddedPianoRoll != nullptr && embeddedPianoRoll->isVisible())

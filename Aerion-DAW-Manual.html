@@ -664,7 +664,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <div><dl><dt>RECORD LEFT</dt><dd>How long you can still record on the drive recordings go to, for the tracks that are armed (each counted as stereo, 24-bit). It turns red when less than 10 minutes are left.</dd></dl></div>
     <div><dl><dt>Main time display</dt><dd>The playhead's position, in large type. Click it to choose <span class="ui">Bars and Beats</span> (bar.beat.sixteenth.tick, 960 ticks to a beat), <span class="ui">Minutes and Seconds</span>, <span class="ui">Samples</span> or <span class="ui">Timecode</span> (hours:minutes:seconds:frames).</dd></dl></div>
     <div><dl><dt>Second time display</dt><dd>The same position in a second format, for example seconds next to bars. Click it to choose its format.</dd></dl></div>
-    <div><dl><dt>KEY</dt><dd>The song's key. Click it and pick one from the <span class="ui">Major</span> or <span class="ui">Minor</span> list. The key is saved with the project and can be undone.</dd></dl></div>
+    <div><dl><dt>KEY</dt><dd>The key at the playhead. Click it to choose another root and scale: major, minor, the modes, pentatonics, blues and more. For key changes within the song, see <a href="#tempo">Tempo &amp; time signature</a>.</dd></dl></div>
     <div><dl><dt>MASTER</dt><dd>The master level and a small master fader. Drag sideways to set the master volume, double-click to reset it to 0 dB. It moves the same fader as the master strip in the Mixer.</dd></dl></div>
   </div>
   <p>Aerion remembers both time formats. In a narrow window the bar leaves out the second time display first, then <span class="ui">RECORD LEFT</span>, <span class="ui">KEY</span> and <span class="ui">MASTER</span>, so the buttons and the main display always fit.</p>
@@ -816,6 +816,14 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Drag</strong> a time signature to another bar.</li>
     <li><strong>Right-click</strong> a time signature to delete it. The first one, at bar 1, always stays.</li>
   </ul>
+
+  <h3>Key changes</h3>
+  <ul>
+    <li><strong>Right-click</strong> an empty spot in the SIG lane and choose <span class="menu">Key Change Here</span>. From then on the lane shows a blue flag for each key.</li>
+    <li><strong>Click</strong> a flag to choose another key or to remove the change. The first key can't be removed.</li>
+    <li><strong>Drag</strong> a flag to another bar.</li>
+  </ul>
+  <p>Each change is one undo step. A key change never alters the sound of your clips. If there are chords in that part of the song and the key moves to another root, Aerion offers to transpose them.</p>
   <p>For a single tempo or time signature for the whole song, type it into the transport bar instead.</p>
 </section>
 
@@ -889,6 +897,18 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td>Click the keyboard on the left</td><td class="wrap">Plays that pitch so you can hear it.</td></tr>
     </tbody>
   </table></div>
+
+  <h3>Working in a scale</h3>
+  <p>The button with the key's name in the Piano Roll's toolbar opens the scale menu. Your choices apply to every clip.</p>
+  <ul>
+    <li><span class="ui">Highlight Scale</span> shades the rows that belong to the scale, the root a little brighter.</li>
+    <li><span class="ui">Show Only Scale Notes</span> hides the other rows. A row that already holds a note stays, so no note is ever hidden.</li>
+    <li><span class="ui">Stay in Scale</span> keeps notes you add, move or transpose in the scale. It is always on while only scale notes are shown.</li>
+    <li><span class="ui">Highlight Chord Notes</span> colours the notes of each chord in the chord lane, where that chord plays.</li>
+    <li><span class="ui">Snap Selected Notes to Scale</span> moves each selected note to the nearest note of the scale; if two are equally near, to the lower one.</li>
+    <li><span class="ui">Key of This Clip</span> gives the clip a key of its own instead of the song's.</li>
+  </ul>
+  <p>Where the song changes key inside the clip, a blue line marks the place, and every note follows the key at its own position. Drum tracks are left alone, unless you turn on <span class="ui">Use the Scale on This Drum Clip</span>.</p>
 
   <h3>Piano Roll shortcuts</h3>
   <div class="table-wrap"><table>
@@ -1691,7 +1711,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>When you drop in a short loop (under 30 seconds) whose tempo differs from the project's, the toolbar suggests <span class="ui">FOLLOW TEMPO</span>; click it to make the loop play in time with the project. Turn this off with <span class="menu">Audio › Suggest Tempo for Imported Loops</span>.</p>
 
   <h3>Detect Key</h3>
-  <p>Finds the key of a clip, or click <span class="ui">KEY</span> in the Inspector. A major key and its relative minor share their notes; when both fit about as well, Aerion names both and lets you choose. <span class="ui">Set</span> makes it the project key shown in the transport bar.</p>
+  <p>Finds the key of a clip, or click <span class="ui">KEY</span> in the Inspector. A major key and its relative minor share their notes; when both fit about as well, Aerion names both and lets you choose. <span class="ui">Set</span> makes it the song's key, shown in the transport bar. <span class="ui">Only for This Clip</span> sets it from the start to the end of the clip, and the song goes on in the key it had.</p>
 
   <h3>Detect Chords</h3>
   <p>Writes the chords of a clip into the <span class="ui">CHORDS</span> lane, which opens between the ruler and the tracks: one block per chord, as long as the chord lasts, such as <em>Am</em>, <em>Cmaj7</em>, <em>G/B</em> or <em>E7#9</em>. It knows triads, sus and power chords, sixths, sevenths, ninths, elevenths, thirteenths and altered chords, and writes inversions as slash chords. Where nothing is played, or only a melody, it writes no chord. Running it again on the same clip replaces the chords under it; your markers stay. Blocks with the same root have the same colour. Zoom in to read every name. It's one undo step. Detect Chords doesn't work on looped clips yet.</p>

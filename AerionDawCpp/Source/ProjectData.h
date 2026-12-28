@@ -50,6 +50,9 @@ namespace IDs
     DECLARE_ID (laneHeight);          // int: Timeline lane height in px, on the Tracktion track state
 
     DECLARE_ID (isMidiTrack);
+    DECLARE_ID (aerionScale);         // String: on a key (PITCH), a scale Tracktion does not know (Audio/Scales.h)
+    DECLARE_ID (clipKey);             // String: "9 dorian" on a MIDI clip that has its own key
+    DECLARE_ID (scaleOnDrums);        // bool: on a drum clip whose Piano Roll uses the scale anyway
     DECLARE_ID (chordMarker);         // bool: on a MarkerClip that Detect Chords wrote
 
     DECLARE_ID (frozen);              // bool: whether track is frozen

@@ -7,13 +7,16 @@
 #include "../Actions/ActionRegistry.h"
 #include <array>
 #include <unordered_set>
+#include "ChordLane.h"
+#include "KeyMenu.h"
 
 //==============================================================================
 // Piano Roll editor  -  opens when the user double-clicks an existing MIDI clip.
 class PianoRollEditor : public juce::Component,
                         public juce::ScrollBar::Listener,
                         public juce::ComboBox::Listener,
-                        public juce::ValueTree::Listener
+                        public juce::ValueTree::Listener,
+                        private AudioEngineManager::Listener
 {
 public:
     enum class PRDragMode { none, notes, velocity, ccLane, laneSplitter, marquee };
@@ -168,7 +171,8 @@ public:
         vScroll.setAutoHide (false);
         hScroll.addListener (this);
         vScroll.addListener (this);
-        scrollY = (127 - 24) * kRowH;   // open near C1 by default
+        audioEngine.addListener (this);
+        loadScaleView();
 
         ccTypeCombo.addItem ("Pitch Bend", 1);
         ccTypeCombo.addItem ("CC1 Mod Wheel", 2);
@@ -215,6 +219,13 @@ public:
         detachBtn.onClick = [this] { if (onDetachRequested) onDetachRequested(); };
         addAndMakeVisible (detachBtn);
 
+        scaleBtn.setColour (juce::TextButton::buttonColourId, Theme::surface);
+        scaleBtn.setTooltip ("Scale: highlight it, show only its notes, or keep notes in it");
+        scaleBtn.onClick = [this] { showScaleMenu(); };
+        addAndMakeVisible (scaleBtn);
+        updateKeys();
+        scrollY = rowOf[24] * kRowH;   // open near C1
+
         setWantsKeyboardFocus (true);
         setMouseCursor (juce::MouseCursor::NormalCursor);
 
@@ -230,6 +241,7 @@ public:
 
     ~PianoRollEditor() override
     {
+        audioEngine.removeListener (this);
         projectData.getProjectTree().removeListener (this);
         midiClip.state.removeListener (this);
     }
@@ -328,15 +340,16 @@ public:
 
     void valueTreePropertyChanged (juce::ValueTree& v, const juce::Identifier& i) override
     {
-        if (&v == &midiClip.state)
+        if (v == midiClip.state)
         {
             if (i == IDs::pianoRollCC)
                 syncCCSelectorFromClipState();
+            updateKeys();
             repaint();
             return;
         }
 
-        if (&v == &projectData.getProjectTree())
+        if (v == projectData.getProjectTree())
         {
             if (i == IDs::snapEnabled)
                 snapEnabled = v.getProperty (i);
@@ -349,8 +362,8 @@ public:
         repaint();
     }
     // Notes and controller points that come and go elsewhere, as with an undo.
-    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override        { repaint(); }
-    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { repaint(); }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override        { updateRows(); repaint(); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { updateRows(); repaint(); }
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override {}
 
     void paint (juce::Graphics& g) override
@@ -367,6 +380,7 @@ public:
         drawGrid (g, ga);
         drawCCLane (g, ca);
         drawVelocityLane (g, va);
+        drawKeyChanges (g, ga);
         drawNotes (g, ga);
         drawPianoKeys (g);
 
@@ -387,6 +401,8 @@ public:
         zoomSlider.setBounds (kKeyW + 128, 4, 150, kToolbarH - 8);
         detachBtn.setBounds (getWidth() - 70, 4, 64, kToolbarH - 8);
         detachBtn.setVisible (onDetachRequested != nullptr);
+        scaleBtn.setBounds (kKeyW + 420, 4, 96, kToolbarH - 8);
+        scaleBtn.setVisible (scaleBtn.getRight() < (detachBtn.isVisible() ? detachBtn.getX() : getWidth()));
         ccTypeCombo.setBounds (kKeyW + 2, ccLaneArea().getY() + 2, 118, 18);
         updateScrollRanges();
     }
@@ -458,6 +474,11 @@ private:
         edits ("pianoRoll.transposeUp",   [this] { transposeSelectedNotes (1); });
         edits ("pianoRoll.transposeDown", [this] { transposeSelectedNotes (-1); });
         edits ("pianoRoll.quantize",      [this] { quantizeSelectedNotes(); });
+        edits ("pianoRoll.snapToScale",   [this] { snapSelectionToScale(); });
+        const std::pair<const char*, bool ScaleView::*> views[] { { "pianoRoll.highlightScale", &ScaleView::highlight }, { "pianoRoll.onlyScale", &ScaleView::only },
+                                                                  { "pianoRoll.stayInScale", &ScaleView::stay }, { "pianoRoll.chordNotes", &ScaleView::chords } };
+        for (auto [id, flag] : views)
+            actions.add (id, [this, flag = flag] { toggleScaleView (flag); }, {}, [this, flag = flag] { return scaleView.*flag; });
 
         // The rest of Aerion's keys that also work here, on this clip's project.
         // The clip itself can go with an undo, and this editor with it.
@@ -480,6 +501,232 @@ private:
     }
 
     Aerion::ActionRegistry actions;
+
+    //== The scale =============================================================
+    /** How this user's Piano Rolls treat the scale; the same in every clip. */
+    struct ScaleView { bool highlight = false, only = false, stay = false, chords = false; };
+    ScaleView scaleView;
+
+    /** The keys under the clip: the song's, or the clip's own. */
+    struct KeySpan { double from = 0.0; AudioEngineManager::ProjectKey key; };   // in the clip's beats
+    std::vector<KeySpan> keys { KeySpan() };
+    bool usesScale = true;   // not on drums, unless this clip asks for it
+
+    std::vector<int> rows;              // the notes shown, from the top
+    std::array<int, 128> rowOf {};      // a hidden note has the row it would be next to
+
+    void editStateChanged() override   { updateKeys(); repaint(); }
+
+    void loadScaleView()
+    {
+        if (auto* s = audioEngine.getUserSettings())
+        {
+            const auto text = s->getValue ("pianoRoll.scale");
+            scaleView = { text.contains ("highlight"), text.contains ("only"), text.contains ("stay"), text.contains ("chords") };
+        }
+    }
+
+    void toggleScaleView (bool ScaleView::* flag)
+    {
+        scaleView.*flag = ! (scaleView.*flag);
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue ("pianoRoll.scale", juce::String (scaleView.highlight ? "highlight " : "") + (scaleView.only ? "only " : "")
+                                              + (scaleView.stay ? "stay " : "") + (scaleView.chords ? "chords" : ""));
+        updateKeys();
+        repaint();
+    }
+
+    double songBeatOf (double clipBeat) const   { return midiClip.getContentStartBeat().inBeats() + clipBeat; }
+
+    void updateKeys()
+    {
+        usesScale = ! AudioEngineManager::isDrumTrack (midiClip.getTrack()) || (bool) midiClip.state.getProperty (IDs::scaleOnDrums, false);
+        keys.clear();
+        if (const auto own = Aerion::Scales::Key::fromText (midiClip.state[IDs::clipKey].toString()))
+            keys.push_back ({ -1.0e9, *own });
+        else
+        {
+            auto& ts = edit.tempoSequence;
+            const double start = ts.toBeats (midiClip.getPosition().getStart()).inBeats(), end = ts.toBeats (midiClip.getPosition().getEnd()).inBeats();
+            for (const auto& k : audioEngine.getKeyChanges())
+                if (keys.empty() || k.beat <= start + 1.0e-4)   // the last one before the clip
+                    keys = { { -1.0e9, k.key } };
+                else if (k.beat < end - 1.0e-4)
+                    keys.push_back ({ k.beat - songBeatOf (0.0), k.key });
+        }
+        scaleBtn.setButtonText (AudioEngineManager::getShortKeyName (keys.front().key) + (keys.size() > 1 ? " +" : ""));
+        const bool on = usesScale && (scaleView.highlight || scaleView.only || scaleView.stay || scaleView.chords);
+        scaleBtn.setColour (juce::TextButton::textColourOffId, on ? Theme::accent : Theme::textMuted);
+        updateRows();
+    }
+
+    const AudioEngineManager::ProjectKey& keyAt (double clipBeat) const
+    {
+        size_t i = keys.size() - 1;
+        while (i > 0 && keys[i].from > clipBeat + 1.0e-4)
+            --i;
+        return keys[i].key;
+    }
+
+    bool showsOnlyScale() const   { return usesScale && scaleView.only; }
+    /** With the other rows hidden there is nowhere else for a note to go. */
+    bool staysInScale() const     { return usesScale && (scaleView.stay || scaleView.only); }
+
+    /** Which notes have a row. One that holds a note always does. */
+    void updateRows()
+    {
+        if (! rows.empty() && dragMode == PRDragMode::notes)
+            return;   // rows must not come and go under the mouse
+        std::array<bool, 128> show;
+        show.fill (! showsOnlyScale());
+        if (showsOnlyScale())
+        {
+            for (int n = 0; n < 128; ++n)
+                for (const auto& k : keys)
+                    show[(size_t) n] = show[(size_t) n] || k.key.contains (n);
+            for (auto* n : midiClip.getSequence().getNotes())
+                show[(size_t) juce::jlimit (0, 127, n->getNoteNumber())] = true;
+        }
+        std::vector<int> now;
+        for (int n = 127; n >= 0; --n)
+        {
+            rowOf[(size_t) n] = (int) now.size();
+            if (show[(size_t) n])
+                now.push_back (n);
+        }
+        for (auto& r : rowOf)
+            r = juce::jmin (r, (int) now.size() - 1);
+        if (now == rows)
+            return;
+        // The same notes stay in view.
+        const int middle = gridArea().getHeight() / 2;
+        const int note = rows.empty() ? -1 : yToNote (kGridTop + middle);
+        rows = std::move (now);
+        if (note >= 0)
+        {
+            scrollY = juce::jlimit (0, juce::jmax (0, (int) rows.size() * kRowH - gridArea().getHeight()), rowOf[(size_t) note] * kRowH + kRowH / 2 - middle);
+            vScroll.setRangeLimits (0, (int) rows.size() * kRowH);
+            vScroll.setCurrentRange (scrollY, gridArea().getHeight(), juce::dontSendNotification);
+        }
+    }
+
+    void snapSelectionToScale()
+    {
+        const auto notes = getSelectedNotes();
+        if (notes.isEmpty())
+            return;
+        beginUndo ("Snap to Scale");
+        for (auto* n : notes)
+            n->setNoteNumber (keyAt (n->getStartBeat().inBeats()).nearest (n->getNoteNumber()), &edit.getUndoManager());
+        updateRows();
+        notifyMidiContentChanged();
+        repaint();
+    }
+
+    void showScaleMenu()
+    {
+        juce::PopupMenu menu, own;
+        const auto clipKey = Aerion::Scales::Key::fromText (midiClip.state[IDs::clipKey].toString());
+        const bool drums = AudioEngineManager::isDrumTrack (midiClip.getTrack());
+        menu.addSectionHeader (AudioEngineManager::getKeyName (keys.front().key) + (keys.size() > 1 ? ", then changes" : "") + (clipKey ? " (this clip only)" : ""));
+        menu.addItem (1, "Highlight Scale", usesScale, scaleView.highlight);
+        menu.addItem (2, "Show Only Scale Notes", usesScale, scaleView.only);
+        menu.addItem (3, "Stay in Scale", usesScale && ! scaleView.only, staysInScale());
+        menu.addItem (4, "Highlight Chord Notes", usesScale, scaleView.chords);
+        menu.addSeparator();
+        menu.addItem (5, "Snap Selected Notes to Scale", canEditMidiClip() && ! getSelectedNotes().isEmpty());
+        menu.addSeparator();
+        own.addItem (6, "Follow the Song", true, ! clipKey);
+        own.addSeparator();
+        Aerion::KeyMenu::addTo (own, clipKey);
+        menu.addSubMenu ("Key of This Clip", own, canEditMidiClip());
+        if (drums)
+            menu.addItem (7, "Use the Scale on This Drum Clip", true, usesScale);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (scaleBtn), [safe = juce::Component::SafePointer<PianoRollEditor> (this)] (int r)
+        {
+            if (safe == nullptr || r == 0)
+                return;
+            static constexpr const char* ids[] { "pianoRoll.highlightScale", "pianoRoll.onlyScale", "pianoRoll.stayInScale", "pianoRoll.chordNotes", "pianoRoll.snapToScale" };
+            if (r <= 5)
+                safe->performAction (ids[r - 1]);
+            else if (r == 7)
+                safe->setClipProperty (IDs::scaleOnDrums, ! safe->usesScale, "Use Scale on Drums");
+            else
+                safe->setClipProperty (IDs::clipKey, r == 6 ? juce::var() : juce::var (Aerion::KeyMenu::chosen (r).value_or (Aerion::Scales::Key()).toText()), "Set Clip Key");
+        });
+    }
+
+    void setClipProperty (const juce::Identifier& id, const juce::var& value, const juce::String& undoName)
+    {
+        beginUndo (undoName);
+        if (value.isVoid())  midiClip.state.removeProperty (id, &edit.getUndoManager());
+        else                 midiClip.state.setProperty (id, value, &edit.getUndoManager());
+        updateKeys();
+        notifyMidiContentChanged();
+        repaint();
+    }
+
+    /** Shades the rows of the scale and of the chords, each where it applies. */
+    void drawScale (juce::Graphics& g, juce::Rectangle<int> ga)
+    {
+        juce::Graphics::ScopedSaveState clip (g);
+        g.reduceClipRegion (ga);
+        auto span = [&] (double from, double to, auto&& contains, auto&& colourOf)
+        {
+            const float x0 = juce::jmax ((float) ga.getX(), beatToX (from)), x1 = juce::jmin ((float) ga.getRight(), beatToX (to));
+            if (x1 <= x0)
+                return;
+            for (int note : rows)
+                if (const int y = noteToY (note); y + kRowH >= ga.getY() && y <= ga.getBottom() && contains (note))
+                {
+                    g.setColour (colourOf (note));
+                    g.fillRect (x0, (float) y, x1 - x0, (float) kRowH - 1.0f);
+                }
+        };
+
+        if (scaleView.highlight)
+            for (size_t i = 0; i < keys.size(); ++i)
+            {
+                const auto& key = keys[i].key;
+                const double to = i + 1 < keys.size() ? keys[i + 1].from : 1.0e9;
+                span (keys[i].from, to, [&] (int) { return true; },
+                      [&] (int n) { return n % 12 == key.root ? Theme::bgPanel.interpolatedWith (Theme::accent, 0.30f)
+                                         : key.contains (n)   ? Theme::bgPanel.interpolatedWith (Theme::accent, 0.13f) : Theme::bgBase.darker (0.35f); });
+            }
+
+        if (scaleView.chords)
+            for (auto* c : audioEngine.getChords())
+                if (const auto chord = Aerion::AI::Analysis::parseChord (c->getName()); chord && chord->isChord())
+                {
+                    const auto shape = Aerion::AI::Analysis::chordShape (chord->quality);
+                    auto& ts = edit.tempoSequence;
+                    const double origin = songBeatOf (0.0);
+                    const auto colour = ChordLane::colourOf (c->getName());
+                    span (ts.toBeats (c->getPosition().getStart()).inBeats() - origin, ts.toBeats (c->getPosition().getEnd()).inBeats() - origin,
+                          [&] (int n) { return (((shape.required | shape.optional) >> ((n - chord->root + 12) % 12)) & 1) != 0; },
+                          [&] (int) { return colour.withAlpha (0.30f); });
+                }
+    }
+
+    /** Where the key changes inside the clip. */
+    void drawKeyChanges (juce::Graphics& g, juce::Rectangle<int> ga)
+    {
+        for (size_t i = 1; i < keys.size(); ++i)
+        {
+            const float x = beatToX (keys[i].from);
+            if (x < (float) ga.getX() || x > (float) ga.getRight())
+                continue;
+            const auto name = AudioEngineManager::getShortKeyName (keys[i].key);
+            const auto font = Theme::uiSize (8.0f).withStyle (juce::Font::bold);
+            const juce::Rectangle<float> flag (x, (float) kGridTop, font.getStringWidthFloat (name) + 8.0f, 12.0f);
+            g.setColour (Theme::accent);
+            g.fillRect (x, (float) kToolbarH, 1.5f, (float) (ga.getBottom() - kToolbarH));
+            g.fillRect (flag);
+            g.setColour (Theme::textOn (Theme::accent));
+            g.setFont (font);
+            g.drawText (name, flag, juce::Justification::centred, false);
+        }
+    }
 
 public:
     bool hasSelectedNotes()   { return ! getSelectedNotes().isEmpty(); }
@@ -580,7 +827,9 @@ public:
 
         beginUndo ("Transpose MIDI notes");
         for (auto* n : notes)
-            n->setNoteNumber (juce::jlimit (0, 127, n->getNoteNumber() + delta), &edit.getUndoManager());
+            n->setNoteNumber (staysInScale() ? keyAt (n->getStartBeat().inBeats()).step (n->getNoteNumber(), delta)
+                                             : juce::jlimit (0, 127, n->getNoteNumber() + delta), &edit.getUndoManager());
+        updateRows();
 
         if (auto* first = notes.getFirst())
             setAuditionNote (first->getNoteNumber());
@@ -929,7 +1178,10 @@ public:
                     tracktion::BeatPosition::fromBeats (juce::jmax (0.0, state.start + dBeat)),
                     tracktion::BeatDuration::fromBeats (state.length),
                     &edit.getUndoManager());
-                state.note->setNoteNumber (juce::jlimit (0, 127, state.noteNumber + dNote), &edit.getUndoManager());
+                int to = juce::jlimit (0, 127, state.noteNumber + dNote);
+                if (dNote != 0 && staysInScale())
+                    to = keyAt (state.note->getStartBeat().inBeats()).nearest (to);
+                state.note->setNoteNumber (to, &edit.getUndoManager());
             }
         }
         setAuditionNote (note);
@@ -957,6 +1209,7 @@ public:
         dragMode = PRDragMode::none;
         dragNoteStates.clearQuick();
         lastCCPaintBeat = -1.0e9;
+        updateRows();
         if (didMoveOrResizeNotes)
             notifyMidiContentChanged();
         repaint();
@@ -997,7 +1250,7 @@ public:
         const float vertical = e.mods.isShiftDown() ? 0.0f : w.deltaY;
 
         viewBeat = juce::jmax (0.0, viewBeat - sideways * 2.0);
-        scrollY = juce::jlimit (0, juce::jmax (0, 128 * kRowH - gridArea().getHeight()),
+        scrollY = juce::jlimit (0, juce::jmax (0, (int) rows.size() * kRowH - gridArea().getHeight()),
                                 scrollY - (int) (vertical * 40.0f));
         updateScrollRanges();
         repaint();
@@ -1038,7 +1291,7 @@ private:
     ProjectData&         projectData;
     AudioEngineManager&  audioEngine;
 
-    juce::TextButton detachBtn { "DETACH" };
+    juce::TextButton detachBtn { "DETACH" }, scaleBtn;
     juce::Rectangle<int> prPlayBounds, prStopBounds, prRecBounds;
 
     juce::ScrollBar hScroll { false }, vScroll { true };
@@ -1327,8 +1580,8 @@ private:
 
     float beatToX (double beat) const { return (float)kKeyW + (float)((beat - viewBeat) * pxPerBeat); }
     float xToBeat (int x)       const { return (float)((x - kKeyW) / pxPerBeat + viewBeat); }
-    int   noteToY (int note)    const { return kGridTop + (127 - note) * kRowH - scrollY; }
-    int   yToNote (int y)       const { return juce::jlimit (0, 127, 127 - (y - kGridTop + scrollY) / kRowH); }
+    int   noteToY (int note)    const { return kGridTop + rowOf[(size_t) note] * kRowH - scrollY; }
+    int   yToNote (int y)       const { return rows[(size_t) juce::jlimit (0, (int) rows.size() - 1, (y - kGridTop + scrollY) / kRowH)]; }
     double snapBeat (double b)  const
     {
         if (! snapEnabled) return b;
@@ -1498,8 +1751,8 @@ private:
         if (! gridArea().contains (pos))
             return nullptr;
 
-        const int note = yToNote (pos.y);
         const double snapped = snapBeatForInsert (xToBeat (pos.x));
+        const int note = staysInScale() ? keyAt (snapped).nearest (yToNote (pos.y)) : yToNote (pos.y);
 
         beginUndo ("Add MIDI note");
         midiClip.getSequence().addNote (note,
@@ -1546,7 +1799,7 @@ private:
         double total = contentBeats();
         hScroll.setRangeLimits (0.0, total);
         hScroll.setCurrentRange (viewBeat, visibleBeats(), juce::dontSendNotification);
-        int totalH = 128 * kRowH;
+        int totalH = (int) rows.size() * kRowH;
         int visH   = gridArea().getHeight();
         vScroll.setRangeLimits (0, totalH);
         vScroll.setCurrentRange (scrollY, visH, juce::dontSendNotification);
@@ -1576,7 +1829,7 @@ private:
         ::drawPill (g, prRecBounds,  "REC",  recording, Theme::recordRed);
 
         // Row backgrounds
-        for (int note = 0; note <= 127; ++note)
+        for (int note : rows)
         {
             int y = noteToY (note);
             if (y + kRowH < ga.getY() || y > ga.getBottom()) continue;
@@ -1596,6 +1849,9 @@ private:
                 g.drawLine ((float) ga.getX(), (float) y, (float) ga.getRight(), (float) y, 1.0f);
             }
         }
+
+        if (usesScale && (scaleView.highlight || scaleView.chords))
+            drawScale (g, ga);
 
         // Ruler + beat lines
         g.setColour (Theme::bgPanel.darker (0.3f));
@@ -1719,7 +1975,7 @@ private:
         juce::Graphics::ScopedSaveState clip (g);
         g.reduceClipRegion (0, kGridTop, kKeyW + 2, ga.getHeight());
 
-        for (int note = 0; note <= 127; ++note)
+        for (int note : rows)
         {
             int y = noteToY (note);
             if (y + kRowH < kGridTop || y > ga.getBottom()) continue;

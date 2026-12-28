@@ -571,7 +571,7 @@ private:
         const double start = host.snap (juce::jmax (0.0, host.xToTime ((float) x)));
         const auto at = tracktion::TimePosition::fromSeconds (start);
         const int beatsPerBar = juce::jmax (1, (int) ts.getTimeSigAt (at).numerator);
-        const auto key = engine.getProjectKey();
+        const auto key = engine.getKeyAt (start);
         return engine.addChord (start, ts.toTime (ts.toBeats (at) + tracktion::BeatDuration::fromBeats (beatsPerBar)).inSeconds(),
                                 Aerion::AI::Analysis::chordName (key.root, key.minor));
     }
@@ -582,7 +582,7 @@ private:
         const auto it = std::find (chords.begin(), chords.end(), &chord);
         if (it == chords.end())
             return;
-        auto picker = std::make_unique<ChordPicker> (chord.getName(), engine.getProjectKey());
+        auto picker = std::make_unique<ChordPicker> (chord.getName(), engine.getKeyAt (startOf (chord)));
         picker->onChange = [this, view = juce::Component::SafePointer<juce::Component> (host.view), id = chord.itemID] (const juce::String& name)
         {
             if (view == nullptr)

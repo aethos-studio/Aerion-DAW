@@ -681,6 +681,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
         Source/Tests/ChordDetectionTests.cpp
+        Source/Tests/ScaleTests.cpp
         Source/Tests/MetronomeBusTests.cpp
         Source/Tests/ProcessExitTests.cpp
         Source/Tests/ActionTests.cpp

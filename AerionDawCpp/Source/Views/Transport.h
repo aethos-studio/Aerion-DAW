@@ -4,6 +4,7 @@
 
 #include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
+#include "KeyMenu.h"
 
 //==============================================================================
 // Bottom transport bar. Left to right: audio status (sample rate, buffer, CPU)
@@ -169,6 +170,13 @@ public:
     bool isShowingChannel() const noexcept         { return showChannel; }
 
     juce::Rectangle<int> getMasterBounds() const noexcept   { return masterBounds; }
+
+    /** Every display frame: KEY shows the key at the playhead. */
+    void syncKey()
+    {
+        if (showKey && ! (audioEngine.getKeyAt (audioEngine.getTransportPosition()) == shownKey))
+            repaint (keyBounds);
+    }
 
     /** Repaints only the master level (the meter tick during playback). */
     void repaintMasterMeter()
@@ -427,7 +435,9 @@ public:
                 g.fillRoundedRectangle (keyBounds.toFloat().reduced (2.0f), 5.0f);
             }
 
-            drawValue (g, keyBounds, AudioEngineManager::getKeyName (audioEngine.getProjectKey()), Theme::textMain, 12.0f);
+            shownKey = audioEngine.getKeyAt (audioEngine.getTransportPosition());
+            const auto name = AudioEngineManager::getShortKeyName (shownKey);
+            drawValue (g, keyBounds, name, Theme::textMain, name.length() > 4 ? 9.0f : 12.0f);
             drawCaption (g, keyBounds, "KEY", true);
         }
         else if (cell == &tempoBounds)
@@ -901,57 +911,35 @@ private:
         }), false);
     }
 
-    /** After a change such as C major to D major. Not from major to minor,
-        where moving every chord by the same step would be wrong. */
-    void offerToTransposeChords (AudioEngineManager::ProjectKey before, AudioEngineManager::ProjectKey now)
-    {
-        const auto chords = audioEngine.getChords();
-        if (before.minor != now.minor || before.root == now.root || chords.empty())
-            return;
-        const int steps = (now.root - before.root + 18) % 12 - 6;
-        std::vector<tracktion::EditItemID> ids;
-        for (auto* c : chords)
-            ids.push_back (c->itemID);
-        juce::Component::SafePointer<Transport> safe (this);
-        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Transpose the Chords Too?",
-            "The key is now " + AudioEngineManager::getKeyName (now) + ". Move the song's chords "
-                + juce::String (steps > 0 ? "up " : "down ") + juce::String (std::abs (steps)) + (std::abs (steps) == 1 ? " semitone" : " semitones") + " as well?",
-            "Transpose Chords", "Leave Them", this,
-            juce::ModalCallbackFunction::create ([safe, ids, steps] (int ok)
-            {
-                if (safe != nullptr && ok != 0)
-                    safe->audioEngine.transposeChords (ids, steps);
-            }));
-    }
-
+    /** Changes the key at the playhead. */
     void showKeyMenu()
     {
-        const auto current = audioEngine.getProjectKey();
-        juce::PopupMenu major, minor;
-        for (int root = 0; root < 12; ++root)
-        {
-            const auto note = AudioEngineManager::getKeyName ({ root, false });
-            major.addItem (1 + root,  note + " major", true, ! current.minor && current.root == root);
-            minor.addItem (13 + root, note + " minor", true, current.minor && current.root == root);
-        }
-
         juce::PopupMenu m;
-        m.addSubMenu ("Major", major);
-        m.addSubMenu ("Minor", minor);
+        const auto keys = audioEngine.getKeyChanges();
+        if (keys.size() > 1)
+            m.addSectionHeader ("Key at the playhead");
+        Aerion::KeyMenu::addTo (m, audioEngine.getKeyAt (audioEngine.getTransportPosition()));
 
         juce::Component::SafePointer<Transport> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (keyBounds)),
-                         [safe] (int chosen)
+                         [safe, at = audioEngine.getTransportPosition()] (int result)
                          {
-                             if (chosen <= 0 || safe == nullptr)
+                             const auto now = Aerion::KeyMenu::chosen (result);
+                             if (! now || safe == nullptr)
                                  return;
-                             const auto before = safe->audioEngine.getProjectKey();
-                             const AudioEngineManager::ProjectKey now { (chosen - 1) % 12, chosen > 12 };
-                             safe->audioEngine.setProjectKey (now);
+                             auto& engine = safe->audioEngine;
+                             auto& ts = engine.getEdit().tempoSequence;
+                             const auto all = engine.getKeyChanges();
+                             const int i = engine.getKeyIndexAt (ts.toBeats (tracktion::TimePosition::fromSeconds (at)).inBeats());
+                             auto timeOf = [&] (int k) { return k < (int) all.size() ? ts.toTime (tracktion::BeatPosition::fromBeats (all[(size_t) k].beat)).inSeconds() : 1.0e9; };
+                             const double from = timeOf (i), to = timeOf (i + 1);
+                             engine.setKeyAtIndex (i, *now);
                              safe->repaint();
-                             safe->offerToTransposeChords (before, now);
+                             Aerion::KeyMenu::offerToTransposeChords (*safe, engine, all[(size_t) i].key, *now, from, to);
                          });
     }
+
+    AudioEngineManager::ProjectKey shownKey;
 };
 
 //==============================================================================

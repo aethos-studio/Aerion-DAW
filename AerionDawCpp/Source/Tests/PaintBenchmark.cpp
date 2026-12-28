@@ -1564,6 +1564,43 @@ int main (int argc, char* argv[])
                 writeSnapshot (*pianoRoll.editor, scale, dir.getChildFile (scale > 1.0f ? "pianoroll_selected_150.png"
                                                                                         : "pianoroll_selected_100.png"));
 
+        // The scale: highlighted with a key change and chords, then only its rows.
+        if (pianoRoll.isReady())
+        {
+            auto& roll = *pianoRoll.editor;
+            auto* settings = audioEngine.getUserSettings();
+            const auto kept = settings->getValue ("pianoRoll.scale");
+            audioEngine.addKeyChange (8.0, Aerion::Scales::Key::of (9, Aerion::Scales::find ("harmonicMinor")));
+            audioEngine.addChord (1.0, 3.0, "G7");
+            roll.keyPressed (audioEngine.getKeymap().get ("pianoRoll.clearSel"));
+            for (auto* id : { "pianoRoll.highlightScale", "pianoRoll.chordNotes" })
+                roll.performAction (id);
+            writeSnapshot (roll, 1.25f, dir.getChildFile ("pianoroll_scale_125.png"));
+            for (auto* n : pianoRoll.clip->getSequence().getNotes())
+                if (! Aerion::Scales::Key (0, false).contains (n->getNoteNumber()))
+                    n->setNoteNumber (n->getNoteNumber() - 1, nullptr);
+            pianoRoll.clip->getSequence().getNotes()[0]->setNoteNumber (66, nullptr);   // one outside: its row stays
+            roll.performAction ("pianoRoll.chordNotes");
+            roll.performAction ("pianoRoll.onlyScale");
+            writeSnapshot (roll, 1.25f, dir.getChildFile ("pianoroll_only_scale_125.png"));
+
+            // Transposing by one step stays in the scale; one undo snaps back.
+            auto& notes = pianoRoll.clip->getSequence().getNotes();
+            pianoRoll.selectAll();
+            roll.performAction ("pianoRoll.snapToScale");
+            roll.performAction ("pianoRoll.transposeUp");
+            bool inScale = true;
+            for (auto* n : notes)
+                inScale = inScale && audioEngine.getKeyAt (audioEngine.getEdit().tempoSequence.toTime (n->getStartBeat()).inSeconds()).contains (n->getNoteNumber());
+            std::cout << "  " << (inScale ? "ok" : "FAILED") << " Piano Roll notes stay in the scale" << std::endl;
+
+            settings->setValue ("pianoRoll.scale", kept);
+            writeSnapshot (timeline, 1.25f, dir.getChildFile ("timeline_keys_125.png"));
+            audioEngine.clearChords();
+            audioEngine.removeKeyChange (1);
+            timeline.syncChordLane();
+        }
+
         for (float scale : { 1.0f, 1.5f })
         {
             const auto suffix = scale > 1.0f ? juce::String ("_150.png") : juce::String ("_100.png");

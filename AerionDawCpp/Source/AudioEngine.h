@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "Audio/Scales.h"
 #include <map>
 #include <optional>
 #include <memory>
@@ -446,16 +447,28 @@ public:
         stereo 24-bit at the current sample rate, at least one track), or -1. */
     double getRecordTimeRemainingSeconds();
 
-    /** The project's key, Tracktion's Edit::pitchSequence (its first setting). */
-    struct ProjectKey
-    {
-        int  root  = 0;       // 0 = C .. 11 = B
-        bool minor = false;
-        bool operator== (const ProjectKey& o) const noexcept { return root == o.root && minor == o.minor; }
-    };
-    ProjectKey getProjectKey() const;
-    void setProjectKey (ProjectKey key);   // undoable
-    static juce::String getKeyName (ProjectKey key);   // "C", "F#m", ...
+    /** The song's keys: Tracktion's Edit::pitchSequence. The first one starts
+        the song; every change after it is a key change. Each edit is one undo step. */
+    using ProjectKey = Aerion::Scales::Key;
+    struct KeyChange { double beat = 0.0; ProjectKey key; };
+    std::vector<KeyChange> getKeyChanges() const;
+    int getKeyIndexAt (double beat) const;
+    ProjectKey getKeyAt (double seconds) const;
+    void setKeyAtIndex (int index, ProjectKey key);
+    void addKeyChange (double beat, ProjectKey key);
+    void removeKeyChange (int index);
+    /** Between its neighbours only. The caller begins the undo step. */
+    void moveKeyChange (int index, double beat);
+    /** `key` from `start` to `end` in seconds; after that the song goes on in the key it had there. */
+    void setKeyForRange (double start, double end, ProjectKey key);
+
+    ProjectKey getProjectKey() const;                       // the first one
+    void setProjectKey (ProjectKey key);
+    static juce::String getKeyName (ProjectKey key);        // "C", "F#m", "D Dorian", ...
+    static juce::String getShortKeyName (ProjectKey key);   // "C", "F#m", "D dor", ...
+
+    /** Its notes are drums, not pitches: Aerion's Drums or another plugin with "drum" in its name. */
+    static bool isDrumTrack (tracktion::Track*);
 
     // Timecode (Audio › Timecode and Sync). The frame rate and the start time
     // belong to the project: Edit state properties, undoable. Project time 0

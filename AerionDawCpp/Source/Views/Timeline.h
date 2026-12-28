@@ -9,6 +9,7 @@
 #include "PluginManagerWindow.h"
 #include "PianoRoll.h"
 #include "ChordLane.h"
+#include "KeyMenu.h"
 #include "../AutomationLanes.h"
 #include "../Audio/ClipGainEnvelope.h"
 #include <set>
@@ -606,7 +607,7 @@ public:
         rulerValueEditor.selectAll();
     }
 
-    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge, chordLane };
+    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge, chordLane, keyChange };
     DragMode dragMode = DragMode::none;
     DragMode hoverDragMode = DragMode::none;
     double loopGrabOffset = 0.0;    // from the loop range's start to the mouse, in seconds
@@ -633,6 +634,8 @@ public:
     tracktion::MarkerClip* draggingMarker = nullptr;
     bool chordLaneShown = false;                      // see syncChordLane
     juce::String chordLaneMode { "auto" };
+    int draggingKey = -1;
+    bool keyDragged = false;
     double dragOffset = 0;
     double dragStartVal = 0;
     tracktion::TimeRange clipMoveStartRange;          // a clip move's start: automation follows it
@@ -1051,6 +1054,93 @@ public:
         return -1;
     }
 
+    /** A key's flag in the time signatures' row, once the song changes key. The
+        key at the left edge of the view stays pinned there. */
+    juce::Rectangle<int> keyFlagBounds (const std::vector<AudioEngineManager::KeyChange>& keys, int index) const
+    {
+        if (keys.size() < 2)
+            return {};
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        auto xOf = [&] (int i) { return (int) timeToX (ts.toTime (tracktion::BeatPosition::fromBeats (keys[(size_t) i].beat)).inSeconds()); };
+        const auto area = timeSigLaneArea().withTrimmedLeft (kRulerLaneLabelW);
+        const int w = 10 + (int) std::ceil (Theme::uiSize (8.0f).withStyle (juce::Font::bold).getStringWidthFloat (AudioEngineManager::getShortKeyName (keys[(size_t) index].key)));
+        int x = index == 0 ? area.getX() - 1 : xOf (index);
+        const int next = index + 1 < (int) keys.size() ? xOf (index + 1) : getWidth();
+        if (x < area.getX())   // pinned until the next key needs the room
+        {
+            if (next < area.getX() + w + 6)
+                return {};
+            x = area.getX();
+        }
+        if (x > area.getRight())
+            return {};
+        for (int i = 1; i < audioEngine.getNumTimeSigs(); ++i)   // beside a time signature at the same bar
+            if (const int sx = (int) timeToX (ts.toTime (tracktion::BeatPosition::fromBeats (audioEngine.getTimeSigStartBeat (i))).inSeconds()); std::abs (sx - x) < 34)
+                x = juce::jmax (x, sx + 34);
+        return { x + 4, area.getY() + 2, w, 12 };
+    }
+
+    int getKeyFlagAt (juce::Point<int> p) const
+    {
+        const auto keys = audioEngine.getKeyChanges();
+        for (int i = (int) keys.size(); --i >= 0;)
+            if (keyFlagBounds (keys, i).contains (p))
+                return i;
+        return -1;
+    }
+
+    void drawKeyFlags (juce::Graphics& g) const
+    {
+        const auto keys = audioEngine.getKeyChanges();
+        for (int i = 0; i < (int) keys.size(); ++i)
+        {
+            const auto flag = keyFlagBounds (keys, i);
+            if (flag.isEmpty())
+                continue;
+            g.setColour (Theme::accent.withAlpha (0.85f));
+            g.fillRoundedRectangle (flag.toFloat(), 2.0f);
+            g.setColour (Theme::textOn (Theme::accent));
+            g.setFont (Theme::uiSize (8.0f).withStyle (juce::Font::bold));
+            g.drawText (AudioEngineManager::getShortKeyName (keys[(size_t) i].key), flag, juce::Justification::centred, false);
+        }
+    }
+
+    /** Changes the key at `index`, or with -1 adds a change at `beat`. */
+    void showKeyMenuAt (double beat, int index)
+    {
+        const auto keys = audioEngine.getKeyChanges();
+        juce::PopupMenu menu;
+        Aerion::KeyMenu::addTo (menu, index >= 0 ? std::optional (keys[(size_t) index].key) : std::nullopt);
+        if (index > 0)
+        {
+            menu.addSeparator();
+            menu.addItem (1, "Remove Key Change");
+        }
+        menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+            [safe = juce::Component::SafePointer<Timeline> (this), beat, index] (int result) { if (safe != nullptr) safe->keyMenuChosen (result, beat, index); });
+    }
+
+    void keyMenuChosen (int result, double beat, int index)
+    {
+        const auto keys = audioEngine.getKeyChanges();
+        if (index >= (int) keys.size())
+            return;
+        const auto now = Aerion::KeyMenu::chosen (result);
+        const int in = index >= 0 ? index : audioEngine.getKeyIndexAt (beat);
+        auto timeOf = [this] (double b) { return audioEngine.getEdit().tempoSequence.toTime (tracktion::BeatPosition::fromBeats (b)).inSeconds(); };
+        const double from = timeOf (index >= 0 ? keys[(size_t) index].beat : beat);
+        const double to = in + 1 < (int) keys.size() ? timeOf (keys[(size_t) in + 1].beat) : 1.0e9;
+        if (result == 1)
+            audioEngine.removeKeyChange (index);
+        else if (now && index >= 0)
+            audioEngine.setKeyAtIndex (index, *now);
+        else if (now)
+            audioEngine.addKeyChange (beat, *now);
+        repaint();
+        if (now)
+            Aerion::KeyMenu::offerToTransposeChords (*this, audioEngine, keys[(size_t) in].key, *now, from, to);
+    }
+
     double getBarStartBeatForX (float x) const
     {
         auto& ts = audioEngine.getEdit().tempoSequence;
@@ -1076,11 +1166,24 @@ public:
             menu.addSeparator();
             menu.addItem (1, "Remove time signature change");
         }
+        if (existingIndex < 0)
+        {
+            juce::PopupMenu keyMenu;
+            Aerion::KeyMenu::addTo (keyMenu, std::nullopt);
+            menu.addSeparator();
+            menu.addSubMenu ("Key Change Here", keyMenu);
+        }
 
         const auto mouse = juce::Desktop::getMousePosition();
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ mouse.x, mouse.y, 1, 1 }),
             [this, beat, existingIndex](int result)
             {
+                if (Aerion::KeyMenu::chosen (result))
+                {
+                    keyMenuChosen (result, beat, -1);
+                    return;
+                }
+
                 if (result == 1 && existingIndex > 0)
                 {
                     audioEngine.removeTimeSigAtIndex (existingIndex);
@@ -1968,6 +2071,7 @@ public:
         g.drawHorizontalLine (kRulerTopH, (float)kHeaderWidth, (float)getWidth());
 
         drawTimeSigLane (g);
+        drawKeyFlags (g);
         drawTempoLane (g);
         chords.area = chordLaneArea();
         chords.paint (g);
@@ -4339,6 +4443,17 @@ public:
 
             if (timeSigLaneArea().contains (e.getPosition()))
             {
+                if (const int key = getKeyFlagAt (e.getPosition()); key >= 0)
+                {
+                    draggingKey = key;
+                    keyDragged = false;
+                    if (e.mods.isPopupMenu())
+                        showKeyMenuAt (0.0, key);
+                    else
+                        dragMode = DragMode::keyChange;
+                    return;
+                }
+
                 const int timeSigIndex = getTimeSigNodeAt (e.getPosition());
                 if (timeSigIndex >= 0)
                 {
@@ -5543,6 +5658,18 @@ public:
             return;
         }
 
+        if (dragMode == DragMode::keyChange)
+        {
+            if (draggingKey > 0 && e.mouseWasDraggedSinceMouseDown())
+            {
+                if (! std::exchange (keyDragged, true))
+                    audioEngine.getEdit().getUndoManager().beginNewTransaction ("Move Key Change");
+                audioEngine.moveKeyChange (draggingKey, getBarStartBeatForX ((float) e.x));
+                repaint();
+            }
+            return;
+        }
+
         if (dragMode == DragMode::marker && draggingMarker != nullptr)
         {
             double t = xToTime ((float) e.x);
@@ -5846,6 +5973,14 @@ public:
             return;
         }
 
+        if (dragMode == DragMode::keyChange)
+        {
+            dragMode = DragMode::none;
+            if (! keyDragged)
+                showKeyMenuAt (0.0, draggingKey);
+            return;
+        }
+
         if (automationGestureActive)
         {
             automationGestureActive = false;
@@ -6045,6 +6180,9 @@ public:
             }
             else if (timeSigLaneArea().contains (e.getPosition()))
             {
+                if (getKeyFlagAt (e.getPosition()) >= 0)
+                    return;   // the click opened its menu
+
                 if (const int labelIndex = getTimeSigLabelAt (e.getPosition()); labelIndex >= 0)
                 {
                     beginTimeSigEdit (labelIndex, getTimeSigLabelBounds (labelIndex));

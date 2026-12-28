@@ -3900,40 +3900,163 @@ double AudioEngineManager::getRecordTimeRemainingSeconds()
     return (double) bytesFree / (sampleRate * bytesPerFrame * juce::jmax (1, armed));
 }
 
+namespace
+{
+    namespace Scales = Aerion::Scales;
+
+    Scales::Key readKey (const te::PitchSetting& p)
+    {
+        const int added = Scales::find (p.state[IDs::aerionScale].toString());
+        return Scales::Key::of (p.getPitch(), added >= 0 ? added : Scales::fromEngine (p.getScale()));
+    }
+
+    void writeKey (te::PitchSetting& p, Scales::Key key, juce::UndoManager& um)
+    {
+        const auto& scale = Scales::all[key.scale];
+        p.setPitch (60 + key.root);
+        p.setScaleID (scale.engineScale);
+        if (scale.added)  p.state.setProperty (IDs::aerionScale, scale.id, &um);
+        else              p.state.removeProperty (IDs::aerionScale, &um);
+    }
+
+    constexpr double kSameBeat = 1.0e-4;
+}
+
+std::vector<AudioEngineManager::KeyChange> AudioEngineManager::getKeyChanges() const
+{
+    std::vector<KeyChange> out;
+    if (edit != nullptr)
+        for (auto* p : edit->pitchSequence.getPitches())
+            out.push_back ({ out.empty() ? 0.0 : p->getStartBeatNumber().inBeats(), readKey (*p) });
+    if (out.empty())
+        out.push_back ({});
+    return out;
+}
+
+int AudioEngineManager::getKeyIndexAt (double beat) const
+{
+    const auto keys = getKeyChanges();
+    int i = (int) keys.size() - 1;
+    while (i > 0 && keys[(size_t) i].beat > beat + kSameBeat)
+        --i;
+    return i;
+}
+
+AudioEngineManager::ProjectKey AudioEngineManager::getKeyAt (double seconds) const
+{
+    if (edit == nullptr)
+        return {};
+    return getKeyChanges()[(size_t) getKeyIndexAt (edit->tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats())].key;
+}
+
+void AudioEngineManager::setKeyAtIndex (int index, ProjectKey key)
+{
+    if (edit == nullptr)
+        return;
+    if (auto* p = edit->pitchSequence.getPitch (index); p != nullptr && ! (readKey (*p) == key))
+    {
+        auto& um = edit->getUndoManager();
+        um.beginNewTransaction ("Set Key");
+        writeKey (*p, key, um);
+        broadcastChange();
+    }
+}
+
+void AudioEngineManager::addKeyChange (double beat, ProjectKey key)
+{
+    if (edit == nullptr)
+        return;
+    if (beat < kSameBeat)
+        return setKeyAtIndex (0, key);
+    if (const int i = getKeyIndexAt (beat); i > 0 && std::abs (getKeyChanges()[(size_t) i].beat - beat) < kSameBeat)
+        return setKeyAtIndex (i, key);
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Add Key Change");
+    writeKey (*edit->pitchSequence.insertPitch (te::BeatPosition::fromBeats (beat), 60 + key.root), key, um);
+    broadcastChange();
+}
+
+void AudioEngineManager::removeKeyChange (int index)
+{
+    if (edit == nullptr || index <= 0)
+        return;
+    if (auto* p = edit->pitchSequence.getPitch (index))
+    {
+        edit->getUndoManager().beginNewTransaction ("Remove Key Change");
+        p->removeFromEdit();
+        broadcastChange();
+    }
+}
+
+void AudioEngineManager::moveKeyChange (int index, double beat)
+{
+    const auto keys = getKeyChanges();
+    if (edit == nullptr || index <= 0 || index >= (int) keys.size())
+        return;
+    const double low = keys[(size_t) index - 1].beat + kSameBeat * 2;
+    if (beat <= low || (index + 1 < (int) keys.size() && beat >= keys[(size_t) index + 1].beat - kSameBeat * 2))
+        return;
+    edit->pitchSequence.getPitch (index)->setStartBeat (te::BeatPosition::fromBeats (beat));
+    broadcastChange();
+}
+
+void AudioEngineManager::setKeyForRange (double start, double end, ProjectKey key)
+{
+    if (edit == nullptr || end <= start)
+        return;
+    auto& seq = edit->pitchSequence;
+    const auto beatOf = [this] (double t) { return edit->tempoSequence.toBeats (te::TimePosition::fromSeconds (juce::jmax (0.0, t))).inBeats(); };
+    const double a = beatOf (start), b = beatOf (end);
+    const auto after = getKeyChanges()[(size_t) getKeyIndexAt (b)].key;
+
+    auto& um = edit->getUndoManager();
+    um.beginNewTransaction ("Set Key for Clip");
+    for (int i = seq.getNumPitches(); --i > 0;)
+        if (const double at = seq.getPitch (i)->getStartBeatNumber().inBeats(); at > a - kSameBeat && at < b + kSameBeat)
+            seq.getPitch (i)->removeFromEdit();
+    auto change = [&] (double beat, ProjectKey to)
+    {
+        const int i = getKeyIndexAt (beat);
+        if (beat < kSameBeat)
+            writeKey (*seq.getPitch (0), to, um);
+        else if (! (getKeyChanges()[(size_t) i].key == to))
+            writeKey (*seq.insertPitch (te::BeatPosition::fromBeats (beat), 60 + to.root), to, um);
+    };
+    change (a, key);
+    change (b, after);
+    broadcastChange();
+}
+
 AudioEngineManager::ProjectKey AudioEngineManager::getProjectKey() const
 {
-    ProjectKey key;
-    if (edit != nullptr && edit->pitchSequence.getNumPitches() > 0)
-        if (auto* p = edit->pitchSequence.getPitch (0))
-        {
-            key.root  = ((p->getPitch() % 12) + 12) % 12;
-            key.minor = p->getScale() == te::Scale::minor;
-        }
-    return key;
+    return getKeyChanges().front().key;
 }
 
 void AudioEngineManager::setProjectKey (ProjectKey key)
 {
-    if (edit == nullptr || getProjectKey() == key)
-        return;
-
-    if (edit->pitchSequence.getNumPitches() == 0)
-        edit->pitchSequence.insertPitch (te::TimePosition());
-
-    if (auto* p = edit->pitchSequence.getPitch (0))
-    {
-        edit->getUndoManager().beginNewTransaction ("Set Key");
-        p->setPitch (60 + juce::jlimit (0, 11, key.root));
-        p->setScaleID (key.minor ? te::Scale::minor : te::Scale::major);
-    }
-
-    broadcastChange();
+    setKeyAtIndex (0, key);
 }
 
 juce::String AudioEngineManager::getKeyName (ProjectKey key)
 {
     static const char* names[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
-    return juce::String (names[juce::jlimit (0, 11, key.root)]) + (key.minor ? "m" : "");
+    const juce::String root (names[juce::jlimit (0, 11, key.root)]);
+    return key.scale == 0 ? root : key.scale == 1 ? root + "m" : root + " " + Scales::all[key.scale].name;
+}
+
+juce::String AudioEngineManager::getShortKeyName (ProjectKey key)
+{
+    return getKeyName ({ key.root, false }) + Scales::all[key.scale].shortName;
+}
+
+bool AudioEngineManager::isDrumTrack (te::Track* track)
+{
+    if (track != nullptr)
+        for (auto* p : track->pluginList)
+            if (auto* external = dynamic_cast<te::ExternalPlugin*> (p); external != nullptr && external->isSynth()
+                && external->getName().containsIgnoreCase ("drum"))
+                return true;
+    return false;
 }
 
 //==============================================================================
