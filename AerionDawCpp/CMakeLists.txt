@@ -17,6 +17,12 @@ else()
     set(AERION_VERSION_CORE ${AERION_DEFAULT_VERSION})
 endif()
 
+# Aerion runs on macOS 11 and later. Ignored outside macOS.
+if (NOT CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 11.0)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS version Aerion runs on" FORCE)
+endif()
+set(AERION_OSX_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+
 # The numeric part (0.5.1) is the project version; a suffix such as -alpha.2
 # only lives in AERION_PACKAGE_VERSION, because file and bundle versions are numbers.
 project(AerionDaw VERSION ${AERION_VERSION_CORE})
@@ -41,6 +47,9 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(tracktion_engine)
+# Tracktion's examples folder overwrites the target with 10.13 for the whole build,
+# where the amp's library (NAM) does not compile.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "${AERION_OSX_DEPLOYMENT_TARGET}")
 target_compile_definitions(tracktion_engine INTERFACE
     TRACKTION_ENABLE_CONTROL_SURFACES=1
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
