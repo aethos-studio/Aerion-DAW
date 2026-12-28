@@ -896,6 +896,33 @@ int main (int argc, char* argv[])
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
     // --manual=<file> also writes their chapter into the user manual.
     // --own-presets: the user's presets for Aerion's plugins, as the plugins read them.
+    if (args.contains ("--pitch-time"))
+    {
+        // How long a three-minute voice takes to analyse and to render, every note of it changed.
+        using namespace Aerion::AI;
+        constexpr double rate = 44100, length = 180;
+        juce::AudioBuffer<float> sung (1, (int) (rate * length));
+        double phase = 0;
+        for (int i = 0; i < sung.getNumSamples(); ++i)
+        {
+            const double t = i / rate, within = std::fmod (t, 0.5);
+            const double midi = 57 + ((int) (t / 0.5) * 5) % 12 + 0.3 * std::sin (t * 34.0);
+            phase += 440.0 * std::pow (2.0, (midi - 69) / 12) / rate;
+            double x = 0;
+            for (int k = 1; k <= 12; ++k) x += std::sin (phase * k * juce::MathConstants<double>::twoPi) / k;
+            sung.setSample (0, i, (float) (within < 0.44 ? 0.2 * x * juce::jmin (1.0, within * 60, (0.44 - within) * 60) : 0));
+        }
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto curve = PitchTracker::track (sung, rate);
+        auto notes = PitchTracker::findNotes (curve);
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
+        for (auto& n : notes) n.shift = 2.0f;
+        const auto out = PitchTracker::render (sung, rate, curve, notes);
+        const auto t2 = juce::Time::getMillisecondCounterHiRes();
+        std::cout << "180 s: " << notes.size() << " notes, analysis " << juce::String ((t1 - t0) / 1000, 2) << " s, render " << juce::String ((t2 - t1) / 1000, 2) << " s, "
+                  << out.getNumSamples() << " samples" << std::endl;
+        return 0;
+    }
     for (auto& a : args)
         if (a == "--large" || a.startsWith ("--large="))
             return LargeProjectCheck::run (a.fromFirstOccurrenceOf ("=", false, false));
