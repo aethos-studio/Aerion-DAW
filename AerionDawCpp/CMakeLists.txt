@@ -392,6 +392,9 @@ target_sources(AerionDaw PRIVATE
     Source/Assistant/Conversation.cpp
     Source/Assistant/Assistant.h
     Source/Assistant/Assistant.cpp
+    Source/Assistant/ChatStore.h
+    Source/Assistant/ChatStore.cpp
+    Source/Views/RefractChat.h
     Source/Views/AssistantPanel.h
     Source/Views/SyncWindow.h
     Source/Views/ConvertToMidiDialog.h
@@ -668,6 +671,7 @@ if (AERION_BUILD_TESTS)
         Source/Assistant/KeyStore.cpp
         Source/Assistant/Conversation.cpp
         Source/Assistant/Assistant.cpp
+        Source/Assistant/ChatStore.cpp
         Source/Tests/AudioAnalysisTests.cpp
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
@@ -736,6 +740,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/Assistant/KeyStore.cpp
         Source/Assistant/Conversation.cpp
         Source/Assistant/Assistant.cpp
+        Source/Assistant/ChatStore.cpp
         Source/Tests/AudioBenchmark.cpp
         Source/Tests/BenchBaseline.h
         Source/ProjectData.cpp

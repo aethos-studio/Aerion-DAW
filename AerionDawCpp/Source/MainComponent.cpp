@@ -258,6 +258,7 @@ MainComponent::MainComponent()
             attachToCurrentEditState();
             localAI.projectChanged();
             currentProjectFile = f;
+            assistant.projectOpened (f);
             markProjectClean();
             audioEngine.getRecentProjects().addFile (f);
             updateTitleBar();
@@ -564,6 +565,7 @@ MainComponent::MainComponent()
                     attachToCurrentEditState();
                     localAI.projectChanged();
                     currentProjectFile = juce::File();
+                    assistant.projectOpened ({});
                     hasUnsavedChanges = true;
                     updateTitleBar();
                     syncToolbarFromEngine();
@@ -626,6 +628,8 @@ MainComponent::MainComponent()
         Dialogs::confirm (title, message, yes, "Cancel", std::move (done));
     };
     assistant.onProjectChanged = [this] { refreshFromEngine(); };
+    if (auto* s = audioEngine.getUserSettings())
+        assistant.keepChatsIn (s->getFile().getSiblingFile ("Chats"));
     assistantPanel.onDetachToggled = [this]
     {
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
@@ -802,6 +806,7 @@ void MainComponent::doCreateNewProject()
     attachToCurrentEditState();
     localAI.projectChanged();
     currentProjectFile = juce::File();
+    assistant.projectOpened ({});
     markProjectClean();
     syncInspectorToTrack (nullptr);
     updateTitleBar();
@@ -851,6 +856,8 @@ void MainComponent::openTemplate (const juce::File& templateFile)
     attachToCurrentEditState();
     localAI.projectChanged();
     currentProjectFile = juce::File();   // untitled, so Save asks where to put it
+    audioEngine.setProjectId (juce::Uuid().toString());   // a project of its own, not the template
+    assistant.projectOpened ({});
     markProjectClean();
     updateTitleBar();
     syncToolbarFromEngine();
@@ -1949,6 +1956,7 @@ void MainComponent::doOpenProjectChooser()
                                   attachToCurrentEditState();
                                   localAI.projectChanged();
                                   currentProjectFile = file;
+                                  assistant.projectOpened (file);
                                   markProjectClean();
                                   audioEngine.getRecentProjects().addFile (file);
                                   updateTitleBar();
@@ -2047,6 +2055,7 @@ void MainComponent::saveProjectAs()
                               {
                                   if (file.getFileExtension() != ".aerion")
                                       file = file.withFileExtension (".aerion");
+                                  assistant.projectSavedAs (file, currentProjectFile);
                                   audioEngine.saveProject (file, &projectData);
                                   currentProjectFile = file;
                                   markProjectClean();
@@ -2079,6 +2088,7 @@ void MainComponent::collectAndSaveAs()
                               {
                                   if (file.getFileExtension() != ".aerion")
                                       file = file.withFileExtension (".aerion");
+                                  assistant.projectSavedAs (file, currentProjectFile);
                                   auto skipped = audioEngine.collectAndSave (file, &projectData);
                                   currentProjectFile = file;
                                   markProjectClean();

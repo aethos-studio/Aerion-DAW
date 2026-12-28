@@ -4039,6 +4039,7 @@ void AudioEngineManager::saveProject (const juce::File& file, class ProjectData*
 
     auto root = std::make_unique<juce::XmlElement> ("AerionProject");
     root->setAttribute ("version", 1);
+    root->setAttribute ("id", projectId);
 
     // Serialize runtime state
     auto runtimeState = std::make_unique<juce::XmlElement> ("RuntimeState");
@@ -4321,6 +4322,10 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
         releaseEditResources();
         edit = loadEdit (engine, vt, te::Edit::forEditing);
         ++editGeneration;
+        projectId = xml->getStringAttribute ("id");
+        projectIdSaved = xml->getTagName() == "AerionProject" && projectId.length() == 32 && projectId.containsOnly ("0123456789abcdef");
+        if (! projectIdSaved)
+            projectId = juce::Uuid().toString();
         attachEditListenerToCurrentEdit();
 
         freezingTracks.clear();
@@ -5552,6 +5557,8 @@ void AudioEngineManager::createNewProject()
     setupInitialEdit();
     applyDefaultMidiMappings (nullptr);
     ++editGeneration;
+    projectId = juce::Uuid().toString();
+    projectIdSaved = false;
     armedTracks.clear();
     inputDeviceMap.clear();
     midiInputDeviceMap.clear();

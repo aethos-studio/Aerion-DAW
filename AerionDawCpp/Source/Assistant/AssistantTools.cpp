@@ -2,6 +2,7 @@
 #include "../AudioEngine.h"
 #include "../ProjectData.h"
 #include "MixMeasurement.h"
+#include "../Devices/UserPresets.h"
 
 namespace te = tracktion;
 
@@ -53,6 +54,12 @@ namespace Aerion::Assistant
  "properties":{"plugin_id":{"type":"string","description":"The id from get_project"},"text":{"type":"string","description":"Only parameters whose name contains this"}},"required":["plugin_id"]},
 {"name":"set_plugin","title":"Set a plugin","description":"Sets one or more parameters of a plugin together, or bypasses it. Give each parameter either value, as the plugin shows it (\"-18 dB\", \"2.5 kHz\", \"4:1\", \"Bell\"), or position from 0 to 1. Nothing changes if one of them cannot be set. Returns each one before and after.",
  "properties":{"plugin_id":{"type":"string"},"changes":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"parameter_index":{"type":"integer","minimum":0},"value":{"type":"string"},"position":{"type":"number","minimum":0,"maximum":1}},"required":["parameter_index"],"additionalProperties":false}},"bypass":{"type":"boolean"}},"required":["plugin_id"]},
+{"name":"get_plugin_presets","title":"List a plugin's presets","description":"The presets a plugin on a track offers, and the current one. own are the user's: only Aerion's plugins (Aetheris Suite) have them, and can_save is true for those. Many other plugins keep their presets to their own window and list none here.","readOnly":true,
+ "properties":{"plugin_id":{"type":"string","description":"The id from get_project"}},"required":["plugin_id"]},
+{"name":"load_plugin_preset","title":"Load a plugin preset","description":"Loads a preset by its name from get_plugin_presets. It replaces all settings of the plugin and undo does not take it back, so the settings it changed are returned with their values before.",
+ "properties":{"plugin_id":{"type":"string"},"preset":{"type":"string"}},"required":["plugin_id","preset"]},
+{"name":"save_plugin_preset","title":"Save a plugin preset","description":"Saves the present settings of an Aetheris Suite plugin as a preset of the user's own, for all projects. If they already have one with this name, the user is asked before it is replaced. Names of built-in presets are taken.",
+ "properties":{"plugin_id":{"type":"string"},"name":{"type":"string","description":"At most 60 characters"}},"required":["plugin_id","name"]},
 {"name":"measure_mix","title":"Measure the sound","description":"Renders a part of the song in the background, unheard, and measures the whole mix: loudness (LUFS), true peak, crest factor, stereo, and how the energy is spread over the frequency bands, in dB relative to the whole. With track_ids also each of those tracks alone, after its plugins and fader but before folder and master. Muted tracks are silent; solo is ignored. Pick a part where everything that matters plays, such as a chorus.","readOnly":true,
  "properties":{"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","description":"At most 60 seconds after the start"},"track_ids":{"type":"array","maxItems":24,"items":{"type":"string"},"description":"Audio and MIDI tracks"}},"required":["start_seconds","end_seconds"]},
 {"name":"undo","title":"Undo","description":"Takes back the last edit in Aerion, whoever made it.",
@@ -596,6 +603,103 @@ namespace Aerion::Assistant
                 return out;
             }
 
+            void refuseIfFrozen (te::Plugin& p) const
+            {
+                if (auto* t = dynamic_cast<te::AudioTrack*> (p.getOwnerTrack()); t != nullptr && (engine.isTrackFrozen (t) || engine.isTrackFreezing (t)))
+                    throw Problem { "This track is frozen. It has to be unfrozen in Aerion first." };
+            }
+
+            static Devices::Device* aerions (te::Plugin& p)
+            {
+                auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+                return ext != nullptr ? dynamic_cast<Devices::Device*> (ext->getAudioPluginInstance()) : nullptr;
+            }
+
+            static int currentPreset (te::Plugin& p)
+            {
+                auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+                auto* pi = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+                return pi != nullptr ? pi->getCurrentProgram() : -1;
+            }
+
+            juce::var presets() const
+            {
+                auto& p = plugin();
+                auto* device = aerions (p);
+                if (device != nullptr) Devices::UserPresets::refresh (device->info.id);
+                const int count = engine.getPluginNumPrograms (&p);
+                const int builtIn = device != nullptr ? 1 + (int) device->getPresets().size() : count;
+                juce::Array<juce::var> ready, own;
+                for (int i = 0; i < juce::jmin (count, 512); ++i)
+                    if (const auto n = engine.getPluginProgramName (&p, i); n.isNotEmpty())
+                        (i < builtIn ? ready : own).add (n);
+                return object ({ { "plugin", p.getName() }, { "current", engine.getPluginProgramName (&p, currentPreset (p)) },
+                                 { "built_in", ready }, { "own", own }, { "can_save", device != nullptr } });
+            }
+
+            juce::var loadPreset() const
+            {
+                auto& p = plugin();
+                refuseIfFrozen (p);
+                if (auto* device = aerions (p)) Devices::UserPresets::refresh (device->info.id);
+                int found = -1;
+                for (int i = 0; i < engine.getPluginNumPrograms (&p) && found < 0; ++i)
+                    if (engine.getPluginProgramName (&p, i).trim().equalsIgnoreCase (text ("preset"))) found = i;
+                if (text ("preset").isEmpty() || found < 0)
+                    throw Problem { p.getName() + " has no preset \"" + text ("preset") + "\". get_plugin_presets lists them." };
+
+                const auto was = engine.getPluginProgramName (&p, currentPreset (p));
+                const auto all = p.getAutomatableParameters();
+                juce::StringArray before;
+                for (auto* a : all) before.add (a->getCurrentValueAsStringWithLabel());   // read from the plugin; positions follow later
+                engine.setPluginProgram (&p, found);
+
+                juce::Array<juce::var> changed;
+                int count = 0;
+                for (int i = 0; i < all.size(); ++i)
+                    if (all[i]->getCurrentValueAsStringWithLabel() != before[i] && ++count <= 64)
+                        changed.add (object ({ { "index", i }, { "name", all[i]->getParameterName() }, { "before", before[i] },
+                                               { "now", all[i]->getCurrentValueAsStringWithLabel() } }));
+                return object ({ { "plugin", p.getName() }, { "loaded", engine.getPluginProgramName (&p, found) }, { "preset_before", was },
+                                 { "settings_changed", count }, { "changes", changed } });
+            }
+
+            /** May ask first, so it answers through `done`. */
+            void savePreset (const Confirm& confirm, const Reply& done) const
+            {
+                auto* device = aerions (plugin());
+                if (device == nullptr)
+                    throw Problem { "Only Aerion's own plugins can save presets here. " + plugin().getName() + " saves its presets in its own window." };
+
+                // Looked up again after a question: the project may have changed.
+                auto save = [&e = engine, id = text ("plugin_id"), name = text ("name")]
+                {
+                    const auto a = object ({ { "plugin_id", id } });
+                    auto& p = Runner { e, a }.plugin();
+                    auto* d = aerions (p);
+                    if (d == nullptr) throw Problem { "The plugin is gone. Nothing was saved." };
+                    if (const auto r = Devices::UserPresets::save (*d, name); r.failed()) throw Problem { r.getErrorMessage() };
+                    d->updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withProgramChanged (true));
+                    e.getEdit().pluginChanged (p);
+                    return ToolResult { toJson (object ({ { "saved", d->getProgramName (d->getCurrentProgram()) }, { "plugin", p.getName() } })), false };
+                };
+
+                Devices::UserPresets::refresh (device->info.id);
+                const int existing = Devices::UserPresets::indexOf (device->info.id, text ("name"));
+                if (existing < 0)
+                    return done (save());
+
+                const auto old = Devices::UserPresets::nameOf (device->info.id, existing);
+                confirm ("Replace \"" + old + "\"?", "Refract wants to replace your " + juce::String (device->info.name) + " preset \"" + old
+                             + "\" with the plugin's present settings.\n\nThis cannot be undone.", "Replace",
+                         [save, done] (bool yes)
+                {
+                    if (! yes) return done ({ "The user said no. The preset was not replaced.", true });
+                    try                         { done (save()); }
+                    catch (const Problem& p)    { done ({ p.text, true }); }
+                });
+            }
+
             //==================================================================
             static juce::var describe (const MixStats& s)
             {
@@ -845,6 +949,8 @@ namespace Aerion::Assistant
 
             if (name == "measure_mix")
                 return run.measure (done);   // a copy: a Problem is answered below
+            if (name == "save_plugin_preset")
+                return run.savePreset (confirm, done);
 
             juce::var result;
             if (name == "get_project")                 result = run.project();
@@ -862,6 +968,8 @@ namespace Aerion::Assistant
             else if (name == "add_plugin")             result = run.addPlugin();
             else if (name == "get_plugin_parameters")  result = run.parameters();
             else if (name == "set_plugin")             result = run.setPlugin();
+            else if (name == "get_plugin_presets")     result = run.presets();
+            else if (name == "load_plugin_preset")     result = run.loadPreset();
             else if (name == "undo")                   result = run.undo();
             else throw Problem { "Unknown tool: " + name };
             done (answer (result));

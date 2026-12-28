@@ -49,9 +49,16 @@ namespace Aerion::Assistant
     class Conversation
     {
     public:
-        Conversation (Provider p, juce::String modelId) : provider (p), model (std::move (modelId)) {}
+        /** `past` is the getHistory() of an earlier chat with the same provider and model. */
+        Conversation (Provider p, juce::String modelId, juce::Array<juce::var> past = {})
+            : provider (p), model (std::move (modelId)), history (std::move (past)) {}
+
+        Provider getProvider() const noexcept             { return provider; }
+        const juce::String& getModel() const noexcept     { return model; }
 
         void addUser (const juce::String& text);
+        /** What another model said earlier: its words only. */
+        void addAssistant (const juce::String& text);
         HttpRequest request (const juce::String& key) const;
 
         struct Step

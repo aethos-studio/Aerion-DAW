@@ -2,6 +2,7 @@
 #include "../AudioEngine.h"
 #include "../Assistant/Assistant.h"
 #include "../Assistant/MixMeasurement.h"
+#include "../Devices/UserPresets.h"
 
 // The assistant without a provider: the two message formats, the tools, and the
 // HTTP client against a server in this test. The chat itself needs a message
@@ -165,6 +166,82 @@ public:
             expect (explain (Provider::openAI, { 429, R"({"error":{"code":"insufficient_quota"}})" }).contains ("credit"));
         }
 
+        beginTest ("chats: kept per project, found again, damaged ones left out");
+        {
+            const auto root = juce::File::createTempFile ("chats");
+            const auto a = juce::Uuid().toString(), b = juce::Uuid().toString();
+            const auto song = root.getChildFile ("Song.aerion");
+            ChatStore store (root);
+            store.open (a, {});
+            expect (store.getChats().empty() && ! root.exists());   // looking makes nothing
+
+            Chat chat;
+            chat.info = { juce::Uuid().toString(), "Title \"x\"", "anthropic", "m", juce::Time (1000) };
+            chat.entries = { { Entry::Kind::user, juce::String (juce::CharPointer_UTF8 ("Gr\xc3\xbc\xc3\x9f\nline two")) }, { Entry::Kind::step, "Read" },
+                             { Entry::Kind::assistant, "Hi" }, { Entry::Kind::problem, "Oh" } };
+            chat.history.add (parse (R"({"role":"user","content":[{"type":"text","text":"a\nb"},{"n":0.1,"i":12345678901,"yes":true,"no":null}]})"));
+            expect (store.save (chat));
+            const auto back = store.load (chat.info.id);
+            expect (back != nullptr && back->entries.size() == 4);
+            if (back != nullptr)
+            {
+                for (size_t i = 0; i < 4; ++i)
+                    expect (back->entries[i].kind == chat.entries[i].kind && back->entries[i].text == chat.entries[i].text);
+                expectEquals (juce::JSON::toString (back->history), juce::JSON::toString (chat.history));
+                expectEquals (back->info.title, chat.info.title);
+            }
+
+            auto newer = chat;
+            newer.info.id = juce::Uuid().toString();
+            newer.info.changed = juce::Time (2000);
+            store.save (newer);
+            root.getChildFile (a).getChildFile (juce::Uuid().toString() + ".chat").replaceWithText ("{ not a chat");
+            store.moveTo (a, song);
+            expect (store.getChats().size() == 2 && store.getChats()[0].id == newer.info.id);
+            expectEquals (store.findProject (song), a);
+            expect (store.findProject (root.getChildFile ("Other.aerion")).isEmpty());
+
+            store.open (b, {});
+            expect (store.getChats().empty() && store.load (chat.info.id) == nullptr);
+            expect (store.load ("..\\" + a + "\\" + chat.info.id) == nullptr);
+            chat.info.id = "../x";
+            expect (! store.save (chat));
+            store.open (a, {});          // as after a crash: it has a place, so its chats stay
+            store.forgetUntitled();
+            expect (store.getChats().size() == 2);
+            root.deleteRecursively();
+        }
+
+        beginTest ("a project keeps its id in its file, a new one has another");
+        {
+            AudioEngineManager engine;
+            const juce::TemporaryFile file (".aerion");
+            const auto id = engine.getProjectId();
+            expect (ChatStore::isId (id) && ! engine.isProjectIdSaved());
+            engine.saveProject (file.getFile());
+            engine.createNewProject();
+            expect (engine.getProjectId() != id);
+            engine.loadProject (file.getFile());
+            expect (engine.getProjectId() == id && engine.isProjectIdSaved());
+
+            file.getFile().replaceWithText (file.getFile().loadFileAsString().replace (id, "..\\..\\somewhere"));
+            engine.loadProject (file.getFile());
+            expect (ChatStore::isId (engine.getProjectId()) && ! engine.isProjectIdSaved());
+        }
+
+        beginTest ("words of another model go to each provider in its form");
+        {
+            for (auto p : kProviders)
+            {
+                Conversation c (p, "m");
+                c.addUser ("Hello");
+                c.addAssistant ("Hi there");
+                c.addUser ("Go on");
+                expect (c.getHistory().size() == 3 && juce::JSON::toString (c.getHistory()[1]).contains ("Hi there"));
+                expect (Conversation (p, "m", c.getHistory()).request ("k").body == c.request ("k").body);
+            }
+        }
+
         beginTest ("tools change the project, check what they are given, and can be undone");
         {
             AudioEngineManager engine;
@@ -221,6 +298,73 @@ public:
             expect (engine.findTrackById (id) != nullptr);
             run ("delete_tracks", R"({"track_ids":["master"]})");
             expect (got.isError);
+        }
+
+        beginTest ("lists, loads and saves plugin presets");
+        {
+            const auto presetFolder = juce::File::createTempFile ("presets");
+            const juce::ScopedValueSetter<juce::File> elsewhere (Devices::UserPresets::otherFolder, presetFolder);
+            AudioEngineManager engine;
+            ToolResult got;
+            int asked = 0;
+            bool answer = false;
+            const Confirm confirm = [&] (const juce::String&, const juce::String&, const juce::String&, std::function<void (bool)> done) { ++asked; done (answer); };
+            auto run = [&] (const char* name, const juce::String& args)
+            {
+                got = {};
+                runTool (engine, name, parse (args), confirm, [&] (ToolResult r) { got = r; });
+                return parse (got.text);
+            };
+
+            const auto track = run ("add_track", R"({"type":"audio","name":"Snare"})")["id"].toString();
+            juce::String type;
+            for (auto& info : Devices::all()) if (juce::String (info.id) == "eq") type = Devices::describe (info).createIdentifierString();
+            const auto added = run ("add_plugin", "{\"track_id\":\"" + track + "\",\"plugin_id\":" + juce::JSON::toString (type) + "}");
+            expect (! got.isError, got.text);
+            const auto plugin = added["plugins"].isArray() ? added["plugins"][0]["id"].toString() : added["track"]["plugins"][0]["id"].toString();
+            auto with = [&] (const juce::String& rest) { return "{\"plugin_id\":\"" + plugin + "\"" + rest + "}"; };
+            auto lowCut = [&]
+            {
+                const auto p = run ("get_plugin_parameters", with (R"(,"text":"Low Cut Freq")"))["parameters"][0];
+                return p["shows"].toString();
+            };
+
+            auto list = run ("get_plugin_presets", with ({}));
+            expect (! got.isError && (bool) list["can_save"] && list["own"].size() == 0 && list["built_in"].size() > 5, got.text);
+            const auto untouched = lowCut();
+
+            const auto loaded = run ("load_plugin_preset", with (R"(,"preset":"vocal clarity")"));
+            expect (! got.isError && loaded["loaded"].toString() == "Vocal Clarity" && (int) loaded["settings_changed"] > 3, got.text);
+            const auto clear = lowCut();
+            expect (clear != untouched, clear);
+            run ("load_plugin_preset", with (R"(,"preset":"No such thing")"));
+            expect (got.isError && lowCut() == clear);
+
+            expectEquals (run ("save_plugin_preset", with (R"(,"name":"Whipcrack")"))["saved"].toString(), juce::String ("Whipcrack"));
+            expect (! got.isError && asked == 0, got.text);
+            list = run ("get_plugin_presets", with ({}));
+            expect (list["own"].size() == 1 && list["current"].toString() == "Whipcrack", got.text);
+
+            // Replacing one asks first, and no means no.
+            run ("load_plugin_preset", with (R"(,"preset":"Default")"));
+            expectEquals (lowCut(), untouched);
+            run ("save_plugin_preset", with (R"(,"name":"WHIPCRACK")"));
+            expect (got.isError && asked == 1);
+            run ("load_plugin_preset", with (R"(,"preset":"Whipcrack")"));
+            expectEquals (lowCut(), clear);
+            run ("load_plugin_preset", with (R"(,"preset":"Default")"));
+            answer = true;
+            run ("save_plugin_preset", with (R"(,"name":"Whipcrack")"));
+            expect (! got.isError && asked == 2, got.text);
+            run ("load_plugin_preset", with (R"(,"preset":"Vocal Clarity")"));
+            run ("load_plugin_preset", with (R"(,"preset":"Whipcrack")"));
+            expectEquals (lowCut(), untouched);
+
+            run ("save_plugin_preset", with (R"(,"name":"Vocal Clarity")"));
+            expect (got.isError);
+            run ("save_plugin_preset", with (R"(,"name":" ")"));
+            expect (got.isError);
+            presetFolder.deleteRecursively();
         }
 
         beginTest ("writes, reads and changes MIDI notes");

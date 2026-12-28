@@ -319,6 +319,13 @@ public:
     // Persistence
     void saveProject (const juce::File& file, class ProjectData* projectData = nullptr);
     void loadProject (const juce::File& file, class ProjectData* projectData = nullptr);
+
+    /** Names the open project in the user's own data, such as the Refract chats
+        about it. Written into the project's file when it is saved. */
+    const juce::String& getProjectId() const noexcept   { return projectId; }
+    void setProjectId (const juce::String& id)          { projectId = id; }
+    /** The open project's file carries the id already. */
+    bool isProjectIdSaved() const noexcept              { return projectIdSaved; }
     void createNewProject();
 
     juce::StringArray collectAndSave (const juce::File& projectFile, class ProjectData* projectData = nullptr);
@@ -944,6 +951,8 @@ private:
     std::map<juce::String, std::shared_ptr<MixdownExportJob>> activeFreezeJobs;
     std::map<juce::String, MixdownExportJob::Listener*> activeFreezeListeners;
     uint64_t editGeneration = 0;
+    juce::String projectId { juce::Uuid().toString() };
+    bool projectIdSaved = false;
 
 public:
     /** The assistant's running measurement (Assistant/MixMeasurement.h); null ends it. */

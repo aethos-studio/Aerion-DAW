@@ -85,6 +85,10 @@ namespace Aerion::Assistant
             *live = false;
         transport->cancel();
         waitForThreadToExit (-1);
+        if (busy)
+            saveChat();
+        if (chats != nullptr)
+            chats->forgetUntitled();
     }
 
     void Session::loadModels()
@@ -127,6 +131,9 @@ namespace Aerion::Assistant
     {
         busy = false;
         activity.clear();
+        saveChat();
+        if (const auto next = std::exchange (nextProject, std::nullopt))
+            switchProject (*next);
         sendChangeMessage();
     }
 
@@ -210,8 +217,7 @@ namespace Aerion::Assistant
                 if (! keepModel)
                 {
                     s.model = found.getReference (0).id;
-                    s.conversation = nullptr;
-                    s.entries.clear();
+                    s.closeChat();
                 }
                 s.provider = p;
                 s.models = found;
@@ -262,9 +268,134 @@ namespace Aerion::Assistant
     {
         if (busy)
             return;
+        closeChat();
+        sendChangeMessage();
+    }
+
+    void Session::closeChat()
+    {
         conversation = nullptr;
         entries.clear();
         knownProject = nullptr;
+        chatId = juce::Uuid().toString();
+        ++chatNumber;
+    }
+
+    //==============================================================================
+    void Session::keepChatsIn (const juce::File& folder)
+    {
+        jassert (! busy);
+        chats = std::make_unique<ChatStore> (folder);
+        switchProject ({});
+        sendChangeMessage();
+    }
+
+    void Session::projectOpened (const juce::File& file)
+    {
+        if (busy && conversation != nullptr)
+        {
+            nextProject = file;   // once the turn has ended and is saved with its own project
+            stop();
+            return;
+        }
+        switchProject (file);
+        sendChangeMessage();
+    }
+
+    void Session::switchProject (const juce::File& file)
+    {
+        closeChat();
+        if (chats == nullptr)
+            return;
+        chats->forgetUntitled();
+        // A project from before chats were kept, or not saved since its first one.
+        if (! engine.isProjectIdSaved() && file != juce::File())
+            if (const auto id = chats->findProject (file); id.isNotEmpty())
+                engine.setProjectId (id);
+        chats->open (engine.getProjectId(), file);
+    }
+
+    void Session::projectSavedAs (const juce::File& file, const juce::File& previous)
+    {
+        if (previous != juce::File() && previous != file)
+            engine.setProjectId (juce::Uuid().toString());
+        if (chats != nullptr)
+            chats->moveTo (engine.getProjectId(), file);
+        sendChangeMessage();
+    }
+
+    const std::vector<ChatInfo>& Session::getChats() const
+    {
+        static const std::vector<ChatInfo> none;
+        return chats != nullptr ? chats->getChats() : none;
+    }
+
+    juce::String Session::getChatTitle() const
+    {
+        for (auto& e : entries)
+            if (e.kind == Entry::Kind::user)
+            {
+                const auto line = e.text.replaceCharacters ("\r\n\t", "   ").trim();
+                return line.length() > 80 ? line.substring (0, 80).trimEnd() + "..." : line;
+            }
+        return {};
+    }
+
+    void Session::saveChat()
+    {
+        if (chats == nullptr || conversation == nullptr || entries.empty())
+            return;
+        Chat chat;
+        chat.info = { chatId, getChatTitle(), providerId (conversation->getProvider()), conversation->getModel(), juce::Time::getCurrentTime() };
+        chat.entries = entries;
+        chat.history = conversation->getHistory();
+        if (! chats->save (chat))
+            juce::Logger::writeToLog ("Refract: a chat could not be saved");
+    }
+
+    void Session::resume (const juce::String& id)
+    {
+        if (busy || ! ready || chats == nullptr || id == chatId)
+            return;
+        const auto chat = chats->load (id);
+        if (chat == nullptr)
+            return;
+
+        closeChat();
+        chatId = id;
+        entries = chat->entries;
+
+        bool same = false;   // the model that wrote it can still be used
+        for (auto& m : models)
+            same = same || (chat->info.provider == providerId (provider) && m.id == chat->info.model);
+        if (same && ! chat->history.isEmpty())
+        {
+            model = chat->info.model;
+            if (settings != nullptr)
+                settings->setValue (kModelKey, model);
+            conversation = std::make_unique<Conversation> (provider, model, chat->history);
+        }
+        else
+        {
+            // A model cannot always read what another one left: it gets the words.
+            conversation = std::make_unique<Conversation> (provider, model);
+            for (auto& e : entries)
+            {
+                if (e.kind == Entry::Kind::user)             conversation->addUser (e.text);
+                else if (e.kind == Entry::Kind::assistant)   conversation->addAssistant (e.text);
+            }
+        }
+        sendChangeMessage();
+    }
+
+    void Session::deleteChat (const juce::String& id)
+    {
+        if (busy)
+            return;
+        if (chats != nullptr)
+            chats->remove (id);
+        if (id == chatId)
+            closeChat();
         sendChangeMessage();
     }
 

@@ -279,6 +279,102 @@ inline int runAssistantChecks (AudioEngineManager& engine, const std::function<v
         ModelManagerWindow::turnedOn = wasOn;
     }
 
+    // Chats kept with their project: there again next time, gone on with, copied, deleted.
+    {
+        const juce::File kept = juce::File::createTempFile ("chats");
+        const auto fileA = kept.getChildFile ("A.aerion"), fileB = kept.getChildFile ("B.aerion");
+        session.newChat();
+        session.keepChatsIn (kept);
+        script.answers.push_back (claude (says ("Four tracks."), "end_turn"));
+        session.send ("How many tracks are there?\nPlease count");
+        settle();
+        const auto id = session.getChatId();
+        check ("chats: one is saved after its answer", session.getChats().size() == 1 && session.getChats()[0].title == "How many tracks are there? Please count",
+               session.getChatTitle());
+        session.projectSavedAs (fileA, {});
+        script.answers.push_back (claude (says ("Hello."), "end_turn"));
+        session.newChat();
+        session.send ("Hi");
+        settle();
+        session.newChat();
+        panel.update();
+        std::function<bool (juce::Component&, const juce::String&)> offers = [&offers] (juce::Component& c, const juce::String& title)
+        {
+            if (! c.isVisible() || c.getWidth() < 1 || c.getHeight() < 1) return false;
+            if (c.getTitle().startsWith (title)) return true;
+            for (auto* child : c.getChildren()) if (offers (*child, title)) return true;
+            return false;
+        };
+        check ("chats: an empty chat offers ideas and earlier chats", offers (panel, "Write an 8-bar") && offers (panel, "How many tracks"));
+        if (snapshot) snapshot (browser, "assistant_start");
+        panel.setHistoryShown (true);
+        check ("chats: the list shows them", offers (panel, "How many tracks") && ! offers (panel, "Write an 8-bar"));
+        if (snapshot) snapshot (browser, "assistant_chats");
+        panel.setHistoryShown (false);
+        check ("chats: listed, the last one first", session.getChats().size() == 2 && session.getChats()[1].id == id && session.getChats()[0].title == "Hi");
+
+        session.resume (id);
+        pump();
+        script.answers.push_back (claude (says ("Still four."), "end_turn"));
+        session.send ("And now?");
+        settle();
+        const auto body = script.sent.back().body;
+        check ("chats: one goes on where it stopped", session.getEntries().size() == 4 && last() == "Still four." && session.getChats().size() == 2
+                   && body.contains ("How many tracks") && body.contains ("Four tracks.") && body.contains ("And now?"));
+
+        // With another model it gets the words.
+        session.newChat();
+        session.setModel ("claude-haiku-5-5");
+        {
+            auto chatFile = kept.findChildFiles (juce::File::findFiles, true, id + ".chat")[0];
+            chatFile.replaceWithText (chatFile.loadFileAsString().replace ("claude-opus-5-6", "gone-model"), false, false, nullptr);
+        }
+        session.resume (id);
+        script.answers.push_back (claude (says ("Yes."), "end_turn"));
+        session.send ("Sure?");
+        settle();
+        check ("chats: another model goes on too", script.sent.back().body.contains ("claude-haiku-5-5") && script.sent.back().body.contains ("Still four.") && last() == "Yes.");
+
+        // A second file takes copies along; another project has none of them.
+        const auto idA = engine.getProjectId();
+        session.projectSavedAs (fileB, fileA);
+        const auto idB = engine.getProjectId();
+        session.deleteChat (id);
+        const bool oneLeft = session.getChats().size() == 1 && session.getEntries().empty();
+        engine.setProjectId (idA);
+        session.projectOpened (fileA);
+        check ("chats: a copy of the project has its own", idA != idB && oneLeft && session.getChats().size() == 2);
+
+        // Opened in the middle of an answer: that chat stays with its project.
+        session.send ("Take your time");
+        pump (60);
+        engine.setProjectId (idB);
+        session.projectOpened (fileB);
+        settle();
+        const bool closed = ! session.isBusy() && session.getEntries().empty() && session.getChats().size() == 1;
+        engine.setProjectId (idA);
+        session.projectOpened (fileA);
+        check ("chats: another project opened while busy", closed && session.getChats().size() == 3 && session.getChats()[0].title == "Take your time");
+
+        // One that was never saved leaves nothing behind.
+        const auto lost = juce::Uuid().toString();
+        engine.setProjectId (lost);
+        session.projectOpened ({});
+        script.answers.push_back (claude (says ("Hm."), "end_turn"));
+        session.send ("Anyone?");
+        settle();
+        const bool there = kept.getChildFile (lost).isDirectory();
+        engine.setProjectId (idA);
+        session.projectOpened (fileA);
+        check ("chats: none are left of an unsaved project", there && ! kept.getChildFile (lost).exists() && kept.getChildFile (idA).isDirectory());
+
+        bool secret = false;
+        for (auto& f : kept.findChildFiles (juce::File::findFiles, true))
+            secret = secret || f.loadFileAsString().contains ("test-key-123");
+        check ("chats: the key is not in them", ! secret);
+        kept.deleteRecursively();
+    }
+
     session.removeKey();
     pump();
     check ("assistant: removing the key forgets it", ! session.isSetUp() && keys.load ("anthropic").isEmpty() && session.getEntries().empty());
