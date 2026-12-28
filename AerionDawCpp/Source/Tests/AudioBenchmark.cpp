@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
+#include "MessagePump.h"
 #include "../Audio/OutputTap.h"
 #include <algorithm>
 #include <atomic>
@@ -10,6 +11,10 @@
 #include <new>
 #include <thread>
 #include <vector>
+#if JUCE_WINDOWS
+ #define NOMINMAX
+ #include <windows.h>
+#endif
 
 //==============================================================================
 // Audio benchmark (AerionBench --audio, Milestone 5).
@@ -66,9 +71,16 @@ namespace
 {
     namespace te = tracktion;
 
+    /** All of them, or as many as --audio-cpus=<n> leaves this program. */
+    int& audioCpus()
+    {
+        static int cpus = juce::SystemStats::getNumCpus();
+        return cpus;
+    }
+
     struct BenchBehaviour final : te::EngineBehaviour
     {
-        int numThreads = juce::SystemStats::getNumCpus();
+        int numThreads = audioCpus();
 
         int getNumberOfCPUsToUseForAudio() override  { return numThreads; }
         bool autoInitialiseDeviceManager() override  { return false; }
@@ -238,9 +250,15 @@ int runAudioBenchmark (const juce::StringArray& args)
     const double sampleRate = 48000.0;
     const double seconds = 60.0;
 
+   #if JUCE_WINDOWS
+    if (const int cpus = intArg (args, "--audio-cpus", 0); cpus > 0 && cpus < audioCpus())
+        if (SetProcessAffinityMask (GetCurrentProcess(), ((DWORD_PTR) 1 << cpus) - 1))
+            audioCpus() = cpus;
+   #endif
+
     std::cout << "Aerion audio benchmark\n  tracks=" << numTracks << " (EQ, compressor, send, volume automation each)"
               << " + 2 reverb buses, blocks=" << numBlocks << ", " << sampleRate << " Hz, "
-              << juce::SystemStats::getNumCpus() << " CPUs" << std::endl;
+              << audioCpus() << " CPUs" << std::endl;
 
     auto behaviour = std::make_unique<BenchBehaviour>();
     auto* bench = behaviour.get();
@@ -268,6 +286,124 @@ int runAudioBenchmark (const juce::StringArray& args)
         }
     }
 
+    // --audio-clips: what the kinds of clips cost, on every track, against plain ones.
+    if (args.contains ("--audio-clips"))
+    {
+        te::HostedAudioDeviceInterface::Parameters params;
+        params.sampleRate = sampleRate;
+        params.blockSize = 256;
+        params.inputChannels = 0;
+        params.outputChannels = 2;
+        io.initialise (params);
+        io.prepareToPlay (sampleRate, params.blockSize);
+        engine.getDeviceManager().dispatchPendingUpdates();
+
+        auto eachClip = [&] (const std::function<void (te::WaveAudioClip&)>& change)
+        {
+            for (auto* track : te::getAudioTracks (*edit))
+                for (auto* clip : track->getClips())
+                    if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+                        change (*wave);
+        };
+        auto run = [&] (const juce::String& name)
+        {
+            for (int threads : { 1, audioCpus() })
+            {
+                bench->numThreads = threads;
+                auto& transport = edit->getTransport();
+                transport.stop (false, true);
+                transport.freePlaybackContext();
+                transport.setPosition (te::TimePosition());
+                transport.ensureContextAllocated (true);
+                transport.play (false);
+                measure (io, params.blockSize, sampleRate, 400);
+                const auto r = measure (io, params.blockSize, sampleRate, 1500);
+                printRow (name + ", " + juce::String (threads) + (threads == 1 ? " thread" : " threads"), r);
+                if (r.peak <= 0.0f) { std::cout << "    output was silent: FAILED" << std::endl; ++failures; }
+            }
+        };
+
+        std::cout << "[kinds of clips, 256 samples]" << std::endl;
+        run ("plain");
+        const auto mode = te::TimeStretcher::checkModeIsAvailable (te::TimeStretcher::defaultMode);
+        eachClip ([&] (auto& c) { c.setTimeStretchMode (mode); c.setPitchChange (3.0f); });
+        // As in Aerion: the changed sound is made in the background, and played from a file.
+        {
+            auto waiting = [&] { bool any = false; eachClip ([&] (auto& c) { any = any || ! c.getPlaybackFile().getFile().existsAsFile(); }); return any; };
+            eachClip ([] (auto& c) { c.beginRenderingNewProxyIfNeeded(); });
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            const bool ready = pumpMessagesUntil ([&] { return ! waiting(); }, 60000);
+            std::cout << "  made in " << juce::String ((juce::Time::getMillisecondCounterHiRes() - start) / 1000.0, 1) << " s" << (ready ? "" : ": FAILED") << std::endl;
+            failures += ready ? 0 : 1;
+        }
+        run ("transposed");
+        eachClip ([&] (auto& c) { c.setUsesProxy (false); });
+        run ("transposed live");
+        eachClip ([&] (auto& c) { c.setPitchChange (0.0f); c.setTimeStretchMode (te::TimeStretcher::disabled); c.setUsesProxy (true); });
+
+        // Muted, and playing nothing: neither can be heard, both should cost little.
+        const int before = failures;
+        for (auto* track : te::getAudioTracks (*edit))
+            track->setMute (true);
+        std::cout << "  the next is silent, as it should be" << std::endl;
+        run ("muted");
+        failures = before;
+
+        edit->getTransport().stop (false, true);
+        edit->getTransport().freePlaybackContext();
+        edit.reset();
+        engine.getDeviceManager().deviceManager.closeAudioDevice();
+        engine.getDeviceManager().removeHostedAudioDeviceInterface();
+        source.deleteFile();
+        return failures > 0 ? 2 : 0;
+    }
+
+    // --audio-stall=<blocks>: only looks for blocks that take far too long, with
+    // the calling thread at a normal priority, as an export has it.
+    if (const int stallBlocks = intArg (args, "--audio-stall", 0); stallBlocks > 0)
+    {
+        te::HostedAudioDeviceInterface::Parameters params;
+        params.sampleRate = sampleRate;
+        params.blockSize = 128;
+        params.inputChannels = 0;
+        params.outputChannels = 2;
+        io.initialise (params);
+        io.prepareToPlay (sampleRate, params.blockSize);
+        engine.getDeviceManager().dispatchPendingUpdates();
+
+        auto& transport = edit->getTransport();
+        transport.ensureContextAllocated (true);
+        transport.play (false);
+        measure (io, params.blockSize, sampleRate, 400);
+
+        int stalls = 0;
+        double longest = 0, total = 0;
+        juce::AudioBuffer<float> buffer (2, params.blockSize);
+        juce::MidiBuffer midi;
+        const auto begin = juce::Time::getMillisecondCounterHiRes();
+        int done = 0;
+        for (; done < stallBlocks && juce::Time::getMillisecondCounterHiRes() - begin < 60000.0; ++done)
+        {
+            if (done % 20000 == 19999)
+                transport.setPosition (te::TimePosition());
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            io.processBlock (buffer, midi);
+            const double ms = juce::Time::getMillisecondCounterHiRes() - start;
+            total += ms;
+            longest = juce::jmax (longest, ms);
+            stalls += ms > 20.0 ? 1 : 0;
+        }
+        std::cout << "[stalls] " << done << " blocks, average " << juce::String (total / done, 3) << " ms, longest "
+                  << juce::String (longest, 1) << " ms, " << stalls << " over 20 ms: " << (stalls == 0 ? "ok" : "FAILED") << std::endl;
+        transport.stop (false, true);
+        transport.freePlaybackContext();
+        edit.reset();
+        engine.getDeviceManager().deviceManager.closeAudioDevice();
+        engine.getDeviceManager().removeHostedAudioDeviceInterface();
+        source.deleteFile();
+        return stalls > 0 ? 2 : 0;
+    }
+
     for (int blockSize : { 128, 256 })
     {
         te::HostedAudioDeviceInterface::Parameters params;
@@ -286,7 +422,7 @@ int runAudioBenchmark (const juce::StringArray& args)
             te::EditPlaybackContext::enablePooledMemory (pooled);
             te::EditPlaybackContext::enableNodeMemorySharing (pooled);
 
-            for (int threads : { 1, juce::SystemStats::getNumCpus() })
+            for (int threads : { 1, audioCpus() })
             {
                 bench->numThreads = threads;
 
@@ -377,7 +513,7 @@ int runAudioBenchmark (const juce::StringArray& args)
     {
         te::EditPlaybackContext::enablePooledMemory (false);
         te::EditPlaybackContext::enableNodeMemorySharing (false);
-        bench->numThreads = juce::SystemStats::getNumCpus();
+        bench->numThreads = audioCpus();
         auto& transport = edit->getTransport();
         transport.ensureContextAllocated (true);
         transport.play (false);

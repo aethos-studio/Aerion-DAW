@@ -1,0 +1,40 @@
+diff --git a/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp b/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
+index 1443563..62b00e2 100644
+--- a/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
++++ b/modules/tracktion_graph/tracktion_graph/tracktion_NodePlayerThreadPools.cpp
+@@ -598,12 +598,27 @@ struct ThreadPoolSemHybrid : public LockFreeMultiThreadedNodePlayer::ThreadPool
+     void wait()
+     {
+         thread_local int pauseCount = 0;
++        thread_local int emptyCount = 0;
+ 
+         if (shouldExit())
+             return;
+ 
++        // The number of queued Nodes can be wrong for as long as the thread that is
++        // changing it is not running. These threads have the highest priority: if they
++        // all kept trying, one with a normal priority would not get to run for seconds.
++        const bool foundNothingForLong = ! shouldWait() && ++emptyCount >= 50;
++
++        if (foundNothingForLong)
++        {
++            emptyCount = 0;
++            pauseCount = 0;
++            semaphore->wait();
++            return;
++        }
++
+         if (shouldWait())
+         {
++            emptyCount = 0;
+             ++pauseCount;
+ 
+             if (pauseCount < 25)
+@@ -633,6 +648,7 @@ struct ThreadPoolSemHybrid : public LockFreeMultiThreadedNodePlayer::ThreadPool
+         else
+         {
+             pauseCount = 0;
++            pause();
+         }
+     }
+ 

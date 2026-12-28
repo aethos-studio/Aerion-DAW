@@ -44,8 +44,11 @@ inline void paintClipFrameDirect (juce::Graphics& g, juce::Rectangle<float> cb,
 class ClipFrameCache
 {
 public:
-    /** Draws the frame for `cb`, which must lie on whole pixels. */
-    void draw (juce::Graphics& g, juce::Rectangle<float> cb, juce::Colour colour, bool selected, bool muted)
+    /** Draws the frame for `cb`, which must lie on whole pixels. `covered` is a
+        part inside it that something solid is drawn over next: most of that is
+        left out. */
+    void draw (juce::Graphics& g, juce::Rectangle<float> cb, juce::Colour colour, bool selected, bool muted,
+               juce::Rectangle<int> covered = {})
     {
         if (std::exchange (generation, Theme::generation()) != Theme::generation())
             frames.clear();   // the outline is the theme's
@@ -75,7 +78,7 @@ public:
 
         if (! juce::approximatelyEqual (scale, 1.0f))
         {
-            drawScaled (g, body, frameFor (colour, selected, muted, body.getHeight(), software, scale), scale);
+            drawScaled (g, body, frameFor (colour, selected, muted, body.getHeight(), software, scale), scale, covered);
             return;
         }
 
@@ -98,7 +101,16 @@ public:
         while (remaining > 0)
         {
             const int chunk = juce::jmin (kMiddleW, remaining);
-            g.drawImage (image, x, dy, chunk, imgH, capSrcW, 0, chunk, imgH);
+            if (covered.isEmpty())
+            {
+                g.drawImage (image, x, dy, chunk, imgH, capSrcW, 0, chunk, imgH);
+            }
+            else
+            {
+                const int top = covered.getY() - dy, below = covered.getBottom() - dy;
+                g.drawImage (image, x, dy, chunk, top, capSrcW, 0, chunk, top);
+                g.drawImage (image, x, dy + below, chunk, imgH - below, capSrcW, below, chunk, imgH - below);
+            }
             x += chunk;
             remaining -= chunk;
         }
@@ -128,7 +140,8 @@ private:
     /** The scaled nine-slice: every slice is placed a whole number of
         physical pixels from the frame's top-left corner, so they meet exactly;
         the middle's last chunk is cut to end where the right cap starts. */
-    static void drawScaled (juce::Graphics& g, juce::Rectangle<int> body, const Frame& frame, float scale)
+    static void drawScaled (juce::Graphics& g, juce::Rectangle<int> body, const Frame& frame, float scale,
+                            juce::Rectangle<int> covered)
     {
         const juce::Point<int> anchor (body.getX() - kMargin, body.getY() - kMargin);
         const int totalW   = juce::roundToInt ((float) (body.getWidth() + 2 * kMargin) * scale);
@@ -139,10 +152,18 @@ private:
 
         for (int x = frame.middleX; x < rightAt; x += middleW)
         {
-            const int chunk = juce::jmin (middleW, rightAt - x);
-            drawPhysicalImage (g, chunk == middleW ? frame.middle
-                                                   : frame.middle.getClippedImage ({ 0, 0, chunk, frame.middle.getHeight() }),
-                               scale, anchor, { x, 0 });
+            const int chunk = juce::jmin (middleW, rightAt - x), height = frame.middle.getHeight();
+            if (covered.isEmpty())
+            {
+                drawPhysicalImage (g, chunk == middleW ? frame.middle : frame.middle.getClippedImage ({ 0, 0, chunk, height }),
+                                   scale, anchor, { x, 0 });
+                continue;
+            }
+            // A pixel more on either side: what covers it is placed by rounding too.
+            const int top   = juce::jmin (height, (int) std::ceil ((float) (covered.getY() - anchor.y) * scale) + 1);
+            const int below = juce::jlimit (top, height, (int) std::floor ((float) (covered.getBottom() - anchor.y) * scale) - 1);
+            drawPhysicalImage (g, frame.middle.getClippedImage ({ 0, 0, chunk, top }), scale, anchor, { x, 0 });
+            drawPhysicalImage (g, frame.middle.getClippedImage ({ 0, below, chunk, height - below }), scale, anchor, { x, below });
         }
 
         drawPhysicalImage (g, frame.right, scale, anchor, { rightAt, 0 });

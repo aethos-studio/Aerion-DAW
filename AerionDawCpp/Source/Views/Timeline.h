@@ -2091,18 +2091,17 @@ public:
             {
                 AERION_PROFILE_SCOPE ("Timeline.grid");
 
-                g.setColour (Theme::border.withAlpha (0.15f));
+                gridLines.clear();
                 for (int bar = startBar; bar <= endBar + 1; ++bar)
                 {
                     const float gx = barBeatToX (ts, bar, 0);
                     if (gx < (float) kHeaderWidth || gx > (float) getWidth())
                         continue;
-                    g.drawVerticalLine ((int) gx, (float) laneTop(), (float) laneBottom());
+                    gridLines.push_back ({ (int) gx, 0.15f });
                 }
 
                 if (showBeatGrid)
                 {
-                    g.setColour (Theme::border.withAlpha (0.07f));
                     for (int bar = startBar; bar <= endBar; ++bar)
                     {
                         const int beatsPerBar = beatsPerBarAt (ts, bar);
@@ -2111,10 +2110,11 @@ public:
                             const float gx = barBeatToX (ts, bar, beatInBar);
                             if (gx < (float) kHeaderWidth || gx > (float) getWidth())
                                 continue;
-                            g.drawVerticalLine ((int) gx, (float) laneTop(), (float) laneBottom());
+                            gridLines.push_back ({ (int) gx, 0.07f });
                         }
                     }
                 }
+                drawGridLines (g, laneTop(), laneBottom() - laneTop(), 1.0f);
             }
 
             {
@@ -2946,16 +2946,20 @@ public:
         bool isSel = selectedIds.contains(track->itemID.toString());
         const bool isAuto = AutomationLanes::isShown (*track);
 
-        // Lane bg
-        g.setColour((topIndex % 2 == 1 ? Theme::bgPanel.withAlpha(0.2f) : juce::Colours::transparentBlack));
-        g.fillRect(kHeaderWidth, y, getWidth() - kHeaderWidth, rowH);
-        // A breath of the track's colour across the whole row.
-        g.setColour (tColor.withAlpha (folder != nullptr ? 0.12f : 0.06f));
+        // Lane bg: every other row a little lighter, and a breath of the track's
+        // colour across the whole row. Mixed here and filled as one solid colour,
+        // with the grid drawn on it again: see-through fills this wide were the
+        // largest part of a full repaint.
+        AERION_PROFILE_SECTION (laneZone, "Timeline.laneFill");
+        const float stripe = topIndex % 2 == 1 ? 0.2f : 0.0f, tint = folder != nullptr ? 0.12f : 0.06f;
+        g.setColour (Theme::backgroundMid().interpolatedWith (Theme::bgPanel, stripe).interpolatedWith (tColor, tint).withAlpha (1.0f));
         g.fillRect (kHeaderWidth, y, getWidth() - kHeaderWidth, rowH);
+        drawGridLines (g, y, rowH, (1.0f - stripe) * (1.0f - tint));
         // Separators fill the row's last pixel row, one crisp line that clip
         // frames and the header's edge share.
         g.setColour(Theme::border.withAlpha(0.3f));
         g.fillRect (kHeaderWidth, y + rowH - 1, getWidth() - kHeaderWidth, 1);
+        AERION_PROFILE_SECTION_END (laneZone);
 
         // Header
         juce::Rectangle<int> hb(0, y, kHeaderWidth, rowH);
@@ -3149,7 +3153,10 @@ public:
 
                     // Clip styling: subtle shadow, rich gradient, crisp highlight.
                     AERION_PROFILE_SECTION (frameZone, "Timeline.clipFrame");
-                    clipFrames.draw (g, cb, tColor, isClipSelected (clip), clip->isMuted());
+                    // A waveform covers everything but the frame's edge.
+                    const auto covered = dynamic_cast<tracktion::WaveAudioClip*> (clip) != nullptr ? cb.reduced (2).toNearestInt()
+                                                                                                    : juce::Rectangle<int>();
+                    clipFrames.draw (g, cb, tColor, isClipSelected (clip), clip->isMuted(), covered);
                     AERION_PROFILE_SECTION_END (frameZone);
 
                     if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*>(clip))
@@ -3335,6 +3342,7 @@ public:
                                 it = (it->first < keepFrom || it->first > keepTo) ? entry.tiles.erase (it) : std::next (it);
                         }
 
+                        AERION_PROFILE_SCOPE ("Timeline.clipExtras");
                         // Fade curves (drawn over full unclipped clip bounds)
                         g.setColour (juce::Colours::white.withAlpha (0.4f));
                         float fi = (float) wave->getFadeIn().inSeconds() * pxPerSec;
@@ -6758,6 +6766,17 @@ private:
         tracktion::HashCode warpHash = 0;      // non-zero when warped, tracks marker positions
     };
     std::map<uint64_t, WaveformCacheEntry> waveformCache;
+    // The bar and beat lines of the repaint that is running: x and how strong.
+    std::vector<std::pair<int, float>> gridLines;
+    void drawGridLines (juce::Graphics& g, int top, int height, float strength) const
+    {
+        for (const auto& [x, alpha] : gridLines)
+        {
+            g.setColour (Theme::border.withAlpha (alpha * strength));
+            g.fillRect (x, top, 1, height);
+        }
+    }
+
     ClipFrameCache clipFrames;   // nine-slice clip bodies, see UI/ClipFrame.h
 
     // -- Private helpers ------------------------------------------------------
