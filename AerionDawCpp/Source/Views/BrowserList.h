@@ -70,7 +70,7 @@ namespace BrowserUI
             { "saturator", "Warmth and grit" },  { "delay", "Echoes in time" },         { "reverb", "Rooms and halls" },
             { "modulation", "Chorus and more" }, { "utility", "Gain and width" },       { "amp", "Amps and cabinets" },
             { "tuner", "Tune your guitar" },     { "synth", "Leads, pads, keys" },      { "sampler", "Play any sound" },
-            { "drums", "Kits and pads" },        { "bass", "Electric bass" } };
+            { "drums", "Kits and pads" },        { "bass", "Electric bass" },         { "celtic", "Harp, pipes, whistles" } };
         const auto it = texts.find (deviceId);
         return it != texts.end() ? it->second : "";
     }
@@ -141,6 +141,12 @@ namespace BrowserUI
             p.startNewSubPath (2, 11); p.cubicTo (3, 14.3f, 13, 14.3f, 14, 11); line ({ { 8, 6 }, { 14, 1.5f } });
         }
         else if (id == "bass")        { for (float x : { 4.0f, 8.0f, 12.0f }) line ({ { x, 2 }, { x, 14 } }); line ({ { 2, 5 }, { 14, 5 } }); line ({ { 2, 10 }, { 14, 10 } }); }
+        else if (id == "celtic")
+        {
+            // A harp: the pillar, the neck, the body and three strings.
+            p.startNewSubPath (3, 14); p.lineTo (3, 2.5f); p.cubicTo (6, 6, 9, 1.5f, 13.5f, 3.5f); p.lineTo (3, 14);
+            for (auto [x, top, foot] : { std::tuple { 5.5f, 3.9f, 11.5f }, { 8.0f, 3.7f, 9.0f }, { 10.5f, 3.2f, 6.5f } }) line ({ { x, top }, { x, foot } });
+        }
         else if (id == "midi")        { line ({ { 2, 4 }, { 7, 4 } }); line ({ { 6, 8 }, { 11, 8 } }); line ({ { 9, 12 }, { 14, 12 } }); }
         else if (id == "folder")      { line ({ { 2, 13 }, { 2, 3.5f }, { 6.5f, 3.5f }, { 8, 5.5f }, { 14, 5.5f }, { 14, 13 }, { 2, 13 } }); }
         else                          { line ({ { 5, 2 }, { 5, 5.5f } }); line ({ { 11, 2 }, { 11, 5.5f } }); p.addRoundedRectangle (3, 5.5f, 10, 5, 2); line ({ { 8, 10.5f }, { 8, 14.5f } }); }

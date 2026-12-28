@@ -4,6 +4,7 @@
 #include "../Devices/Device.h"
 #include "../Devices/Effects.h"
 #include "../Devices/Instruments.h"
+#include "../Devices/Celtic.h"
 #include "../Devices/Guitar.h"
 #include "../Devices/Help.h"
 #include "../Devices/Riffs.h"
@@ -147,7 +148,7 @@ public:
             auto unique = ids;
             unique.removeDuplicates (false);
             expectEquals (unique.size(), ids.size());
-            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass"),
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic"),
                           "saved in projects: ids may be added, never changed");
         }
 
@@ -190,6 +191,7 @@ public:
                 expect (UserPresets::save (*a, "ABYSS").wasOk());
                 expectEquals (a->getNumPrograms(), builtIn + 2);
                 b->setCurrentProgram (builtIn);
+                if (auto* v = b->findParameter ("view")) v->setValueNotifyingHost (v->getDefaultValue());   // no preset touches this
                 expect (same (*b, *create (info.id)), info.name);
 
                 expect (UserPresets::save (*a, " ").failed() && UserPresets::save (*a, "default").failed());
@@ -533,6 +535,34 @@ public:
                 Buffer b (2, 24000); b.clear();
                 juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 38, v), 0); run (d, b, m); return b;
             };
+            {
+                // Heard where they are seen: the drums stand in the sound as in the picture, and the audience has it the other way round.
+                const auto map = Art::load ("kit-map.png");
+                Drums loaded[2];   // keeps the recordings in memory: loading them again for every hit takes minutes
+                for (int k = 0; k < 2; ++k) { loaded[k].setNonRealtime (true); set (loaded[k], "kit", (float) k); Buffer b (2, 512); b.clear(); run (loaded[k], b, note (38, 0.0, 0.01)); }
+                for (int style = 0; style < 3; ++style)
+                    for (int p = 0; p < Drums::numPieces; ++p)
+                    {
+                        double sum = 0, count = 0;
+                        for (int y = 0; y < map.getHeight(); y += 3) for (int x = 0; x < map.getWidth(); x += 3) if (const int id = map.getPixelAt (x, y).getRed(); id == 40 + p) { sum += x; ++count; }
+                        if (count == 0) continue;   // it shares its place with another
+                        const double seen = sum / count / map.getWidth() * 2 - 1;
+                        auto side = [&] (int view)
+                        {
+                            Drums d; d.setNonRealtime (true); set (d, "kit", (float) style); set (d, "view", (float) view); set (d, "room", 0);
+                            Buffer b (2, 24000); b.clear();
+                            juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, Drums::kNotes[p], 0.9f), 0); run (d, b, m);
+                            return db (b.getRMSLevel (1, 0, 24000) / b.getRMSLevel (0, 0, 24000));
+                        };
+                        const float drummer = side (0), audience = side (1);
+                        const auto what = juce::String (Drums::kNames[p]) + " in kit " + juce::String (style) + ": seen " + juce::String (seen, 2) + ", heard " + juce::String (drummer, 1) + " dB";
+                        expectWithinAbsoluteError (drummer, -audience, 0.5f, what);
+                        // Kick and snare are in the middle of every microphone, wherever they are drawn.
+                        if (std::abs (seen) > 0.3 && ! Drums::isKick (p) && p != Drums::snare) expect (drummer * seen > 0 && std::abs (drummer) > 0.3f, what);
+                    }
+                Drums d; set (d, "view", 1); d.setCurrentProgram (2);
+                expectEquals ((int) d.findParameter ("view")->convertFrom0to1 (d.findParameter ("view")->getValue()), 1, "a preset leaves the view alone");
+            }
             auto step = [&] (float amount) { return db (rms (velocity (1.0f, { { "dyn", amount } }), 0, 0.2)) - db (rms (velocity (0.5f, { { "dyn", amount } }), 0, 0.2)); };
             const float none = step (0), natural = step (100), wide = step (200);
             expect (std::abs (none) < 2.0f && natural > 6.0f && wide > natural + 5.0f, "dynamics " + juce::String (none, 1) + " " + juce::String (natural, 1) + " " + juce::String (wide, 1));
@@ -596,6 +626,78 @@ public:
                 expect (rms (b, 2.5, 3.0) < 1.0e-4f, "ends");
             }
             RecordingLibrary::otherFolder = juce::File();
+        }
+
+        beginTest ("Celtic: every instrument is in tune and holds or rings as it should");
+        for (bool recorded : { true, false })
+        {
+            if (! recorded) RecordingLibrary::otherFolder = folder;
+            auto periodPitch = [] (const Buffer& b, double from, double near)
+            {
+                const float* x = b.getReadPointer (0) + (int) (from * 48000);
+                double best = -1, at = 0;
+                for (double lag = 48000 / near / 1.06; lag < 48000 / near * 1.06; lag += 0.05)
+                {
+                    const int k = (int) lag; const float f = (float) (lag - k);
+                    double xy = 0, xx = 1e-9, yy = 1e-9;
+                    for (int i = 0; i < 6000; ++i) { const double y = x[i + k] * (1 - f) + x[i + k + 1] * f; xy += x[i] * y; xx += x[i] * x[i]; yy += y * y; }
+                    if (const double q = xy / std::sqrt (xx * yy); q > best) { best = q; at = lag; }
+                }
+                return 48000.0 / at;
+            };
+            for (int k = 0; k < Celtic::numKinds; ++k)
+            {
+                Celtic d; d.setNonRealtime (true); set (d, "kind", (float) k); set (d, "room", 0);
+                const auto who = d.findParameter ("kind")->getCurrentValueAsText() + (recorded ? "" : ", calculated");
+                if (k == Celtic::drum)
+                {
+                    for (int n = 48; n < 60; ++n)
+                    {
+                        Buffer b (2, 48000); b.clear(); run (d, b, note (n, 0.0, 0.1));
+                        expect (rms (b, 0.0, 0.1) > 0.02f && b.getMagnitude (0, 48000) <= 1.0f, who + " key " + juce::String (n) + ": " + juce::String (db (rms (b, 0.0, 0.1)), 1) + " dB");
+                    }
+                    continue;
+                }
+                for (int n : { 62, 69, 74, 81, 86 })
+                {
+                    Buffer b (2, 48000 * 9); b.clear();
+                    run (d, b, note (n, 0.0, 7.0));
+                    const double hz = 440.0 * std::pow (2.0, (n - 69) / 12.0), cents = 1200 * std::log2 (periodPitch (b, 0.5, hz) / hz);
+                    const auto what = who + " " + juce::String (n);
+                    expect (std::abs (cents) < 22, what + " is off by " + juce::String (cents, 1) + " cents");   // players are never exact
+                    expect (rms (b, 0.05, 0.4) > 0.02f && b.getMagnitude (0, b.getNumSamples()) <= 1.0f, what + " " + juce::String (db (rms (b, 0.05, 0.4)), 1) + " dB");
+                    expect (rms (b, 8.6, 9.0) < 0.002f, what + " ends");
+                    if (! Celtic::isHeld (k)) continue;
+                    float least = 1, most = 0;
+                    for (double t = 0.6; t < 6.9; t += 0.05) { const float x = rms (b, t, t + 0.05); least = juce::jmin (least, x); most = juce::jmax (most, x); }
+                    expect (db (most) - db (least) < 13.0f, what + " goes from " + juce::String (db (least), 1) + " to " + juce::String (db (most), 1) + " dB");
+                }
+            }
+            RecordingLibrary::otherFolder = juce::File();
+        }
+
+        beginTest ("Celtic: ornaments, drone and mist, and one note at a time");
+        {
+            auto play = [&] (std::initializer_list<std::pair<const char*, float>> values, double until, double seconds)
+            {
+                Celtic d; d.setNonRealtime (true); set (d, "room", 0); for (auto& [id, v] : values) set (d, id, v);
+                Buffer b (2, (int) (48000 * seconds)); b.clear(); run (d, b, note (74, 0.0, until)); return b;
+            };
+            const auto pipe = (float) Celtic::pipes;
+            const auto plain = play ({ { "kind", pipe } }, 1.0, 1.0), cut = play ({ { "kind", pipe }, { "orn", 1 } }, 1.0, 1.0);
+            auto apart = [] (const Buffer& a, const Buffer& b, double from, double to) { float most = 0; for (int i = (int) (from * 48000); i < (int) (to * 48000); ++i) most = juce::jmax (most, std::abs (a.getSample (0, i) - b.getSample (0, i))); return most; };
+            expect (apart (plain, cut, 0.0, 0.04) > 0.02f, "a cut begins with another note");
+            const auto droned = play ({ { "kind", 0 }, { "drone", 100 } }, 2.0, 6.0), misty = play ({ { "kind", 0 }, { "mist", 100 } }, 2.0, 12.0), bare = play ({ { "kind", 0 } }, 2.0, 6.0);
+            expect (rms (droned, 1.5, 2.0) > rms (bare, 1.5, 2.0) + 0.02f, "a drone"); expect (rms (droned, 5.5, 6.0) < 0.002f, "that ends with the notes");
+            expect (rms (misty, 1.5, 2.0) > rms (bare, 1.5, 2.0) + 0.005f, "mist"); expect (rms (misty, 11.0, 12.0) < 0.002f, "that clears");
+
+            // Two overlapping notes: only the last one is left, unless it is switched off.
+            auto pair = [&] (float mono)
+            {
+                Celtic d; d.setNonRealtime (true); set (d, "room", 0); set (d, "kind", pipe); set (d, "mono", mono); set (d, "r", 30);
+                Buffer b (2, 48000); b.clear(); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 62, 0.8f), 0); m.addEvent (juce::MidiMessage::noteOn (1, 69, 0.8f), 12000); run (d, b, m); return b;
+            };
+            expect (rms (pair (0), 0.5, 0.9) > 1.2f * rms (pair (1), 0.5, 0.9), "one at a time");
         }
 
         beginTest ("Drums without the recordings: the calculated kits play");
@@ -841,7 +943,7 @@ public:
                 for (int i = 0; i < d->getNumPrograms(); ++i) found = found || d->getProgramName (i) == preset;
                 expect (found, "no preset " + preset);
             }
-            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["synth"] >= 25, "enough of them");
+            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["synth"] >= 25 && count["celtic"] >= 20, "enough of them");
         }
 
         beginTest ("Beats & Riffs: listening, and adding to a track");

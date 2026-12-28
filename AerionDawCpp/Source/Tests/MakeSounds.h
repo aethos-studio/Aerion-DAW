@@ -55,7 +55,7 @@ inline juce::AudioBuffer<float> load (const juce::File& f)
     return b;
 }
 
-struct Slice { int note = 0, layer = 0; juce::AudioBuffer<float> audio; double cents = 0; };
+struct Slice { int note = 0, layer = 0; juce::AudioBuffer<float> audio; double cents = 0; juce::Range<int> loop {}; };
 
 inline float peakOf (const juce::AudioBuffer<float>& b, int c)   { return b.getMagnitude (c, 0, b.getNumSamples()); }
 inline float rmsDb (const juce::AudioBuffer<float>& b, int c, double seconds)
@@ -100,7 +100,9 @@ inline bool write (const juce::File& dir, const juce::String& name, std::vector<
     {
         auto& l = layers[{ s.note, s.layer }];
         l.first += rmsDb (s.audio, 0, name.startsWith ("bass") ? 0.6 : 0.08);
-        l.second.add (juce::Array<juce::var> { at, s.audio.getNumSamples(), std::round (s.cents * 10) / 10 });
+        juce::Array<juce::var> take { at, s.audio.getNumSamples(), std::round (s.cents * 10) / 10 };
+        if (! s.loop.isEmpty()) { take.add (s.loop.getStart()); take.add (s.loop.getEnd()); }
+        l.second.add (take);
         w->writeFromAudioSampleBuffer (s.audio, 0, s.audio.getNumSamples());
         at += s.audio.getNumSamples();
     }
@@ -143,6 +145,8 @@ inline double pitchOf (const juce::AudioBuffer<float>& b, double low, double hig
         }
     return where > 0 ? 44100 / where : 0;
 }
+
+inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index);   // MakeFolkSounds.h
 
 inline int run (const juce::File& sources, const juce::File& out)
 {
@@ -323,9 +327,11 @@ inline int run (const juce::File& sources, const juce::File& out)
     for (auto& [note, s] : measured) std::cout << "  bass " << note << ": " << s << std::endl;
     if (v.empty() || ! write (out, "bass-fingered", v, *index)) return 1;
 
+    if (! folk (sources, out, *index)) return 1;
     out.getChildFile ("sounds.json").replaceWithText (juce::JSON::toString (juce::var (index.release()), true));
     out.getChildFile ("LICENSE.txt").replaceWithText ("The recordings in this folder are in the public domain (CC0 1.0). You owe nobody a credit for using them.\n"
-        "They were made from Big Rusty Drums, Unruly Drums and Growlybass by Karoryfer Samples:\nhttps://github.com/sfzinstruments\nhttps://creativecommons.org/publicdomain/zero/1.0/\n");
+        "They were made from Big Rusty Drums, Unruly Drums, Growlybass and Cithara Barbarica by Karoryfer Samples:\nhttps://github.com/sfzinstruments\n"
+        "and from VSCO 2 Community Edition and the Versilian Community Sample Library by Versilian Studios:\nhttps://github.com/sgossner\nhttps://vis.versilstudios.com/vsco-community.html\nhttps://creativecommons.org/publicdomain/zero/1.0/\n");
     return 0;
 }
 }

@@ -859,7 +859,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
     return manual.isEmpty() || updateManual (juce::File::getCurrentWorkingDirectory().getChildFile (manual), dir) ? 0 : 1;
 }
 
-#include "MakeSounds.h"
+#include "MakeFolkSounds.h"
 #include "SuiteDemo.h"
 #include "MemoryCheck.h"
 #include "LargeProjectCheck.h"
@@ -884,6 +884,8 @@ int main (int argc, char* argv[])
     // --make-sounds=<sources>,<output>: the recorded sounds of the Aetheris Suite.
     if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-sounds"), ",", {}); folders.size() == 2)
         return MakeSounds::run (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
+    if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-folk-sounds"), ",", {}); folders.size() == 2)   // only the Celtic ones, into a folder that has the others
+        return MakeSounds::runFolk (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
 
     // --demo=<folder>: short pieces played by its instruments.
     if (auto folder = stringArg (args, "--demo"); folder.isNotEmpty())

@@ -431,7 +431,7 @@ private:
     void addBeatRows (std::vector<Row>& rows, const juce::String& search)
     {
         using BrowserUI::Group;
-        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "synth", Group::instruments } })
+        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "synth", Group::instruments }, { "celtic", Group::space } })
         {
             std::vector<std::pair<juce::String, std::vector<int>>> styles;   // in the order they are written
             int total = 0;

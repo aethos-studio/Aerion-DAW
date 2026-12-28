@@ -1,6 +1,7 @@
 #include "Device.h"
 #include "Effects.h"
 #include "Instruments.h"
+#include "Celtic.h"
 #include "Guitar.h"
 #include "UserPresets.h"
 
@@ -153,6 +154,7 @@ void Device::setCurrentProgram (int index)
 
     for (auto& [id, p] : byId)
     {
+        if (id == "view") continue;   // from where you listen is not part of a sound
         const auto v = values.find (id);
         p->setValueNotifyingHost (v != values.end() ? p->convertTo0to1 (v->second) : p->getDefaultValue());
     }
@@ -384,7 +386,7 @@ namespace
     {
         static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
                                                entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
-                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>() };
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>() };
         return list;
     }
 

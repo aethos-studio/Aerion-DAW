@@ -207,6 +207,28 @@ namespace
         { "synth", "Piano", "Ballad",              72, 0, "0+16! 7 12 7 4+12 7 12 7 / 7+14! 11 14 11 5+12 7 11 7 / 9+16! 12 16 12 7+12 12 16 12 / 5+12! 9 12 9 7+14 11 14 11" },
         { "synth", "Piano", "Emotional Minor",     80, 9, "-12+0+7! 3 7 12 7 3 7 12 / -16+0+8! 3 8 12 8 3 8 12 / -9+3+10! 7 10 15 10 7 10 15 / -14+2+10! 5 10 14 10 5 10 14" },
         { "synth", "Piano", "Rock and Roll",      148, 0, "0+7! 0+7 0+9 0+9 0+10 0+10 0+9 0+9 / 0+7! 0+7 0+9 0+9 0+10 0+10 0+9 0+9 / 5+12! 5+12 5+14 5+14 5+15 5+15 5+14 5+14 / 0+7! 0+7 0+9 0+9 7+14 7+14 5+12 5+12", 4, 0 },
+
+        // ---- Celtic. Root 2 = D. The frame drum has no key: 0 2 4 the large one open, damped and by hand; 5 9 10 the small one.
+        { "celtic", "Reels", "Fox on the Causeway",  108, 2, "0! 7 4 7 9 7 4 2 0! 2 4 7 9 7 12 9 / 10! 5 9 5 10 9 7 5 4! 5 7 4 2 0 -2 2 / 0! 7 4 7 9 7 4 2 0! 2 4 7 9 12 14 12 / 16! 14 12 9 10 9 7 5 4! 2 0 2 0 - - ." },
+        { "celtic", "Reels", "The Tinker's Wager",   112, 4, "0! 3 7 3 10 3 7 3 0! 3 7 10 12 10 7 5 / -2! 2 5 2 10 2 5 2 -2! 2 5 7 10 7 5 2 / 0! 3 7 3 10 3 7 3 12! 10 12 15 14 12 10 7 / 10! 7 5 3 5 2 -2 2 0! - 0 0 0 - . ." },
+        { "celtic", "Reels", "Sparks from the Anvil", 116, 9, "0! 0 12 0 10 0 7 0 0! 3 5 7 10 7 5 3 / -2! -2 10 -2 8 -2 5 -2 -2! 2 3 5 8 5 3 2 / 0! 0 12 0 10 0 7 0 12! 14 15 14 12 10 7 5 / 3! 5 7 10 7 5 3 2 0! - - 0 0 - . ." },
+        { "celtic", "Jigs", "Rain on the Thatch",    116, 7, "0! 4 7 9 7 4 / 5! 9 12 11 9 7 / 4! 7 12 14 12 9 / 7! 5 2 0 - ." , 3 },
+        { "celtic", "Jigs", "Three Salt Herrings",   120, 4, "0! 3 5 7 5 3 / 10! 7 5 7 - 5 / 3! 5 7 10 12 10 / 7! 5 2 0 - -", 3 },
+        { "celtic", "Jigs", "Goat in the Chapel",    124, 2, "12! 9 7 9 7 4 / 5! 7 9 10 9 7 / 12! 14 16 14 12 9 / 7! 4 2 0 - .", 3 },
+        { "celtic", "Airs", "Grey Harbour",           62, 2, "0! - 7 - 5 3 2 0 / -2! - - 2 3 - - - / 5! - 7 10 12 - 10 7 / 5! 3 2 -2 0 - - -" },
+        { "celtic", "Airs", "Snow on the Barrow",     54, 9, "0! - - 3 7 - 8 7 / 5! - 3 - 2 - - - / 3! - - 7 12 - 10 8 / 7! - 5 2 0 - - -" },
+        { "celtic", "Airs", "Last Ferry Home",        58, 7, "7! - 9 - 12 - 9 7 / 4! - - 2 0 - - - / 5! - 7 - 9 12 14 12 / 9! - 7 4 7 - - -" },
+        { "celtic", "Harp Patterns", "Falling Water", 84, 2, "-12+0! 7 12 14 15 14 12 7 / -16+0! 3 8 12 15 12 8 3 / -9+3! 7 10 15 19 15 10 7 / -14+2! 5 10 14 17 14 10 5" },
+        { "celtic", "Harp Patterns", "Lantern Waltz", 96, 7, "-12+0! 7 12 16 12 7 / -7+5! 9 12 17 12 9 / -15+4! 9 12 16 12 9 / -10+2! 7 11 14 11 7", 3 },
+        { "celtic", "Harp Patterns", "Standing Stones", 72, 4, "-12+0! . 7 12 . 7 15 . / -14+0! . 7 10 . 7 14 . / -16+0! . 8 12 . 8 15 . / -14+-2! . 5 10 . 5 14 ." },
+        { "celtic", "Marches", "Over the Ridge",      92, 9, "0! . 0 2 4 - 4 5 / 7! - 9 7 4 - 2 0 / -2! . -2 0 2 - 4 5 / 7! 4 2 -2 0 - - ." },
+        { "celtic", "Marches", "Iron Kings",          84, 2, "0! - - 0 7 - 5 3 / 8! - 7 5 3 - 2 0 / 0! - - 0 10 - 8 7 / 8! 7 5 2 0 - - -" },
+        { "celtic", "Breakdown Melodies", "Banshee Hook", 140, 4, "12! . . 12 . . 15 . 14 - - - 7 - - - / 12! . . 12 . . 10 . 8 - - - 7 - 3 -" },
+        { "celtic", "Breakdown Melodies", "Black Tide",   130, 2, "0! - 7 - 8 - 7 - 3 - 2 - 0 - - - / 0! - 7 - 8 - 12 - 13 - 12 - 8 - 7 -" },
+        { "celtic", "Frame Drum", "Reel Pulse",      108, -1, "0! 2' 4 2' 0 2' 4 2' 0! 2' 4 2' 0 5 5 2' / 0! 2' 4 2' 0 2' 4 2' 0! 2' 5 5 0 5 9 5" },
+        { "celtic", "Frame Drum", "Jig Pulse",       116, -1, "0! 2' 4 0 2' 4 / 0! 2' 4 0 5 9 / 0! 2' 4 0 2' 4 / 0! 5 9 5! 5 9", 3 },
+        { "celtic", "Frame Drum", "War March",        84, -1, "0! . . 0 0 . 5 . 0! . 0 0 0 . 9 9 / 0! . . 0 0 . 5 . 0! 0 0 0 5! 5 0! ." },
+        { "celtic", "Frame Drum", "Heartbeat",        66, -1, "0! 0' . . . . 4' . / 0! 0' . . . . 5' ." },
     };
 
     float jitter (juce::uint32& s)   { s = s * 1664525u + 1013904223u; return (float) (s >> 8) / 16777216.0f * 2.0f - 1.0f; }
@@ -285,7 +307,7 @@ namespace
         {
             Riff r; r.instrument = t.instrument; r.style = t.style; r.name = t.name; r.bpm = t.bpm; r.bars = t.bars; r.beatsPerBar = t.beats; r.root = t.root;
             auto seed = seedOf (r.style + r.name);
-            const int base = r.instrument == "bass" ? 28 + (t.root + 8) % 12 : 48 + t.root;
+            const int base = r.instrument == "bass" ? 28 + (t.root + 8) % 12 : t.root < 0 ? 48 : (r.instrument == "celtic" ? 60 : 48) + t.root;
             const auto segments = juce::StringArray::fromTokens (t.steps, "/", {});
             for (int bar = 0; bar < t.bars; ++bar)
             {
@@ -313,8 +335,8 @@ namespace
 }
 
 const std::vector<Riff>& all()                             { static const auto list = build(); return list; }
-juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "synth" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
-juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : "Synth and Keys"; }
+juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "synth" || id == "celtic" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
+juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "celtic" ? "Celtic" : "Synth and Keys"; }
 
 juce::String Riff::title() const   { return style + " - " + name; }
 
@@ -408,6 +430,7 @@ juce::String presetFor (const juce::String& instrument, const juce::String& styl
         { "drums", "Big Kit", "Iron Fist" }, { "drums", "Funk", "Dry Garage" }, { "drums", "Blues & Jazz", "Jazz Club" }, { "drums", "Hip-Hop", "Dry Garage" }, { "drums", "Trap", "Long 808" }, { "drums", "House", "Tight House" }, { "drums", "Techno", "Electronic" },
         { "bass", "Rock", "Classic Rock" }, { "bass", "Punk", "Punk Drive" }, { "bass", "Metal", "Metal Grind" }, { "bass", "Metalcore", "Metal Grind" }, { "bass", "Doom", "Metal Grind" }, { "bass", "Soul", "Motown Mute" }, { "bass", "Hip-Hop", "Round and Deep" }, { "bass", "Trap", "Round and Deep" }, { "bass", "Latin & Reggae", "Round and Deep" },
         { "synth", "Chords", "Warm Pad" }, { "synth", "Rhythm Chords", "Super Saw" }, { "synth", "Arpeggios", "Pluck" }, { "synth", "Piano", "Soft Keys" },
+        { "celtic", "Reels", "Village Reel" }, { "celtic", "Jigs", "Shepherd's Whistle" }, { "celtic", "Airs", "Cliffs at Dawn" }, { "celtic", "Harp Patterns", "Harp in the Mist" }, { "celtic", "Marches", "Clan Gathering" }, { "celtic", "Breakdown Melodies", "Widow's Lament" }, { "celtic", "Frame Drum", "War Council" },
     };
     for (auto& [i, s, p] : table) if (instrument == i && style == s) return p;
     return "Init";
@@ -445,7 +468,7 @@ juce::StringArray mistakes()
 juce::String instrumentFor (const juce::File& f)
 {
     for (auto& root : { libraryFolder(), tempFolder() })
-        for (auto* i : { "drums", "bass", "synth" })
+        for (auto* i : { "drums", "bass", "synth", "celtic" })
             if (f.isAChildOf (root.getChildFile (folderName (i)))) return i;
     return {};
 }

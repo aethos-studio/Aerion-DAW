@@ -741,6 +741,7 @@ public:
         section ("Output");
         drive = &knob ("drive", "Drive", 0, 24, 2, Unit::dB);
         gain  = &knob ("gain", "Gain", -36, 12, -3, Unit::dB);
+        view  = &choice ("view", "Stereo View", { "Drummer", "Audience" }, 0);
         presets = { { "Arena Rock",  { { "room", 60 }, { "d0d", 130 }, { "d1d", 140 }, { "d1t", -1 }, { "d5d", 130 }, { "d6d", 130 }, { "d10d", 130 }, { "over", 1 }, { "punch", 45 }, { "drive", 4 } } },
                     { "Jazz Club", { { "room", 45 }, { "close", -7 }, { "over", 3 }, { "punch", 0 }, { "drive", 0 }, { "d0t", 2 }, { "d1t", 2 } } },
                     { "Dry Garage",  { { "room", 8 }, { "d1t", 2 }, { "d1d", 70 }, { "d0d", 70 }, { "punch", 60 }, { "drive", 8 } } },
@@ -1038,7 +1039,7 @@ private:
                                                         { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f, 0.88f, 0.78f, 0.70f, 0.66f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f } };
         static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f, 0.35f, 0.60f, 0.62f, 0.45f, 0.62f, 1.10f, 1.00f, 0.75f, 1.10f, 0.85f },
                                                         { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f, 0.16f, 0.55f, 0.40f, 0.30f, 0.62f, 1.05f, 1.00f, 0.70f, 1.05f, 0.75f } };
-        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.28f, 0.5f, -0.5f, -0.65f, -0.05f, -0.5f, 0.05f, 0.4f, 0.05f, 0, 0.6f, -0.62f, 0.42f, 0.4f, -0.35f, 0.25f, -0.2f, 0.05f, -0.5f };
+        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.05f, 0.45f, -0.5f, -0.65f, -0.22f, -0.5f, 0.05f, 0.4f, 0.05f, 0, 0.6f, -0.62f, 0.28f, 0.4f, -0.35f, 0.55f, -0.12f, 0.15f, -0.5f };
         static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f, 0.6f, 0.4f, 1.3f, 0.7f, 0.8f, 2.4f, 0.6f, 2.4f, 2.6f, 2.4f };   // seconds
         // How much stick each microphone gets from Attack: the strike itself, and a click on top.
         static constexpr float kSnap[4] = { 1.5f, 1.3f, 1.4f, 0.3f }, kTick[2][4] = { { 1.6f, 0.7f, 1.5f, 0 }, { 2.8f, 0.9f, 2.0f, 0 } };
@@ -1053,6 +1054,7 @@ private:
             const double step = v.sound->rate / rate * std::pow (2.0, tune[p]->get() / 12.0);
             const float loud = dbToGain (level[p]->get());
             const float c = v.close * loud * nearby * kClose[style][p], o = v.over * loud * above * kOver[style][p];
+            const bool other = p == crash2 || p == stack;   // recorded on the side where another cymbal stands
             const float cl = c * std::sqrt (1.0f - kPlace[p]), cr = c * std::sqrt (1.0f + kPlace[p]);
             // Shorter fades sooner. Longer lifts the end up, within reason.
             const float bend = (1.0f - 100.0f / juce::jmax (10.0f, decay[p]->get())) * 4.6f / kRing[p];
@@ -1081,7 +1083,7 @@ private:
                 x *= 1.0f + snap * onset;
                 if (click > 0) x += click * strike * v.tick.process (grit.next(), tickBand);
                 x *= g;
-                float y = v.sound->at (v.take, 1, at, f), z = v.sound->at (v.take, 2, at, f);
+                float y = v.sound->at (v.take, other ? 2 : 1, at, f), z = v.sound->at (v.take, other ? 1 : 2, at, f);
                 for (int k = 0; k < 2; ++k) { y = v.left[k].process (y, air[k]); z = v.right[k].process (z, air[k]); }
                 if (bites != nullptr)
                 {
@@ -1133,7 +1135,7 @@ private:
 
     void process (float* l, float* r, const float*, const float*, int n) override
     {
-        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.25f, 0.5f, -0.55f, -0.65f, -0.05f, -0.55f, 0, 0.35f, 0, 0, 0.5f, -0.6f, 0.4f, 0.35f, -0.35f, 0.25f, -0.2f, 0.05f, -0.55f };
+        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.05f, 0.45f, -0.5f, -0.65f, -0.2f, -0.5f, 0, 0.35f, 0, 0, 0.55f, -0.6f, 0.25f, 0.35f, -0.35f, 0.55f, -0.12f, 0.15f, -0.5f };
         static constexpr float kTrim[numPieces] = { 1, 1, 1, 0.5f, 0.5f, 1, 1, 0.4f, 0.4f, 0.4f, 1, 0.4f, 0.6f, 0.4f, 1, 1, 1, 1, 1, 0.5f, 0.4f, 0.45f, 0.4f, 0.4f, 0.4f };
         // Seconds to -40 dB for each kit at 100 % length.
         static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f, 0.65f, 2.4f, 0.10f, 0.06f, 0.30f, 0.45f, 0.26f, 0.95f, 0.45f, 0.30f, 2.2f, 0.45f, 2.6f, 2.6f, 2.4f },
@@ -1148,6 +1150,8 @@ private:
         const float hit = attack->get() * 0.01f;
         const int style = kit->getIndex();
         const float dt = 1.0f / (float) rate, fade = onePole (4.0f, rate);
+        // Everything is placed as the audience hears it and turned round at the end; the user's own sounds keep their sides.
+        const bool turned = view->getIndex() == 0;
         float a[kRun] {}, b[kRun] {}, send[kRun] {};
 
         for (int p = 0; p < numPieces; ++p)
@@ -1182,7 +1186,7 @@ private:
                     float x = Sample::hermite (dl, at, s->length, t), y = Sample::hermite (dr, at, s->length, t);
                     if (bites != nullptr) { x = chew (x * kHot, *bites, h.bite[0], h.bite[1]) / kHot; y = chew (y * kHot, *bites, h.bite[2], h.bite[3]) / kHot; }
                     x *= g; y *= g;
-                    a[i] += x; b[i] += y; send[i] += 0.5f * (x + y);
+                    a[i] += turned ? y : x; b[i] += turned ? x : y; send[i] += 0.5f * (x + y);
                     h.position += step; h.t += dt;
                     if (h.choke < 1.0e-3f) h.on = false;
                 }
@@ -1241,8 +1245,8 @@ private:
         // Drive rounds the loud parts off and leaves the level of quiet ones.
         for (int i = 0; i < n; ++i)
         {
-            l[i] += out * std::tanh (a[i] * push) * (1.0f / std::sqrt (push));
-            r[i] += out * std::tanh (b[i] * push) * (1.0f / std::sqrt (push));
+            (turned ? r : l)[i] += out * std::tanh (a[i] * push) * (1.0f / std::sqrt (push));
+            (turned ? l : r)[i] += out * std::tanh (b[i] * push) * (1.0f / std::sqrt (push));
         }
     }
 
@@ -1383,7 +1387,7 @@ private:
 
     juce::AudioParameterChoice* kit;
     juce::AudioParameterFloat *level[numPieces], *tune[numPieces], *decay[numPieces], *drive, *gain, *room;
-    juce::AudioParameterChoice *kickModel, *snareModel, *tomModel, *cymbalModel;
+    juce::AudioParameterChoice *kickModel, *snareModel, *tomModel, *cymbalModel, *view;
     std::array<Hit, numPieces> hits;
     std::array<SampleSlot, numPieces> slots;
     juce::AudioParameterFloat *closeMics, *overheads, *punch, *attack, *bright, *roomSize, *snareBite, *cymbalBite, *dynamics, *hardness;

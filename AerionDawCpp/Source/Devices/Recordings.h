@@ -14,7 +14,7 @@ struct Recording : juce::ReferenceCountedObject
 {
     using Ptr = juce::ReferenceCountedObjectPtr<Recording>;
 
-    struct Take  { int start = 0, length = 0; float cents = 0; };   // cents: how sharp it was played
+    struct Take  { int start = 0, length = 0; float cents = 0; int loopStart = 0, loopEnd = 0; };   // cents: how sharp it was played
     /** Takes that are equally strong, and at the same note. */
     struct Layer { int note = 0; float level = 0; std::vector<Take> takes; };
 
@@ -118,7 +118,11 @@ private:
             if (auto* takes = l["takes"].getArray())
                 for (auto& t : *takes)
                     if (const int start = t[0], length = t[1]; start >= 0 && length > 0 && start <= total - length)
-                        layer.takes.push_back ({ start, length, (float) (double) t[2] });
+                    {
+                        Recording::Take take { start, length, (float) (double) t[2] };
+                        if (const int from = t.size() > 4 ? (int) t[3] : 0, to = t.size() > 4 ? (int) t[4] : 0; from >= 0 && to > from && to <= length) { take.loopStart = from; take.loopEnd = to; }
+                        layer.takes.push_back (take);
+                    }
             if (! layer.takes.empty()) r.layers.push_back (std::move (layer));
         }
         r.found = ! r.layers.empty();
