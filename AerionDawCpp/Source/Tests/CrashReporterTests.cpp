@@ -116,6 +116,8 @@ public:
             expect (CrashReporter::readReason (report).startsWith ("invalid memory access"),
                     "reason: " + CrashReporter::readReason (report));
             expectEquals (report.getChildFile ("aerion.log").loadFileAsString(), juce::String ("last words"));
+            expect (! temp.folder.getChildFile ("closed.txt").exists(),
+                    "a crash must not close the session in order, or it is not offered again at the next start");
            #if JUCE_WINDOWS
             expect (report.getChildFile ("minidump.dmp").getSize() > 0, "Windows writes a minidump");
            #endif

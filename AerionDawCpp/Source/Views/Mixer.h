@@ -1209,6 +1209,8 @@ private:
         for (auto& hit : stripHits)
         {
             auto* t = hit.track;
+            if (! audioEngine.isLiveTrack (t))
+                continue;   // deleted since the last paint
             const juce::String name = hit.isMaster ? juce::String ("Master") : t->getName();
 
             auto button = [&] (const juce::String& kind, const juce::String& title,
@@ -1240,8 +1242,8 @@ private:
             fader.bounds = hit.faderArea;
             fader.range = { AudioEngineManager::kMinVolumeDb, AudioEngineManager::kMaxVolumeDb };
             fader.step = 0.5; fader.fineStep = 0.1; fader.bigStep = 3.0; fader.resetValue = 0.0;
-            fader.getValue = [this, t] { return (double) audioEngine.getTrackVolumeDb (t); };
-            fader.setValue = [this, t] (double db) { audioEngine.setTrackVolumeDb (t, (float) db); repaint(); };
+            fader.getValue = [this, t] { return audioEngine.isLiveTrack (t) ? (double) audioEngine.getTrackVolumeDb (t) : 0.0; };
+            fader.setValue = [this, t] (double db) { if (audioEngine.isLiveTrack (t)) audioEngine.setTrackVolumeDb (t, (float) db); repaint(); };
             fader.valueText = [] (double db) { return juce::String (db, 1) + " dB"; };
 
             Accessibility::Control pan;
@@ -1251,8 +1253,8 @@ private:
             pan.bounds = hit.panArea;
             pan.range = { -1.0, 1.0 };
             pan.step = 0.05; pan.fineStep = 0.01; pan.bigStep = 0.25; pan.resetValue = 0.0;
-            pan.getValue = [this, t] { return (double) audioEngine.getTrackPan (t); };
-            pan.setValue = [this, t] (double v) { audioEngine.setTrackPan (t, (float) v); repaint(); };
+            pan.getValue = [this, t] { return audioEngine.isLiveTrack (t) ? (double) audioEngine.getTrackPan (t) : 0.0; };
+            pan.setValue = [this, t] (double v) { if (audioEngine.isLiveTrack (t)) audioEngine.setTrackPan (t, (float) v); repaint(); };
             pan.valueText = [] (double v)
             {
                 const int percent = juce::roundToInt (std::abs (v) * 100.0);
@@ -1262,9 +1264,9 @@ private:
 
             controls.push_back (fader);
             controls.push_back (pan);
-            controls.push_back (button ("mute", "Mute " + name, &StripHit::muteBtn, [t] { return t->isMuted (false); }));
-            controls.push_back (button ("solo", "Solo " + name, &StripHit::soloBtn, [t] { return t->isSolo (false); }));
-            controls.push_back (button ("mono", "Mono " + name, &StripHit::monoBtn, [this, t] { return audioEngine.getTrackMono (t); }));
+            controls.push_back (button ("mute", "Mute " + name, &StripHit::muteBtn, [this, t] { return audioEngine.isLiveTrack (t) && t->isMuted (false); }));
+            controls.push_back (button ("solo", "Solo " + name, &StripHit::soloBtn, [this, t] { return audioEngine.isLiveTrack (t) && t->isSolo (false); }));
+            controls.push_back (button ("mono", "Mono " + name, &StripHit::monoBtn, [this, t] { return audioEngine.isLiveTrack (t) && audioEngine.getTrackMono (t); }));
             controls.push_back (button ("fx", "Add plugin to " + name, &StripHit::fxBtn, nullptr));
             controls.push_back (button ("peak", "Reset peak, " + name, &StripHit::peakReadoutArea, nullptr));
         }

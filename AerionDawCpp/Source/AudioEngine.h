@@ -120,6 +120,8 @@ public:
 
     /** The track with this itemID, or nullptr. */
     tracktion::Track* findTrackById (const juce::String& id) const;
+    /** Whether this pointer, kept from an earlier moment, is still a track of the project. */
+    bool isLiveTrack (const tracktion::Track* track) const;
 
     /** The track's own colour, the same in every view. Every track is given
         one when it is added (or when an older project is opened), so it stays

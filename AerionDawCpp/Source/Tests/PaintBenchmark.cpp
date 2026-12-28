@@ -2736,9 +2736,13 @@ int main (int argc, char* argv[])
                                                           juce::Rectangle<int> (60, InsertRack::kChromeH, 260, 70));
             check ("insert bar: partial repaint", rackRepaint.visible == 0, rackRepaint.describe());
 
+            {   // Removed after the paint, before its controls are brought up to date.
+                eq->deleteFromParent();
+                eq = nullptr;
+                rack.syncAccessibleControlsNow();
+                check ("insert bar: a plugin removed meanwhile", rack.getAccessibleControls().find (prefix + "power") == nullptr, juce::String());
+            }
             rack.setTrack (nullptr);
-            eq->deleteFromParent();
-            eq = nullptr;
         }
 
         // A hidden window must follow the graphics engine choice both ways.

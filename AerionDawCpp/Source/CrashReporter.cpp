@@ -1,5 +1,6 @@
 #include "CrashReporter.h"
 #include "PluginFaultGuard.h"
+#include "ProcessExit.h"
 #include "Updates/UpdateChecker.h"
 
 #if JUCE_WINDOWS
@@ -126,6 +127,11 @@ namespace
        #if JUCE_WINDOWS
         if (folder != juce::File())
             writeMinidump (folder.getChildFile ("minidump.dmp"), ep);
+
+        // Returning would unwind the program: everything still open would be closed as
+        // if the user had quit, and with it go the mark that offers to restore the
+        // session at the next start and the chats of a project that was never saved.
+        ProcessExit::endNow (ep != nullptr && ep->ExceptionRecord != nullptr ? (int) ep->ExceptionRecord->ExceptionCode : 1);
        #else
         juce::ignoreUnused (folder);
        #endif

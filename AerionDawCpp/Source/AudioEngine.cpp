@@ -3665,6 +3665,18 @@ void AudioEngineManager::toggleTrackSolo (te::Track* t)
     broadcastChange();
 }
 
+bool AudioEngineManager::isLiveTrack (const te::Track* track) const
+{
+    if (edit == nullptr || track == nullptr)
+        return false;
+    if (track == edit->getMasterTrack())
+        return true;
+    for (auto* t : te::getAllTracks (*edit))
+        if (t == track)
+            return true;
+    return false;
+}
+
 double AudioEngineManager::getTempoAtPosition (double seconds)
 {
     if (edit == nullptr) return 120.0;

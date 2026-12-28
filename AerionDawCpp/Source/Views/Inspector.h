@@ -89,6 +89,8 @@ public:
     void paint (juce::Graphics& g) override
     {
         DAWPanel::paint (g);
+        if (! audioEngine.isLiveTrack (selectedTrack))
+            selectedTrack = nullptr;   // deleted since
         auto b = getLocalBounds().withTrimmedTop (28).reduced (12);
 
         // Fader & Meter area on the right.
@@ -811,6 +813,8 @@ private:
     {
         syncedLayout = layoutSignature();
         std::vector<Accessibility::Control> controls;
+        if (! audioEngine.isLiveTrack (selectedTrack))
+            selectedTrack = nullptr;   // deleted since the last paint
         auto* t = selectedTrack;
 
         if (t != nullptr)
@@ -850,23 +854,23 @@ private:
 
             controls.push_back (slider ("volume", "Volume, " + trackName, faderArea,
                                         { AudioEngineManager::kMinVolumeDb, AudioEngineManager::kMaxVolumeDb }, 0.5, 3.0, 0.0,
-                                        [this, t] { return (double) audioEngine.getTrackVolumeDb (t); },
-                                        [this, t] (double v) { audioEngine.setTrackVolumeDb (t, (float) v); repaint(); },
+                                        [this, t] { return audioEngine.isLiveTrack (t) ? (double) audioEngine.getTrackVolumeDb (t) : 0.0; },
+                                        [this, t] (double v) { if (audioEngine.isLiveTrack (t)) audioEngine.setTrackVolumeDb (t, (float) v); repaint(); },
                                         [] (double v) { return juce::String (v, 1) + " dB"; }));
-            controls.push_back (button ("mute",  "Mute "  + trackName, muteBounds, [t] { return t->isMuted (false); }));
-            controls.push_back (button ("solo",  "Solo "  + trackName, soloBounds, [t] { return t->isSolo (false); }));
-            controls.push_back (button ("arm",   "Record arm " + trackName, armBounds, [this, t] { return audioEngine.isTrackArmed (t); }));
-            controls.push_back (button ("phase", "Phase invert", phaseBounds, [this, t] { return audioEngine.getTrackPhase (t); }));
-            controls.push_back (button ("mono",  "Mono", monoBounds, [this, t] { return audioEngine.getTrackMono (t); }));
+            controls.push_back (button ("mute",  "Mute "  + trackName, muteBounds, [this, t] { return audioEngine.isLiveTrack (t) && t->isMuted (false); }));
+            controls.push_back (button ("solo",  "Solo "  + trackName, soloBounds, [this, t] { return audioEngine.isLiveTrack (t) && t->isSolo (false); }));
+            controls.push_back (button ("arm",   "Record arm " + trackName, armBounds, [this, t] { return audioEngine.isLiveTrack (t) && audioEngine.isTrackArmed (t); }));
+            controls.push_back (button ("phase", "Phase invert", phaseBounds, [this, t] { return audioEngine.isLiveTrack (t) && audioEngine.getTrackPhase (t); }));
+            controls.push_back (button ("mono",  "Mono", monoBounds, [this, t] { return audioEngine.isLiveTrack (t) && audioEngine.getTrackMono (t); }));
             controls.push_back (button ("monitor", "Input monitoring mode", monBounds));
             controls.push_back (button ("freeze",  "Freeze or unfreeze track", freezeBounds));
             controls.push_back (button ("input",   "Track input", inputRoutingBounds));
             controls.push_back (slider ("hpf", "High-pass filter", hpfBounds, { 20.0, 20000.0 }, 10.0, 500.0, 20.0,
-                                        [this, t] { return (double) audioEngine.getTrackHPF (t); },
-                                        [this, t] (double v) { audioEngine.setTrackHPF (t, (float) v); repaint(); }, hz));
+                                        [this, t] { return audioEngine.isLiveTrack (t) ? (double) audioEngine.getTrackHPF (t) : 0.0; },
+                                        [this, t] (double v) { if (audioEngine.isLiveTrack (t)) audioEngine.setTrackHPF (t, (float) v); repaint(); }, hz));
             controls.push_back (slider ("lpf", "Low-pass filter", lpfBounds, { 20.0, 20000.0 }, 100.0, 2000.0, 20000.0,
-                                        [this, t] { return (double) audioEngine.getTrackLPF (t); },
-                                        [this, t] (double v) { audioEngine.setTrackLPF (t, (float) v); repaint(); }, hz));
+                                        [this, t] { return audioEngine.isLiveTrack (t) ? (double) audioEngine.getTrackLPF (t) : 0.0; },
+                                        [this, t] (double v) { if (audioEngine.isLiveTrack (t)) audioEngine.setTrackLPF (t, (float) v); repaint(); }, hz));
         }
 
         if (getSelectedWaveClip() != nullptr)

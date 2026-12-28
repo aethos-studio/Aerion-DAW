@@ -509,6 +509,13 @@ static int crashInto (const juce::File& reportsFolder, const juce::File& logFile
 {
     CrashReporter::install (reportsFolder, logFile);
 
+    // Stands for the open session: closing it in order would remove what a crash must keep.
+    struct Session
+    {
+        juce::File mark;
+        ~Session() { mark.replaceWithText ("closed in order"); }
+    } session { reportsFolder.getSiblingFile ("closed.txt") };
+
     volatile int* volatile nowhere = nullptr;
     *nowhere = 1;
     return 0;

@@ -1800,9 +1800,16 @@ private:
             headerProxies.sync (header);
         }
 
+        // The last paint is a moment ago: a plugin may have been removed since, or the project closed.
+        auto* const track = getTrack();
+        const auto live = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
+
         for (auto& hit : hits)
         {
             auto* plugin = hit.plugin;
+            if (! live.contains (plugin))
+                continue;
+            const auto params = plugin->getAutomatableParameters();
             const auto prefix = "rack:" + juce::String (plugin->itemID.getRawID()) + ":";
             const auto name = plugin->getName();
 
@@ -1830,6 +1837,8 @@ private:
             for (int i = 0; i < hit.knobs.size(); ++i)
             {
                 auto* param = hit.knobs[i].param;
+                if (! params.contains (param))
+                    continue;
                 Accessibility::Control knob;
                 knob.id = prefix + "knob" + juce::String (i);
                 knob.title = name + ": " + param->getParameterName();
