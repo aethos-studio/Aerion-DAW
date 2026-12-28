@@ -794,7 +794,10 @@ public:
 
             m.addSeparator();
             if (t != audioEngine.getMasterTrack())
+            {
+                TargetCommands::addDuplicateItem (m, *t, audioEngine);
                 m.addItem (24, "Save Track as Template...");
+            }
             command ("track.resetPeak", "Reset Peak");
 
             m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),

@@ -1353,6 +1353,7 @@ public:
 
         juce::Path curve;
         bool started = false;
+        float heldY = 0.0f;
         for (int i = 0; i < audioEngine.getNumTempos(); ++i)
         {
             const double beat = audioEngine.getTempoStartBeat (i);
@@ -1366,7 +1367,13 @@ public:
 
             const float y = tempoBpmToY (audioEngine.getTempoBpm (i));
             if (! started) { curve.startNewSubPath (x, y); started = true; }
-            else           { curve.lineTo (x, y); }
+            else
+            {
+                if (! audioEngine.isTempoGradual (i))
+                    curve.lineTo (x, heldY);   // a jump, not a glide
+                curve.lineTo (x, y);
+            }
+            heldY = y;
         }
 
         if (! started && audioEngine.getNumTempos() > 0)
@@ -5417,9 +5424,10 @@ public:
         }
 
         TrackColourMenu::addTo (m, audioEngine, track);
+        const int numToDelete = selectedIds.contains (track->itemID.toString()) ? getSelectedTracks().size() : 1;
+        TargetCommands::addDuplicateItem (m, *track, audioEngine, numToDelete);
         m.addItem (12, "Save Track as Template...");
         m.addSeparator();
-        const int numToDelete = selectedIds.contains (track->itemID.toString()) ? getSelectedTracks().size() : 1;
         m.addItem (2, numToDelete > 1 ? "Delete " + juce::String (numToDelete) + " Tracks" : juce::String ("Delete Track"));
 
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
@@ -5434,7 +5442,8 @@ public:
 
                 if (const auto command = Aerion::ActionRegistry::actionForMenuId (chosen); command.isNotEmpty())
                 {
-                    TargetCommands::run (command, *track, audioEngine);
+                    if (command == "track.duplicate") audioEngine.duplicateTracks (targets);
+                    else                              TargetCommands::run (command, *track, audioEngine);
                     repaint();
                     return;
                 }

@@ -19,6 +19,13 @@ namespace TargetCommands
         m.addItem (Aerion::ActionRegistry::menuIdFor (id), text + keymap.menuHint (id), enabled, ticked);
     }
 
+    inline void addDuplicateItem (juce::PopupMenu& m, tracktion::Track& track, AudioEngineManager& engine, int numTracks = 1)
+    {
+        const bool can = engine.canDuplicateTrack (&track);
+        addItem (m, engine.getKeymap(), "track.duplicate",
+                 ! can ? "Duplicate Track (unfreeze first)" : numTracks > 1 ? "Duplicate " + juce::String (numTracks) + " Tracks" : juce::String ("Duplicate Track"), can);
+    }
+
     //== audio clips ===========================================================
     inline const juce::StringArray& clipIds()
     {
@@ -85,7 +92,7 @@ namespace TargetCommands
     //== tracks ================================================================
     inline const juce::StringArray& trackIds()
     {
-        static const juce::StringArray ids { "track.freeze", "track.addSend", "track.submix", "track.phase", "track.mono",
+        static const juce::StringArray ids { "track.duplicate", "track.freeze", "track.addSend", "track.submix", "track.phase", "track.mono",
                                              "track.resetPeak", "track.reenableAutomation" };
         return ids;
     }
@@ -98,6 +105,7 @@ namespace TargetCommands
             auto* audio = dynamic_cast<tracktion::AudioTrack*> (&track);
             return audio != nullptr && ! engine.isTrackFreezing (audio);
         }
+        if (id == "track.duplicate")            return engine.canDuplicateTrack (&track);
         if (id == "track.addSend")              return ! master;
         if (id == "track.submix")               return dynamic_cast<tracktion::FolderTrack*> (&track) != nullptr;
         if (id == "track.reenableAutomation")   return engine.isTrackAutomationOverridden (&track);
@@ -133,6 +141,7 @@ namespace TargetCommands
             if (engine.isTrackFrozen (audio)) engine.unfreezeTrack (audio);
             else                              engine.freezeTrack (audio);
         }
+        else if (id == "track.duplicate")            engine.duplicateTracks ({ &track });
         else if (id == "track.addSend")              engine.addSendToNewBus (&track);
         else if (id == "track.submix")
         {

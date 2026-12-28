@@ -31,6 +31,8 @@ namespace Aerion::Assistant
  "properties":{"track_id":{"type":"string"},"name":{"type":"string"},"colour":{"type":"string","description":"Hex RGB, e.g. #3b8ad9"},"volume_db":{"type":"number","description":"0 is unity gain, 6 the highest you may set"},"pan":{"type":"number","minimum":-1,"maximum":1},"mute":{"type":"boolean"},"solo":{"type":"boolean"}},"required":["track_id"]},
 {"name":"move_track_to_folder","title":"Move a track into a folder","description":"Moves a track to the end of a folder track, or out to the top level when folder_id is left out.",
  "properties":{"track_id":{"type":"string"},"folder_id":{"type":"string"}},"required":["track_id"]},
+{"name":"duplicate_track","title":"Duplicate a track","description":"Copies a track to right below it, with its clips, plugins and their settings, automation and sends; a folder with the tracks in it. Not for the master or frozen tracks. Returns the copy with its new ids.",
+ "properties":{"track_id":{"type":"string"}},"required":["track_id"]},
 {"name":"delete_tracks","title":"Delete tracks","description":"Deletes tracks with their clips and plugins; a folder takes the tracks in it along. The user is asked first.","destructive":true,
  "properties":{"track_ids":{"type":"array","items":{"type":"string"},"minItems":1}},"required":["track_ids"]},
 {"name":"update_clip","title":"Change a clip","description":"Renames, mutes or moves one clip.",
@@ -43,8 +45,12 @@ namespace Aerion::Assistant
  "properties":{"clip_id":{"type":"string"}},"required":["clip_id"]},
 {"name":"edit_notes","title":"Change the notes of a clip","description":"Adds notes to a MIDI clip, or replaces all of its notes with the given ones.",
  "properties":{"clip_id":{"type":"string"},"mode":{"type":"string","enum":["add","replace"]},"notes":{"type":"array","maxItems":2000,"items":{"type":"object","properties":{"pitch":{"type":"integer","minimum":0,"maximum":127,"description":"60 is middle C"},"start_beat":{"type":"number","minimum":0,"description":"From the start of the clip"},"length_beats":{"type":"number"},"velocity":{"type":"integer","minimum":1,"maximum":127,"description":"100 when left out"}},"required":["pitch","start_beat","length_beats"],"additionalProperties":false}}},"required":["clip_id","mode","notes"]},
-{"name":"set_song","title":"Set tempo, time signature or key","description":"Changes the given ones and leaves the rest. Tempo and time signature are those at the start of the song.",
+{"name":"set_song","title":"Set tempo, time signature or key","description":"Changes the given ones and leaves the rest. These are the ones at the start of the song; set_song_change changes them from a later bar on.",
  "properties":{"tempo_bpm":{"type":"number","minimum":20,"maximum":999},"time_signature":{"type":"string","description":"e.g. 6/8"},"key":{"type":"string","description":"e.g. C, F#m, Bb"}}},
+{"name":"set_song_change","title":"Change tempo, time signature or key within the song","description":"From the given bar on, the song has the given tempo, time signature or key, up to the next change of that kind; what comes before stays. A change already at that place is replaced. Clips keep their bars and beats, so MIDI plays faster or slower with the tempo, and everything later moves in seconds. get_project lists the changes.",
+ "properties":{"bar":{"type":"integer","minimum":1,"description":"As in the ruler; the song starts at bar 1"},"beat":{"type":"number","minimum":1,"description":"Beat within the bar, 1 when left out. Only a tempo can change within a bar"},"tempo_bpm":{"type":"number","minimum":20,"maximum":999},"gradual":{"type":"boolean","description":"true: the tempo glides here from the tempo change before (or the start), for an accelerando or ritardando. Left out: it jumps here, and is steady before"},"time_signature":{"type":"string","description":"e.g. 6/8"},"key":{"type":"string","description":"e.g. C, F#m, Bb"}},"required":["bar"]},
+{"name":"remove_song_change","title":"Remove a tempo, time signature or key change","description":"Removes changes at that place, so that what was before goes on. Those at the start of the song stay; set_song sets them.",
+ "properties":{"bar":{"type":"integer","minimum":1},"beat":{"type":"number","minimum":1,"description":"1 when left out"},"what":{"type":"string","enum":["tempo","time_signature","key","all"]}},"required":["bar","what"]},
 {"name":"transport","title":"Play, stop or move the playhead","description":"Never records. start_seconds and end_seconds set the loop with action \"loop\".",
  "properties":{"action":{"type":"string","enum":["play","stop","locate","loop","loop_off"]},"seconds":{"type":"number","minimum":0,"description":"For locate"},"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","minimum":0}},"required":["action"]},
 {"name":"add_marker","title":"Add a marker","description":"Adds a named marker to the timeline, such as Verse or Chorus.",
@@ -220,10 +226,10 @@ namespace Aerion::Assistant
 
                 const auto loop = engine.getEdit().getTransport().getLoopRange();
                 return object ({ { "tempo_bpm", rounded (engine.getTempoBpm (0)) },
-                                 { "tempo_changes", juce::jmax (0, engine.getNumTempos() - 1) },
                                  { "time_signature", engine.getTimeSigAtIndex (0) },
                                  { "beats_per_bar", engine.getTimeSigAtIndex (0).getIntValue() },
                                  { "key", AudioEngineManager::getKeyName (engine.getProjectKey()) },
+                                 { "changes_within_song", songChanges() },
                                  { "length_seconds", rounded (engine.getEdit().getLength().inSeconds()) },
                                  { "playing", engine.isPlaying() }, { "recording", engine.isRecording() },
                                  { "playhead_seconds", rounded (engine.getTransportPosition()) },
@@ -273,6 +279,19 @@ namespace Aerion::Assistant
                 if (has ("volume_db"))                             engine.setTrackVolumeDb (&t, (float) volume);
                 if (has ("pan"))                                   engine.setTrackPan (&t, (float) pan);
                 return object ({ { "before", before }, { "track", describe (t) } });
+            }
+
+            juce::var duplicateTrack() const
+            {
+                auto& t = track (text ("track_id"));
+                if (! engine.canDuplicateTrack (&t))
+                    throw Problem { "The master and frozen tracks can't be duplicated." };
+                begin ("Duplicate Track");
+                const Aerion::UndoStep::Hold oneStep;
+                const auto copies = engine.duplicateTracks ({ &t });
+                if (copies.isEmpty())
+                    throw Problem { "The track could not be duplicated." };
+                return describe (*copies.getFirst());
             }
 
             juce::var moveTrack() const
@@ -416,7 +435,10 @@ namespace Aerion::Assistant
                 return object ({ { "clip", c.getName() }, { "notes_now", c.getSequence().getNumNotes() } });
             }
 
-            juce::var setSong() const
+            /** The tempo, time signature and key in the arguments, checked. */
+            struct SongValues { double bpm = 0.0; int beats = 4, unit = 4; AudioEngineManager::ProjectKey key; };
+
+            SongValues songValues() const
             {
                 const double bpm = has ("tempo_bpm") ? number ("tempo_bpm") : 0.0;
                 if (has ("tempo_bpm") && (bpm < 20.0 || bpm > 999.0))
@@ -438,11 +460,132 @@ namespace Aerion::Assistant
                         throw Problem { "key must look like C, F#m or Bb." };
                     key.root = (roots[letter] + (name[1] == '#' ? 1 : name[1] == 'b' ? 11 : 0)) % 12;
                 }
+                return { bpm, beats, unit, key };
+            }
 
+            juce::var place (double beat) const
+            {
+                auto& ts = engine.getEdit().tempoSequence;
+                const auto time = ts.toTime (te::BeatPosition::fromBeats (beat));
+                const auto at = ts.toBarsAndBeats (time + te::TimeDuration::fromSeconds (1.0e-6));   // not the end of the bar before
+                return object ({ { "bar", at.bars + 1 }, { "beat", rounded (at.beats.inBeats() + 1.0) }, { "seconds", rounded (time.inSeconds()) } });
+            }
+
+            /** Every change after the start of the song. */
+            juce::var songChanges() const
+            {
+                constexpr int kMost = 100;   // of each kind; a song's tempo map can have very many
+                juce::Array<juce::var> tempos, sigs, keys;
+                auto add = [this] (juce::Array<juce::var>& list, double beat, const char* name, const juce::var& value)
+                {
+                    auto v = place (beat);
+                    v.getDynamicObject()->setProperty (name, value);
+                    list.add (v);
+                };
+                for (int i = 1; i < juce::jmin (engine.getNumTempos(), kMost + 1); ++i)
+                {
+                    add (tempos, engine.getTempoStartBeat (i), "tempo_bpm", rounded (engine.getTempoBpm (i)));
+                    tempos.getReference (tempos.size() - 1).getDynamicObject()->setProperty ("gradual", engine.isTempoGradual (i));
+                }
+                for (int i = 1; i < juce::jmin (engine.getNumTimeSigs(), kMost + 1); ++i)
+                    add (sigs, engine.getTimeSigStartBeat (i), "time_signature", engine.getTimeSigAtIndex (i));
+                const auto all = engine.getKeyChanges();
+                for (int i = 1; i < juce::jmin ((int) all.size(), kMost + 1); ++i)
+                    add (keys, all[(size_t) i].beat, "key", AudioEngineManager::getKeyName (all[(size_t) i].key));
+                return object ({ { "tempo", tempos }, { "time_signature", sigs }, { "key", keys },
+                                 { "all_listed", engine.getNumTempos() <= kMost + 1 && engine.getNumTimeSigs() <= kMost + 1 && (int) all.size() <= kMost + 1 } });
+            }
+
+            /** The bar and beat in the arguments, as a beat of the song. */
+            double songBeat() const
+            {
+                const double bar = number ("bar"), beat = has ("beat") ? number ("beat") : 1.0;
+                if (bar < 1.0 || bar > 100000.0 || bar != std::floor (bar))
+                    throw Problem { "bar must be a whole number, from 1." };
+                auto& ts = engine.getEdit().tempoSequence;
+                auto beatOf = [&ts] (int bars)
+                {
+                    const double b = ts.toBeats (ts.toTime (te::tempo::BarsAndBeats { bars, {} })).inBeats();
+                    return std::round (b * 1000.0) / 1000.0;
+                };
+                const double start = beatOf ((int) bar - 1), length = beatOf ((int) bar) - start;
+                if (beat < 1.0 || beat >= length + 1.0)
+                    throw Problem { "Bar " + juce::String ((int) bar) + " has the beats 1 to " + juce::String (juce::roundToInt (length)) + "." };
+                return start + beat - 1.0;
+            }
+
+            juce::var setSongChange() const
+            {
+                const auto values = songValues();
+                const double beat = songBeat();
+                const bool gradual = has ("gradual") && flag ("gradual");
+                if (! has ("tempo_bpm") && ! has ("time_signature") && ! has ("key"))
+                    throw Problem { "Give tempo_bpm, time_signature or key." };
+                if (gradual && (! has ("tempo_bpm") || beat < 0.0001))
+                    throw Problem { "gradual needs a tempo_bpm, and a place after the start of the song." };
+                if ((has ("time_signature") || has ("key")) && has ("beat") && number ("beat") != 1.0)
+                    throw Problem { "Time signature and key change at the start of a bar: leave out beat." };
+
+                begin ("Change Song");
+                const Aerion::UndoStep::Hold oneStep;
+                if (has ("time_signature"))
+                    keepingBeats ([&] { engine.setTimeSigAtBeat (beat, values.beats, values.unit); });
+                if (has ("tempo_bpm"))  engine.setTempoChange (beat, values.bpm, gradual);
+                if (has ("key"))        engine.addKeyChange (beat, values.key);
+                return object ({ { "changed_at", place (beat) }, { "changes_within_song", songChanges() } });
+            }
+
+            juce::var removeSongChange() const
+            {
+                const auto what = text ("what");
+                if (what != "tempo" && what != "time_signature" && what != "key" && what != "all")
+                    throw Problem { "what must be tempo, time_signature, key or all." };
+                const double beat = songBeat();
+                if (beat < 0.0001)
+                    throw Problem { "The start of the song always has a tempo, a time signature and a key. set_song changes them." };
+
+                auto wanted = [&] (const char* kind) { return what == "all" || what == kind; };
+                auto find = [beat] (int count, auto beatAt)
+                {
+                    for (int i = 1; i < count; ++i)
+                        if (std::abs (beatAt (i) - beat) < 0.001)
+                            return i;
+                    return 0;
+                };
+                const auto all = engine.getKeyChanges();
+                const int tempo = wanted ("tempo") ? find (engine.getNumTempos(), [this] (int i) { return engine.getTempoStartBeat (i); }) : 0;
+                const int sig = wanted ("time_signature") ? find (engine.getNumTimeSigs(), [this] (int i) { return engine.getTimeSigStartBeat (i); }) : 0;
+                const int key = wanted ("key") ? find ((int) all.size(), [&all] (int i) { return all[(size_t) i].beat; }) : 0;
+                if (tempo + sig + key == 0)
+                    throw Problem { "There is no such change at that place. get_project lists them." };
+
+                begin ("Remove Song Change");
+                const Aerion::UndoStep::Hold oneStep;
+                engine.removeTempoAtIndex (tempo);   // 0, the start, is left alone
+                engine.removeKeyChange (key);
+                if (sig > 0)
+                    keepingBeats ([&] { engine.removeTimeSigAtIndex (sig); });
+                return object ({ { "changes_within_song", songChanges() } });
+            }
+
+            /** A new lower number changes how long a beat lasts: clips stay on theirs. */
+            template <typename Change>
+            void keepingBeats (Change&& change) const
+            {
+                te::EditTimecodeRemapperSnapshot clips;
+                clips.savePreChangeState (engine.getEdit());
+                change();
+                clips.remapEdit (engine.getEdit());
+            }
+
+            juce::var setSong() const
+            {
+                const auto values = songValues();
                 begin ("Set Song");
-                if (has ("tempo_bpm"))       engine.setTempo (bpm);
-                if (has ("time_signature"))  engine.setTimeSig (beats, unit);
-                if (has ("key"))             engine.setProjectKey (key);
+                const Aerion::UndoStep::Hold oneStep;
+                if (has ("tempo_bpm"))       engine.setTempo (values.bpm);
+                if (has ("time_signature"))  engine.setTimeSig (values.beats, values.unit);
+                if (has ("key"))             engine.setProjectKey (values.key);
                 return object ({ { "tempo_bpm", rounded (engine.getTempoBpm (0)) }, { "time_signature", engine.getTimeSigAtIndex (0) },
                                  { "key", AudioEngineManager::getKeyName (engine.getProjectKey()) } });
             }
@@ -1099,6 +1242,7 @@ namespace Aerion::Assistant
             juce::var result;
             if (name == "get_project")                 result = run.project();
             else if (name == "add_track")              result = run.addTrack();
+            else if (name == "duplicate_track")        result = run.duplicateTrack();
             else if (name == "update_track")           result = run.updateTrack();
             else if (name == "move_track_to_folder")   result = run.moveTrack();
             else if (name == "update_clip")            result = run.updateClip();
@@ -1106,6 +1250,8 @@ namespace Aerion::Assistant
             else if (name == "get_notes")              result = run.getNotes();
             else if (name == "edit_notes")             result = run.editNotes();
             else if (name == "set_song")               result = run.setSong();
+            else if (name == "set_song_change")        result = run.setSongChange();
+            else if (name == "remove_song_change")     result = run.removeSongChange();
             else if (name == "transport")              result = run.transport();
             else if (name == "add_marker")             result = run.addMarker();
             else if (name == "find_plugins")           result = run.findPlugins();

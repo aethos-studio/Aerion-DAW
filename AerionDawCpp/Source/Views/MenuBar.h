@@ -535,6 +535,7 @@ private:
         addAction (m, "track.saveTemplate", "Save Track as Template...");
 
         m.addSeparator();
+        addAction (m, "track.duplicate", "Duplicate Track");
         addAction (m, "track.delete", "Delete Track");
         m.addSeparator();
         addAction (m, "track.arm",  "Arm",  hasSelectedTrack);

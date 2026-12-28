@@ -872,6 +872,62 @@ public:
             wav.deleteFile();
         }
 
+        beginTest ("a duplicated track has clips, plugins and automation of its own");
+        {
+            engine.createNewProject();
+            auto* lead = dynamic_cast<tracktion::AudioTrack*> (engine.addMidiTrack());
+            auto* after = engine.addAudioTrack();
+            lead->setName ("Lead");
+            after->setName ("Lead 2");   // taken
+            auto clip = lead->insertMIDIClip ("Riff", { tracktion::TimePosition::fromSeconds (1.0), tracktion::TimePosition::fromSeconds (3.0) }, nullptr);
+            clip->getSequence().addNote (64, tracktion::BeatPosition::fromBeats (1.0), tracktion::BeatDuration::fromBeats (1.0), 90, 0, nullptr);
+            tracktion::Plugin::Ptr reverb = engine.getEdit().getPluginCache().createNewPlugin (tracktion::ReverbPlugin::xmlTypeName, {});
+            lead->pluginList.insertPlugin (reverb, 0, nullptr);
+            dynamic_cast<tracktion::ReverbPlugin&> (*reverb).setRoomSize (0.8f);
+            auto* volume = engine.getAutomationParam (lead, AudioEngineManager::AutomationParamKind::Volume);
+            volume->getCurve().addPoint (tracktion::TimePosition::fromSeconds (2.0), 0.3f, 0.0f);
+
+            const auto made = engine.duplicateTracks ({ lead });
+            auto* copy = made.isEmpty() ? nullptr : dynamic_cast<tracktion::AudioTrack*> (made.getFirst());
+            expect (copy != nullptr);
+            if (copy != nullptr)
+            {
+                expectEquals (copy->getName(), juce::String ("Lead 3"));
+                expect (copy->itemID != lead->itemID);
+                const auto all = tracktion::getAudioTracks (engine.getEdit());
+                expectEquals (all.indexOf (copy), all.indexOf (lead) + 1);
+                auto* other = dynamic_cast<tracktion::MidiClip*> (copy->getClips().getFirst());
+                expect (other != nullptr && other->itemID != clip->itemID && other->getSequence().getNumNotes() == 1);
+                if (other != nullptr)
+                {
+                    other->getSequence().removeAllNotes (nullptr);
+                    expectEquals (clip->getSequence().getNumNotes(), 1);   // not shared
+                }
+                const auto reverbs = copy->pluginList.getPluginsOfType<tracktion::ReverbPlugin>();
+                expect (reverbs.size() == 1 && reverbs.getFirst() != reverb.get());
+                if (! reverbs.isEmpty())
+                    expectWithinAbsoluteError (reverbs.getFirst()->getRoomSize(), 0.8f, 0.01f);
+                auto* itsVolume = engine.getAutomationParam (copy, AudioEngineManager::AutomationParamKind::Volume);
+                expect (itsVolume != volume && itsVolume->getCurve().getNumPoints() == 1);
+            }
+            engine.getUndoManager().undo();
+            expect (engine.getEdit().state.getChildWithProperty (tracktion::IDs::name, "Lead 3") == juce::ValueTree());
+
+            // A folder brings its tracks, once, also when they are selected too.
+            auto* folder = engine.groupTracks ({ lead, after });
+            const auto both = engine.duplicateTracks ({ folder, lead });
+            expectEquals (both.size(), 1);
+            if (! both.isEmpty())
+                expectEquals (both.getFirst()->getAllSubTracks (false).size(), 2);
+
+            expect (! engine.canDuplicateTrack (engine.getMasterTrack()) && engine.duplicateTracks ({ engine.getMasterTrack() }).isEmpty());
+            lead->state.setProperty (tracktion::IDs::frozen, true, nullptr);
+            expect (! engine.canDuplicateTrack (lead) && ! engine.canDuplicateTrack (folder));
+            clip = nullptr;   // they must not outlive their project
+            reverb = nullptr;
+            engine.createNewProject();
+        }
+
         beginTest ("a folder track template brings its sub-tracks");
         {
             auto* a = engine.addAudioTrack();

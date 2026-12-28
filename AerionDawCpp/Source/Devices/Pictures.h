@@ -1715,7 +1715,7 @@ public:
     void mouseMove (const juce::MouseEvent& e) override
     {
         const int now = layerAt (e.position); if (std::exchange (over, now) != now) repaint();
-        setMouseCursor (now >= 0 ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::PointingHandCursor);
+        setMouseCursor (now >= 0 ? juce::MouseCursor::NormalCursor : juce::MouseCursor::PointingHandCursor);
     }
     void mouseExit (const juce::MouseEvent&) override   { over = -1; repaint(); }
     void mouseDown (const juce::MouseEvent& e) override
@@ -1726,7 +1726,7 @@ public:
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if (layer >= 0) { put (Soundscapes::kLayerIds[layer], juce::jlimit (0.0f, 200.0f, from - 1.6f * (float) e.getDistanceFromDragStartY())); return; }
+        if (layer >= 0) { put (Soundscapes::kLayerIds[layer], juce::jlimit (0.0f, 200.0f, from + 200.0f * (float) e.getDistanceFromDragStartX() / (cell (layer).getWidth() - 18))); return; }   // the mark follows the mouse
         const auto a = air(); putNorm ("mot", (e.position.x - a.getX()) / a.getWidth()); putNorm ("int", 1 - (e.position.y - a.getY()) / a.getHeight());
     }
     void mouseUp (const juce::MouseEvent& e) override   { layer = -1; Picture::mouseUp (e); }
@@ -1813,7 +1813,7 @@ private:
             g.setColour (juce::Colours::white.withAlpha (hot ? 1.0f : 0.75f)); g.fillRoundedRectangle (juce::Rectangle<float> (3, 13).withCentre ({ bar.getX() + bar.getWidth() * v, bar.getCentreY() }), 1.5f);
             g.setColour (juce::Colours::white.withAlpha (0.35f)); g.drawVerticalLine (juce::roundToInt (bar.getCentreX()), bar.getBottom() + 3, bar.getBottom() + 7);   // as the world has it
         }
-        hint (g, ! RecordingLibrary::installed() ? "The recorded instruments are not installed: you hear a calculated version." : scape.loadingNow.load() ? "Loading the instruments..." : "Hold a chord. Drag the light: up for more power, right for more movement. Drag a layer up or down, double-click to mute it.");
+        hint (g, ! RecordingLibrary::installed() ? "The recorded instruments are not installed: you hear a calculated version." : scape.loadingNow.load() ? "Loading the instruments..." : "Hold a chord. Drag the light: up for more power, right for more movement. Drag a layer left or right, double-click to mute it.");
     }
     struct Bit { float x = 0, y = 0, size = 1, turn = 0, life = 0, whole = 1; };
     Soundscapes& scape;
@@ -1843,7 +1843,7 @@ public:
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
-        if ((what == 0 || what == 1) && e.mouseWasDraggedSinceMouseDown()) putNorm (id, from - (float) e.getDistanceFromDragStartY() / 180.0f);
+        if ((what == 0 || what == 1) && e.mouseWasDraggedSinceMouseDown()) putNorm (id, from + (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()) / 180.0f);
         if (what == 2) { const auto s = speaker(); putNorm ("mic", std::abs (e.position.x - s.getCentreX()) / (s.getWidth() * 0.5f)); putNorm ("dist", (e.position.y - s.getCentreY()) / (s.getHeight() * 0.62f)); }
     }
     void mouseUp (const juce::MouseEvent& e) override

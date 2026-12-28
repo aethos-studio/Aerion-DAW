@@ -179,6 +179,7 @@ struct AerionActionCatalog
         add ("track.addMidi",          "Track",      "Add MIDI Track",       "");
         add ("track.addFolder",        "Track",      "Add Folder Track",     "");
         add ("track.delete",           "Track",      "Delete Track",         "");
+        add ("track.duplicate",        "Track",      "Duplicate Track",      "");
         add ("track.freeze",           "Track",      "Freeze / Unfreeze Track", "");
         add ("track.addSend",          "Track",      "Add Send to New Bus",  "");
         add ("track.submix",           "Track",      "Folder Is a Submix On / Off", "");

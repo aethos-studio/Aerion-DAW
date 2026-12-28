@@ -288,6 +288,13 @@ public:
             expect (! got.isError, got.text);
             expect (run ("get_project", "{}")["tracks"].size() >= 3, got.text);
 
+            const auto copy = run ("duplicate_track", withId ({}));
+            expect (! got.isError && copy["name"].toString() == "Bass 2" && copy["id"].toString() != id, got.text);
+            run ("undo", "{}");
+            expect (engine.findTrackById (copy["id"].toString()) == nullptr && engine.findTrackById (id) != nullptr);
+            run ("duplicate_track", R"({"track_id":"master"})");
+            expect (got.isError);
+
             const auto doomed = "{\"track_ids\":[\"" + id + "\"]}";
             run ("delete_tracks", doomed);
             expect (got.isError && engine.findTrackById (id) != nullptr);
@@ -298,6 +305,93 @@ public:
             expect (engine.findTrackById (id) != nullptr);
             run ("delete_tracks", R"({"track_ids":["master"]})");
             expect (got.isError);
+        }
+
+        beginTest ("tempo, time signature and key change within the song");
+        {
+            AudioEngineManager engine;
+            ToolResult got;
+            const Confirm confirm = [] (const juce::String&, const juce::String&, const juce::String&, std::function<void (bool)> done) { done (false); };
+            auto run = [&] (const char* name, const juce::String& args)
+            {
+                got = {};
+                runTool (engine, name, parse (args), confirm, [&] (ToolResult r) { got = r; });
+                return parse (got.text);
+            };
+            auto changes = [&] (const char* kind) { return run ("get_project", "{}")["changes_within_song"][kind]; };
+            auto secondsAt = [&] (double beat) { return engine.getEdit().tempoSequence.toTime (tracktion::BeatPosition::fromBeats (beat)).inSeconds(); };
+
+            run ("set_song", R"({"tempo_bpm":74,"key":"Dm"})");
+            const auto track = run ("add_track", R"({"type":"midi","name":"Whistle"})")["id"].toString();
+            auto clip = [&] (int beat)
+            {
+                run ("create_midi_clip", "{\"track_id\":\"" + track + "\",\"start_beat\":" + juce::String (beat)
+                                             + R"(,"length_beats":8,"notes":[{"pitch":62,"start_beat":0,"length_beats":1}]})");
+                expect (! got.isError, got.text);
+            };
+            clip (0);
+            clip (96);   // bar 25
+            auto clipStart = [&] (int i)
+            {
+                return dynamic_cast<tracktion::engine::ClipTrack*> (engine.findTrackById (track))->getClips()[i]->getPosition().getStart().inSeconds();
+            };
+            const double bar24 = 92 * 60.0 / 74;
+
+            run ("set_song_change", R"({"bar":24,"tempo_bpm":130})");
+            expect (! got.isError, got.text);
+            auto tempo = changes ("tempo");
+            expect (tempo.size() == 1 && (int) tempo[0]["bar"] == 24 && (int) tempo[0]["beat"] == 1 && ! (bool) tempo[0]["gradual"], got.text);
+            expectWithinAbsoluteError ((double) tempo[0]["tempo_bpm"], 130.0, 0.01);
+            expectWithinAbsoluteError (secondsAt (92), bar24, 0.001);   // the bars before are as they were
+            expectWithinAbsoluteError (secondsAt (46), bar24 / 2, 0.001);
+            expectWithinAbsoluteError (secondsAt (96), bar24 + 4 * 60.0 / 130, 0.001);
+            expectWithinAbsoluteError (clipStart (1), secondsAt (96), 0.002);
+
+            // A second jump: steady up to it, too.
+            run ("set_song_change", R"({"bar":34,"tempo_bpm":74})");
+            expectWithinAbsoluteError (secondsAt (132), bar24 + 40 * 60.0 / 130, 0.001);
+            run ("set_song_change", R"({"bar":24,"tempo_bpm":120})");   // replaces, and leaves the next one
+            tempo = changes ("tempo");
+            expect (tempo.size() == 2 && ! (bool) tempo[1]["gradual"], got.text);
+            expectWithinAbsoluteError (secondsAt (132), bar24 + 40 * 60.0 / 120, 0.001);
+
+            run ("set_song_change", R"({"bar":24,"tempo_bpm":120,"gradual":true})");
+            expect ((bool) changes ("tempo")[0]["gradual"] && secondsAt (92) < bar24 - 5.0);
+            run ("undo", "{}");
+            expect (! (bool) changes ("tempo")[0]["gradual"]);
+            expectWithinAbsoluteError (secondsAt (92), bar24, 0.001);
+
+            run ("remove_song_change", R"({"bar":24,"what":"tempo"})");
+            expect (! got.isError && changes ("tempo").size() == 1, got.text);
+            expectWithinAbsoluteError (secondsAt (132), 132 * 60.0 / 74, 0.001);   // held, no glide to bar 34
+            expectWithinAbsoluteError (clipStart (1), secondsAt (96), 0.002);
+            run ("remove_song_change", R"({"bar":24,"what":"tempo"})");
+            expect (got.isError);
+            run ("remove_song_change", R"({"bar":1,"what":"all"})");
+            expect (got.isError);
+
+            // All three at once are one step, for undo as well.
+            run ("set_song_change", R"({"bar":5,"tempo_bpm":100,"time_signature":"6/8","key":"F#m"})");
+            expect (! got.isError, got.text);
+            expect (changes ("tempo").size() == 2 && changes ("time_signature").size() == 1 && changes ("key").size() == 1, got.text);
+            expectEquals (changes ("time_signature")[0]["time_signature"].toString(), juce::String ("6/8"));
+            expect ((int) changes ("key")[0]["bar"] == 5 && (int) changes ("time_signature")[0]["bar"] == 5, got.text);
+            expectWithinAbsoluteError (clipStart (1), secondsAt (96), 0.002);
+            run ("undo", "{}");
+            expect (changes ("tempo").size() == 1 && changes ("time_signature").size() == 0 && changes ("key").size() == 0, got.text);
+            expectWithinAbsoluteError (clipStart (1), secondsAt (96), 0.002);
+
+            // Nothing changes by halves.
+            for (auto* bad : { R"({"bar":0,"tempo_bpm":100})", R"({"bar":2.5,"tempo_bpm":100})", R"({"bar":3})", R"({"bar":3,"beat":5,"tempo_bpm":100})",
+                               R"({"bar":3,"tempo_bpm":5000})", R"({"bar":3,"tempo_bpm":100,"key":"H"})", R"({"bar":3,"beat":2,"key":"C"})",
+                               R"({"bar":1,"tempo_bpm":100,"gradual":true})" })
+            {
+                run ("set_song_change", bad);
+                expect (got.isError, bad);
+            }
+            expect (changes ("tempo").size() == 1 && changes ("key").size() == 0);
+            run ("set_song_change", R"({"bar":3,"beat":3,"tempo_bpm":90})");
+            expect ((int) changes ("tempo")[0]["bar"] == 3 && (int) changes ("tempo")[0]["beat"] == 3, got.text);
         }
 
         beginTest ("lists, loads and saves plugin presets");

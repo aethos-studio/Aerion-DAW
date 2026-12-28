@@ -190,7 +190,7 @@ namespace
             }
             else
             {
-                slider.setSliderStyle (fader ? juce::Slider::LinearVertical : juce::Slider::RotaryVerticalDrag);
+                slider.setSliderStyle (fader ? juce::Slider::LinearVertical : juce::Slider::RotaryHorizontalVerticalDrag);
                 slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, (big ? kBigW : fader ? kFaderW : cellW) - 2, big ? 19 : 16);
                 show (slider); slider.setTooltip (help);
                 sliderAttachment = std::make_unique<juce::SliderParameterAttachment> (p, slider);

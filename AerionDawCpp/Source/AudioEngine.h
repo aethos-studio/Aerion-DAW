@@ -105,6 +105,11 @@ public:
     double getTempoStartBeat (int index) const;
     double getTempoBpm (int index) const;
     void insertTempoAtBeat (double beat, double bpm);
+    /** Sets the tempo from this beat on, as a jump, or as a glide from the tempo
+        before. Clips keep their beats. Begins no undo step. */
+    void setTempoChange (double beat, double bpm, bool gradual);
+    /** Whether the tempo glides to this point from the one before. */
+    bool isTempoGradual (int index) const;
     void removeTempoAtIndex (int index);
     void setTempoBpmAtIndex (int index, double bpm);
     void moveTempoAtIndexToBeat (int index, double beat);
@@ -277,6 +282,11 @@ public:
     /** Inserts the template after `after` (at the end when nullptr), with new
         IDs so it can be inserted any number of times. Returns the new track. */
     tracktion::Track* insertTrackTemplate (const juce::File& file, tracktion::Track* after = nullptr);
+    /** Copies each track to right below it: clips, plugins with their settings,
+        automation, sends; a folder with everything in it. One undo step. */
+    juce::Array<tracktion::Track*> duplicateTracks (const juce::Array<tracktion::Track*>& tracks);
+    /** Not the master, and nothing that is frozen or being frozen. */
+    bool canDuplicateTrack (tracktion::Track* track) const;
     static constexpr const char* kTrackTemplateExtension = ".aeriontrack";
     /** Removes every clip element below e (project and track templates without clips). */
     static void stripClipsFromXml (juce::XmlElement& e);

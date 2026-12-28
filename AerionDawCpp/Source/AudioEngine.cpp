@@ -3678,6 +3678,9 @@ juce::String AudioEngineManager::getTimeSigAtPosition (double seconds)
     return juce::String::formatted ("%d/%d", (int) ts.numerator, (int) ts.denominator);
 }
 
+/** Two places in the song closer than this are the same one. */
+static constexpr double kSameBeat = 1.0e-4;
+
 void AudioEngineManager::setTempo (double bpm)
 {
     if (edit == nullptr) return;
@@ -3834,7 +3837,54 @@ void AudioEngineManager::removeTempoAtIndex (int index)
     if (edit == nullptr || index <= 0 || index >= edit->tempoSequence.getNumTempos())
         return;
 
-    edit->tempoSequence.removeTempo (index, true);
+    auto& ts = edit->tempoSequence;
+    te::EditTimecodeRemapperSnapshot snap;
+    snap.savePreChangeState (*edit);
+    // A tempo that was held must not turn into a glide to the next point.
+    if (auto* before = ts.getTempo (index - 1); index + 1 < ts.getNumTempos() && ! isTempoGradual (index + 1))
+        before->set (before->getStartBeat(), before->getBpm(), 1.0f, false);
+    ts.removeTempo (index, false);
+    snap.remapEdit (*edit);
+    broadcastChange();
+}
+
+bool AudioEngineManager::isTempoGradual (int index) const
+{
+    if (edit == nullptr || index <= 0 || index >= edit->tempoSequence.getNumTempos())
+        return false;
+    return std::abs (edit->tempoSequence.getTempo (index - 1)->getCurve()) < 1.0f;
+}
+
+void AudioEngineManager::setTempoChange (double beat, double bpm, bool gradual)
+{
+    if (edit == nullptr)
+        return;
+
+    auto& ts = edit->tempoSequence;
+    bpm = juce::jlimit (te::TempoSetting::minBPM, te::TempoSetting::maxBPM, bpm);
+    int at = ts.getNumTempos() - 1;
+    while (at > 0 && getTempoStartBeat (at) > beat + kSameBeat)
+        --at;
+
+    te::EditTimecodeRemapperSnapshot snap;
+    snap.savePreChangeState (*edit);
+    if (at == 0 && beat < kSameBeat)
+    {
+        auto* first = ts.getTempo (0);
+        first->set (first->getStartBeat(), bpm, first->getCurve(), false);
+    }
+    else
+    {
+        const bool exists = std::abs (getTempoStartBeat (at) - beat) < kSameBeat;
+        auto* before = ts.getTempo (exists ? at - 1 : at);
+        const float onward = at + 1 < ts.getNumTempos() ? ts.getTempo (at)->getCurve() : 1.0f;
+        before->set (before->getStartBeat(), before->getBpm(), gradual ? 0.0f : 1.0f, false);
+        if (exists)
+            ts.getTempo (at)->set (ts.getTempo (at)->getStartBeat(), bpm, ts.getTempo (at)->getCurve(), false);
+        else
+            ts.insertTempo (te::BeatPosition::fromBeats (beat), bpm, onward);
+    }
+    snap.remapEdit (*edit);
     broadcastChange();
 }
 
@@ -3956,7 +4006,6 @@ namespace
         else              p.state.removeProperty (IDs::aerionScale, &um);
     }
 
-    constexpr double kSameBeat = 1.0e-4;
 }
 
 std::vector<AudioEngineManager::KeyChange> AudioEngineManager::getKeyChanges() const
@@ -4614,6 +4663,73 @@ te::Track* AudioEngineManager::insertTrackTemplate (const juce::File& file, te::
     syncFolderRouting();
     broadcastChange();
     return newTrack.get();
+}
+
+/** "Lead" becomes "Lead 2", "Lead 2" becomes "Lead 3": the next free one. */
+static juce::String nextTrackName (te::Edit& edit, const juce::String& name)
+{
+    const auto number = name.fromLastOccurrenceOf (" ", false, false);
+    const bool counted = name.containsChar (' ') && number.isNotEmpty() && number.length() < 5 && number.containsOnly ("0123456789");
+    const auto stem = counted ? name.upToLastOccurrenceOf (" ", false, false) : name;
+    juce::StringArray used;
+    for (auto* t : te::getAllTracks (edit))
+        used.add (t->getName());
+    int n = counted ? number.getIntValue() + 1 : 2;
+    while (used.contains (stem + " " + juce::String (n)))
+        ++n;
+    return stem + " " + juce::String (n);
+}
+
+bool AudioEngineManager::canDuplicateTrack (te::Track* track) const
+{
+    if (edit == nullptr || track == nullptr || track->isMasterTrack())
+        return false;
+    // A frozen track holds a rendered file in place of its clips.
+    auto isFrozen = [this] (te::Track* t) { return isTrackFrozen (dynamic_cast<te::AudioTrack*> (t)) || isTrackFreezing (t); };
+    if (isFrozen (track))
+        return false;
+    for (auto* sub : track->getAllSubTracks (true))
+        if (isFrozen (sub))
+            return false;
+    return true;
+}
+
+juce::Array<te::Track*> AudioEngineManager::duplicateTracks (const juce::Array<te::Track*>& tracks)
+{
+    juce::Array<te::Track*> originals, copies;
+    if (edit == nullptr)
+        return copies;
+    for (auto* t : te::getAllTracks (*edit))
+    {
+        bool inside = false;   // its folder brings it along
+        for (te::Track* f = t->getParentFolderTrack(); f != nullptr; f = f->getParentFolderTrack())
+            inside = inside || tracks.contains (f);
+        if (tracks.contains (t) && ! inside && canDuplicateTrack (t))
+            originals.add (t);
+    }
+    if (originals.isEmpty())
+        return copies;
+
+    edit->flushState();
+    Aerion::UndoStep::begin (edit->getUndoManager(), originals.size() > 1 ? "Duplicate Tracks" : "Duplicate Track");
+    for (auto* track : originals)
+    {
+        auto xml = track->state.createXml();
+        if (xml == nullptr)
+            continue;
+        te::EditItemID::IDMap remapped;
+        te::EditItemID::remapIDs (*xml, *edit, &remapped);
+        remapAutomationLaneKeys (*xml, remapped);
+        const auto name = nextTrackName (*edit, track->getName());
+        if (auto copy = edit->insertTrack (te::TrackInsertPoint (track->getParentTrack(), track), juce::ValueTree::fromXml (*xml), nullptr))
+        {
+            copy->setName (name);
+            copies.add (copy.get());
+        }
+    }
+    syncFolderRouting();
+    broadcastChange();
+    return copies;
 }
 
 void AudioEngineManager::loadProject (const juce::File& file, class ProjectData* projectData)
