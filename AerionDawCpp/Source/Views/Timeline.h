@@ -73,7 +73,7 @@ public:
                        tracktion::AudioTrack*,
                        double)> onImportFiles;
     // Plugin dropped on a track header from the Browser Plugins tab
-    std::function<void(tracktion::Track*, const juce::PluginDescription&)> onPluginDroppedOnTrack;
+    std::function<void(tracktion::Track*, const AudioEngineManager::PluginChoice&)> onPluginDroppedOnTrack;
     // MIDI clip double-clicked in timeline (MainComponent uses this for embedded Piano Roll)
     std::function<void(tracktion::MidiClip&)> onMidiClipDoubleClicked;
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
@@ -852,9 +852,7 @@ public:
             if (pluginDragTargetRow < rows.size())
             {
                 auto* track = rows[pluginDragTargetRow].track;
-                juce::String idStr = d.description.toString()
-                                         .fromFirstOccurrenceOf ("PLUGIN:", false, false);
-                if (auto device = audioEngine.findDevice (idStr))
+                if (auto device = audioEngine.findDevice (d.description.toString()))
                     onPluginDroppedOnTrack (track, *device);
             }
         }

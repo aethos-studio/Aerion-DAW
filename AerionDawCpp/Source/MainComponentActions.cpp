@@ -173,7 +173,7 @@ void MainComponent::registerActions()
     actions.add ("audio.delayCompensation",
                  [this] { audioEngine.setLatencyCompensationEnabled (! audioEngine.isLatencyCompensationEnabled()); syncToolbarFromEngine(); },
                  always, [this] { return audioEngine.isLatencyCompensationEnabled(); });
-    actions.add ("audio.rescanPlugins",   [this] { audioEngine.scanPlugins(); browser.repaint(); });
+    actions.add ("audio.rescanPlugins",   [this] { audioEngine.scanPlugins(); browser.refresh(); });
     actions.add ("audio.midiLearn",       [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); },
                  always, [this] { return audioEngine.isMidiLearnActive(); });
     actions.add ("audio.midiMappings",    [this] { showMidiMappings(); });

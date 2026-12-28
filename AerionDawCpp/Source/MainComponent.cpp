@@ -96,10 +96,7 @@ MainComponent::MainComponent()
     if (audioEngine.shouldRunStartupScan())
         juce::MessageManager::callAsync ([this] { audioEngine.scanPlugins(); });
 
-    // Plugins: add only by dragging from the Browser onto a track header or mixer strip
-    // (Browser::mouseDrag). Single-click no longer inserts onto the selection.
-
-    browser.onRescanRequested = [this] { audioEngine.scanPlugins(); browser.repaint(); };
+    browser.onRescanRequested = [this] { audioEngine.scanPlugins(); };
 
     // The insert bar: its own panel at the bottom, sized as the user left it.
     // It starts hidden each time Aerion opens. The INSERTS tab toggles it.
@@ -139,10 +136,6 @@ MainComponent::MainComponent()
         else                detachMixer();
     };
 
-    browser.onFilePicked = [this] (const juce::File& f) {
-        // Selection only for preview/picking; do nothing on single click besides what Browser already does
-    };
-
     browser.onFileDoubleClicked = [this] (const juce::File& f) {
         auto sel = timeline.getSelectedTracks();
         tracktion::AudioTrack* targetTrack = nullptr;
@@ -172,8 +165,6 @@ MainComponent::MainComponent()
         timeline.repaint();
         mixer.repaint();
     };
-
-    browser.setDriveClient (&driveClient);
 
     toolbar.onSnapIntervalChanged = [this] (double interval) { setGrid (interval, false); };
     toolbar.onQuantizeIntervalChanged = [this] (double interval)
@@ -487,7 +478,7 @@ MainComponent::MainComponent()
     // A plugin dropped on a track (its header or its clips) or on a mixer strip,
     // from the Browser's Plugins tab. With the insert bar showing, that track
     // is selected and the plugin opens in the bar; otherwise in its own window.
-    auto addDroppedPlugin = [this] (tracktion::Track* track, const juce::PluginDescription& desc)
+    auto addDroppedPlugin = [this] (tracktion::Track* track, const AudioEngineManager::PluginChoice& desc)
     {
         auto p = audioEngine.addPluginToTrack (track, desc);
         if (p == nullptr)
@@ -505,14 +496,52 @@ MainComponent::MainComponent()
     };
 
     timeline.onPluginDroppedOnTrack = [this, addDroppedPlugin] (tracktion::Track* track,
-                                                                 const juce::PluginDescription& desc)
+                                                                 const AudioEngineManager::PluginChoice& desc)
     {
         addDroppedPlugin (track, desc);
         timeline.repaint();
     };
 
+    // Double-clicked in the Browser: onto the selected track. An instrument needs
+    // a MIDI track without one, and gets a new track if that is not selected.
+    browser.onPluginPicked = [this, addDroppedPlugin] (const AudioEngineManager::PluginChoice& choice)
+    {
+        auto* track = inspector.selectedTrack;
+        if (choice.device.isInstrument)
+        {
+            bool free = track != nullptr && (bool) track->state.getProperty (IDs::isMidiTrack, false);
+            if (free)
+                for (auto* p : AudioEngineManager::getInsertDevices (track))
+                    free = free && ! p->isSynth();
+            if (! free)
+            {
+                auto* added = audioEngine.addMidiTrack();
+                if (added != nullptr)
+                    added->setName (choice.preset.isNotEmpty() ? choice.preset : choice.device.name);
+                track = added;
+            }
+        }
+        else if (track == nullptr)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::InfoIcon, "No Track Selected",
+                                                    "Select the track that " + choice.device.name + " should go on, or drag it onto a track.");
+            return;
+        }
+
+        if (auto* at = dynamic_cast<tracktion::AudioTrack*> (track); at != nullptr && (audioEngine.isTrackFrozen (at) || audioEngine.isTrackFreezing (at)))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Track Unavailable",
+                                                    "Unfreeze the track first to add a plugin to it.");
+            return;
+        }
+        syncInspectorToTrack (track);
+        addDroppedPlugin (track, choice);
+        timeline.repaint();
+        mixer.repaint();
+    };
+
     mixer.onPluginDroppedOnStrip = [this, addDroppedPlugin] (tracktion::Track* track,
-                                                              const juce::PluginDescription& desc)
+                                                              const AudioEngineManager::PluginChoice& desc)
     {
         addDroppedPlugin (track, desc);
         mixer.repaint();
@@ -3056,7 +3085,7 @@ void MainComponent::refreshFromEngine()
     else
         syncInspectorToTrack (selected.isEmpty() ? nullptr : selected[0]);
 
-    browser.repaint();
+    browser.refresh();
     mixer.repaint();
     timeline.repaint();
     transport.repaint();

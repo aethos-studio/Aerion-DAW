@@ -661,6 +661,22 @@ public:
                     }
                 return nullptr;
             };
+            {
+                // From the Browser, with a preset: its name stays with the drag.
+                auto* t = engine.addMidiTrack();
+                const AudioEngineManager::PluginChoice choice { describe (Synth::describeDevice()), create ("synth")->getPresets()[1].name };
+                const auto dropped = engine.findDevice (choice.toDragText());
+                expect (dropped.has_value() && dropped->preset == choice.preset);
+                if (dropped)
+                {
+                    auto p = engine.addPluginToTrack (t, *dropped);
+                    auto* e = dynamic_cast<tracktion::ExternalPlugin*> (p.get());
+                    expect (e != nullptr && e->getAudioPluginInstance()->getProgramName (e->getAudioPluginInstance()->getCurrentProgram()) == choice.preset);
+                }
+                expect (! engine.findDevice ("AUDIOFILE:x").has_value() && ! engine.findDevice ("PLUGIN:nothing").has_value());
+                engine.deleteTrack (t);
+            }
+
             auto* track = engine.addMidiTrack();
             for (auto& i : all())
                 expect (add (track, i.id) != nullptr, juce::String (i.name) + " loads");

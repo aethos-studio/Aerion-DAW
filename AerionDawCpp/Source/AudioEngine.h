@@ -362,6 +362,17 @@ public:
 
     tracktion::Plugin::Ptr addPluginToTrack (tracktion::Track* track, const juce::PluginDescription& desc);
 
+    /** A plugin picked in the Browser, perhaps with one of its presets. */
+    struct PluginChoice
+    {
+        juce::PluginDescription device;
+        juce::String preset;
+
+        /** As drag and drop carries it; read back by findDevice. */
+        juce::String toDragText() const;
+    };
+    tracktion::Plugin::Ptr addPluginToTrack (tracktion::Track* track, const PluginChoice& choice);
+
     /** A device the user added and sees in the insert list: a third-party
         plugin. Not Aerion's own plugins (fader, meter, sends, the EQ behind
         the track's quick filters). */
@@ -375,8 +386,8 @@ public:
         and meter of an instrument track do nothing. Returns true if it moved any. */
     bool fixPluginOrder (tracktion::Track* track);
 
-    /** A scanned plugin by PluginDescription::createIdentifierString(), as drag and drop carries it. */
-    std::optional<juce::PluginDescription> findDevice (const juce::String& identifier);
+    /** The scanned plugin and preset a drag from the Browser stands for. */
+    std::optional<PluginChoice> findDevice (const juce::String& dragText);
 
     void removePlugin (tracktion::Plugin* plugin);
     bool isExternalPluginBypassed (tracktion::Plugin* plugin) const;

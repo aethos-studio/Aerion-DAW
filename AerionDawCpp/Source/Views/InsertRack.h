@@ -550,7 +550,7 @@ public:
 
         if (description.startsWith ("PLUGIN:"))
         {
-            if (auto desc = audioEngine.findDevice (description.fromFirstOccurrenceOf ("PLUGIN:", false, false)))
+            if (auto desc = audioEngine.findDevice (description))
                 if (auto p = audioEngine.addPluginToTrack (track, *desc))
                 {
                     if (getPlugins (track).contains (p.get()))

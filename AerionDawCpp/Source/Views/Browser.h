@@ -1,40 +1,54 @@
 #pragma once
 
-// Right-hand Browser panel (files, plugins, cloud, assistant).
+// Right-hand Browser panel: plugins by what they do, Beats & Riffs, files, and
+// the assistant.
 
-#include "ViewShared.h"
+#include "BrowserList.h"
+#include "../Devices/Device.h"
 #include "../Devices/Riffs.h"
+#include "../Devices/UserPresets.h"
 
 //==============================================================================
-// Right-hand placeholder browser.
 class Browser : public juce::Component,
-                public juce::ChangeListener,
-                private juce::ScrollBar::Listener
+                private juce::ChangeListener,
+                private juce::Timer
 {
+    using Row = BrowserUI::Row;
+
 public:
+    enum class Tab { plugins, beats, files, assistant };
+
     Browser (AudioEngineManager& ae) : audioEngine (ae),
                                        thumb (512, formatManager, thumbCache)
     {
         formatManager.registerBasicFormats();
         thumb.addChangeListener (this);
 
-        currentDir = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects");
-        if (! currentDir.isDirectory())
-            currentDir = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
-        if (! currentDir.isDirectory())
-            currentDir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-        refreshFileCache();
+        using F = juce::File;
+        const auto music = F::getSpecialLocation (F::userMusicDirectory);
+        places = { music.getChildFile ("Aerion Projects"), music, F::getSpecialLocation (F::userHomeDirectory).getChildFile ("Downloads"),
+                   F::getSpecialLocation (F::userDesktopDirectory), F::getSpecialLocation (F::userDocumentsDirectory) };
+        F::findFileSystemRoots (drives);
 
-        searchBox.setTitle ("Search plugins");
-        searchBox.setTextToShowWhenEmpty ("Search plugins", Theme::textMuted.withAlpha (0.8f));
+        for (int i = 0; i < 4; ++i)
+        {
+            auto* b = tabButtons.add (new BrowserUI::TabButton (juce::StringArray { "Plugins", "Beats", "Files", "Refract" }[i]));
+            b->onClick = [this, i]
+            {
+                if ((Tab) i == Tab::assistant && assistant == nullptr) { if (onAssistantWindowWanted) onAssistantWindowWanted(); }
+                else showTab ((Tab) i);
+            };
+            addChildComponent (b);
+        }
+
         searchBox.setFont (Theme::uiSize (11.0f));
         searchBox.setIndents (28, 0);
         searchBox.setJustification (juce::Justification::centredLeft);
-        searchBox.setColour (juce::TextEditor::backgroundColourId,     Theme::bgBase);
+        searchBox.setColour (juce::TextEditor::backgroundColourId,     juce::Colours::transparentBlack);
         searchBox.setColour (juce::TextEditor::textColourId,           Theme::textMain);
-        searchBox.setColour (juce::TextEditor::outlineColourId,        Theme::border);
-        searchBox.setColour (juce::TextEditor::focusedOutlineColourId, Theme::accent);
-        searchBox.onTextChange = [this] { scrollBar.setCurrentRangeStart (0.0); repaint(); };
+        searchBox.setColour (juce::TextEditor::outlineColourId,        juce::Colours::transparentBlack);
+        searchBox.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colours::transparentBlack);
+        searchBox.onTextChange = [this] { rebuild(); list.scrollToEnsureRowIsOnscreen (0); };
         // Esc clears the search first, then leaves the box.
         searchBox.onEscapeKey  = [this]
         {
@@ -43,67 +57,97 @@ public:
         };
         addAndMakeVisible (searchBox);
 
-        scrollBar.setAutoHide (true);
-        scrollBar.addListener (this);
-        addAndMakeVisible (scrollBar);
+        rescan.onClick = [this] { if (onRescanRequested) onRescanRequested(); refresh(); };
+        addAndMakeVisible (rescan);
+
+        list.setTitle ("Browser");
+        list.onToggle   = [this] (const Row& r) { setOpen (r.key, ! r.open); };
+        list.onActivate = [this] (const Row& r) { activate (r); };
+        list.onSelect   = [this] (const Row& r) { select (r.file); };
+        list.onMenu     = [this] (const Row& r, const juce::MouseEvent&) { showMenu (r); };
+        list.onDrag     = [this] (const Row& r, const juce::MouseEvent&) { drag (r); };
+        addAndMakeVisible (list);
+
+        for (auto* closed : { "place:3", "place:4", "drives" })
+            toggled.insert (closed);
+
+        audioEngine.getEngine().getPluginManager().knownPluginList.addChangeListener (this);
+        showTab (Tab::plugins);
+        startTimer (1000);
     }
 
     ~Browser() override
     {
-        scrollBar.removeListener (this);
+        audioEngine.getEngine().getPluginManager().knownPluginList.removeChangeListener (this);
         thumb.removeChangeListener (this);
     }
 
-    void resized() override
+    //==========================================================================
+    std::function<void (const AudioEngineManager::PluginChoice&)> onPluginPicked;   // double-click or Return
+    std::function<void (const juce::File&)>                       onFileDoubleClicked;
+    std::function<void()>                                         onRescanRequested;
+    /** The Refract tab was clicked while the panel is in its own window. */
+    std::function<void()>                                         onAssistantWindowWanted;
+
+    void showTab (Tab t)
     {
-        searchBox.setBounds (8, 38, getWidth() - 16, 26);
-        const auto list = listArea();
-        scrollBar.setBounds (list.withLeft (getWidth() - 9).withWidth (7));
+        if (t == Tab::beats && beats.empty())
+            beats = Devices::Riffs::all();
+
+        const bool changed = tab != t;
+        tab = t;
+        const bool lists = tab != Tab::assistant;
+        searchBox.setVisible (lists);
+        list.setVisible (lists);
+        rescan.setVisible (tab == Tab::plugins);
         if (assistant != nullptr)
-            assistant->setBounds (getLocalBounds().withTrimmedTop (33).reduced (1, 0).withTrimmedBottom (1));
-    }
-
-    /** Filters the plugin list as if `text` were typed (for tests). */
-    void setSearchText (const juce::String& text)   { searchBox.setText (text, true); }
-
-    /** The plugins the list shows now: sorted by maker and name, and, when
-        something is typed, only those whose name, maker, category or format
-        contain every word of it. */
-    static juce::Array<juce::PluginDescription> filterPlugins (juce::Array<juce::PluginDescription> types, const juce::String& search)
-    {
-        const auto words = juce::StringArray::fromTokens (search.trim(), " ", {});
-        for (int i = types.size(); --i >= 0;)
+            assistant->setVisible (! lists);
+        for (int i = 0; i < tabButtons.size(); ++i)
         {
-            const auto& d = types.getReference (i);
-            const auto text = d.name + " " + d.descriptiveName + " " + d.manufacturerName + " " + d.category + " " + d.pluginFormatName;
-            for (auto& w : words)
-                if (w.isNotEmpty() && ! text.containsIgnoreCase (w))
-                {
-                    types.remove (i);
-                    break;
-                }
+            tabButtons[i]->setToggleState (i == (int) tab, juce::dontSendNotification);
+            tabButtons[i]->setVisible (i != (int) Tab::assistant || assistantOffered);
         }
 
-        std::sort (types.begin(), types.end(), [] (const auto& a, const auto& b)
-        {
-            if (const int maker = a.manufacturerName.compareIgnoreCase (b.manufacturerName); maker != 0)
-                return maker < 0;
-            return a.name.compareIgnoreCase (b.name) < 0;
-        });
-        return types;
+        const juce::String hint (tab == Tab::beats ? "Search beats and riffs" : tab == Tab::files ? "Search open folders" : "Search plugins and presets");
+        searchBox.setTitle (hint);
+        searchBox.setTextToShowWhenEmpty (hint, Theme::textMuted.withAlpha (0.8f));
+        if (changed)
+            searchBox.setText ({}, false);
+        if (lists)
+            rebuild();
+        if (changed && ! list.getRows().empty())
+            list.scrollToEnsureRowIsOnscreen (0);
+        resized();
+        repaint();
     }
 
-    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    /** Filters the list as if `text` were typed (for tests). */
+    void setSearchText (const juce::String& text)   { searchBox.setText (text, false); rebuild(); }
+    const std::vector<Row>& getRows() const         { return list.getRows(); }
+
+    /** Folds a row out or in. */
+    void setOpen (const juce::String& key, bool open)
     {
-        if (listArea().contains (e.getPosition()))
-            scrollBar.setCurrentRangeStart (scrollBar.getCurrentRangeStart() - wheel.deltaY * 180.0);
+        // Kept as the rows that are not as they start out.
+        if (open == startsOpen (key)) toggled.erase (key);
+        else                          toggled.insert (key);
+        if (! open)
+            folders.erase (key);   // looked at again when it opens
+        rebuild();
     }
 
-    void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
+    void setPlaces (juce::Array<juce::File> p)   { places = std::move (p); drives.clear(); folders.clear(); rebuild(); }   // for tests
 
-    enum class Tab { plugins, files, cloud, assistant };
+    /** Plugins may have come or gone, or a preset was saved. */
+    void refresh()
+    {
+        rescan.setScanning (audioEngine.isScanningPlugins());
+        if (tab == Tab::plugins && isShowing() && signature() != shownSignature)
+            rebuild();
+    }
 
-    /** Offers the Assistant tab. The panel belongs to the caller; null while it
+    //==========================================================================
+    /** Offers the Refract tab. The panel belongs to the caller; null while it
         is in a window of its own. */
     void setAssistant (juce::Component* panel)
     {
@@ -113,21 +157,9 @@ public:
         assistantOffered = true;
         if (assistant != nullptr)
             addChildComponent (assistant);
-        else if (tab == Tab::assistant)
-            tab = Tab::plugins;
-        showTab (tab);
+        showTab (assistant == nullptr && tab == Tab::assistant ? Tab::plugins : tab);
     }
     void showAssistant()   { showTab (Tab::assistant); }
-
-    /** Opens the ready-made MIDI patterns in the Files tab. */
-    void showBeatsAndRiffs()
-    {
-        if (! isInLibrary()) beforeLibrary = currentDir;
-        currentDir = Devices::Riffs::writeLibrary();
-        selectedFile = juce::File();
-        refreshFileCache();
-        showTab (Tab::files);
-    }
 
     /** Takes the tab away again. */
     void removeAssistant()
@@ -137,306 +169,525 @@ public:
         showTab (tab);
     }
 
-    /** The Assistant tab was clicked while the panel is in its own window. */
-    std::function<void()> onAssistantWindowWanted;
-
-    std::function<void (const juce::PluginDescription&)> onPluginPicked;
-    std::function<void (const juce::File&)>              onFilePicked;
-    std::function<void (const juce::File&)>              onFileDoubleClicked;
-    std::function<void()>                                onRescanRequested;
-
-    void setDriveClient (GoogleDriveClient* client)
+    //==========================================================================
+    /** Every word of `search` is in `text`. */
+    static bool matches (const juce::String& text, const juce::String& search)
     {
-        driveClient = client;
-        if (driveClient != nullptr)
-        {
-            driveClient->onLoginStateChanged = [this] (bool) { repaint(); };
-            driveClient->onFilesListed = [this] (juce::Array<GoogleDriveClient::DriveFile> files)
-            {
-                driveFiles    = std::move (files);
-                driveLoading  = false;
-                repaint();
-            };
-        }
+        for (auto& w : juce::StringArray::fromTokens (search.trim(), " ", {}))
+            if (w.isNotEmpty() && ! text.containsIgnoreCase (w))
+                return false;
+        return true;
     }
 
-    void setDriveFiles (juce::Array<GoogleDriveClient::DriveFile> files)
+    /** The plugins whose name, maker, category or format contain every word of
+        `search`, sorted by maker and name. */
+    static juce::Array<juce::PluginDescription> filterPlugins (juce::Array<juce::PluginDescription> types, const juce::String& search)
     {
-        driveFiles = std::move (files);
-        driveLoading = false;
+        types.removeIf ([&] (const auto& d)
+        {
+            return ! matches (d.name + " " + d.descriptiveName + " " + d.manufacturerName + " " + d.category + " " + d.pluginFormatName, search);
+        });
+        std::sort (types.begin(), types.end(), [] (const auto& a, const auto& b)
+        {
+            if (const int maker = a.manufacturerName.compareIgnoreCase (b.manufacturerName); maker != 0)
+                return maker < 0;
+            return a.name.compareIgnoreCase (b.name) < 0;
+        });
+        return types;
+    }
+
+    //==========================================================================
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        auto top = r.removeFromTop (kTabsH).reduced (6, 5);
+        const int shown = assistantOffered ? 4 : 3;
+        for (int i = 0; i < shown; ++i)
+            tabButtons[i]->setBounds (top.removeFromLeft (top.getWidth() / (shown - i)));
+
+        if (assistant != nullptr)
+            assistant->setBounds (getLocalBounds().withTrimmedTop (kTabsH + 1).reduced (1, 0).withTrimmedBottom (1));
+
+        auto bar = r.removeFromTop (42).reduced (8, 7);
+        if (rescan.isVisible())
+        {
+            rescan.setBounds (bar.removeFromRight (28));
+            bar.removeFromRight (6);
+        }
+        searchBox.setBounds (bar);
+
+        previewArea = tab == Tab::files && selectedFile.existsAsFile() ? r.removeFromBottom (84) : juce::Rectangle<int>();
+        list.setBounds (r.reduced (1, 0).withTrimmedBottom (4));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (Theme::bgPanel);
+        g.setColour (Theme::border.withAlpha (0.7f));
+        g.drawRect (getLocalBounds(), 1);
+        g.fillRect (0, kTabsH, getWidth(), 1);
+
+        if (searchBox.isVisible())
+        {
+            const auto box = searchBox.getBounds().toFloat().reduced (0.5f);
+            const bool focused = searchBox.hasKeyboardFocus (true);
+            g.setColour (Theme::bgBase);
+            g.fillRoundedRectangle (box, 6.0f);
+            g.setColour (focused ? Theme::accent : Theme::border.withAlpha (0.8f));
+            g.drawRoundedRectangle (box, 6.0f, 1.0f);
+
+            const juce::Point<float> c (box.getX() + 14.0f, box.getCentreY() - 1.0f);
+            g.setColour (focused ? Theme::accent : Theme::textMuted);
+            g.drawEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (c), 1.4f);
+            g.drawLine ({ c.translated (3.0f, 3.0f), c.translated (6.5f, 6.5f) }, 1.6f);
+        }
+
+        if (list.isVisible() && list.getRows().empty())
+        {
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (11.0f));
+            g.drawFittedText ("Nothing here matches \"" + searchBox.getText().trim() + "\".",
+                              list.getBounds().withHeight (60).reduced (16, 8), juce::Justification::centred, 2);
+        }
+
+        if (! previewArea.isEmpty())
+            paintPreview (g);
+    }
+
+    void focusOfChildComponentChanged (FocusChangeType) override   { repaint(); }
+    void visibilityChanged() override                              { refresh(); }
+
+private:
+    static constexpr int kTabsH = 38;
+
+    //==========================================================================
+    void timerCallback() override   { refresh(); }
+
+    void changeListenerCallback (juce::ChangeBroadcaster* source) override
+    {
+        if (source == &thumb) repaint (previewArea);
+        else                  refresh();
+    }
+
+    bool startsOpen (const juce::String& key) const
+    {
+        return key.startsWith ("group:") || key.startsWith ("beats:") || (key.startsWith ("place:") && ! key.containsChar ('/')) || key == "drives";
+    }
+    bool isOpen (const juce::String& key) const   { return startsOpen (key) != (toggled.count (key) > 0); }
+
+    void rebuild()
+    {
+        std::vector<Row> rows;
+        const auto search = searchBox.getText().trim();
+        if      (tab == Tab::plugins) addPluginRows (rows, search);
+        else if (tab == Tab::beats)   addBeatRows (rows, search);
+        else if (tab == Tab::files)   addFileRows (rows, search);
+        list.setRows (std::move (rows));
         repaint();
     }
 
-    void paint(juce::Graphics& g) override
+    //==========================================================================
+    static juce::String deviceIdOf (const juce::PluginDescription& d)
     {
-        Theme::fillBackgroundGradient (g, getLocalBounds());
-        g.setColour (Theme::border.withAlpha (0.7f));
-        g.drawRect (getLocalBounds(), 1);
+        return Devices::isDevice (d) ? d.fileOrIdentifier.fromFirstOccurrenceOf ("aerion:", false, false) : juce::String();
+    }
 
-        auto header = getLocalBounds().removeFromTop(32);
-        Theme::fillVerticalGradient (g, header, Theme::surface.brighter (0.08f), Theme::surface.darker (0.06f));
-        g.setColour(Theme::border);
-        g.drawLine(0.0f, 32.0f, (float)getWidth(), 32.0f);
-
-        // Rescan button (Plugins tab only).
-        if (tab == Tab::plugins)
+    /** Built-in presets do not change while Aerion runs, so each plugin is asked once. */
+    juce::StringArray presetsOf (const juce::String& deviceId)
+    {
+        auto it = builtIn.find (deviceId);
+        if (it == builtIn.end())
         {
-            rescanBtn = header.removeFromRight (60).reduced (4, 6);
-            bool scanning = audioEngine.isScanningPlugins();
-            g.setColour (scanning ? Theme::active.withAlpha (0.2f) : Theme::surface);
-            g.fillRoundedRectangle (rescanBtn.toFloat(), 3.0f);
-            g.setColour (scanning ? Theme::active : Theme::border);
-            g.drawRoundedRectangle (rescanBtn.toFloat(), 3.0f, 1.0f);
-            g.setColour (scanning ? Theme::active : Theme::textMuted);
-            g.setFont (Theme::uiSize (10.0f).withStyle (juce::Font::bold));
-            g.drawText (scanning ? "SCANNING" : "RESCAN", rescanBtn, juce::Justification::centred);
+            juce::StringArray names;
+            if (auto device = Devices::create (deviceId))
+                for (auto& p : device->getPresets())
+                    names.add (p.name);
+            it = builtIn.emplace (deviceId, names).first;
         }
-        else
+        return it->second;
+    }
+    static juce::StringArray ownPresetsOf (const juce::String& deviceId)
+    {
+        juce::StringArray names;
+        for (int i = 0, n = Devices::UserPresets::count (deviceId); i < n; ++i)
+            names.add (Devices::UserPresets::nameOf (deviceId, i));
+        return names;
+    }
+
+    juce::int64 signature() const
+    {
+        juce::String s;
+        for (auto& d : audioEngine.getEngine().getPluginManager().knownPluginList.getTypes())
+            s << d.createIdentifierString() << "\n";
+        for (auto& i : Devices::all())
+            s << i.id << ownPresetsOf (i.id).joinIntoString ("\n");
+        return s.hashCode64();
+    }
+
+    void addPluginRows (std::vector<Row>& rows, const juce::String& search)
+    {
+        using namespace BrowserUI;
+        shownSignature = signature();
+        const auto known = audioEngine.getEngine().getPluginManager().knownPluginList.getTypes();
+        const auto found = filterPlugins (known, search);
+
+        struct Entry { juce::PluginDescription plugin; bool itself; };
+        std::map<Group, std::vector<Entry>> groups;
+        for (auto& d : found)
+            groups[groupOf (d)].push_back ({ d, true });
+
+        // A preset's name finds the plugin it belongs to.
+        auto fits = [&] (const juce::PluginDescription& d, const juce::String& preset) { return matches (d.name + " " + preset, search); };
+        if (search.isNotEmpty())
+            for (auto& d : known)
+                if (const auto id = deviceIdOf (d); id.isNotEmpty())
+                    if (std::none_of (found.begin(), found.end(), [&] (auto& f) { return f.fileOrIdentifier == d.fileOrIdentifier; }))
+                    {
+                        auto names = presetsOf (id);
+                        names.addArray (ownPresetsOf (id));
+                        if (std::any_of (names.begin(), names.end(), [&] (auto& n) { return fits (d, n); }))
+                            groups[groupOf (d)].push_back ({ d, false });
+                    }
+
+        for (auto& [group, entries] : groups)
         {
-            rescanBtn = {};
-        }
-
-        // Each tab as wide as its name needs, the space left over shared out.
-        g.setFont (Theme::uiSize (11.0f).withStyle (juce::Font::bold));
-        struct TabHeader { juce::Rectangle<int>* bounds; const char* label; Tab tab; };
-        std::vector<TabHeader> tabs { { &pluginsTabBounds, "Plugins", Tab::plugins }, { &filesTabBounds, "Files", Tab::files },
-                                      { &cloudTabBounds, "Cloud", Tab::cloud } };
-        assistantTabBounds = {};
-        if (assistantOffered)
-            tabs.push_back ({ &assistantTabBounds, "Refract", Tab::assistant });
-        int textW = 0;
-        for (auto& t : tabs)
-            textW += juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t.label);
-        const int spare = juce::jmax (0, header.getWidth() - textW) / (int) tabs.size();
-        for (auto& t : tabs)
-            *t.bounds = &t == &tabs.back() ? header
-                                           : header.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t.label) + spare);
-
-        for (auto& [bounds, label, t] : tabs)
-        {
-            const auto b = *bounds;
-            bool active = (tab == t);
-            g.setColour (active ? Theme::active : Theme::textMuted);
-            g.drawText (label, b, juce::Justification::centred);
-            if (active)
-                g.fillRect ((float)b.getX(), (float)(b.getBottom() - 2), (float)b.getWidth(), 2.0f);
-        }
-
-        rowBounds.clearQuick();
-        rowDescs.clearQuick();
-        rowFiles.clearQuick();
-
-        if (tab == Tab::plugins) paintPluginList (g);
-        else if (tab == Tab::files) paintFileList (g);
-        else if (tab == Tab::cloud) paintCloudTab (g);
-
-        // Waveform preview strip at the bottom (files tab only)
-        if (tab == Tab::files)
-        {
-            auto pa = getLocalBounds().removeFromBottom (kPreviewH);
-            g.setColour (Theme::bgPanel.darker (0.08f));
-            g.fillRect (pa);
-            g.setColour (Theme::border);
-            g.drawLine (0.0f, (float) pa.getY(), (float) getWidth(), (float) pa.getY(), 1.0f);
-
-            if (selectedFile.existsAsFile() && thumb.isFullyLoaded() && thumb.getTotalLength() > 0.0)
+            // Aerion's own first, then the others by name.
+            std::stable_sort (entries.begin(), entries.end(), [] (const Entry& a, const Entry& b)
             {
-                auto wa = pa.reduced (8, 10);
-                auto wf = wa.withTrimmedBottom (14);
-                g.setColour (juce::Colours::black.withAlpha (0.65f));
-                thumb.drawChannels (g, wf, 0.0, thumb.getTotalLength(), 1.0f);
+                const bool ownA = Devices::isDevice (a.plugin), ownB = Devices::isDevice (b.plugin);
+                return ownA != ownB ? ownA : a.plugin.name.compareNatural (b.plugin.name) < 0;
+            });
 
-                g.setColour (Theme::textMain.withAlpha (1.0f));
-                thumb.drawChannels (g, wf, 0.0, thumb.getTotalLength(), 1.0f);
+            const auto colour = colourOf (group);
+            Row section;
+            section.kind = Row::Kind::section;
+            section.key = "group:" + juce::String ((int) group);
+            section.name = nameOf (group);
+            section.detail = juce::String (entries.size());
+            section.colour = colour;
+            section.opens = true;
+            section.open = search.isNotEmpty() || isOpen (section.key);
+            rows.push_back (section);
+            if (! section.open)
+                continue;
+
+            static const char* groupSigns[] = { "instruments", "tone", "dynamics", "space", "tools", "other" };
+            for (auto& [d, itself] : entries)
+            {
+                const auto id = deviceIdOf (d);
+                Row r;
+                r.key = "plugin:" + d.createIdentifierString();
+                r.name = d.name;
+                r.colour = colour;
+                r.plugin = d;
+                if (id.isNotEmpty())
                 {
-                    juce::Graphics::ScopedSaveState ss (g);
-                    g.addTransform (juce::AffineTransform::translation (0.0f, -1.0f));
-                    thumb.drawChannels (g, wf, 0.0, thumb.getTotalLength(), 1.0f);
+                    r.sign = id;
+                    r.detail = shortTextFor (id);
+                    for (auto& i : Devices::all())
+                        if (id == i.id) r.tooltip = i.summary;
+                    r.opens = true;
+                    r.open = ! itself || isOpen (r.key);
                 }
+                else
                 {
-                    juce::Graphics::ScopedSaveState ss (g);
-                    g.addTransform (juce::AffineTransform::translation (0.0f,  1.0f));
-                    thumb.drawChannels (g, wf, 0.0, thumb.getTotalLength(), 1.0f);
+                    r.sign = groupSigns[(int) group];
+                    r.detail = d.manufacturerName;
+                    for (auto& other : entries)   // the same plugin in two formats
+                        if (other.plugin.name == d.name && other.plugin.pluginFormatName != d.pluginFormatName)
+                            r.detail = d.pluginFormatName;
+                    r.tooltip = d.name + (d.manufacturerName.isNotEmpty() ? " by " + d.manufacturerName : juce::String()) + " (" + d.pluginFormatName + ")";
                 }
-                g.setColour (Theme::textMuted);
-                g.setFont (Theme::uiSize (9.0f));
-                g.drawText (selectedFile.getFileName(), wa.withTop (wa.getBottom() - 13),
-                            juce::Justification::centred);
-            }
-            else if (selectedFile.existsAsFile() && selectedFile.hasFileExtension ("mid;midi"))
-            {
-                g.setColour (Theme::textMuted);
-                g.setFont (Theme::uiSize (11.0f));
-                g.drawText ("MIDI file: double-click or drag to import", pa, juce::Justification::centred);
-            }
-            else if (selectedFile.existsAsFile())
-            {
-                g.setColour (Theme::textMuted);
-                g.setFont (Theme::uiSize (11.0f));
-                g.drawText ("Loading preview...", pa, juce::Justification::centred);
-            }
-            else
-            {
-                g.setColour (Theme::textMuted.withAlpha (0.5f));
-                g.setFont (Theme::uiSize (11.0f));
-                g.drawText ("Click an audio file to preview", pa, juce::Justification::centred);
+                rows.push_back (r);
+
+                if (! r.open || id.isEmpty())
+                    continue;
+                auto addPresets = [&] (const juce::StringArray& names, const char* mark)
+                {
+                    for (auto& name : names)
+                        if (itself || fits (d, name))
+                        {
+                            Row p;
+                            p.kind = Row::Kind::child;
+                            p.depth = 1;
+                            p.key = r.key + mark + name;
+                            p.name = name;
+                            p.detail = juce::String (mark) == "|own|" ? "Mine" : "";
+                            p.colour = colour;
+                            p.plugin = d;
+                            p.preset = name;
+                            rows.push_back (p);
+                        }
+                };
+                addPresets (ownPresetsOf (id), "|own|");
+                addPresets (presetsOf (id), "|");
             }
         }
     }
 
-    void paintPluginList (juce::Graphics& g)
+    //==========================================================================
+    void addBeatRows (std::vector<Row>& rows, const juce::String& search)
     {
-        auto& fm    = audioEngine.getEngine().getPluginManager().pluginFormatManager;
-        auto& known = audioEngine.getEngine().getPluginManager().knownPluginList;
-        const auto all = known.getTypes();
-        const auto list = listArea();
-
-        g.setFont (Theme::uiSize (11.0f));
-
-        if (all.isEmpty())
+        using BrowserUI::Group;
+        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "synth", Group::instruments } })
         {
-            int y = list.getY();
-            setContentHeight (0);
-            g.setColour (Theme::textMuted);
-            g.drawText (audioEngine.isScanningPlugins() ? "Scanning plugins..." : "No plugins found.",
-                        12, y, getWidth() - 16, 22, juce::Justification::centredLeft);
-            y += 22;
-            g.setFont (Theme::uiSize (9.0f));
-            g.drawText (juce::String::formatted ("Formats registered: %d", fm.getNumFormats()),
-                        12, y, getWidth() - 16, 18, juce::Justification::centredLeft);
-            y += 18;
-            for (int i = 0; i < fm.getNumFormats(); ++i)
-                if (auto* fmt = fm.getFormat (i))
-                {
-                    g.drawText ("  " + fmt->getName(), 12, y, getWidth() - 16, 16, juce::Justification::centredLeft);
-                    y += 16;
-                }
-            return;
-        }
-
-        const auto types = filterPlugins (all, searchBox.getText());
-
-        if (types.isEmpty())
-        {
-            setContentHeight (0);
-            g.setColour (Theme::textMuted);
-            g.drawText ("No plugins match \"" + searchBox.getText().trim() + "\".",
-                        list.withHeight (22).reduced (12, 0), juce::Justification::centredLeft);
-            return;
-        }
-
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (list);
-
-        constexpr int kMakerH = 20, kRowH = 22;
-        const int top = list.getY() - scrollOffset();
-        int y = top;
-        const juce::String* maker = nullptr;
-
-        for (auto& d : types)
-        {
-            if (maker == nullptr || ! maker->equalsIgnoreCase (d.manufacturerName))
+            std::vector<std::pair<juce::String, std::vector<int>>> styles;   // in the order they are written
+            int total = 0;
+            for (int i = 0; i < (int) beats.size(); ++i)
             {
-                maker = &d.manufacturerName;
-                if (y + kMakerH > list.getY() && y < list.getBottom())
-                {
-                    g.setColour (Theme::textMuted);
-                    g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
-                    g.drawText (d.manufacturerName.isEmpty() ? juce::String ("OTHER") : d.manufacturerName.toUpperCase(),
-                                12, y, getWidth() - 28, kMakerH, juce::Justification::centredLeft);
-                }
-                y += kMakerH;
+                auto& b = beats[(size_t) i];
+                if (b.instrument != instrument || ! matches (Devices::Riffs::folderName (b.instrument) + " " + b.title(), search))
+                    continue;
+                auto it = std::find_if (styles.begin(), styles.end(), [&] (auto& s) { return s.first == b.style; });
+                if (it == styles.end())
+                    it = styles.insert (styles.end(), { b.style, {} });
+                it->second.push_back (i);
+                ++total;
             }
-
-            const juce::Rectangle<int> row (8, y, getWidth() - 20, kRowH);
-            y += kRowH;
-
-            // Only the visible part of a row takes the mouse.
-            const auto visible = row.getIntersection (list);
-            if (visible.isEmpty())
+            if (styles.empty())
                 continue;
 
-            rowBounds.add (visible);
-            rowDescs.add (d);
+            Row section;
+            section.kind = Row::Kind::section;
+            section.key = juce::String ("beats:") + instrument;
+            section.name = Devices::Riffs::folderName (instrument);
+            section.detail = juce::String (total);
+            section.colour = BrowserUI::colourOf (group);
+            section.opens = true;
+            section.open = search.isNotEmpty() || isOpen (section.key);
+            rows.push_back (section);
+            if (! section.open)
+                continue;
 
-            auto text = row.withTrimmedLeft (12).withTrimmedRight (6);
-            g.setColour (Theme::textMuted);
-            g.setFont (Theme::uiSize (9.0f));
-            g.drawText (d.pluginFormatName, text.removeFromRight (42), juce::Justification::centredRight);
-            g.setColour (Theme::textMain);
-            g.setFont (Theme::uiSize (11.0f));
-            g.drawText (d.name, text, juce::Justification::centredLeft, true);
+            for (auto& [style, list_] : styles)
+            {
+                Row s;
+                s.key = juce::String ("style:") + instrument + "/" + style;
+                s.name = style;
+                s.detail = juce::String (list_.size());
+                s.sign = instrument;
+                s.colour = section.colour;
+                s.opens = true;
+                s.open = search.isNotEmpty() || isOpen (s.key);
+                rows.push_back (s);
+                if (! s.open)
+                    continue;
+                for (int i : list_)
+                {
+                    auto& b = beats[(size_t) i];
+                    Row r;
+                    r.kind = Row::Kind::child;
+                    r.depth = 1;
+                    r.key = s.key + "/" + b.name;
+                    r.name = b.name;
+                    r.detail = juce::String (b.bpm) + " BPM";
+                    r.tooltip = juce::String (b.bars) + " bars. Drag it to the timeline, or double-click to add it at the playhead.";
+                    r.colour = section.colour;
+                    r.riff = i;
+                    rows.push_back (r);
+                }
+            }
         }
-
-        setContentHeight (y - top);
     }
 
-    void paintFileList (juce::Graphics& g)
+    //==========================================================================
+    const juce::Array<juce::File>& contentsOf (const juce::File& folder, const juce::String& key)
     {
-        // Path strip.
-        juce::Rectangle<int> path (8, 38, getWidth() - 16, 20);
-        g.setColour (Theme::textMuted);
-        g.setFont (Theme::uiSize (10.0f));
-        const auto library = Devices::Riffs::libraryFolder();
-        g.drawText (currentDir == library ? juce::String ("Beats & Riffs")
-                    : isInLibrary()       ? "Beats & Riffs / " + currentDir.getRelativePathFrom (library).replaceCharacter ('\\', '/').replace ("/", " / ")
-                                          : currentDir.getFullPathName(), path, juce::Justification::centredLeft);
-
-        const auto list = listArea();
-        juce::Graphics::ScopedSaveState state (g);
-        g.reduceClipRegion (list);
-
-        const int top = list.getY() - scrollOffset();
-        int y = top;
-        g.setFont (Theme::uiSize (11.0f));
-
-        if (! isInLibrary())
+        auto it = folders.find (key);
+        if (it == folders.end())
         {
-            const juce::Rectangle<int> r (8, y, getWidth() - 20, 26);
-            rowBounds.add (r.getIntersection (list));
-            rowFiles.add (Devices::Riffs::libraryFolder());
-            rowDescs.add ({});
-            g.setColour (Theme::accent.withAlpha (0.16f));
-            g.fillRoundedRectangle (r.reduced (0, 2).toFloat(), 4.0f);
-            g.setColour (Theme::textMain);
-            g.drawText ("Beats & Riffs", r.withTrimmedLeft (12), juce::Justification::centredLeft);
-            g.setColour (Theme::textMuted);
-            g.drawText (">", r.withTrimmedRight (8), juce::Justification::centredRight);
-            y += 28;
+            juce::Array<juce::File> all;
+            folder.findChildFiles (all, juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles, false);
+            all.removeIf ([] (const juce::File& f) { return ! f.isDirectory() && ! f.hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi"); });
+            std::vector<std::pair<bool, juce::File>> sorted;   // asked once: sorting would ask the disk each time
+            for (auto& f : all) sorted.push_back ({ ! f.isDirectory(), f });
+            std::sort (sorted.begin(), sorted.end(), [] (auto& a, auto& b)
+            {
+                return a.first != b.first ? a.first < b.first : a.second.getFileName().compareNatural (b.second.getFileName()) < 0;
+            });
+            juce::Array<juce::File> result;
+            for (auto& s : sorted) result.add (s.second);
+            it = folders.emplace (key, result).first;
         }
+        return it->second;
+    }
 
-        // Up directory entry.
-        if (currentDir.getParentDirectory() != currentDir)
+    /** Adds what is in `folder`; true if any of it fits the search. */
+    bool addFolder (std::vector<Row>& rows, const juce::File& folder, const juce::String& key, int depth, const juce::String& search)
+    {
+        bool any = false;
+        for (auto f : contentsOf (folder, key))
         {
-            juce::Rectangle<int> r (8, y, getWidth() - 20, 22);
-            rowBounds.add (r.getIntersection (list));
-            rowFiles.add (parentFolder());
-            rowDescs.add ({});
+            const bool isFolder = f.isDirectory();
+            Row r;
+            r.depth = depth;
+            r.key = key + "/" + f.getFileName();
+            r.name = isFolder ? f.getFileName() : f.getFileNameWithoutExtension();
+            r.detail = isFolder ? juce::String() : f.getFileExtension().substring (1).toUpperCase();
+            r.tooltip = f.getFullPathName();
+            r.sign = isFolder ? "folder" : f.hasFileExtension ("mid;midi") ? "midi" : "audio";
+            r.colour = isFolder ? Theme::textMuted : f.hasFileExtension ("mid;midi") ? BrowserUI::colourOf (BrowserUI::Group::instruments) : Theme::accent;
+            r.file = f;
+            r.opens = isFolder;
+            r.open = isFolder && isOpen (r.key);
 
-            paintSelection (g, r, parentFolder());
-            g.setColour (Theme::active);
-            g.drawText ("..", r.withTrimmedLeft (12), juce::Justification::centredLeft);
-            y += 22;
+            const auto place = rows.size();
+            rows.push_back (r);
+            const bool inside = r.open && addFolder (rows, f, r.key, depth + 1, search);
+            if (inside || matches (f.getFileName(), search)) any = true;
+            else rows.resize (place);
         }
+        return any;
+    }
 
-        for (auto& f : cachedFileChildren)
+    void addFileRows (std::vector<Row>& rows, const juce::String& search)
+    {
+        auto addSection = [&] (const juce::String& key, const juce::String& name, const juce::String& tip, juce::Colour colour, auto addInside)
         {
-            const juce::Rectangle<int> r (8, y, getWidth() - 20, 22);
-            y += 22;
-            if (! r.intersects (list))
-                continue;
+            Row s;
+            s.kind = Row::Kind::section;
+            s.key = key;
+            s.name = name;
+            s.tooltip = tip;
+            s.colour = colour;
+            s.opens = true;
+            s.open = isOpen (key);
+            const auto place = rows.size();
+            rows.push_back (s);
+            const bool any = s.open && addInside();
+            if (search.isNotEmpty() && ! any)
+                rows.resize (place);
+        };
 
-            rowBounds.add (r.getIntersection (list));
-            rowFiles.add (f);
-            rowDescs.add ({});
+        for (int i = 0; i < places.size(); ++i)
+            if (const auto place = places[i]; place.isDirectory())
+            {
+                const auto key = "place:" + juce::String (i);
+                addSection (key, place.getFileName(), place.getFullPathName(), Theme::trackPalette[(i * 5) % Theme::numTrackColours].colour.brighter (0.25f),
+                            [&] { return addFolder (rows, place, key, 0, search); });
+            }
 
-            paintSelection (g, r, f);
-            g.setColour (f.isDirectory() ? Theme::active : Theme::textMain);
-            g.drawText ((f.isDirectory() ? juce::String ("[D] ") : juce::String ("    ")) + f.getFileName(),
-                        r.withTrimmedLeft (12), juce::Justification::centredLeft);
+        if (! drives.isEmpty())
+            addSection ("drives", "This Computer", {}, Theme::textMuted, [&]
+            {
+                bool any = false;
+                for (auto& d : drives)
+                {
+                    Row r;
+                    r.key = "drive:" + d.getFullPathName();
+                    r.name = d.getFullPathName();
+                    r.sign = "folder";
+                    r.colour = Theme::textMuted;
+                    r.file = d;
+                    r.opens = true;
+                    r.open = isOpen (r.key);
+                    const auto place = rows.size();
+                    rows.push_back (r);
+                    const bool inside = r.open && addFolder (rows, d, r.key, 1, search);
+                    if (inside || search.isEmpty()) any = true;
+                    else rows.resize (place);
+                }
+                return any;
+            });
+    }
+
+    //==========================================================================
+    juce::File fileOf (const Row& r) const
+    {
+        if (r.riff >= 0) return Devices::Riffs::fileFor (beats[(size_t) r.riff]);
+        return r.file.existsAsFile() ? r.file : juce::File();
+    }
+
+    void activate (const Row& r)
+    {
+        if (r.plugin)
+        {
+            if (onPluginPicked) onPluginPicked ({ *r.plugin, r.preset });
         }
+        else if (const auto f = fileOf (r); f != juce::File())
+        {
+            if (onFileDoubleClicked) onFileDoubleClicked (f);
+        }
+    }
 
-        setContentHeight (y - top);
+    void select (const juce::File& f)
+    {
+        if (f == selectedFile) return;
+        const bool was = ! previewArea.isEmpty();
+        selectedFile = f.existsAsFile() ? f : juce::File();
+        if (selectedFile == juce::File() || f.hasFileExtension ("mid;midi")) thumb.clear();
+        else                                                                 thumb.setSource (new juce::FileInputSource (f));
+        resized();
+        if (! was && ! previewArea.isEmpty())   // the strip may have covered the row
+            list.scrollToEnsureRowIsOnscreen (list.getSelectedRow());
+        repaint();
+    }
+
+    void showMenu (const Row& r)
+    {
+        juce::PopupMenu m;
+        juce::Component::SafePointer<Browser> safe (this);
+        if (r.plugin)
+        {
+            m.addItem ("Add to Selected Track", [safe, r] { if (safe != nullptr) safe->activate (r); });
+            if (! Devices::isDevice (*r.plugin))
+            {
+                m.addSeparator();
+                m.addItem ("Delete from Plugin Browser", ! audioEngine.isScanningPlugins(), false,
+                           [safe, d = *r.plugin] { if (safe != nullptr) safe->askToDelete (d); });
+            }
+        }
+        else if (r.riff >= 0 || r.file.existsAsFile())
+        {
+            m.addItem ("Add at the Playhead", [safe, r] { if (safe != nullptr) safe->activate (r); });
+        }
+        if (r.file != juce::File())
+        {
+           #if JUCE_MAC
+            const char* text = "Show in Finder";
+           #else
+            const char* text = "Show in Folder";
+           #endif
+            m.addItem (text, [f = r.file] { f.revealToUser(); });
+        }
+        if (m.getNumItems() > 0)
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+
+    void askToDelete (const juce::PluginDescription& desc)
+    {
+        juce::Component::SafePointer<Browser> safe (this);
+        juce::AlertWindow::showOkCancelBox (juce::AlertWindow::WarningIcon, "Delete plugin",
+                                            "This removes the plugin from the browser list only.\n"
+                                            "It will appear again after a rescan if it still exists on disk.\n\n" + desc.name,
+                                            "Delete", "Cancel", this,
+                                            juce::ModalCallbackFunction::create ([safe, desc] (int result)
+                                            {
+                                                if (safe == nullptr || result == 0) return;
+                                                safe->audioEngine.deletePluginFromBrowserList (desc);
+                                                safe->refresh();
+                                            }));
+    }
+
+    //==========================================================================
+    void drag (const Row& r)
+    {
+        auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this);
+        if (r.plugin)
+        {
+            // Inside Aerion, so that the timeline, mixer and insert bar see where it goes.
+            const AudioEngineManager::PluginChoice choice { *r.plugin, r.preset };
+            if (container != nullptr)
+                container->startDragging (choice.toDragText(), this, makeDragChip (r.preset.isNotEmpty() ? r.preset : r.name), true);
+        }
+        else if (const auto f = fileOf (r); f != juce::File())
+        {
+            // Inside Aerion for the preview on the timeline, and as a file for other programs.
+            if (container != nullptr)
+                container->startDragging ("AUDIOFILE:" + f.getFullPathName(), this, makeDragChip (f.getFileName()),
+                                          dynamic_cast<juce::DocumentWindow*> (container) != nullptr);   // out of a window of its own
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+        }
     }
 
     // Compact "chip" shown under the cursor while dragging a plugin or file,
@@ -475,315 +726,59 @@ public:
         return juce::ScaledImage (img, (double) scale);
     }
 
-    void mouseDrag (const juce::MouseEvent& e) override
+    void paintPreview (juce::Graphics& g)
     {
-        // Once per press: the system's own drag goes on beside the mouse messages,
-        // and starting it again would drop the file twice.
-        if (dragStarted || e.getDistanceFromDragStart() < 8) return;
-        dragStarted = true;
+        auto area = previewArea.reduced (8, 6);
+        g.setColour (Theme::bgBase);
+        g.fillRoundedRectangle (area.toFloat(), 6.0f);
+        area.reduce (10, 6);
 
-        for (int i = 0; i < rowBounds.size(); ++i)
-        {
-            if (! rowBounds[i].contains (e.getMouseDownPosition()))
-                continue;
-
-            if (tab == Tab::plugins && i < rowDescs.size())
-            {
-                // Internal JUCE drag so Timeline/Mixer can receive it with position data
-                auto* ddc = juce::DragAndDropContainer::findParentDragContainerFor (this);
-                if (ddc != nullptr)
-                {
-                    juce::String payload = "PLUGIN:" + rowDescs[i].createIdentifierString();
-                    ddc->startDragging (payload, this, makeDragChip (rowDescs[i].name), true);
-                }
-                return;
-            }
-
-            if (tab == Tab::files && i < rowFiles.size())
-            {
-                auto& f = rowFiles.getReference (i);
-                if (f.existsAsFile() && ! f.isDirectory())
-                {
-                    // Start internal drag so Timeline can show ghost preview
-                    auto* ddc = juce::DragAndDropContainer::findParentDragContainerFor (this);
-                    if (ddc != nullptr)
-                        ddc->startDragging ("AUDIOFILE:" + f.getFullPathName(), this, makeDragChip (f.getFileName()),
-                                            dynamic_cast<juce::DocumentWindow*> (ddc) != nullptr);   // out of a window of its own
-
-                    // Also start external drag for dropping into other apps/OS
-                    juce::DragAndDropContainer::performExternalDragDropOfFiles (
-                        { f.getFullPathName() }, false, this);
-                }
-                return;
-            }
-            break;
-        }
-    }
-
-    void mouseDoubleClick (const juce::MouseEvent& e) override
-    {
-        for (int i = 0; i < rowBounds.size(); ++i)
-        {
-            if (rowBounds[i].contains (e.getPosition()))
-            {
-                if (tab == Tab::files && i < rowFiles.size())
-                {
-                    const auto f = rowFiles[i];
-                    if (f.isDirectory())
-                    {
-                        // Folders open on double-click; a single click selects them.
-                        currentDir = f;
-                        selectedFile = juce::File();
-                        scrollBar.setCurrentRangeStart (0.0);
-                        refreshFileCache();
-                        repaint();
-                    }
-                    else if (f.existsAsFile())
-                    {
-                        if (onFileDoubleClicked) onFileDoubleClicked (f);
-                    }
-                }
-                return;
-            }
-        }
-    }
-
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        dragStarted = false;
-        if (pluginsTabBounds.contains (e.getPosition())) { showTab (Tab::plugins); return; }
-        if (filesTabBounds.contains   (e.getPosition())) { showTab (Tab::files);   return; }
-        if (cloudTabBounds.contains   (e.getPosition())) { showTab (Tab::cloud);   return; }
-
-        if (assistantTabBounds.contains (e.getPosition()))
-        {
-            if (assistant != nullptr)          showTab (Tab::assistant);
-            else if (onAssistantWindowWanted)  onAssistantWindowWanted();
-            return;
-        }
-
-        if (tab == Tab::cloud || tab == Tab::assistant)
-        {
-            return;
-        }
-
-        if (! rescanBtn.isEmpty() && rescanBtn.contains (e.getPosition()))
-        {
-            if (onRescanRequested) onRescanRequested();
-            repaint();
-            return;
-        }
-
-        if (tab == Tab::plugins && e.mods.isPopupMenu())
-        {
-            for (int i = 0; i < rowBounds.size(); ++i)
-            {
-                if (! rowBounds[i].contains (e.getPosition()))
-                    continue;
-
-                if (i >= rowDescs.size())
-                    return;
-
-                juce::PluginDescription desc = rowDescs.getReference (i);
-                if (desc.pluginFormatName == "Aerion")
-                    return;   // part of Aerion: nothing to delete
-
-                juce::PopupMenu m;
-                const bool scanning = audioEngine.isScanningPlugins();
-                m.addItem (1, "Delete from Plugin Browser", ! scanning);
-
-                auto screenPos = juce::Desktop::getMousePosition();
-                m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
-                                 [this, desc] (int r)
-                                 {
-                                     if (r != 1)
-                                         return;
-
-                                     auto msg = "This removes the plugin from the browser list only.\n"
-                                                "It will appear again after a manual RESCAN if it still exists on disk.";
-
-                                     juce::Component::SafePointer<Browser> safe (this);
-                                     juce::AlertWindow::showOkCancelBox (juce::AlertWindow::WarningIcon,
-                                                                        "Delete plugin",
-                                                                        msg + juce::String ("\n\n") + desc.name,
-                                                                        "Delete", "Cancel",
-                                                                        this,
-                                                                        juce::ModalCallbackFunction::create ([safe, desc] (int result)
-                                                                        {
-                                                                            if (safe == nullptr || result == 0)
-                                                                                return;
-
-                                                                            safe->audioEngine.deletePluginFromBrowserList (desc);
-                                                                            safe->repaint();
-                                                                        }));
-                                 });
-                return;
-            }
-        }
-
-        for (int i = 0; i < rowBounds.size(); ++i)
-            if (rowBounds[i].contains (e.getPosition()))
-            {
-                if (tab == Tab::plugins)
-                {
-                    // Do not insert on single-click — use drag-and-drop to a track or mixer strip.
-                    repaint();
-                }
-                else {
-                    const auto f = rowFiles[i];
-                    if (f == Devices::Riffs::libraryFolder() && ! isInLibrary()) {
-                        showBeatsAndRiffs();
-                    } else if (f.isDirectory()) {
-                        selectedFile = f;   // opened by mouseDoubleClick
-                        repaint();
-                    } else {
-                        if (f != selectedFile) {
-                            selectedFile = f;
-                            if (f.hasFileExtension ("mid;midi"))
-                                thumb.clear();
-                            else
-                                thumb.setSource (new juce::FileInputSource (f));
-                        }
-                        if (onFilePicked) onFilePicked (f);
-                        repaint();
-                    }
-                }
-                return;
-            }
-    }
-
-    void paintCloudTab (juce::Graphics& g)
-    {
-        int y = 60;
-        int W = getWidth();
-
+        auto text = area.removeFromBottom (16);
+        const bool midi = selectedFile.hasFileExtension ("mid;midi"), ready = thumb.isFullyLoaded() && thumb.getTotalLength() > 0.0;
+        g.setFont (Theme::uiSize (9.0f));
         g.setColour (Theme::textMuted);
-        g.setFont (Theme::uiSize (14.0f).withStyle (juce::Font::bold));
-        g.drawText ("CLOUD SYNC", 0, y, W, 22, juce::Justification::centred);
-        y += 30;
-        
-        g.setFont (Theme::uiSize (12.0f));
-        g.drawText ("Coming Soon", 0, y, W, 20, juce::Justification::centred);
-        
-        y += 40;
-        g.setFont (Theme::uiSize (10.0f));
-        g.drawText ("Google Drive integration", 0, y, W, 18, juce::Justification::centred);
-        y += 14;
-        g.drawText ("is currently inactive for", 0, y, W, 18, juce::Justification::centred);
-        y += 14;
-        g.drawText ("further tuning.", 0, y, W, 18, juce::Justification::centred);
+        if (ready)
+        {
+            const auto seconds = thumb.getTotalLength();
+            g.drawText (seconds < 60.0 ? juce::String (seconds, 1) + " s" : juce::String ((int) seconds / 60) + ":" + juce::String ((int) seconds % 60).paddedLeft ('0', 2),
+                        text.removeFromRight (44), juce::Justification::centredRight);
+        }
+        g.drawText (selectedFile.getFileName(), text, juce::Justification::centredLeft, true);
+
+        if (ready)
+        {
+            g.setColour (Theme::accent);
+            thumb.drawChannels (g, area, 0.0, thumb.getTotalLength(), 1.0f);
+        }
+        else
+        {
+            g.setFont (Theme::uiSize (10.0f));
+            g.drawText (midi ? "MIDI file: drag it to the timeline" : "Loading preview...", area, juce::Justification::centred);
+        }
     }
 
-    /** The magnifier in the search box, and nothing in the way of its text. */
-    void paintOverChildren (juce::Graphics& g) override
-    {
-        if (! searchBox.isVisible())
-            return;
-
-        const auto box = searchBox.getBounds().toFloat();
-        const juce::Point<float> c (box.getX() + 14.0f, box.getCentreY() - 1.0f);
-        g.setColour (searchBox.hasKeyboardFocus (true) ? Theme::accent : Theme::textMuted);
-        g.drawEllipse (juce::Rectangle<float> (8.0f, 8.0f).withCentre (c), 1.4f);
-        g.drawLine ({ c.translated (3.0f, 3.0f), c.translated (6.5f, 6.5f) }, 1.6f);
-    }
-
-private:
-    static constexpr int kPreviewH = 80;
-
-    bool isInLibrary() const
-    {
-        const auto library = Devices::Riffs::libraryFolder();
-        return currentDir == library || currentDir.isAChildOf (library);
-    }
-    /** One folder up; from the library, back to where the user was. */
-    juce::File parentFolder() const
-    {
-        return currentDir == Devices::Riffs::libraryFolder() && beforeLibrary.isDirectory() ? beforeLibrary : currentDir.getParentDirectory();
-    }
-
-    void showTab (Tab t)
-    {
-        tab = t;
-        searchBox.setVisible (tab == Tab::plugins);
-        scrollBar.setVisible (tab != Tab::assistant);
-        if (assistant != nullptr)
-            assistant->setVisible (tab == Tab::assistant);
-        scrollBar.setCurrentRangeStart (0.0);
-        setContentHeight (0);   // the next paint measures the new list
-        resized();
-        repaint();
-    }
-
-    /** Where the rows of the current tab go; they scroll inside it. */
-    juce::Rectangle<int> listArea() const
-    {
-        return getLocalBounds().withTrimmedTop (tab == Tab::plugins ? 72 : 64)
-                               .withTrimmedBottom (tab == Tab::files ? kPreviewH : 4);
-    }
-
-    int scrollOffset() const   { return juce::roundToInt (scrollBar.getCurrentRangeStart()); }
-
-    /** Called while painting, once the rows are laid out. */
-    void setContentHeight (int height)
-    {
-        const double visible = juce::jmax (1, listArea().getHeight());
-        scrollBar.setRangeLimits (0.0, juce::jmax (visible, (double) height), juce::dontSendNotification);
-        scrollBar.setCurrentRange (scrollBar.getCurrentRangeStart(), visible, juce::sendNotificationAsync);
-    }
-
-    void scrollBarMoved (juce::ScrollBar*, double) override   { repaint(); }
-
-    juce::TextEditor searchBox;
-    juce::ScrollBar  scrollBar { true };
-
-    void paintSelection (juce::Graphics& g, juce::Rectangle<int> row, const juce::File& f) const
-    {
-        if (f != selectedFile)
-            return;
-
-        g.setColour (Theme::active.withAlpha (0.16f));
-        g.fillRoundedRectangle (row.toFloat(), 3.0f);
-    }
-
-    void refreshFileCache()
-    {
-        cachedFileChildren.clearQuick();
-
-        juce::Array<juce::File> children;
-        currentDir.findChildFiles (children, juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles, false);
-
-        std::sort (children.begin(), children.end(), [] (const juce::File& a, const juce::File& b) {
-            if (a.isDirectory() != b.isDirectory()) return a.isDirectory();
-            return a.getFileName().compareIgnoreCase (b.getFileName()) < 0;
-        });
-
-        for (auto& f : children)
-            if (f.isDirectory() || f.hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi"))
-                cachedFileChildren.add (f);
-    }
-
+    //==========================================================================
     AudioEngineManager& audioEngine;
-    Tab                  tab { Tab::plugins };
-    juce::File           currentDir, beforeLibrary;
-    juce::Array<juce::File> cachedFileChildren;
-    juce::File           selectedFile;
+    Tab tab { Tab::plugins };
 
+    juce::OwnedArray<BrowserUI::TabButton> tabButtons;
+    juce::TextEditor        searchBox;
+    BrowserUI::RescanButton rescan;
+    BrowserUI::List         list;
+
+    std::set<juce::String> toggled;
+    std::map<juce::String, juce::StringArray> builtIn;
+    juce::int64 shownSignature = 0;
+    std::vector<Devices::Riffs::Riff> beats;
+
+    juce::Array<juce::File> places, drives;
+    std::map<juce::String, juce::Array<juce::File>> folders;
+    juce::File selectedFile;
+    juce::Rectangle<int> previewArea;
     juce::AudioFormatManager  formatManager;
     juce::AudioThumbnailCache thumbCache { 10 };
     juce::AudioThumbnail      thumb;
 
-    GoogleDriveClient*                        driveClient         = nullptr;
-    juce::Array<GoogleDriveClient::DriveFile> driveFiles;
-    bool                                      driveLoading        = false;
-    juce::Rectangle<int>                      loginBtnBounds;
-    juce::Rectangle<int>                      driveRefreshBtnBounds;
-    juce::Array<juce::Rectangle<int>>         driveRowBounds;
-
     juce::Component* assistant = nullptr;
     bool assistantOffered = false;
-    bool dragStarted = false;
-    juce::Rectangle<int> rescanBtn, pluginsTabBounds, filesTabBounds, cloudTabBounds, assistantTabBounds;
-    juce::Array<juce::Rectangle<int>>    rowBounds;
-    juce::Array<juce::PluginDescription> rowDescs;
-    juce::Array<juce::File>              rowFiles;
 };

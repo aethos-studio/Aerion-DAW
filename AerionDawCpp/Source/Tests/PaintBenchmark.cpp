@@ -7,6 +7,7 @@
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
 #include "AssistantCheck.h"
+#include "BrowserCheck.h"
 #include "MessagePump.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
@@ -857,6 +858,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
 
 #include "MakeSounds.h"
 #include "SuiteDemo.h"
+#include "MemoryCheck.h"
 
 int main (int argc, char* argv[])
 {
@@ -882,6 +884,9 @@ int main (int argc, char* argv[])
     // --demo=<folder>: short pieces played by its instruments.
     if (auto folder = stringArg (args, "--demo"); folder.isNotEmpty())
         return SuiteDemo::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
+
+    if (auto project = stringArg (args, "--memory"); project.isNotEmpty())
+        return MemoryCheck::run (project);
 
     // --devices=<folder>: Aerion's own plugins, a picture of each and the share
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
@@ -1155,6 +1160,7 @@ int main (int argc, char* argv[])
     {
         std::cout << "[verify the assistant]" << std::endl;
         startupFailures += runAssistantChecks (audioEngine, nullptr);
+        startupFailures += runBrowserChecks (audioEngine, nullptr);
 
         // Manage Plugins redraws from its track all the time: deleting the track
         // under it crashed the withdrawn v0.6.0.
@@ -1609,6 +1615,7 @@ int main (int argc, char* argv[])
                 mixer.setSelectedTrack (nullptr);
 
                 runAssistantChecks (audioEngine, shot);
+                runBrowserChecks (audioEngine, shot);
 
                 Browser browser (audioEngine);
                 browser.setBounds (0, 0, 270, 420);

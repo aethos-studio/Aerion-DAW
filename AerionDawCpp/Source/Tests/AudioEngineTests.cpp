@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../AudioEngine.h"
+#include "../PluginListCleanup.h"
 #include "../Audio/ClipGainEnvelope.h"
 #include "../AutomationLanes.h"
 #include "../ProjectData.h"
@@ -949,6 +950,26 @@ public:
                 engine.createNewProject();
                 project.deleteFile();
             }
+        }
+
+        beginTest ("a plugin list that took in its own file loses those lines and keeps the real failures");
+        {
+            juce::KnownPluginList list;
+            const juce::StringArray real { "C:\\Program Files\\Common Files\\VST3\\Broken & Co.vst3", "C:\\VST3\\Bad.vst3", "AudioUnit:Effects/aufx,abcd,Test" };
+            list.addToBlacklist (real[1]);
+            list.addToBlacklist (real[2]);
+            if (auto xml = list.createXml())
+                for (auto& line : juce::StringArray::fromLines (xml->toString()))
+                    if (line.isNotEmpty()) list.addToBlacklist (line);
+            list.addToBlacklist ("          version=\"1\" file=\"aerion:bass\"");
+            expect (list.getBlacklistedFiles().size() > 5);
+            expect (PluginListCleanup::run (list) > 3);
+            expect (list.getBlacklistedFiles() == juce::StringArray (real[1], real[2]));
+            expectEquals (PluginListCleanup::run (list), 0);
+
+            // A file name may have an ampersand in it.
+            list.addToBlacklist (real[0]);
+            expectEquals (PluginListCleanup::run (list), 0);
         }
 
         beginTest ("default MIDI mappings are saved from a project and added to new projects and tracks");

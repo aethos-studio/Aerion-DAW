@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "PluginListCleanup.h"
 #include "AutomationLanes.h"
 #include "ScannerProcesses.h"
 #include "ProcessExit.h"
@@ -508,6 +509,10 @@ juce::PropertiesFile::Options AudioEngineManager::userSettingsOptions()
     options.filenameSuffix      = ".settings";
     options.osxLibrarySubFolder = "Application Support";
     options.folderName          = "AerionDAW";
+    // The test programs must not touch the user's settings, nor the mark in them
+    // that says Aerion is running and offers to recover after a crash.
+    if (juce::JUCEApplicationBase::getInstance() == nullptr)
+        options.applicationName = "Aerion DAW tests";
     return options;
 }
 
@@ -1818,12 +1823,8 @@ te::MidiClip* AudioEngineManager::importMidiFile (const juce::File& file, te::Au
         if (const auto device = Devices::Riffs::instrumentFor (file); device.isNotEmpty() && track != target)
             for (auto& info : Devices::all())
                 if (device == info.id)
-                    if (auto p = addPluginToTrack (track, Devices::describe (info)))
-                        if (auto* external = dynamic_cast<te::ExternalPlugin*> (p.get()))
-                            if (auto* instance = external->getAudioPluginInstance())
-                                for (int k = 0; k < instance->getNumPrograms(); ++k)
-                                    if (instance->getProgramName (k) == Devices::Riffs::presetFor (device, file.getParentDirectory().getFileName()))
-                                        instance->setCurrentProgram (k);
+                    addPluginToTrack (track, PluginChoice { Devices::describe (info),
+                                                            Devices::Riffs::presetFor (device, file.getParentDirectory().getFileName()) });
     }
 
     broadcastChange();
@@ -6004,7 +6005,9 @@ namespace
                 path = format->getDefaultLocationsToSearch();
                #endif
 
-                juce::PluginDirectoryScanner scanner (list, *format, path, /*recursive=*/ true, cache);
+                // Its note of the plugin being tried has a file of its own: the
+                // scanner takes every line in it for a plugin that crashed.
+                juce::PluginDirectoryScanner scanner (list, *format, path, /*recursive=*/ true, cache.getSiblingFile ("PluginBeingScanned.txt"));
                 juce::String pluginName;
 
                 while (! threadShouldExit() && scanner.scanNextFile (true, pluginName))
@@ -6078,6 +6081,12 @@ void AudioEngineManager::scanPlugins()
     if (cacheFile.existsAsFile())
         if (auto xml = juce::XmlDocument::parse (cacheFile))
             list.recreateFromXml (*xml);
+    if (const int lines = PluginListCleanup::run (list); lines > 0)
+    {
+        juce::Logger::writeToLog ("Plugin list: removed " + juce::String (lines) + " entries that were not plugins");
+        if (auto xml = list.createXml())
+            xml->writeTo (cacheFile);
+    }
     Devices::addTo (list);   // the file may be from before Aerion had plugins of its own
 
     auto& fm = engine.getPluginManager().pluginFormatManager;
@@ -6165,13 +6174,38 @@ juce::Array<te::Plugin*> AudioEngineManager::getInsertDevices (te::Track* track)
     return devices;
 }
 
-std::optional<juce::PluginDescription> AudioEngineManager::findDevice (const juce::String& identifier)
+juce::String AudioEngineManager::PluginChoice::toDragText() const
 {
+    return "PLUGIN:" + device.createIdentifierString() + (preset.isNotEmpty() ? "\n" + preset : juce::String());
+}
+
+std::optional<AudioEngineManager::PluginChoice> AudioEngineManager::findDevice (const juce::String& dragText)
+{
+    if (! dragText.startsWith ("PLUGIN:"))
+        return std::nullopt;
+
+    const auto text = dragText.fromFirstOccurrenceOf ("PLUGIN:", false, false);
+    const auto identifier = text.upToFirstOccurrenceOf ("\n", false, false);
     for (auto& d : engine.getPluginManager().knownPluginList.getTypes())
         if (d.createIdentifierString() == identifier)
-            return d;
+            return PluginChoice { d, text.fromFirstOccurrenceOf ("\n", false, false) };
 
     return std::nullopt;
+}
+
+tracktion::Plugin::Ptr AudioEngineManager::addPluginToTrack (te::Track* track, const PluginChoice& choice)
+{
+    auto p = addPluginToTrack (track, choice.device);
+    if (choice.preset.isNotEmpty())
+        if (auto* external = dynamic_cast<te::ExternalPlugin*> (p.get()))
+            if (auto* instance = external->getAudioPluginInstance())
+                for (int k = 0; k < instance->getNumPrograms(); ++k)
+                    if (instance->getProgramName (k) == choice.preset)
+                    {
+                        instance->setCurrentProgram (k);
+                        break;
+                    }
+    return p;
 }
 
 //==============================================================================

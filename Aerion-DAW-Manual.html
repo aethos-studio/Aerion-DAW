@@ -466,7 +466,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><b>2</b><span><strong>Toolbar.</strong> Editing tools, recording options, snap, metronome, and buttons to show or hide the side panels.</span></li>
     <li><b>3</b><span><strong>Inspector.</strong> Settings for the selected track: input, monitoring, quick filters, devices, sends and its fader.</span></li>
     <li><b>4</b><span><strong>Timeline.</strong> The arrangement: ruler, tempo and time-signature lanes, track headers on the left and clips on the right.</span></li>
-    <li><b>5</b><span><strong>Browser.</strong> Your plugins, your audio files with preview, the Cloud tab, and with Refract installed, its chat.</span></li>
+    <li><b>5</b><span><strong>Browser.</strong> Your plugins and their presets, ready-made beats and riffs, your audio files with preview, and with Refract installed, its chat.</span></li>
     <li><b>6</b><span><strong>Bottom panel.</strong> Tabs for the Mixer and the Piano Roll, and INSERTS for the insert bar. Drag the grip above it to make it taller.</span></li>
     <li><b>7</b><span><strong>Transport bar.</strong> Audio status, playback buttons, tempo and time signature.</span></li>
   </ul>
@@ -921,11 +921,18 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p class="intro">Each track runs its sound through a chain of devices: instrument and effect plugins. Aerion hosts VST3 plugins on Windows and macOS, and Audio Units on macOS.</p>
 
   <h3>Finding your plugins</h3>
-  <p>The Browser's <span class="ui">Plugins</span> tab lists every plugin Aerion found, grouped by maker. Type in the search box above the list to narrow it down by name, maker, category or format; with several words, a plugin has to match all of them. <kbd>Esc</kbd> clears the search. Each time Aerion starts, it looks for plugins that are new or have been updated, in the background; the start screen shows which one it is checking. Plugins installed while Aerion is running appear after you click <span class="ui">RESCAN</span> or choose <span class="menu">Audio › Rescan Plugins</span>. To hide a plugin you don't use, right-click it and choose <span class="ui">Delete from Plugin Browser</span>; it comes back on the next rescan if it is still installed.</p>
+  <p>The Browser's <span class="ui">Plugins</span> tab lists every plugin Aerion found, grouped by what it does: Instruments, Tone &amp; Drive, Dynamics, Space &amp; Movement, and Tools &amp; Mastering. Plugins that don't say what they are for are under More Effects. Aerion's own come first in each group; rest the mouse on one to read what it is for.</p>
+  <ul>
+    <li><strong>Fold out:</strong> click a group's heading to open or close it. Click the arrow beside one of Aerion's own plugins to see its presets, yours first.</li>
+    <li><strong>Search:</strong> type a name, maker, category or format, or the name of a preset, such as “snare”. With several words, all of them have to match. <kbd>Esc</kbd> clears the search.</li>
+    <li><strong>Keyboard:</strong> the up and down arrows move through the list, right and left open and close, and <kbd>Return</kbd> adds the plugin.</li>
+  </ul>
+  <p> Each time Aerion starts, it looks for plugins that are new or have been updated, in the background; the start screen shows which one it is checking. Plugins installed while Aerion is running appear after you click the round arrow beside the search box or choose <span class="menu">Audio › Rescan Plugins</span>. To hide a plugin you don't use, right-click it and choose <span class="ui">Delete from Plugin Browser</span>; it comes back on the next rescan if it is still installed.</p>
 
   <h3>Adding a device to a track</h3>
   <ul>
-    <li>Drag a plugin from the Browser onto a track's header or a Mixer strip.</li>
+    <li>Drag a plugin, or one of its presets, from the Browser onto a track's header or a Mixer strip.</li>
+    <li>Double-click it in the Browser to put it on the selected track. An instrument gets a new MIDI track, unless a MIDI track without an instrument is selected.</li>
     <li>Click <span class="btnface">+ FX</span> on a Mixer strip, the Inspector's <span class="ui">+</span> next to INSERTS, or <span class="ui">Add Plugin…</span> in a track's right-click menu, and pick from the list.</li>
   </ul>
   <p>The plugin's window opens straight away. On a MIDI track, put the instrument first in the chain, so the effects after it process its sound.</p>
@@ -978,7 +985,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>In a plugin window:</strong> press <span class="btnface">Beats</span> in Drums, or <span class="btnface">Riffs</span> in Bass, Synth and Sampler. Choose a style and click a pattern to hear it with your sound. <span class="btnface">Song tempo</span> plays it at your song's tempo, and <span class="ui">Key</span> moves riffs to the key of your song.</li>
     <li><span class="btnface">Add to Track</span> puts the pattern on the plugin's track, at the bar of the playhead. Press it again to put another one after it. Double-clicking a pattern does the same.</li>
     <li><strong>Drag a pattern to the Timeline</strong> to put it anywhere. Dropped where there is no MIDI track, it gets a new track with the matching instrument.</li>
-    <li><strong>In the Browser:</strong> open the <span class="ui">Files</span> tab and click <span class="ui">Beats &amp; Riffs</span> at the top. The patterns are normal .mid files, so other programs can use them too.</li>
+    <li><strong>In the Browser:</strong> open the <span class="ui">Beats</span> tab, click a style, and drag a pattern to the timeline or double-click it. The patterns are normal .mid files, so other programs can use them too.</li>
   </ul>
   <p>Most drum grooves come twice: once to repeat, and once <em>with Fill</em> to lead into the next part. The patterns were written for Aerion; you can use them in your music without crediting anyone.</p>
 
@@ -1854,7 +1861,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h3>A plugin is missing</h3>
   <ul>
-    <li>Click <span class="ui">RESCAN</span> in the Browser's Plugins tab.</li>
+    <li>Click the round arrow beside the search box in the Browser's Plugins tab.</li>
     <li>Check it's a format Aerion hosts: VST3, or Audio Unit on macOS. VST2 and CLAP plugins aren't supported.</li>
     <li>A plugin that crashed during the scan is skipped. Aerion's log lists it (see <em>Aerion's log</em> below).</li>
   </ul>
@@ -1979,7 +1986,6 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
     <li><strong>No CLAP or VST2 plugins, and no Linux version.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
-    <li><strong>The Cloud tab</strong> in the Browser is a placeholder and doesn't do anything yet.</li>
     <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only.</li>
     <li><strong>Installer warnings:</strong> the Windows installer is signed with Aethos Studio's own certificate and the macOS app isn't signed yet, so both systems warn when you install (see <a href="#install">Installing</a>).</li>
     <li><strong>The Mac menu bar, shortcuts, trackpad gestures and in-place zip updater are new</strong> and have had limited testing on real Macs.</li>

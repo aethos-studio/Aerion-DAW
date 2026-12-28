@@ -395,6 +395,7 @@ target_sources(AerionDaw PRIVATE
     Source/Assistant/ChatStore.h
     Source/Assistant/ChatStore.cpp
     Source/Views/RefractChat.h
+    Source/Views/BrowserList.h
     Source/Views/AssistantPanel.h
     Source/Views/SyncWindow.h
     Source/Views/ConvertToMidiDialog.h

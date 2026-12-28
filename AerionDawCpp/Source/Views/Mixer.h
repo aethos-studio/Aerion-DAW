@@ -63,7 +63,7 @@ public:
     static constexpr int kStripPaintMargin = 2;
 
     std::function<void()> onDetachRequested;
-    std::function<void(tracktion::Track*, const juce::PluginDescription&)> onPluginDroppedOnStrip;
+    std::function<void(tracktion::Track*, const AudioEngineManager::PluginChoice&)> onPluginDroppedOnStrip;
     std::function<void(tracktion::Track*)> onStripSelected;
     std::function<void(tracktion::Track*)> onSaveTrackAsTemplate;
     bool detached = false;
@@ -1259,9 +1259,7 @@ private:
 
         if (track != nullptr && onPluginDroppedOnStrip)
         {
-            juce::String idStr = d.description.toString()
-                                     .fromFirstOccurrenceOf ("PLUGIN:", false, false);
-            if (auto device = audioEngine.findDevice (idStr))
+            if (auto device = audioEngine.findDevice (d.description.toString()))
                 onPluginDroppedOnStrip (track, *device);
         }
         repaint();
