@@ -310,6 +310,26 @@ MainComponent::MainComponent()
         for (auto p : Aerion::Workspace::getAllPanels())
             if (p != Panel::timeline) m.addSubMenu (Aerion::Workspace::getPanelName (p), panelMenu (p));
     };
+    menuBar.onFillThemeMenu = [this] (juce::PopupMenu& m)
+    {
+        auto add = [this, &m] (const Theme::Palette& p)
+        {
+            m.addItem (p.name, true, p.name == themeName, [this, p] { applyTheme (p); });
+        };
+        for (auto& p : Theme::builtInThemes()) add (p);
+        const auto own = Theme::userThemes();
+        if (! own.empty()) m.addSeparator();
+        for (auto& p : own) add (p);
+    };
+    menuBar.onFillDensityMenu = [this] (juce::PopupMenu& m)
+    {
+        for (int i = 0; i < 3; ++i)
+            m.addItem (juce::StringArray { "Compact", "Normal", "Roomy" }[i], true, i == densityChoice, [this, i]
+            {
+                if (auto* s = audioEngine.getUserSettings()) s->setValue (kDensityKey, i);
+                applyDensity (i);
+            });
+    };
     menuBar.onDeleteWorkspace = [this] (juce::String n) { deleteWorkspaceLayout (n); };
     menuBar.onLightweightUiChanged = [this] (int choice)
     {
@@ -534,7 +554,8 @@ MainComponent::MainComponent()
                                                     "Unfreeze the track first to add a plugin to it.");
             return;
         }
-        syncInspectorToTrack (track);
+        if (track != nullptr && track != audioEngine.getMasterTrack())
+            timeline.selectClickedTrack (*track, {});
         addDroppedPlugin (track, choice);
         timeline.repaint();
         mixer.repaint();
@@ -756,6 +777,9 @@ MainComponent::MainComponent()
     {
         graphicsEngine.setChoice (GraphicsEngine::choiceFromInt (s->getIntValue (GraphicsEngine::settingsKey, 0)));
         applyLightweightUi (s->getIntValue (kLightweightUiKey, 0));
+        applyDensity (s->getIntValue (kDensityKey, 1));
+        if (const auto theme = Theme::findTheme (s->getValue (kThemeKey)))
+            applyTheme (*theme, false);
         uiSizeChoice = s->getIntValue (UiScale::settingsKey, 0);
         setFollowPlayback (s->getBoolValue (kFollowPlaybackKey, true));
     }
@@ -2348,6 +2372,61 @@ void MainComponent::setFollowPlayback (bool shouldFollow)
         s->setValue (kFollowPlaybackKey, shouldFollow);
 }
 
+void MainComponent::applyTheme (const Theme::Palette& theme, bool remember)
+{
+    themeName = theme.name;
+    if (remember)
+        if (auto* s = audioEngine.getUserSettings())
+            s->setValue (kThemeKey, themeName);
+
+    const auto before = Theme::current();
+    if (before.sameColours (theme))
+        return;
+
+    Theme::setColours (theme);
+    metalLookAndFeel.applyTheme();
+    Aerion::WindowFrame::startColouringSystemTitleBars (Theme::bgPanel, Theme::textMain, Theme::border);
+
+    // Every window, and the panels that are in none right now.
+    auto& desktop = juce::Desktop::getInstance();
+    std::vector<juce::Component*> roots;
+    for (int i = 0; i < desktop.getNumComponents(); ++i)
+        roots.push_back (desktop.getComponent (i));
+    for (juce::Component* c : std::initializer_list<juce::Component*> { this, &mixer, embeddedPianoRoll.get(), &insertBar, &assistantPanel })
+        if (c != nullptr && c->getTopLevelComponent() == c && ! c->isOnDesktop())
+            roots.push_back (c);
+    for (auto* c : roots)
+    {
+        Theme::recolour (*c, before, theme);
+        c->sendLookAndFeelChange();
+        if (auto* window = dynamic_cast<juce::ResizableWindow*> (c))
+            window->setBackgroundColour (Theme::bgBase);
+    }
+}
+
+void MainComponent::applyDensity (int choice)
+{
+    densityChoice = juce::jlimit (0, 2, choice);
+    Theme::density() = Theme::densityFor (densityChoice);
+    browser.rebuild();
+    resized();
+}
+
+void MainComponent::showThemeEditor()
+{
+    if (themeWindow != nullptr) { themeWindow->toFront (true); return; }
+
+    auto now = Theme::findTheme (themeName).value_or (Theme::builtInThemes().front());
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new ThemeEditorPanel (now, [this] (const Theme::Palette& p) { applyTheme (p); }));
+    o.dialogTitle                  = "Edit Theme";
+    o.dialogBackgroundColour       = Theme::bgPanel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar            = Theme::nativeTitleBars;
+    o.resizable                    = false;
+    themeWindow = o.launchAsync();
+}
+
 void MainComponent::applyLightweightUi (int choice)
 {
     lightweightUiChoice = juce::jlimit (0, 2, choice);
@@ -2517,7 +2596,7 @@ void MainComponent::resized()
     menuBar.setBounds  (bounds.removeFromTop (menuBar.inMacMenuBar ? 0 : 28));
 
     pianoRollEmpty.setVisible (false);   // unless it is the Piano Roll's component now
-    workspace.apply (bounds, { getHeight(), DAWToolbar::kHeight, 60, InsertRack::kCompactH });
+    workspace.apply (bounds, { getHeight(), DAWToolbar::kHeight, Theme::dense (60), InsertRack::kCompactH });
     playheadOverlay.setBounds (timeline.getBounds());
 
     tabInserts.setToggleState (isInsertBarShown() || isInsertBarDetached(), juce::dontSendNotification);

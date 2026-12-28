@@ -223,7 +223,7 @@ public:
         // instead of the notes and lanes under them. paint() fills every pixel.
         setOpaque (true);
         auto* layer = new CachedLayer (*this);
-        layer->setUnderlay (Theme::bgBase);
+        layer->setUnderlay ([] { return Theme::bgBase; });
         layer->paintOverlay = [this] (juce::Graphics& g) { paintPlayhead (g); };
         setCachedComponentImage (layer);
     }
@@ -1734,7 +1734,7 @@ private:
                 g.drawRect (1, y + 1, kKeyW - 3, kRowH - 2);
                 if (note % 12 == 0)
                 {
-                    g.setColour (selectedPitch ? juce::Colours::black : Theme::bgBase.withAlpha (0.75f));
+                    g.setColour (selectedPitch ? juce::Colours::black : juce::Colour (0xbf080a0e));
                     g.setFont (Theme::uiSize (9.0f));
                     g.drawText ("C" + juce::String (note / 12 - 1), 3, y + 2, kKeyW - 8, kRowH - 4, juce::Justification::left);
                 }

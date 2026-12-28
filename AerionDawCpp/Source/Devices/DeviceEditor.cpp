@@ -602,6 +602,7 @@ namespace
         explicit DeviceEditor (Device& d) : juce::AudioProcessorEditor (d), device (d), face (faceFor (d.info.id)), look (juce::Colour (face.tint))
         {
             setLookAndFeel (&look);
+            getProperties().set ("aerionFixedColours", true);   // hardware does not follow the program's theme
             page.cheeks = face.cheeks; page.tint = juce::Colour (face.tint); page.name = juce::String (device.info.name).toUpperCase();
             addAndMakeVisible (page);
 

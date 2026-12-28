@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include <utility>
+#include "ThemeTokens.h"
 
 //==============================================================================
 // Keeps a component's rendered pixels between paints, so repainting part of
@@ -77,7 +79,7 @@ public:
         edge pixel keeps a share of whatever it held before; starting from a
         fixed colour makes a redraw look the same as a fresh render. Pick the
         owner's main background so the share is invisible. */
-    void setUnderlay (juce::Colour c) noexcept   { underlay = c; }
+    void setUnderlay (std::function<juce::Colour()> c)   { underlay = std::move (c); }
 
     /** Drawn over the cached pixels on every paint and never into the cache:
         something that moves often (a playhead) without the owner's paint()
@@ -113,6 +115,9 @@ public:
             validArea.clear();
         }
 
+        if (std::exchange (generation, Theme::generation()) != Theme::generation())
+            validArea.clear();
+
         // A native image whose device went away has lost its contents.
         if (auto ptr = image.getPixelData())
             if (auto* extensions = ptr->getBackupExtensions())
@@ -130,7 +135,7 @@ public:
 
             if (! owner.isOpaque() || ! juce::approximatelyEqual (scale, 1.0f))
             {
-                lg.setFill (owner.isOpaque() ? underlay : juce::Colours::transparentBlack);
+                lg.setFill (owner.isOpaque() ? underlay() : juce::Colours::transparentBlack);
                 lg.fillRect (compBounds, true);
                 lg.setFill (juce::Colours::black);
             }
@@ -265,7 +270,8 @@ private:
     juce::Image image;
     juce::RectangleList<int> validArea;
     float lastScale = 1.0f;
-    juce::Colour underlay { juce::Colours::black };
+    std::function<juce::Colour()> underlay = [] { return juce::Colours::black; };
+    int generation = 0;   // of the theme the pixels were drawn with
     bool imageIsSoftware = false;
     bool keepContents = false;
 

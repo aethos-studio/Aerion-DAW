@@ -1,7 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 
-// Centralized design tokens for Aerion's dark theme.
+// Centralized design tokens: the colours of the theme in use, sizes and fonts.
 // This is intentionally lightweight and header-only for now.
 namespace Theme
 {
@@ -14,26 +14,32 @@ namespace Theme
    #endif
 
     // ---- Color tokens -------------------------------------------------------
-    inline const juce::Colour bgBase        = juce::Colour::fromString ("#ff080a0e"); // Deep charcoal
-    inline const juce::Colour bgPanel       = juce::Colour::fromString ("#ff11141a"); // Panel base
-    inline const juce::Colour surface       = juce::Colour::fromString ("#ff1c212b"); // Raised surface
-    inline const juce::Colour border        = juce::Colour::fromString ("#ff2d3748"); // Divider/border
-    inline const juce::Colour accent        = juce::Colour::fromString ("#ff63b3ed"); // Accent (soft)
-    inline const juce::Colour active        = juce::Colour::fromString ("#ff3182ce"); // Active (primary)
-    inline const juce::Colour textMain      = juce::Colour::fromString ("#fff0f4f8"); // Primary text
-    inline const juce::Colour textMuted     = juce::Colour::fromString ("#ff8a99a8"); // Muted text
-    inline const juce::Colour playhead      = juce::Colour::fromString ("#ffebf8ff");
-    inline const juce::Colour meterGreen    = juce::Colour::fromString ("#ff48bb78");
-    inline const juce::Colour meterYellow   = juce::Colour::fromString ("#ffecc94b");
-    inline const juce::Colour meterRed      = juce::Colour::fromString ("#fff56565");
-    inline const juce::Colour recordRed     = juce::Colour::fromString ("#ffe53e3e");
+    // Aerion Dark. UI/Themes.h changes them; anything that keeps drawn pixels or
+    // colours must look again when generation() has moved on.
+    inline int& generation()   { static int g = 0; return g; }
+
+    inline juce::Colour bgBase        = juce::Colour::fromString ("#ff080a0e"); // Deep charcoal
+    inline juce::Colour bgPanel       = juce::Colour::fromString ("#ff11141a"); // Panel base
+    inline juce::Colour surface       = juce::Colour::fromString ("#ff1c212b"); // Raised surface
+    inline juce::Colour border        = juce::Colour::fromString ("#ff2d3748"); // Divider/border
+    inline juce::Colour accent        = juce::Colour::fromString ("#ff63b3ed"); // Accent (soft)
+    inline juce::Colour active        = juce::Colour::fromString ("#ff3182ce"); // Active (primary)
+    inline juce::Colour textMain      = juce::Colour::fromString ("#fff0f4f8"); // Primary text
+    inline juce::Colour textMuted     = juce::Colour::fromString ("#ff8a99a8"); // Muted text
+    inline juce::Colour playhead      = juce::Colour::fromString ("#ffebf8ff");
+    inline juce::Colour meterGreen    = juce::Colour::fromString ("#ff48bb78");
+    inline juce::Colour meterYellow   = juce::Colour::fromString ("#ffecc94b");
+    inline juce::Colour meterRed      = juce::Colour::fromString ("#fff56565");
+    inline juce::Colour recordRed     = juce::Colour::fromString ("#ffe53e3e");
+    inline juce::Colour menuFill      = juce::Colour::fromString ("#ff131820");
+    inline juce::Colour display       = juce::Colour::fromString ("#ff0a0e15"); // The transport's glass
 
     // The colours a track can have (see AudioEngineManager::getTrackColour).
     // Tracks start with the first; new folders take the others in this order, so
     // neighbours are far apart in hue.
     struct TrackColour { const char* name; juce::Colour colour; };
 
-    inline const TrackColour trackPalette[] = {
+    inline TrackColour trackPalette[] = {
         { "Blue",   juce::Colour (0xff3b8ad9) },
         { "Amber",  juce::Colour (0xffdb9c3a) },
         { "Green",  juce::Colour (0xff4caf6e) },
@@ -56,6 +62,13 @@ namespace Theme
     {
         return background.getPerceivedBrightness() > 0.62f ? juce::Colour (0xff0b0e13) : juce::Colours::white;
     }
+
+    /** 1 on a dark theme, less on a light one: for shadows inside panels. */
+    inline float shade()   { return bgPanel.getPerceivedBrightness() < 0.5f ? 1.0f : 0.15f; }
+
+    /** A track colour as text or a thin sign on a panel: lighter on a dark theme,
+        darker on a light one. */
+    inline juce::Colour inkOf (juce::Colour c)   { return shade() == 1.0f ? c.brighter (0.25f) : c.darker (0.55f); }
 
     // ---- Geometry tokens ----------------------------------------------------
     inline constexpr float radiusS = 3.0f;
@@ -115,6 +128,11 @@ namespace Theme
     {
         return projectName + productTitleSuffix();
     }
+
+    /** View > Density: how much room bars, menus and lists take. 1 is normal. */
+    inline float& density()   { static float d = 1.0f; return d; }
+    inline float densityFor (int choice)   { return choice == 0 ? 0.87f : choice == 2 ? 1.16f : 1.0f; }
+    inline int dense (int size)            { return juce::roundToInt ((float) size * density()); }
 
     // ---- Drawing primitives -------------------------------------------------
     inline void drawRoundedPanel (juce::Graphics& g,

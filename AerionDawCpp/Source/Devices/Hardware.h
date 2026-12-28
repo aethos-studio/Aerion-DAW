@@ -5,6 +5,19 @@
 
 // Materials for the windows of the Aetheris Suite: dark metal, screens, lamps and
 // knobs. The instruments themselves are rendered pictures (Art.h).
+namespace Devices
+{
+/** The windows of the Aetheris Suite are dark hardware in every theme of the
+    program around them: inside Devices, these names stand for fixed colours. */
+namespace Theme
+{
+    using namespace ::Theme;
+    inline const juce::Colour bgBase { 0xff080a0e }, bgPanel { 0xff11141a }, surface { 0xff1c212b }, border { 0xff2d3748 },
+                              accent { 0xff63b3ed }, active { 0xff3182ce }, textMain { 0xfff0f4f8 }, textMuted { 0xff8a99a8 },
+                              meterGreen { 0xff48bb78 }, meterYellow { 0xffecc94b }, meterRed { 0xfff56565 };
+}
+}
+
 namespace Devices::Hardware
 {
 using Colour = juce::Colour;

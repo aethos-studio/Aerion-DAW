@@ -138,6 +138,18 @@ public:
 
     void setPlaces (juce::Array<juce::File> p)   { places = std::move (p); drives.clear(); folders.clear(); rebuild(); }   // for tests
 
+    /** Makes the list again. */
+    void rebuild()
+    {
+        std::vector<Row> rows;
+        const auto search = searchBox.getText().trim();
+        if      (tab == Tab::plugins) addPluginRows (rows, search);
+        else if (tab == Tab::beats)   addBeatRows (rows, search);
+        else if (tab == Tab::files)   addFileRows (rows, search);
+        list.setRows (std::move (rows));
+        repaint();
+    }
+
     /** Plugins may have come or gone, or a preset was saved. */
     void refresh()
     {
@@ -255,6 +267,7 @@ public:
     }
 
     void focusOfChildComponentChanged (FocusChangeType) override   { repaint(); }
+    void lookAndFeelChanged() override                             { rebuild(); }   // rows keep their colours
     void visibilityChanged() override                              { refresh(); }
 
 private:
@@ -274,17 +287,6 @@ private:
         return key.startsWith ("group:") || key.startsWith ("beats:") || (key.startsWith ("place:") && ! key.containsChar ('/')) || key == "drives";
     }
     bool isOpen (const juce::String& key) const   { return startsOpen (key) != (toggled.count (key) > 0); }
-
-    void rebuild()
-    {
-        std::vector<Row> rows;
-        const auto search = searchBox.getText().trim();
-        if      (tab == Tab::plugins) addPluginRows (rows, search);
-        else if (tab == Tab::beats)   addBeatRows (rows, search);
-        else if (tab == Tab::files)   addFileRows (rows, search);
-        list.setRows (std::move (rows));
-        repaint();
-    }
 
     //==========================================================================
     static juce::String deviceIdOf (const juce::PluginDescription& d)
@@ -563,7 +565,7 @@ private:
             if (const auto place = places[i]; place.isDirectory())
             {
                 const auto key = "place:" + juce::String (i);
-                addSection (key, place.getFileName(), place.getFullPathName(), Theme::trackPalette[(i * 5) % Theme::numTrackColours].colour.brighter (0.25f),
+                addSection (key, place.getFileName(), place.getFullPathName(), Theme::inkOf (Theme::trackPalette[(i * 5) % Theme::numTrackColours].colour),
                             [&] { return addFolder (rows, place, key, 0, search); });
             }
 

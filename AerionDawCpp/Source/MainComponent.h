@@ -13,12 +13,14 @@
 #include "Export/MixdownExportDialog.h"
 #include "UI/GraphicsEngine.h"
 #include "UI/UiScale.h"
+#include "UI/Themes.h"
 #include "Updates/Updater.h"
 #include "Views/ConvertToMidiDialog.h"
 #include "Views/AssistantPanel.h"
 #include "Views/CommandPalette.h"
 #include "Actions/ActionRegistry.h"
 #include "Workspace/WorkspaceHost.h"
+#include "Views/ThemeEditor.h"
 
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
@@ -249,6 +251,15 @@ private:
     static constexpr const char* kLightweightUiKey = "lightweightUi";
     int lightweightUiChoice = 0;
     void applyLightweightUi (int choice);
+    /** Puts a theme on the screen; `remember` keeps it for the next start. */
+    void applyTheme (const Theme::Palette&, bool remember = true);
+    void applyDensity (int choice);
+    void showThemeEditor();
+    static constexpr const char* kThemeKey = "theme";
+    static constexpr const char* kDensityKey = "density";
+    juce::String themeName { "Aerion Dark" };
+    int densityChoice = 1;
+    juce::Component::SafePointer<juce::DialogWindow> themeWindow;
 
     // View -> UI Size: 0 = Auto, else percent (see UI/UiScale.h). Main.cpp
     // applies the saved size at startup, before any window opens.

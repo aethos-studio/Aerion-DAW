@@ -47,6 +47,9 @@ public:
     /** Draws the frame for `cb`, which must lie on whole pixels. */
     void draw (juce::Graphics& g, juce::Rectangle<float> cb, juce::Colour colour, bool selected, bool muted)
     {
+        if (std::exchange (generation, Theme::generation()) != Theme::generation())
+            frames.clear();   // the outline is the theme's
+
         const auto body = cb.toNearestInt();
 
         // Lightweight UI: a square, opaque body and a plain outline. Solid
@@ -179,4 +182,5 @@ private:
     }
 
     std::map<std::tuple<juce::uint32, bool, bool, int, bool, int>, Frame> frames;
+    int generation = 0;
 };

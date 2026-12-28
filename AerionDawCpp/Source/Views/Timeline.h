@@ -90,7 +90,7 @@ public:
         // moving it redraws from the cache. paint() fills every pixel, hence opaque.
         setOpaque (true);
         auto* layer = new CachedLayer (*this);
-        layer->setUnderlay (Theme::backgroundMid());
+        layer->setUnderlay ([] { return Theme::backgroundMid(); });
         setCachedComponentImage (layer);
 
         projectData.getProjectTree().addListener (this);
@@ -1927,7 +1927,7 @@ public:
         g.fillRect (kHeaderWidth - 1, 0, 1, kHeaderBarH);
 
         drawHeaderButton(g, addTrackBtn,     "+ Audio", Theme::accent);
-        drawHeaderButton(g, addMidiTrackBtn, "+ MIDI",  Theme::masterColour);
+        drawHeaderButton(g, addMidiTrackBtn, "+ MIDI",  Theme::shade() == 1.0f ? Theme::masterColour : Theme::textMuted);
         drawHeaderButton(g, addFolderBtn,    "+ Folder", Theme::active);
         AERION_PROFILE_SECTION_END (chromeZone);
 
@@ -3056,7 +3056,7 @@ public:
                 if (frozen || freezing)
                 {
                     auto badge = juce::Rectangle<int> (kHeaderWidth - 88, y + laneH - 24, 76, 18);
-                    const auto badgeColour = freezing ? Theme::meterYellow : juce::Colours::skyblue;
+                    const auto badgeColour = freezing ? Theme::meterYellow : Theme::accent;
                     g.setColour (badgeColour.withAlpha (0.20f));
                     g.fillRoundedRectangle (badge.toFloat(), 4.0f);
                     g.setColour (badgeColour.withAlpha (0.95f));
@@ -3589,7 +3589,7 @@ public:
                     {
                         const bool freezing = audioEngine.isTrackFreezing (audio);
                         auto tag = juce::Rectangle<float> (cb.getRight() - 74.0f, cb.getY() + 5.0f, 66.0f, 17.0f);
-                        const auto tagColour = freezing ? Theme::meterYellow : juce::Colours::skyblue;
+                        const auto tagColour = freezing ? Theme::meterYellow : Theme::accent;
                         g.setColour (juce::Colours::black.withAlpha (0.34f));
                         g.fillRoundedRectangle (tag, 4.0f);
                         g.setColour (tagColour.withAlpha (0.95f));

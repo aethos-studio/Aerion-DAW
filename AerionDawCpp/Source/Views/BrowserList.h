@@ -29,7 +29,7 @@ namespace BrowserUI
     {
         // Violet, amber, coral, cyan, green, slate.
         static constexpr int index[] = { 3, 1, 4, 5, 2, 11 };
-        return Theme::trackPalette[index[(int) g]].colour.brighter (0.25f);
+        return Theme::inkOf (Theme::trackPalette[index[(int) g]].colour);
     }
 
     /** From what the plugin says about itself; from its name if it says nothing. */
@@ -196,6 +196,7 @@ namespace BrowserUI
 
         void setRows (std::vector<Row> newRows)
         {
+            setRowHeight (Theme::dense (kRowH));
             const auto key = selectedKey();
             rows = std::move (newRows);
             hover = -1;

@@ -502,10 +502,16 @@ bool AudioEngineManager::hasPluginFaulted (te::Plugin* plugin) const
     return external != nullptr && pluginFaults->hasFaulted (external);
 }
 
+juce::String AudioEngineManager::profileName (const juce::String& program)
+{
+    const auto profile = juce::File::createLegalFileName (juce::SystemStats::getEnvironmentVariable ("AERION_PROFILE", {})).trim();
+    return program + (profile.isNotEmpty() ? " " + profile : juce::String());
+}
+
 juce::PropertiesFile::Options AudioEngineManager::userSettingsOptions()
 {
     juce::PropertiesFile::Options options;
-    options.applicationName     = "Aerion DAW";
+    options.applicationName     = profileName ("Aerion DAW");
     options.filenameSuffix      = ".settings";
     options.osxLibrarySubFolder = "Application Support";
     options.folderName          = "AerionDAW";

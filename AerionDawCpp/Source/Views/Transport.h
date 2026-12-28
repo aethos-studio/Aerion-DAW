@@ -436,8 +436,8 @@ public:
     /** The rounded tray the six transport buttons sit in. */
     static void drawDock (juce::Graphics& g, juce::Rectangle<float> r)
     {
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0e131b), r.getX(), r.getY(),
-                                                 juce::Colour (0xff090c12), r.getX(), r.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (Theme::display.brighter (0.03f), r.getX(), r.getY(),
+                                                 Theme::display.darker (0.1f), r.getX(), r.getBottom(), false));
         g.fillRoundedRectangle (r, 10.0f);
         g.setColour (juce::Colours::white.withAlpha (0.035f));
         g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 8.0f, r.getRight() - 8.0f);
@@ -521,10 +521,10 @@ public:
     static void drawDisplayPanel (juce::Graphics& g, juce::Rectangle<int> b, bool hot = false)
     {
         const auto r = b.toFloat();
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff04060a), r.getX(), r.getY(),
-                                                 juce::Colour (0xff0a0e15), r.getX(), r.getBottom(), false));
+        g.setGradientFill (juce::ColourGradient (Theme::display.darker (0.6f * Theme::shade()), r.getX(), r.getY(),
+                                                 Theme::display, r.getX(), r.getBottom(), false));
         g.fillRoundedRectangle (r, 7.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.setColour (juce::Colours::black.withAlpha (0.35f * Theme::shade()));
         g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + 6.0f, r.getRight() - 6.0f);
         g.setColour (hot ? Theme::accent.withAlpha (0.55f) : Theme::border.withAlpha (0.6f));
         g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, 1.0f);

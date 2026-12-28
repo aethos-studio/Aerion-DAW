@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "Views/AboutDialog.h"
 #include "Views/KeyboardShortcutsDialog.h"
+#include "Views/ThemeEditor.h"
 #include "UserManual.h"
 
 // What each action of AerionActionCatalog does in the main window. Keys, menus,
@@ -217,6 +218,7 @@ void MainComponent::registerActions()
     }, always, [this] { return timeline.rulerShowsTimecode(); });
     actions.add ("view.saveWorkspace",  [this] { saveCurrentWorkspaceLayout(); });
     actions.add ("view.resetWorkspace", [this] { resetWorkspace(); });
+    actions.add ("view.editTheme",      [this] { showThemeEditor(); });
     actions.add ("view.transportTop",   [this]
     {
         movePanel (Panel::transport, {}, isTransportAtTop() ? Aerion::Workspace::Layout::Side::below : Aerion::Workspace::Layout::Side::above);

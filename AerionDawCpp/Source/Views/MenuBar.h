@@ -46,7 +46,7 @@ public:
     std::function<void(juce::String)> onApplyWorkspace;
     std::function<void(juce::String)> onDeleteWorkspace;
     /** Fills View > Panels: where each panel is. */
-    std::function<void(juce::PopupMenu&)> onFillPanelsMenu;
+    std::function<void(juce::PopupMenu&)> onFillPanelsMenu, onFillThemeMenu, onFillDensityMenu;
     std::function<void(int)>          onGraphicsEngineChanged;
     std::function<void(int)>          onLightweightUiChanged;
     std::function<void(int)>          onUiSizeChanged;   // 0 = Auto, else percent
@@ -664,6 +664,20 @@ private:
             juce::PopupMenu panels;
             onFillPanelsMenu (panels);
             m.addSubMenu ("Panels", panels);
+        }
+        if (onFillThemeMenu)
+        {
+            juce::PopupMenu themes;
+            onFillThemeMenu (themes);
+            themes.addSeparator();
+            addAction (themes, "view.editTheme", "Edit Theme...");
+            m.addSubMenu ("Theme", themes);
+        }
+        if (onFillDensityMenu)
+        {
+            juce::PopupMenu density;
+            onFillDensityMenu (density);
+            m.addSubMenu ("Density", density);
         }
 
         // Renderer for all windows; Auto is resolved per machine (UI/GraphicsEngine.h).

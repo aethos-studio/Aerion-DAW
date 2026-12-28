@@ -115,7 +115,7 @@ namespace TrackColourMenu
         fill->setFill (colour);
         if (chosen)
         {
-            fill->setStrokeFill (juce::Colours::white);
+            fill->setStrokeFill (Theme::textMain);
             fill->setStrokeType (juce::PathStrokeType (2.0f));
         }
         group->addAndMakeVisible (fill);   // the composite deletes its children

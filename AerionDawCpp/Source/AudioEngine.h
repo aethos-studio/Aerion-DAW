@@ -55,6 +55,11 @@ public:
 
     AerionKeymap& getKeymap()                   { return keymap; }
     juce::PropertiesFile* getUserSettings()     { return appProperties.getUserSettings(); }
+    /** The name of the folders with settings, the plugin list and recovery files.
+        With AERION_PROFILE set, others: for trying Aerion out without touching
+        the user's own. */
+    static juce::String profileName (const juce::String& program);
+
     /** Where the user settings file lives; for reading a setting before the engine exists. */
     static juce::PropertiesFile::Options userSettingsOptions();
 
@@ -821,7 +826,7 @@ private:
     static std::unique_ptr<tracktion::UIBehaviour> makeUIBehaviour (AudioEngineManager&);
     static std::unique_ptr<tracktion::EngineBehaviour> makeEngineBehaviour();
 
-    tracktion::Engine engine { ProjectInfo::projectName, makeUIBehaviour (*this), makeEngineBehaviour() };
+    tracktion::Engine engine { profileName (ProjectInfo::projectName), makeUIBehaviour (*this), makeEngineBehaviour() };
     tracktion::SelectionManager selectionManager { engine };
     juce::ListenerList<PluginWindowListener> pluginWindowListeners;
     PluginFaultMonitor* pluginFaults = nullptr; // owned by the engine's behaviour

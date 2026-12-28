@@ -9,7 +9,10 @@
 class MetalLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    MetalLookAndFeel()
+    MetalLookAndFeel()   { applyTheme(); }
+
+    /** Takes the colours from the theme in use. */
+    void applyTheme()
     {
         auto scheme = getDarkColourScheme();
         scheme.setUIColour (juce::LookAndFeel_V4::ColourScheme::windowBackground, Theme::bgBase);
@@ -32,7 +35,7 @@ public:
 
         // Not quite opaque, so the menu window is see-through and its rounded
         // corners show; drawPopupMenuBackground paints the real fill.
-        setColour (juce::PopupMenu::backgroundColourId, kMenuFill.withAlpha ((juce::uint8) 0xfe));
+        setColour (juce::PopupMenu::backgroundColourId, Theme::menuFill.withAlpha ((juce::uint8) 0xfe));
         setColour (juce::PopupMenu::textColourId, Theme::textMain);
         setColour (juce::PopupMenu::highlightedBackgroundColourId, Theme::active);
         setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
@@ -42,7 +45,6 @@ public:
     // Popup menus: a rounded panel, rounded highlights, a drawn check mark,
     // small-caps section headers and a chevron for submenus.
 
-    static inline const juce::Colour kMenuFill { 0xff131820 };
     static constexpr float kMenuRadius = 7.0f;
 
     juce::Font getPopupMenuFont() override       { return Theme::uiSize (10.5f); }
@@ -51,7 +53,7 @@ public:
     void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
     {
         const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height);
-        g.setColour (kMenuFill);
+        g.setColour (Theme::menuFill);
         g.fillRoundedRectangle (r, kMenuRadius);
 
         // A faint sheen along the top edge.
@@ -158,7 +160,7 @@ public:
 
         const auto font = getPopupMenuFont();
         idealHeight = standardMenuItemHeight > 0 ? standardMenuItemHeight
-                                                 : juce::roundToInt (font.getHeight() * 1.9f);
+                                                 : Theme::dense (juce::roundToInt (font.getHeight() * 1.9f));
         idealWidth = juce::GlyphArrangement::getStringWidthInt (font, text) + 12 + 22 + 12 + 24;
     }
 
@@ -181,7 +183,7 @@ public:
             if (over || down)
             {
                 g.setColour (closing ? Theme::recordRed.withMultipliedBrightness (down ? 0.8f : 1.0f)
-                                     : juce::Colours::white.withAlpha (down ? 0.14f : 0.09f));
+                                     : Theme::textMain.withAlpha (down ? 0.14f : 0.09f));
                 g.fillRect (getLocalBounds());
             }
 

@@ -115,13 +115,13 @@ namespace Aerion::Workspace
             void paintArrow (juce::Graphics& g)
             {
                 const auto b = getLocalBounds().toFloat();
-                g.setColour (juce::Colour (0xff1a1f2b));
+                g.setColour (Theme::surface);
                 g.fillRoundedRectangle (b, 3.0f);
                 const float cx = b.getCentreX(), cy = b.getCentreY();
                 const float w = info.growsForwards == info.collapsed ? 2.5f : -2.5f;   // where the panel's edge would go
                 juce::Path arrow;
                 arrow.addTriangle (cx - w, cy - 4.0f, cx + w, cy, cx - w, cy + 4.0f);
-                g.setColour (isMouseOverOrDragging() ? juce::Colour (0xff63b3ed) : juce::Colour (0xff4a5568));
+                g.setColour (isMouseOverOrDragging() ? Theme::accent : Theme::textMuted.withAlpha (0.6f));
                 g.fillPath (arrow);
             }
 

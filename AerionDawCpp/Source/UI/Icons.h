@@ -120,7 +120,7 @@ namespace Icons
         if (d == nullptr)
             return nullptr;
 
-        for (auto c : { Theme::textMuted, juce::Colours::white, juce::Colours::black })
+        for (auto c : { juce::Colour (0xff8a99a8), juce::Colours::white, juce::Colours::black })
             d->replaceColour (c, detail::initialInk);
 
         d->getProperties().set (detail::inkProperty, (juce::int64) detail::initialInk.getARGB());

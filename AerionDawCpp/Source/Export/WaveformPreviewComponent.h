@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "../UI/ThemeTokens.h"
 
 class WaveformPreviewComponent : public juce::Component
 {
@@ -54,14 +55,14 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff0b0f18));
+        g.fillAll (Theme::bgBase);
 
         auto b = getLocalBounds().toFloat().reduced (10.0f, 10.0f);
-        g.setColour (juce::Colour (0xff1a2233));
+        g.setColour (Theme::surface);
         g.fillRoundedRectangle (b, 8.0f);
 
         b = b.reduced (10.0f, 10.0f);
-        g.setColour (juce::Colour (0xff63b3ed).withAlpha (0.9f));
+        g.setColour (Theme::accent.withAlpha (0.9f));
 
         if (thumb != nullptr && thumb->getTotalLength() > 0.0)
         {
@@ -76,7 +77,7 @@ public:
                               juce::Justification::centred, 1);
         }
 
-        g.setColour (juce::Colour (0xff1a2233).brighter (0.2f));
+        g.setColour (Theme::surface.brighter (0.2f));
         g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (10.0f, 10.0f), 8.0f, 1.0f);
     }
 
@@ -95,7 +96,7 @@ private:
             return;
 
         const double sampleRate = 44100.0; // Approximate, used for visualization
-        g.setColour (juce::Colour (0xffff3333).withAlpha (0.6f));
+        g.setColour (Theme::meterRed.withAlpha (0.6f));
 
         for (const auto& clip : clipRegions)
         {

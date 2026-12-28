@@ -182,7 +182,7 @@ public:
                 drawPill (g, freezeBounds,
                           isFreezing ? "..." : (isFrozen ? "UNFRZ" : "FREEZE"),
                           isFrozen || isFreezing,
-                          isFreezing ? Theme::meterYellow : juce::Colours::skyblue);
+                          isFreezing ? Theme::meterYellow : Theme::accent);
             }
         }
 

@@ -8,6 +8,7 @@
 #include "BenchBaseline.h"
 #include "AssistantCheck.h"
 #include "BrowserCheck.h"
+#include "ThemeCheck.h"
 #include "MessagePump.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
@@ -936,6 +937,15 @@ int main (int argc, char* argv[])
     const int numTracks    = intArg (args, "--tracks", 32);
     const int clipsPerTrack = intArg (args, "--clips",  20);
     const int frames       = intArg (args, "--frames", 200);
+    juce::String themeArg;
+    for (auto& a : args)
+        if (a.startsWith ("--theme=")) themeArg = a.fromFirstOccurrenceOf ("=", false, false).unquoted();
+    if (const auto name = themeArg; name.isNotEmpty())
+        if (const auto theme = Theme::findTheme (name))
+        {
+            Theme::setColours (*theme);
+            std::cout << "theme: " << name << std::endl;
+        }
     const int width        = intArg (args, "--width",  1920);
     const int height       = intArg (args, "--height", 1080);
     const int numNotes     = intArg (args, "--notes",  2000);
@@ -1161,6 +1171,7 @@ int main (int argc, char* argv[])
         std::cout << "[verify the assistant]" << std::endl;
         startupFailures += runAssistantChecks (audioEngine, nullptr);
         startupFailures += runBrowserChecks (audioEngine, nullptr);
+        startupFailures += runThemeChecks();
 
         // Manage Plugins redraws from its track all the time: deleting the track
         // under it crashed the withdrawn v0.6.0.
@@ -1616,6 +1627,10 @@ int main (int argc, char* argv[])
 
                 runAssistantChecks (audioEngine, shot);
                 runBrowserChecks (audioEngine, shot);
+                {
+                    ThemeEditorPanel editor (Theme::builtInThemes()[0], {});
+                    shot (editor, "theme_editor");
+                }
 
                 Browser browser (audioEngine);
                 browser.setBounds (0, 0, 270, 420);

@@ -32,7 +32,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (juce::Colour (0xff0c0f14));
+        g.fillAll (Theme::bgPanel);
 
         auto b = getLocalBounds().toFloat().reduced (24.0f);
 
@@ -52,7 +52,7 @@ public:
             : juce::FontOptions().withHeight (22.0f).withStyle ("Bold"));
         titleFont.setExtraKerningFactor (0.10f);
         g.setFont (titleFont);
-        g.setColour (juce::Colour (0xffebf8ff));
+        g.setColour (Theme::textMain);
         {
             auto titleRow = b.removeFromTop (28.0f);
             g.drawText ("AERION DAW", titleRow.toNearestInt(),
@@ -64,7 +64,7 @@ public:
             : juce::FontOptions().withHeight (12.0f));
         versionFont.setExtraKerningFactor (0.18f);
         g.setFont (versionFont);
-        g.setColour (juce::Colour (0xff63b3ed));
+        g.setColour (Theme::accent);
         {
             auto versionRow = b.removeFromTop (18.0f);
             g.drawText (("v" + Updates::buildVersionText()).toUpperCase()
@@ -80,7 +80,7 @@ public:
             : juce::FontOptions().withHeight (12.5f));
         bodyFont.setExtraKerningFactor (0.06f);
         g.setFont (bodyFont);
-        g.setColour (juce::Colour (0xffaecbe0));
+        g.setColour (Theme::textMain.withAlpha (0.8f));
         {
             auto creditRow = b.removeFromTop (124.0f);
             g.drawMultiLineText (
@@ -113,7 +113,7 @@ public:
                 : juce::FontOptions().withHeight (10.0f));
             footerFont.setExtraKerningFactor (0.18f);
             g.setFont (footerFont);
-            g.setColour (juce::Colour (0xff9ecfeb).withAlpha (0.65f));
+            g.setColour (Theme::textMuted);
             g.drawText (juce::String::fromUTF8 (
                             u8"ASIO\u2122 - \u00A9 Steinberg Media Technologies GmbH"),
                         (int) footer.getX(),
@@ -133,7 +133,7 @@ public:
         juce::DialogWindow::LaunchOptions opts;
         opts.content.setOwned (dialog);
         opts.dialogTitle = "About Aerion DAW";
-        opts.dialogBackgroundColour = juce::Colour (0xff0c0f14);
+        opts.dialogBackgroundColour = Theme::bgPanel;
         opts.escapeKeyTriggersCloseButton = true;
         opts.useNativeTitleBar = Theme::nativeTitleBars;
         opts.resizable = false;
