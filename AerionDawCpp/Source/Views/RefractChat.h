@@ -10,7 +10,7 @@ namespace RefractChat
 {
     inline const juce::Colour violet { 0xff9f7aea }, pink { 0xffed64a6 };
 
-    /** The colours of light through a prism, from left to right. */
+    /** Refract's colours, from left to right. */
     inline juce::ColourGradient spectrum (juce::Rectangle<float> r, float alpha = 1.0f)
     {
         juce::ColourGradient g (Theme::accent.withAlpha (alpha), r.getX(), r.getY(), pink.withAlpha (alpha), r.getRight(), r.getBottom(), false);
@@ -18,28 +18,34 @@ namespace RefractChat
         return g;
     }
 
-    /** Refract's sign: a ray of light going through a prism. */
+    /** Refract's sign: the bars of a sound, cut at a slant, the lower part moved
+        aside, as things look that stand half in water. */
     inline void drawMark (juce::Graphics& g, juce::Rectangle<float> area)
     {
-        const auto r = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), area.getHeight()), juce::jmin (area.getWidth(), area.getHeight()));
+        const float size = juce::jmin (area.getWidth(), area.getHeight());
+        const auto r = area.withSizeKeepingCentre (size, size);
         auto at = [&r] (float x, float y) { return r.getRelativePoint (x, y); };
-        const float line = juce::jmax (1.2f, r.getWidth() * 0.06f);
 
-        g.setColour (Theme::textMain.withAlpha (0.8f));
-        g.drawLine ({ at (0.0f, 0.68f), at (0.34f, 0.52f) }, line * 0.8f);
-        const juce::Colour rays[] = { Theme::accent, violet, pink };
-        for (int i = 0; i < 3; ++i)
+        const float heights[] = { 0.42f, 0.78f, 1.0f, 0.62f, 0.34f };
+        juce::Path bars;
+        for (int i = 0; i < 5; ++i)
         {
-            g.setColour (rays[i]);
-            g.drawLine ({ at (0.64f, 0.48f + 0.05f * (float) i), at (1.0f, 0.46f + 0.15f * (float) i) }, line);
+            const auto bar = juce::Rectangle<float> (size * 0.12f, size * heights[i]).withCentre (at (0.12f + 0.175f * (float) i, 0.5f));
+            bars.addRoundedRectangle (bar, bar.getWidth() * 0.5f);
         }
 
-        juce::Path prism;
-        prism.addTriangle (at (0.5f, 0.1f), at (0.86f, 0.84f), at (0.14f, 0.84f));
-        g.setGradientFill (spectrum (r, 0.16f));
-        g.fillPath (prism);
-        g.setGradientFill (spectrum (r));
-        g.strokePath (prism, juce::PathStrokeType (line, juce::PathStrokeType::curved));
+        const float gap = 0.035f, shift = 0.09f;   // the cut falls from left to right
+        for (bool lower : { false, true })
+        {
+            const float edge = lower ? gap : -gap, far = lower ? 1.2f : -0.2f;
+            juce::Path half;
+            half.addQuadrilateral (at (-0.2f, 0.36f + edge).x, at (-0.2f, 0.36f + edge).y, at (1.2f, 0.64f + edge).x, at (1.2f, 0.64f + edge).y,
+                                   at (1.2f, far).x, at (1.2f, far).y, at (-0.2f, far).x, at (-0.2f, far).y);
+            const juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (half);
+            g.setGradientFill (spectrum (r, lower ? 0.6f : 1.0f));
+            g.fillPath (bars, juce::AffineTransform::translation (lower ? size * shift : 0.0f, 0.0f));
+        }
     }
 
     //==============================================================================
