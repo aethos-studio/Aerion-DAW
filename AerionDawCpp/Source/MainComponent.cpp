@@ -39,6 +39,7 @@ MainComponent::MainComponent()
             case Panel::mixer:     return &mixer;
             case Panel::inserts:   return &insertBar;
             case Panel::pianoRoll:
+                if (embeddedPitch != nullptr) return embeddedPitch.get();
                 if (embeddedPianoRoll != nullptr) return embeddedPianoRoll.get();
                 return &pianoRollEmpty;
         }
@@ -718,6 +719,7 @@ MainComponent::MainComponent()
         return known;
     };
 
+    setUpPitchEditing();
     timeline.onOpenMidiClipInWindow = [this] (tracktion::MidiClip& clip) { openPianoRollWindow (clip); };
     // MIDI clip double-click callback for embedded editor
     timeline.onMidiClipDoubleClicked = [this] (tracktion::MidiClip& clip)
@@ -862,6 +864,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* orig
         if (keyCameFromPianoRoll && embeddedPianoRoll->keyPressed (key))
             return true;
     }
+
+    if (embeddedPitch != nullptr && embeddedPitch->isVisible() && embeddedPitch->hasKeyboardFocus (true) && embeddedPitch->keyPressed (key))
+        return true;
 
     return actions.performKey (audioEngine.getKeymap(), key, Aerion::ActionRegistry::Scope::main);
 }
@@ -1574,13 +1579,13 @@ tracktion::MidiClip* MainComponent::findMidiClipFor (tracktion::Track* track)
 
 void MainComponent::showPianoRollTab (bool toggleIfShown)
 {
-    if (embeddedPianoRoll != nullptr)
+    if (embeddedPianoRoll != nullptr || embeddedPitch != nullptr)
     {
         if (toggleIfShown) workspace.layout.clickTab (Panel::pianoRoll);
         else               workspace.layout.reveal (Panel::pianoRoll);
         resized();
         if (isPanelShown (Panel::pianoRoll))
-            embeddedPianoRoll->grabKeyboardFocus();
+            workspace.getComponent (Panel::pianoRoll)->grabKeyboardFocus();
         return;
     }
 
@@ -1792,11 +1797,11 @@ void MainComponent::syncInspectorToTrack (tracktion::Track* track)
 
     // The Piano Roll tab showing no clip: open the newly selected track's clip.
     pianoRollEmpty.update (track);
-    if (embeddedPianoRoll == nullptr && isPanelShown (Panel::pianoRoll)
+    if (embeddedPianoRoll == nullptr && embeddedPitch == nullptr && isPanelShown (Panel::pianoRoll)
          && findMidiClipFor (track) != nullptr)
         juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
         {
-            if (safe != nullptr && safe->embeddedPianoRoll == nullptr)
+            if (safe != nullptr && safe->embeddedPianoRoll == nullptr && safe->embeddedPitch == nullptr)
                 safe->showPianoRollTab (false);
         });
 
@@ -2354,6 +2359,12 @@ void MainComponent::showAudioSettings()
 void MainComponent::exportMixdown()
 {
     juce::Logger::writeToLog ("ExportMixdown: clicked");
+    if (clipPitch.isUpdating())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Export Mixdown",
+            "Aerion is still making the sound of your last pitch edits. Try again in a moment, so that the export has them.");
+        return;
+    }
     std::optional<tracktion::TimeRange> sel;
     if (timeline.selectedClip != nullptr)
     {
@@ -2418,7 +2429,7 @@ void MainComponent::applyTheme (const Theme::Palette& theme, bool remember)
     std::vector<juce::Component*> roots;
     for (int i = 0; i < desktop.getNumComponents(); ++i)
         roots.push_back (desktop.getComponent (i));
-    for (juce::Component* c : std::initializer_list<juce::Component*> { this, &mixer, embeddedPianoRoll.get(), &insertBar, &assistantPanel })
+    for (juce::Component* c : std::initializer_list<juce::Component*> { this, &mixer, embeddedPianoRoll.get(), embeddedPitch.get(), &insertBar, &assistantPanel })
         if (c != nullptr && c->getTopLevelComponent() == c && ! c->isOnDesktop())
             roots.push_back (c);
     for (auto* c : roots)
@@ -2539,6 +2550,8 @@ void MainComponent::onDisplayFrame (double nowSec)
 
         if (embeddedPianoRoll != nullptr && embeddedPianoRoll->isVisible())
             embeddedPianoRoll->updatePlayhead (pos, playing);
+        if (embeddedPitch != nullptr && embeddedPitch->isVisible())
+            embeddedPitch->updatePlayhead (pos, playing);
     }
 
     if (nowSec - lastMeterFrameSec < meterIntervalSec * 0.9)
@@ -2843,7 +2856,7 @@ void MainComponent::usePanelPlaces (Panel moved, const Aerion::Workspace::Layout
     // It is no longer the named workspace it began as.
     activeLayoutName.clear();
     if (auto* s = audioEngine.getUserSettings()) s->setValue ("activeWorkspaceLayout", activeLayoutName);
-    if (moved == Panel::pianoRoll && embeddedPianoRoll == nullptr) pianoRollEmpty.update (inspector.selectedTrack);
+    if (moved == Panel::pianoRoll && embeddedPianoRoll == nullptr && embeddedPitch == nullptr) pianoRollEmpty.update (inspector.selectedTrack);
     resized();
     syncMenuBarState();
     rememberWorkspace();
@@ -2865,7 +2878,7 @@ bool MainComponent::isTransportAtTop() const
 bool MainComponent::canPanelFloat (Panel p) const
 {
     // A Piano Roll window shows one clip: there must be one.
-    return p != Panel::timeline && ! Aerion::Workspace::isBar (p) && (p != Panel::pianoRoll || embeddedPianoRoll != nullptr);
+    return p != Panel::timeline && ! Aerion::Workspace::isBar (p) && (p != Panel::pianoRoll || embeddedPianoRoll != nullptr || embeddedPitch != nullptr);
 }
 
 bool MainComponent::isPanelInWindow (Panel p) const
@@ -2890,6 +2903,14 @@ void MainComponent::setPanelInWindow (Panel p, bool inWindow, std::optional<juce
     {
         if (inWindow) showPluginOverview(); else dockInsertBar (true);
         window = pluginOverviewWindow.get();
+    }
+    else if (p == Panel::pianoRoll && embeddedPitch != nullptr)
+    {
+        auto& clip = embeddedPitch->getClip();
+        openPitchWindow (clip);
+        closeEmbeddedPianoRoll();
+        workspace.layout.setActive (Panel::mixer);
+        window = pitchWindows.empty() ? nullptr : pitchWindows.back().window.get();
     }
     else if (p == Panel::pianoRoll)
     {
@@ -3355,6 +3376,7 @@ void MainComponent::refreshFromEngine()
 
     updateTitleBar();
     projectData.syncWithEngine (audioEngine.getEdit());
+    updateClipPitch();
     const auto syncElapsedMs = juce::Time::getMillisecondCounterHiRes() - syncStartMs;
     if (syncElapsedMs > 8.0)
         juce::Logger::writeToLog ("Performance: editStateChanged sync/UI took "
@@ -3466,6 +3488,12 @@ void MainComponent::closeEmbeddedPianoRoll()
         embeddedPianoRoll.reset();
     }
 
+    if (embeddedPitch != nullptr)
+    {
+        removeChildComponent (embeddedPitch.get());
+        embeddedPitch.reset();
+    }
+
     embeddedClip = nullptr;
     embeddedClipWatch.reset();   // last: it keeps the clip and its track alive
 }
@@ -3523,6 +3551,129 @@ void MainComponent::closeAllPianoRolls()
 {
     closeEmbeddedPianoRoll();
     pianoRollWindows.clear();
+    pitchWindows.clear();
+}
+
+//== Pitch Editor ==============================================================
+void MainComponent::setUpPitchEditing()
+{
+    clipPitch.getEdit = [this] { return &audioEngine.getEdit(); };
+    clipPitch.onSourceChanged = [this] (tracktion::WaveAudioClip& clip)
+    {
+        audioEngine.forgetThumbnail (clip);
+        timeline.repaint();
+    };
+    clipPitch.onProgress = [this] { updateJobChip(); };
+    clipPitch.onProblem = [] (const juce::String& problem)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Pitch Editor",
+            "The sound of the pitch edits could not be made. " + problem + "\n\nThe clip plays as it did before.");
+    };
+    audioEngine.soundIsUpdating = [this] { return clipPitch.isUpdating(); };
+    timeline.onPitchCommand = [this] (tracktion::WaveAudioClip& clip, const juce::String& id)
+    {
+        if (id != "clip.pitchEdits")
+        {
+            openPitchEditor (clip, id == "clip.correctPitch");
+            return;
+        }
+        auto& um = audioEngine.getUndoManager();
+        um.beginNewTransaction ("Pitch Edits On / Off");
+        Aerion::AI::ClipPitch::setOn (clip, ! Aerion::AI::ClipPitch::isOn (clip), &um);
+        updateClipPitch();
+    };
+}
+
+/** After anything that can change what a clip should play: edits, undo, a load. */
+void MainComponent::updateClipPitch()
+{
+    analysisCache.setProjectFolder (currentProjectFile.existsAsFile() ? currentProjectFile.getParentDirectory() : juce::File());
+    clipPitch.update();
+}
+
+void MainComponent::openPitchEditor (tracktion::WaveAudioClip& clip, bool correct)
+{
+    if (const auto why = Aerion::AI::ClipPitch::problemWith (clip); why.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Pitch Editor", why);
+        return;
+    }
+    updateClipPitch();
+
+    PitchEditor* editor = nullptr;
+    for (auto& w : pitchWindows)
+        if (&w.window->getEditor().getClip() == &clip)
+        {
+            w.window->bringForward();
+            editor = &w.window->getEditor();
+        }
+
+    if (editor == nullptr)
+    {
+        if (embeddedPitch == nullptr || &embeddedPitch->getClip() != &clip)
+        {
+            closeEmbeddedPianoRoll();
+            embeddedClipWatch = std::make_unique<PianoRollClipWatch> (clip, [this]
+            {
+                closeEmbeddedPianoRoll();
+                workspace.layout.setActive (Panel::mixer);
+                resized();
+            });
+            embeddedPitch = std::make_unique<PitchEditor> (clip, audioEngine, clipPitch);
+            addAndMakeVisible (*embeddedPitch);
+            embeddedPitch->onDetachRequested = [this]
+            {
+                // Later: this runs inside the editor's own button click.
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)]
+                {
+                    if (safe != nullptr && safe->embeddedPitch != nullptr)
+                        safe->setPanelInWindow (Panel::pianoRoll, true);
+                });
+            };
+        }
+        workspace.layout.reveal (Panel::pianoRoll);
+        resized();
+        editor = embeddedPitch.get();
+    }
+    editor->grabKeyboardFocus();
+    if (correct)
+        editor->showCorrectPitch();
+}
+
+PitchEditor* MainComponent::openPitchWindow (tracktion::WaveAudioClip& clip)
+{
+    PitchWindow w;
+    w.window = std::make_unique<PitchEditorWindow> (clip, audioEngine, clipPitch);
+    auto* window = w.window.get();
+    window->onClose = [this, window] { closePitchWindow (window, false); };
+    window->onUnhandledKey = [this] (const juce::KeyPress& key) { return keyPressedInPanelWindow (key); };
+    window->getEditor().onDetachRequested = [this, safeWindow = juce::Component::SafePointer<PitchEditorWindow> (window)]
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this), safeWindow]
+        {
+            if (safe != nullptr && safeWindow != nullptr) safe->closePitchWindow (safeWindow.getComponent(), true);
+        });
+    };
+    window->getEditor().resized();   // its Dock button
+    w.watch = std::make_unique<PianoRollClipWatch> (clip, [this, window] { closePitchWindow (window, false); });
+    pitchWindows.push_back (std::move (w));
+    return &window->getEditor();
+}
+
+void MainComponent::closePitchWindow (PitchEditorWindow* window, bool dock)
+{
+    const auto it = std::find_if (pitchWindows.begin(), pitchWindows.end(), [window] (auto& w) { return w.window.get() == window; });
+    if (it == pitchWindows.end())
+        return;
+    auto& clip = window->getEditor().getClip();
+    tracktion::Clip::Ptr keepAlive (&clip);
+    {
+        auto closing = std::move (*it);   // the watch goes last: it holds the clip's track
+        pitchWindows.erase (it);
+        closing.window.reset();
+    }
+    if (dock)
+        openPitchEditor (clip);
 }
 
 void MainComponent::trackColoursChanged()

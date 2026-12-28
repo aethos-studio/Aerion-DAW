@@ -85,6 +85,8 @@ public:
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
     // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
+    /** One of TargetCommands::isPitchCommand, on a clip. */
+    std::function<void (tracktion::WaveAudioClip&, const juce::String& id)> onPitchCommand;
     // False when Local AI was not chosen in the installer: its items leave the
     // Analyse menu (tempo, key and chords are Aerion's own DSP and stay).
     bool localAIInstalled = true;
@@ -3179,6 +3181,7 @@ public:
                                 samplesNow = audioEngine.getThumbnailForClip (*wave, *this).getNumSamplesFinished();
 
                             auto& entry = waveformCache[wave->itemID.getRawID()];
+                            const auto source = recThumb != nullptr ? 0 : wave->state[tracktion::IDs::source].toString().hashCode64();
                             const bool softwareCtx = isSoftwareContext (g);
                             const float scale = physicalScaleOf (g);
                             // Capped so a heavily boosted clip still shows its shape.
@@ -3201,6 +3204,7 @@ public:
                                 || ! juce::approximatelyEqual (entry.gain, waveGain)
                                 || entry.reversed != reversed
                                 || entry.warpHash != warpHash
+                                || entry.source != source
                                 || entry.samplesLoaded != samplesNow)
                             {
                                 entry.gain          = waveGain;
@@ -3216,6 +3220,7 @@ public:
                                 entry.height        = h;
                                 entry.software      = softwareCtx;
                                 entry.scale         = scale;
+                                entry.source        = source;
                                 entry.samplesLoaded = samplesNow;
                             }
 
@@ -5061,6 +5066,9 @@ public:
         command ("clip.warp",        "Warp Audio");
         command ("clip.resetWarp",   "Reset Warp Markers");
         m.addSubMenu (juce::String ("Pitch (") + (pitchSt > 0.0f ? "+" : "") + juce::String (pitchSt, 1) + " st)", pitchMenu, editable);
+        command ("clip.editPitch",    "Edit Pitch...");
+        command ("clip.correctPitch", "Correct Pitch...");
+        command ("clip.pitchEdits",   "Pitch Edits");
         m.addSubMenu ("Speed (" + (followTempo ? juce::String ("Follow Tempo") : juce::String (speedRatio, 2) + "x") + ")", speedMenu, speedEditable);
 
         juce::PopupMenu analyseMenu;
@@ -5150,6 +5158,7 @@ public:
         if      (id == "clip.setGain")    askForClipGain (clipId);
         else if (id == "clip.setPitch")   askForClipPitch (clipId);
         else if (id == "clip.setSpeed")   askForClipSpeed (clipId);
+        else if (TargetCommands::isPitchCommand (id))   { if (onPitchCommand) onPitchCommand (*wave, id); }
         else                              TargetCommands::run (id, *wave, audioEngine);
 
         requestTimelineRefresh (false);
@@ -6346,6 +6355,8 @@ public:
                     {
                         if (Aerion::Behaviour::is ("double.audio", "gain"))
                             ClipGainEnvelope::setShown (*plain, true);
+                        else if (Aerion::Behaviour::is ("double.audio", "pitch"))
+                            runClipCommand ("clip.editPitch", plain->itemID);
                         else if (Aerion::Behaviour::is ("double.audio", "split"))
                             if (auto* ct = plain->getClipTrack())
                             {
@@ -6730,6 +6741,7 @@ private:
     static constexpr int kWaveTileW = 256;
 
     struct WaveformCacheEntry {
+        juce::int64 source = 0;   // pitch edits give a clip another file of the same length
         std::map<int, juce::Image> tiles;      // tile index -> image
         juce::Colour  colour;                  // the track's, baked into the tiles
         double        pxPerSec      = 0.0;

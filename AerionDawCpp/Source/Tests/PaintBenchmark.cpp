@@ -10,6 +10,7 @@
 #include "BrowserCheck.h"
 #include "ThemeCheck.h"
 #include "CustomiseCheck.h"
+#include "PitchCheck.h"
 #include "MessagePump.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
@@ -1174,6 +1175,7 @@ int main (int argc, char* argv[])
         startupFailures += runBrowserChecks (audioEngine, nullptr);
         startupFailures += runThemeChecks();
         startupFailures += runCustomiseChecks();
+        startupFailures += runPitchChecks (audioEngine, nullptr);
 
         // Manage Plugins redraws from its track all the time: deleting the track
         // under it crashed the withdrawn v0.6.0.
@@ -1666,6 +1668,7 @@ int main (int argc, char* argv[])
 
                 runAssistantChecks (audioEngine, shot);
                 runBrowserChecks (audioEngine, shot);
+                runPitchChecks (audioEngine, shot);
 
                 // Panels as a user might arrange them.
                 {

@@ -7,6 +7,7 @@
 #include "ViewShared.h"
 #include "../Actions/ActionRegistry.h"
 #include "../Audio/ClipGainEnvelope.h"
+#include "../AI/ClipPitch.h"
 
 namespace TargetCommands
 {
@@ -22,7 +23,8 @@ namespace TargetCommands
     inline const juce::StringArray& clipIds()
     {
         static const juce::StringArray ids { "clip.normalise", "clip.reverse", "clip.mute", "clip.gainEnvelope", "clip.clearGainEnvelope",
-                                             "clip.followTempo", "clip.warp", "clip.resetWarp", "clip.setGain", "clip.setPitch", "clip.setSpeed" };
+                                             "clip.followTempo", "clip.warp", "clip.resetWarp", "clip.setGain", "clip.setPitch", "clip.setSpeed",
+                                             "clip.editPitch", "clip.correctPitch", "clip.pitchEdits" };
         return ids;
     }
 
@@ -31,6 +33,7 @@ namespace TargetCommands
         if (id == "clip.clearGainEnvelope")   return ClipGainEnvelope::hasPoints (clip);
         if (id == "clip.resetWarp")           return clip.getWarpTime() && clip.getWarpTimeManager().getMarkers().size() > 2;
         if (id == "clip.setSpeed")            return ! clip.getAutoTempo();
+        if (id == "clip.pitchEdits")          return Aerion::AI::ClipPitch::hasEdits (clip);
         return true;
     }
 
@@ -41,8 +44,12 @@ namespace TargetCommands
         if (id == "clip.gainEnvelope")   return ClipGainEnvelope::isShown (clip);
         if (id == "clip.followTempo")    return clip.getAutoTempo();
         if (id == "clip.warp")           return clip.getWarpTime();
+        if (id == "clip.pitchEdits")     return Aerion::AI::ClipPitch::hasEdits (clip) && Aerion::AI::ClipPitch::isOn (clip);
         return false;
     }
+
+    /** Edit Pitch, Correct Pitch and the switch for the edits: MainComponent runs these. */
+    inline bool isPitchCommand (const juce::String& id)   { return id == "clip.editPitch" || id == "clip.correctPitch" || id == "clip.pitchEdits"; }
 
     /** The commands that need no dialog; Timeline::runClipCommand has the rest. */
     inline void run (const juce::String& id, tracktion::WaveAudioClip& clip, AudioEngineManager& engine)

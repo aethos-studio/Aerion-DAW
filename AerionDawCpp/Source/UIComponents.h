@@ -20,6 +20,7 @@
 #include "Views/Inspector.h"
 #include "Views/Browser.h"
 #include "Views/PianoRoll.h"
+#include "Views/PitchEditor.h"
 #include "Views/Timeline.h"
 #include "Views/Mixer.h"
 #include "Views/Transport.h"

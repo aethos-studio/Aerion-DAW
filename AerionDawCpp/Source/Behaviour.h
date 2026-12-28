@@ -39,7 +39,7 @@ namespace Aerion::Behaviour
             { "double.midi",   "Clicks", "A double-click on a MIDI clip", "panel",
               { { "panel", "Opens the Piano Roll panel" }, { "window", "Opens a Piano Roll window" } } },
             { "double.audio",  "Clicks", "A double-click on an audio clip", "none",
-              { { "none", "Only selects it" }, { "gain", "Shows its gain envelope" }, { "split", "Splits it there" } } },
+              { { "none", "Only selects it" }, { "gain", "Shows its gain envelope" }, { "split", "Splits it there" }, { "pitch", "Opens the Pitch Editor" } } },
             { "stop",          "Playback", "Stop", "stay",
               { { "stay", "Leaves the playhead where it is" }, { "return", "Goes back to where playback began" } } },
             { "follow",        "Playback", "Follow Playback", "page",

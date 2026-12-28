@@ -2028,7 +2028,7 @@ class PianoRollClipWatch : private juce::ValueTree::Listener,
 {
 public:
     /** `onGone` may delete this object. */
-    PianoRollClipWatch (tracktion::MidiClip& c, std::function<void()> gone)
+    PianoRollClipWatch (tracktion::Clip& c, std::function<void()> gone)
         : clip (&c), track (c.getTrack()), editState (c.edit.state), state (c.state), onGone (std::move (gone))
     {
         state.addListener (this);

@@ -383,6 +383,8 @@ target_sources(AerionDaw PRIVATE
     Source/AI/StemSeparator.cpp
     Source/AI/ClipStems.h
     Source/AI/ClipStems.cpp
+    Source/AI/PitchTracker.cpp
+    Source/AI/ClipPitch.cpp
     Source/Views/ModelManagerWindow.h
     Source/Assistant/AssistantTools.h
     Source/Assistant/AssistantTools.cpp
@@ -667,6 +669,8 @@ if (AERION_BUILD_TESTS)
         Source/AI/StemSeparator.cpp
         Source/AI/ClipStems.h
         Source/AI/ClipStems.cpp
+        Source/AI/PitchTracker.cpp
+        Source/AI/ClipPitch.cpp
         Source/Updates/Downloader.h
         Source/Updates/Downloader.cpp
         Source/Tests/LocalAITests.cpp
@@ -682,6 +686,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/StemSeparationTests.cpp
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/ScaleTests.cpp
+        Source/Tests/PitchTests.cpp
         Source/Tests/MetronomeBusTests.cpp
         Source/Tests/ProcessExitTests.cpp
         Source/Tests/ActionTests.cpp
@@ -774,6 +779,8 @@ target_link_libraries(AerionTests PRIVATE
         Source/AI/ClipToMidi.cpp
         Source/AI/StemSeparator.cpp
         Source/AI/ClipStems.cpp
+        Source/AI/PitchTracker.cpp
+        Source/AI/ClipPitch.cpp
         Source/PluginFaultGuard.cpp
         Source/GoogleDriveClient.cpp
         Source/AerionTooltipWindow.cpp

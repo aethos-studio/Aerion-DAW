@@ -273,6 +273,10 @@ public:
     static void stripClipsFromXml (juce::XmlElement& e);
 
     // Waveform Rendering
+    /** A clip's new sound is still being made, so what plays now is out of date. */
+    std::function<bool()> soundIsUpdating;
+    /** The clip plays another file now. */
+    void forgetThumbnail (const tracktion::Clip&);
     tracktion::SmartThumbnail& getThumbnailForClip (tracktion::WaveAudioClip& clip, juce::Component& componentToRepaint);
 
     // Clip processing (non-destructive: clip gain and Tracktion's reverse render)

@@ -784,6 +784,24 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Warp Audio</strong> (<span class="ui">WARP</span> in the Inspector, or <span class="ui">Warp Audio</span> in the clip menu) lets you nudge individual hits inside an audio clip without cutting it. Detected transients appear as faint vertical ticks across the waveform. <strong>Double-click</strong> the clip (or its top band when the Gain Envelope is also shown) to drop a warp marker — snapping to a nearby transient unless <kbd>Shift</kbd> is held — then <strong>drag</strong> the marker left or right to stretch the audio on either side (snapping to the beat grid when Snap is on). <strong>Right-click</strong> or <kbd>Alt</kbd>-click a marker to remove it, or choose <span class="ui">Reset Warp Markers</span> to clear them all.</li>
   </ul>
 
+  <h3>The Pitch Editor</h3>
+  <p>Right-click an audio clip and choose <span class="ui">Edit Pitch…</span> to see its notes and change them one by one. It works on recordings of <strong>one voice or instrument at a time</strong>: a singer, a bass, a sax. For chords, drums or a full mix, use <span class="ui">Separate Stems</span> first, or <span class="ui">Convert to MIDI</span>. The editor opens where the Piano Roll is; <span class="ui">DETACH</span> gives it a window of its own.</p>
+  <table>
+    <thead><tr><th>To do this</th><th>Do that</th></tr></thead>
+    <tbody>
+      <tr><td>Change a note's pitch</td><td class="wrap">Drag it up or down, or press <kbd>↑</kbd> <kbd>↓</kbd> (with <kbd>Shift</kbd>: a tenth of a semitone). <span class="ui">MOVE</span> in the toolbar decides whether it lands on semitones, on the song's key, or anywhere. Hold <kbd>Alt</kbd> while dragging to move freely.</td></tr>
+      <tr><td>Tune a note</td><td class="wrap">Double-click it: it goes to the nearest semitone, or note of the key.</td></tr>
+      <tr><td>Move it in time</td><td class="wrap">Drag it left or right, or press <kbd>←</kbd> <kbd>→</kbd>. A note that touches it is stretched along, so no gap opens.</td></tr>
+      <tr><td>Make it longer or shorter</td><td class="wrap">Drag one of its ends.</td></tr>
+      <tr><td>Split and join</td><td class="wrap"><kbd>Alt</kbd>-click a note to cut it there. Select neighbours, right-click and choose <span class="ui">Join Notes</span>.</td></tr>
+      <tr><td>Undo a note's changes</td><td class="wrap">Select it and press <kbd>Delete</kbd>.</td></tr>
+      <tr><td>Zoom</td><td class="wrap"><kbd>Ctrl</kbd> + wheel for time, <kbd>Alt</kbd> + wheel for the height of the rows, the wheel alone moves up and down, <kbd>Shift</kbd> + wheel sideways.</td></tr>
+    </tbody>
+  </table>
+  <p>The four bars at the bottom change the selected notes, or all when none is selected. <strong>Drift</strong> takes out slow wandering, <strong>Vibrato</strong> makes it flatter or deeper, <strong>Glide</strong> is how long a note takes to reach the next one it touches, and <strong>Gain</strong> makes it louder or softer.</p>
+  <p><strong>Correct Pitch</strong> tunes many notes in one go, to the song's key, to the Chord Track, or to the nearest semitone. <strong>Strength</strong> is how close they come to the pitch, <strong>Speed</strong> how hard it sounds: low keeps the slides of a voice, high makes it even and robotic.</p>
+  <p>Your recording is never changed. Aerion makes a new file with the edits in the background and plays that; until it is ready you hear the sound from before, and the editor says so. <span class="ui">EDITS</span> switches between the edited and the recorded sound. Offset, speed, warp markers, reverse and loops keep working. Clips with takes, frozen tracks and files over 10 minutes cannot be edited.</p>
+
   <h3>Crossfades</h3>
   <p>When <span class="ui">Auto-crossfade</span> is on (toolbar, or <span class="menu">Audio › Auto Crossfade</span>), moving one audio clip over another fades smoothly between them across the overlap. <span class="menu">Audio › Auto Crossfade Length</span> sets the longest crossfade it creates: 10, 25, 50, 80, 120, 200 or 500 ms. Aerion never overwrites a fade you set by hand.</p>
 

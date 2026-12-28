@@ -113,6 +113,9 @@ struct AerionActionCatalog
         add ("chord.toMidi",           "Clip",       "Chords to MIDI",       "");
         add ("chord.transposeUp",      "Clip",       "Transpose Chords Up",  "");
         add ("chord.transposeDown",    "Clip",       "Transpose Chords Down", "");
+        add ("clip.editPitch",         "Clip",       "Edit Pitch",           "");
+        add ("clip.correctPitch",      "Clip",       "Correct Pitch",        "");
+        add ("clip.pitchEdits",        "Clip",       "Pitch Edits On / Off", "");
         add ("clip.normalise",         "Clip",       "Normalise Clip",       "");
         add ("clip.reverse",           "Clip",       "Reverse Clip",         "");
         add ("clip.mute",              "Clip",       "Mute Clip",            "");

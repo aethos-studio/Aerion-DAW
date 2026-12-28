@@ -175,6 +175,7 @@ private:
     Aerion::AI::ClipAnalysis  clipAnalysis { localAI, analysisCache };
     Aerion::AI::ClipToMidi    clipToMidi { localAI, analysisCache };
     Aerion::AI::ClipStems     clipStems { localAI, analysisCache };
+    Aerion::AI::ClipPitch     clipPitch { localAI, analysisCache };
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     Aerion::AI::ModelRegistry localModels;  // installed with Aerion (Audio > Local AI Models...)
     ProjectData projectData;
@@ -210,6 +211,15 @@ private:
     tracktion::MidiClip* embeddedClip = nullptr;
     std::unique_ptr<PianoRollClipWatch> embeddedClipWatch;   // closes the editor when its clip is deleted
     void closeEmbeddedPianoRoll();
+    // The Pitch Editor takes the Piano Roll's place while an audio clip is open in it.
+    struct PitchWindow { std::unique_ptr<PitchEditorWindow> window; std::unique_ptr<PianoRollClipWatch> watch; };
+    std::unique_ptr<PitchEditor> embeddedPitch;
+    std::vector<PitchWindow> pitchWindows;
+    void setUpPitchEditing();
+    void openPitchEditor (tracktion::WaveAudioClip& clip, bool correct = false);
+    PitchEditor* openPitchWindow (tracktion::WaveAudioClip& clip);
+    void closePitchWindow (PitchEditorWindow* window, bool dock);
+    void updateClipPitch();
     // Piano Rolls in their own windows, one per clip at most.
     std::vector<std::unique_ptr<PianoRollWindow>> pianoRollWindows;
     PianoRollWindow* findPianoRollWindow (const tracktion::MidiClip& clip) const;

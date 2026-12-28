@@ -12,6 +12,7 @@
 #include "AI/AudioAnalysis.h"
 #include "Devices/Device.h"
 #include "Devices/Riffs.h"
+#include "AI/ClipPitch.h"
 #include "UI/ThemeTokens.h"
 
 namespace te = tracktion;
@@ -1925,6 +1926,7 @@ te::FolderTrack* AudioEngineManager::insertStemsForClip (te::WaveAudioClip& clip
         auto state = clip.state.createCopy();
         te::EditItemID::remapIDs (state, nullptr, *edit);
         state.setProperty (te::IDs::name, clip.getName() + " " + names[i], nullptr);
+        Aerion::AI::ClipPitch::forget (state);   // they are in the stems already
         if (auto* copy = dynamic_cast<te::WaveAudioClip*> (at->insertClipWithState (state)))
         {
             copy->getSourceFileReference().setToDirectFileReference (files[i], false);
@@ -4658,6 +4660,8 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
                 if (auto* waveClip = dynamic_cast<te::WaveAudioClip*> (clip))
                 {
                     auto srcFile = waveClip->getSourceFileReference().getFile();
+                    if (Aerion::AI::ClipPitch::recordingOf (*waveClip).existsAsFile())
+                        continue;   // at most the sound of its pitch edits is missing, which is made again
                     if (!srcFile.existsAsFile() && srcFile.getFullPathName().isNotEmpty())
                     {
                         if (!missingFiles.contains (srcFile.getFullPathName()))
@@ -5577,6 +5581,8 @@ juce::Array<te::Clip*> AudioEngineManager::duplicateClips (const juce::Array<te:
     return created;
 }
 
+void AudioEngineManager::forgetThumbnail (const te::Clip& clip)   { thumbnails.erase (clip.itemID.getRawID()); }
+
 te::SmartThumbnail& AudioEngineManager::getThumbnailForClip (te::WaveAudioClip& clip, juce::Component& comp)
 {
     auto it = thumbnails.find (clip.itemID.getRawID());
@@ -5684,6 +5690,12 @@ struct FreezeListener : public MixdownExportJob::Listener {
 void AudioEngineManager::freezeTrack (te::AudioTrack* track)
 {
     if (track == nullptr || isTrackFrozen(track)) return;
+    if (soundIsUpdating && soundIsUpdating())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Freeze Track",
+            "Aerion is still making the sound of your last pitch edits. Try again in a moment, so that the frozen track has them.");
+        return;
+    }
 
     const auto trackId = track->itemID.toString();
     if (freezingTracks.contains (trackId) && freezingTracks[trackId])
@@ -5932,6 +5944,7 @@ juce::StringArray AudioEngineManager::collectAndSave (const juce::File& projectF
 
     // Walk all audio clips and copy files
     std::map<juce::String, int> fileCountMap;  // for collision detection
+    std::map<juce::String, juce::File> copiedRecordings;
 
     for (auto* track : te::getAudioTracks (*edit))
     {
@@ -5947,6 +5960,21 @@ juce::StringArray AudioEngineManager::collectAndSave (const juce::File& projectF
                     if (srcFile.getFullPathName().isNotEmpty())
                         skipped.addIfNotAlreadyThere (srcFile.getFullPathName());
                     continue;
+                }
+
+                // The recording under pitch edits, or they could not be changed any more.
+                if (const auto recording = Aerion::AI::ClipPitch::recordingOf (*waveClip);
+                    recording != srcFile && recording.existsAsFile() && recording.getParentDirectory() != mediaFolder)
+                {
+                    auto& copy = copiedRecordings[recording.getFullPathName()];
+                    if (copy == juce::File())
+                    {
+                        const auto target = mediaFolder.getNonexistentChildFile (recording.getFileNameWithoutExtension(), recording.getFileExtension(), false);
+                        if (recording.copyFileTo (target)) copy = target;
+                        else                               skipped.addIfNotAlreadyThere (recording.getFullPathName());
+                    }
+                    if (copy != juce::File())
+                        Aerion::AI::ClipPitch::setRecording (*waveClip, copy);
                 }
 
                 // Skip if already inside media folder
