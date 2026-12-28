@@ -66,13 +66,14 @@ Refract, the assistant, can also talk to an online AI service of your choice, wi
 | [Big Rusty Drums](https://github.com/sfzinstruments/karoryfer.big-rusty-drums) | Karoryfer Samples | Thunderhide |
 | [Unruly Drums](https://github.com/sfzinstruments/karoryfer.unruly-drums) | Karoryfer Samples | Thunderhide |
 | [Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) | Karoryfer Samples | Grimroot |
+| [Electric Guitar FSBS (direct)](https://github.com/freepats/electric-guitar-FSBS-direct) | FreePats | Ravenstring |
 | [Cithara Barbarica](https://github.com/sfzinstruments/cithara-barbarica) | Karoryfer Samples | Feywind, Veilwalker |
 | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | Versilian Studios | Feywind, Veilwalker |
 | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | Versilian Studios | Feywind, Veilwalker |
 
 **The beats, riffs, journeys and presets** were written for Aerion.
 
-**The pictures** of drums, amps, basses and landscapes were rendered with Aerion's own program, in [AerionDawCpp/Tools/SuiteArt](AerionDawCpp/Tools/SuiteArt). The suite's logo belongs to Aethos Studio.
+**The pictures** of drums, amps, basses, guitars and landscapes were rendered with Aerion's own program, in [AerionDawCpp/Tools/SuiteArt](AerionDawCpp/Tools/SuiteArt). The suite's logo belongs to Aethos Studio.
 
 ## Knowledge
 

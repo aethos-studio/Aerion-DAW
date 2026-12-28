@@ -39,10 +39,10 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 
 ### Aetheris Suite
 Twenty instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
-- **Thunderhide** (drums), **Grimroot** (bass) and **Feywind** (Celtic instruments), played from public-domain recordings
+- **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps) and **Feywind** (Celtic instruments), played from public-domain recordings
 - **Veilwalker**: hold a chord and hear a cinematic landscape; **Nightspire** (synth) and **Shardkeeper** (sampler)
 - **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
-- **Everdeep** (very long, swelling reverb), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
+- **Everdeep** (very long, swelling reverb), **Voidtide** (echoes that dissolve into clouds), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
 - **Beats & Riffs**: ready-made MIDI patterns by style, to drag onto a track
 
 ### Make it yours

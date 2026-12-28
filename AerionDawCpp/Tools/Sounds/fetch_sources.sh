@@ -28,6 +28,7 @@ fetch() {   # name, repository, commit, folders (none: everything)
 fetch big-rusty-drums   sfzinstruments/karoryfer.big-rusty-drums f07ce00df34a46b6b08375be56fe116cf15782bc
 fetch unruly-drums      sfzinstruments/karoryfer.unruly-drums    9bf75c2a1392f190cd1c264645653629f0b3a097
 fetch growlybass        sfzinstruments/karoryfer.growlybass      4f483268fc66b5a6d5781d421c0d11b8d08d3fc6
+fetch fsbs-guitar       freepats/electric-guitar-FSBS-direct     4c1d54601836c3e1a262b0bb0f3dea0c0a881ad3
 fetch cithara-barbarica sfzinstruments/cithara-barbarica         a47c10dc4a26538a8a56d31d3436488138292ca2
 fetch VCSL              sgossner/VCSL                            7f9e4b50cf48d03092cbcb8091c77bc67cd81409 \
     'Folk Harp/' 'Strumstick/' 'Frame Drum/' 'Baroque Soprano Recorder/' 'Baroque Tenor Recorder/' 'Baroque Alto Recorder/' 'Ocarina, Typical/' 'Hand Chimes/' \

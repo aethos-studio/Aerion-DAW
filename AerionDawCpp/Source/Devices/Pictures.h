@@ -4,6 +4,8 @@
 #include "Guitar.h"
 #include "Soundscapes.h"
 #include "Ambience.h"
+#include "Voidtide.h"
+#include "Ravenstring.h"
 #include "Hardware.h"
 
 // The pictures in the windows of Aerion's own plugins: what the sound is doing,
@@ -656,6 +658,98 @@ private:
 };
 
 //==============================================================================
+/** Ring after ring in dark water, each an echo of the one before. A sound runs
+    through them, one ring per echo, and leaves them glowing. */
+class TidePicture final : public Picture
+{
+public:
+    TidePicture (Voidtide& v, juce::Colour t) : Picture (v, t, true), tide (v)   { setTitle ("The echoes"); }
+    void mouseDown (const juce::MouseEvent& e) override   { if (isOn ("sync")) grab ({ "note", "fb" }); else grab ({ "time", "fb" }); mouseDrag (e); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const auto a = field(); const float along = (e.position.x - a.getX()) / a.getWidth();
+        if (isOn ("sync")) put ("note", (float) juce::jlimit (0, syncNames().size() - 1, juce::roundToInt (along * (float) (syncNames().size() - 1)))); else putNorm ("time", along);
+        putNorm ("fb", 1 - (e.position.y - a.getY()) / a.getHeight());
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override   { setOnce ("hold", isOn ("hold") ? 0.0f : 1.0f); }
+private:
+    static constexpr int kRings = 9;
+    struct Pulse { float age = -1, strength = 0; };
+    struct Mote { float angle = 0, away = 1, depth = 0, turn = 0; };
+    juce::Rectangle<float> field() const   { return getLocalBounds().toFloat().reduced (40, 40); }
+
+    /** Where the picture has its rings (Tools/SuiteArt/Lands.h, "void-tide"): seen from 12, half as wide as 0.95 at 1. */
+    juce::Rectangle<float> ring (float k, float radius = 6.35f) const
+    {
+        const float unit = (float) getWidth() * 0.5f / (0.95f * (22.0f + 14.0f * k)), high = (float) getWidth() * 660.0f / 1840.0f;
+        const float y = -0.45f * juce::jmax (0.0f, high - (float) getHeight()) + 0.5f * high;
+        return juce::Rectangle<float> (2 * radius * unit, 2 * radius * unit).withCentre ({ (float) getWidth() * 0.5f, y });
+    }
+
+    void tick() override
+    {
+        const float now = tide.fill.load (std::memory_order_relaxed), dt = 1.0f / 30, share = isOn ("hold") ? 1.0f : 0.0f;
+        clock += dt; held += 0.1f * (share - held);
+        double bpm = device.hostBpm.load (std::memory_order_relaxed); if (bpm <= 0) bpm = 120;
+        const float each = (float) tide.seconds (bpm);
+        // What goes in now: its attacks start a new pulse.
+        const int m = (device.momentPos.load (std::memory_order_acquire) + Device::kMoments - 1) % Device::kMoments;
+        const float in = device.moments[(size_t) m].in.load (std::memory_order_relaxed);
+        if (in > 1.5f * slow + 0.01f && sincePulse > 0.12f) { pulses[(size_t) next] = { 0, juce::jlimit (0.3f, 1.0f, 1.0f + gainToDb (in) / 40.0f) }; next = (next + 1) % (int) pulses.size(); sincePulse = 0; }
+        slow += 0.25f * (in - slow); sincePulse += dt; heard += (now > heard ? 0.5f : 0.12f) * (now - heard);
+        for (auto& p : pulses) if (p.age >= 0) if ((p.age += dt / juce::jmax (0.06f, each)) > (float) kRings) p.age = -1;
+        for (auto& q : motes)
+        {
+            q.depth += dt * (1 - held) * (0.25f + 0.9f * heard) * (0.5f + 0.5f * q.away); q.angle += dt * (1 - held) * q.turn * (0.1f + norm ("mot"));
+            if (q.depth > (float) kRings) q = { random.nextFloat() * juce::MathConstants<float>::twoPi, 0.15f + 0.8f * random.nextFloat(), 0, 0.8f * (random.nextFloat() - 0.3f) };
+        }
+    }
+
+    void draw (juce::Graphics& g, juce::Rectangle<float> r) override
+    {
+        const float high = r.getWidth() * 660.0f / 1840.0f, fb = norm ("fb"), scatter = norm ("scat"), blur = norm ("blur");
+        Art::draw (g, "land-void-tide.jpg", { r.getX(), r.getY() - 0.45f * juce::jmax (0.0f, high - r.getHeight()), r.getWidth(), high });
+        g.setGradientFill (juce::ColourGradient::vertical (juce::Colour (0xb0060310), r.getY(), juce::Colour (0x00060310), r.getY() + 44)); g.fillRect (r.withHeight (44));   // behind the hint
+
+        for (int k = kRings; --k >= 0;)
+        {
+            float light = 0.25f * heard * std::pow (juce::jmax (0.02f, fb), 0.5f * (float) k) + 0.45f * held;
+            for (auto& p : pulses)
+                if (p.age >= 0)
+                {   // Scatter lights the ring earlier and several times over, Blur keeps it glowing.
+                    const float late = p.age - (float) k, wide = 0.10f + 0.5f * blur;
+                    float now = late >= 0 ? std::exp (-late / wide) : std::exp (late * 14);
+                    if (scatter > 0.02f) for (int e = 1; e < 4; ++e) { const float x = late + scatter * 0.21f * (float) (e * (k + 1)) * 0.5f; if (x >= 0) now = juce::jmax (now, 0.6f * std::exp (-x / wide)); }
+                    light += p.strength * now * std::pow (juce::jmax (0.02f, fb), 0.5f * (float) k);
+                }
+            light = juce::jlimit (0.0f, 1.0f, light); if (light < 0.01f) continue;
+            const auto box = ring ((float) k); const float thick = box.getWidth() * 0.5f / 6.35f;
+            const auto c = tint.interpolatedWith (juce::Colour (0xffffe6f7), 0.55f * light);
+            juce::Path p; p.addCentredArc (box.getCentreX(), box.getCentreY(), box.getWidth() * 0.5f, box.getHeight() * 0.5f, 0, -2.42f, 2.42f, true);   // down to the water
+            for (auto [w, alpha] : { std::pair { 3.4f, 0.10f }, { 2.0f, 0.16f }, { 1.05f, 0.30f }, { 0.22f, 0.95f } }) { g.setColour (c.withAlpha (alpha * light)); g.strokePath (p, juce::PathStrokeType (juce::jmax (0.8f, w * thick), juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
+        }
+        for (auto& q : motes)
+        {   // Dust that is carried off through the rings.
+            const auto box = ring (q.depth, 6.0f * q.away); const auto p = box.getCentre().getPointOnCircumference (box.getWidth() * 0.5f, q.angle);
+            const float s = 3.2f / (1 + 0.7f * q.depth), alpha = juce::jlimit (0.0f, 1.0f, (0.15f + 0.85f * heard) * juce::jmin (1.0f, q.depth * 3));
+            g.setColour (tint.brighter (0.9f).withAlpha (alpha)); g.fillEllipse (juce::Rectangle<float> (s, s).withCentre (p));
+        }
+
+        const auto a = field(); const juce::Point<float> p (a.getX() + a.getWidth() * (isOn ("sync") ? (float) index ("note") / (float) (syncNames().size() - 1) : norm ("time")), a.getBottom() - fb * a.getHeight());
+        handle (g, p);
+        bubble (g, p.translated (0, p.y > r.getHeight() * 0.3f ? -26.0f : 26.0f), (isOn ("sync") ? text ("note") : text ("time")) + "   feedback " + text ("fb"));
+        hint (g, isOn ("hold") ? "Held: the cloud goes round for ever. Double-click to let it go." : "Drag sideways for the time, up for more echoes. Double-click to hold the cloud.");
+    }
+
+    Voidtide& tide;
+    std::array<Pulse, 8> pulses {};
+    std::array<Mote, 80> motes = [] { std::array<Mote, 80> m; juce::Random x (9); for (auto& q : m) q = { x.nextFloat() * 6.28f, 0.15f + 0.8f * x.nextFloat(), x.nextFloat() * (float) kRings, 0.8f * (x.nextFloat() - 0.3f) }; return m; }();
+    juce::Random random { 4 };
+    float clock = 0, held = 0, heard = 0, slow = 0, sincePulse = 1;
+    int next = 0;
+};
+
+//==============================================================================
 class MotionPicture final : public Picture
 {
 public:
@@ -767,7 +861,7 @@ private:
 class Keys final : public Picture
 {
 public:
-    Keys (Device& d, juce::Colour t, bool withWheels) : Picture (d, t, true), wheels (withWheels), first (juce::String (d.info.id) == "bass" ? 24 : 36)   { setTitle ("Keyboard"); }
+    Keys (Device& d, juce::Colour t, bool withWheels) : Picture (d, t, true), wheels (withWheels), first (juce::String (d.info.id) == "bass" || juce::String (d.info.id) == "guitar" ? 24 : 36)   { setTitle ("Keyboard"); }
     ~Keys() override   { play (-1, 0); if (bend != 0) device.audition (Device::kPitchWheel, 0); }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -1399,38 +1493,43 @@ private:
 
 //==============================================================================
 /** The bass guitar: play it on the neck. */
-class BassPicture final : public Picture
+class NeckPicture final : public Picture
 {
 public:
-    BassPicture (Device& d, juce::Colour t) : Picture (d, t, false)   { setTitle ("Bass guitar"); hits = counts(); }
-    ~BassPicture() override   { play (-1, 0); }
+    /** What differs between a bass and a guitar: also in the picture (Tools/SuiteArt/Gear.h). */
+    struct Neck { const char *title, *art; const int* strings; int count, frets; float spread, wider, thick, thinner, pegs, pegStep; };
+    static Neck bass()     { return { "Bass guitar", "bass.jpg", Bass::kStrings, 4, 15, 15.0f, 5.0f, 3.6f, 0.6f, 16.0f, 14.0f }; }
+    static Neck guitar()   { return { "Guitar", "guitar.jpg", Ravenstring::kStrings, 6, 19, 10.0f, 2.6f, 2.9f, 0.36f, 10.0f, 11.0f }; }
+
+    NeckPicture (Device& d, juce::Colour t, const Neck& n) : Picture (d, t, false), neck (n)   { setTitle (neck.title); hits = counts(); }
+    ~NeckPicture() override   { play (-1, 0); }
     void mouseMove (const juce::MouseEvent& e) override   { setMouseCursor (noteAt (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
     void mouseDown (const juce::MouseEvent& e) override   { play (noteAt (e.position), strength (e)); }
     void mouseDrag (const juce::MouseEvent& e) override   { if (down >= 0) if (const int n = noteAt (e.position); n >= 0 && n != down) play (n, strength (e)); }
     void mouseUp (const juce::MouseEvent&) override       { play (-1, 0); }
 private:
-    static constexpr int kFrets = 15;
+    static constexpr int kMost = 6;
     static constexpr float kNut = 86.0f, kNeckEnd = 0.70f;
     float neckRight() const   { return (float) getWidth() * kNeckEnd; }
     float fretX (float n) const
     {
         // Real frets stand closer together up the neck.
         const auto part = [] (float k) { return 1.0f - std::pow (2.0f, -k / 12.0f); };
-        return kNut + (neckRight() - kNut) * part (n) / part ((float) kFrets);
+        return kNut + (neckRight() - kNut) * part (n) / part ((float) neck.frets);
     }
     float midY() const                  { return (float) getHeight() * 0.54f; }
     float stringY (int s, float x) const   // 0 = low E, at the bottom as the player's audience sees it
     {
-        const float spread = 15.0f + 5.0f * juce::jlimit (0.0f, 1.0f, (x - kNut) / ((float) getWidth() - kNut));
-        return midY() + (1.5f - (float) s) * spread;
+        const float spread = neck.spread + neck.wider * juce::jlimit (0.0f, 1.0f, (x - kNut) / ((float) getWidth() - kNut));
+        return midY() + (0.5f * (float) (neck.count - 1) - (float) s) * spread;
     }
-    int stringAt (juce::Point<float> p) const   { for (int s = 0; s < 4; ++s) if (std::abs (p.y - stringY (s, p.x)) < 9.5f) return s; return -1; }
+    int stringAt (juce::Point<float> p) const   { for (int s = 0; s < neck.count; ++s) if (std::abs (p.y - stringY (s, p.x)) < 0.5f * neck.spread + 2.0f) return s; return -1; }
     int noteAt (juce::Point<float> p) const
     {
         const int s = stringAt (p);
         if (s < 0 || p.x < 20) return -1;
-        if (p.x < kNut || p.x > neckRight()) return Bass::kStrings[s];   // the open string
-        for (int f = 1; f <= kFrets; ++f) if (p.x < fretX ((float) f)) return Bass::kStrings[s] + f;
+        if (p.x < kNut || p.x > neckRight()) return neck.strings[s];   // the open string
+        for (int f = 1; f <= neck.frets; ++f) if (p.x < fretX ((float) f)) return neck.strings[s] + f;
         return -1;
     }
     float strength (const juce::MouseEvent& e) const   { return juce::jlimit (0.45f, 1.0f, 0.6f + 0.4f * e.position.x / (float) getWidth()); }
@@ -1440,9 +1539,9 @@ private:
         if ((down = note) >= 0) device.audition (note, velocity);
     }
     /** String and fret for a note, low on the neck. */
-    static std::pair<int, int> place (int note)
+    std::pair<int, int> place (int note) const
     {
-        for (int s = 4; --s >= 0;) if (note >= Bass::kStrings[s]) return { s, juce::jmin (kFrets, note - Bass::kStrings[s]) };
+        for (int s = neck.count; --s >= 0;) if (note >= neck.strings[s]) return { s, juce::jmin (neck.frets, note - neck.strings[s]) };
         return { 0, 0 };
     }
     std::array<int, 128> counts() const   { std::array<int, 128> a; for (size_t i = 0; i < 128; ++i) a[i] = device.noteHits[i].load (std::memory_order_relaxed); return a; }
@@ -1452,7 +1551,7 @@ private:
         for (size_t i = 0; i < 128; ++i) if (now[i] != hits[i]) { const auto [s, f] = place ((int) i); shake[(size_t) s] = 1; fret[(size_t) s] = f; note[(size_t) s] = (int) i; }
         hits = now; ++frame;
         moving = false;
-        for (size_t s = 0; s < 4; ++s)
+        for (size_t s = 0; s < (size_t) neck.count; ++s)
         {
             shake[s] *= note[s] >= 0 && device.noteDown[(size_t) note[s]].load (std::memory_order_relaxed) ? 0.965f : 0.75f;
             moving = moving || shake[s] > 0.01f;
@@ -1462,13 +1561,13 @@ private:
 
     void draw (juce::Graphics& g, juce::Rectangle<float> r) override
     {
-        Art::draw (g, "bass.jpg", r);   // its frets and pegs are where fretX() and stringY() say
-        for (int s = 0; s < 4; ++s)
+        Art::draw (g, neck.art, r);   // its frets and pegs are where fretX() and stringY() say
+        for (int s = 0; s < neck.count; ++s)
         {
             const auto k = (size_t) s;
-            const float thick = 3.6f - 0.6f * (float) s, x0 = kNut - 4, x1 = (float) getWidth() - 40, a = shake[k];
+            const float thick = neck.thick - neck.thinner * (float) s, x0 = kNut - 4, x1 = (float) getWidth() - 40, a = shake[k];
             const float held = a > 0.02f && fret[k] > 0 ? fretX ((float) fret[k]) : x0;
-            juce::Path p; p.startNewSubPath (16.0f + (float) (3 - s) * 14, stringY (s, 0)); p.lineTo (x0, stringY (s, x0)); p.lineTo (held, stringY (s, held));
+            juce::Path p; p.startNewSubPath (neck.pegs + (float) (neck.count - 1 - s) * neck.pegStep, stringY (s, 0)); p.lineTo (x0, stringY (s, x0)); p.lineTo (held, stringY (s, held));
             const float wide = a * 4.2f * ((frame & 1) ? 1.0f : -1.0f);
             for (int i = 1; i <= 24; ++i) { const float t = (float) i / 24, x = held + (x1 - held) * t; p.lineTo (x, stringY (s, x) + wide * std::sin (t * juce::MathConstants<float>::pi)); }
             if (a > 0.02f)
@@ -1486,11 +1585,12 @@ private:
                 g.setColour (Theme::textOn (tint).withAlpha (juce::jmin (1.0f, a * 1.5f))); g.setFont (uiFont (8.0f, true)); g.drawText (juce::MidiMessage::getMidiNoteName (note[k], true, false, 4), juce::Rectangle<float> (24, 14).withCentre (c), juce::Justification::centred);
             }
         }
-        hint (g, RecordingLibrary::installed() ? "Click the strings to play. Further right is harder." : "The recorded bass is not installed. This one is calculated.");
+        hint (g, RecordingLibrary::installed() ? "Click the strings to play. Further right is harder." : "The recordings are not installed. These strings are calculated.");
     }
     std::array<int, 128> hits {};
-    std::array<float, 4> shake {};
-    std::array<int, 4> fret {}, note { -1, -1, -1, -1 };
+    std::array<float, kMost> shake {};
+    std::array<int, kMost> fret {}, note { -1, -1, -1, -1, -1, -1 };
+    const Neck neck;
     int down = -1, frame = 0;
     bool moving = false, wasMoving = false;
 };

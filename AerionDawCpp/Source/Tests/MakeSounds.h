@@ -10,6 +10,8 @@
 //   big-rusty-drums  f07ce00df34a46b6b08375be56fe116cf15782bc
 //   unruly-drums     9bf75c2a1392f190cd1c264645653629f0b3a097
 //   growlybass       4f483268fc66b5a6d5781d421c0d11b8d08d3fc6
+// and github.com/freepats/electric-guitar-FSBS-direct as fsbs-guitar:
+//   fsbs-guitar      4c1d54601836c3e1a262b0bb0f3dea0c0a881ad3
 namespace MakeSounds
 {
 using Svf = Devices::Svf;
@@ -99,7 +101,7 @@ inline bool write (const juce::File& dir, const juce::String& name, std::vector<
     for (auto& s : slices)
     {
         auto& l = layers[{ s.note, s.layer }];
-        l.first += rmsDb (s.audio, 0, name.startsWith ("bass") ? 0.6 : 0.08);
+        l.first += rmsDb (s.audio, 0, name.startsWith ("bass") || name.startsWith ("guitar") ? 0.6 : 0.08);
         juce::Array<juce::var> take { at, s.audio.getNumSamples(), std::round (s.cents * 10) / 10 };
         if (! s.loop.isEmpty()) { take.add (s.loop.getStart()); take.add (s.loop.getEnd()); }
         l.second.add (take);
@@ -147,6 +149,55 @@ inline double pitchOf (const juce::AudioBuffer<float>& b, double low, double hig
 }
 
 inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index, const juce::String& only = {});   // MakeFolkSounds.h
+
+/** The guitar, straight from its pickup: two strengths; three takes of the harder one, so that two guitarists never play the same. */
+inline bool guitar (const juce::File& sources, const juce::File& out, juce::DynamicObject& index)
+{
+    static const std::regex pattern ("^([A-G]#?)([0-9])_s[0-9](_soft)?_0([0-9])$");
+    static const char* kNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    std::map<std::tuple<int, int, int>, juce::File> files;
+    for (auto& f : sources.getChildFile ("fsbs-guitar/samples/bridge").findChildFiles (juce::File::findFiles, false, "*.wav"))
+    {
+        const auto name = f.getFileNameWithoutExtension().toStdString(); std::smatch m;
+        if (! std::regex_match (name, m, pattern)) { std::cout << "what is " << name << std::endl; continue; }
+        int k = 0; while (k < 12 && m[1].str() != kNames[k]) ++k;
+        const int loud = m[3].matched ? 0 : 1, take = std::stoi (m[4]);
+        if (take <= (loud ? 3 : 2)) files[{ 12 * (std::stoi (m[2]) + 1) + k, loud, take }] = f;
+    }
+    std::vector<Slice> v; std::map<int, juce::String> measured; float peak = 1.0e-6f;
+    for (auto& [key, f] : files)
+    {
+        const auto [note, loud, take] = key;
+        juce::AudioFormatManager formats; formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f));
+        if (r == nullptr) { std::cout << "cannot read " << f.getFullPathName() << std::endl; return false; }
+        juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples + 64); b.clear();
+        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        const double ratio = r->sampleRate / 44100.0;
+        juce::AudioBuffer<float> mono (1, (int) ((double) r->lengthInSamples / ratio));
+        juce::WindowedSincInterpolator().process (ratio, b.getReadPointer (0), mono.getWritePointer (0), mono.getNumSamples());
+        auto cut = trim (mono, note < 52 ? 8.0 : note < 65 ? 6.5 : 5.0);
+        // The hum below the lowest string is no part of a note.
+        const auto hp = Svf::Coefficients::make (T::highPass, 44100, 45, 0.7); Svf hum; for (int i = 0; i < cut.getNumSamples(); ++i) cut.getWritePointer (0)[i] = hum.process (cut.getSample (0, i), hp);
+        const double right = 440 * std::pow (2.0, (note - 69) / 12.0), hz = pitchOf (cut, right * 0.92, right * 1.08);
+        const double cents = hz > 0 ? 1200 * std::log2 (hz / right) : 0;
+        measured[note] << " " << juce::String (cents, 0); peak = juce::jmax (peak, peakOf (cut, 0));
+        v.push_back ({ note, loud, std::move (cut), cents });
+    }
+    for (auto& [note, s] : measured) std::cout << "  guitar " << note << " sharp by" << s << std::endl;
+    if (v.empty()) { std::cout << "missing fsbs-guitar" << std::endl; return false; }
+    for (auto& h : v) h.audio.applyGain (0.95f / peak);
+    return write (out, "guitar-picked", v, index);
+}
+
+/** Only the guitar, into a folder that has the others. */
+inline int runGuitar (const juce::File& sources, const juce::File& out)
+{
+    auto all = juce::JSON::parse (out.getChildFile ("sounds.json"));
+    if (! all.isObject() || ! guitar (sources, out, *all.getDynamicObject())) return 1;
+    out.getChildFile ("sounds.json").replaceWithText (juce::JSON::toString (all, true));
+    return 0;
+}
 
 inline int run (const juce::File& sources, const juce::File& out)
 {
@@ -327,10 +378,11 @@ inline int run (const juce::File& sources, const juce::File& out)
     for (auto& [note, s] : measured) std::cout << "  bass " << note << ": " << s << std::endl;
     if (v.empty() || ! write (out, "bass-fingered", v, *index)) return 1;
 
-    if (! folk (sources, out, *index)) return 1;
+    if (! guitar (sources, out, *index) || ! folk (sources, out, *index)) return 1;
     out.getChildFile ("sounds.json").replaceWithText (juce::JSON::toString (juce::var (index.release()), true));
     out.getChildFile ("LICENSE.txt").replaceWithText ("The recordings in this folder are in the public domain (CC0 1.0). You owe nobody a credit for using them.\n"
         "They were made from Big Rusty Drums, Unruly Drums, Growlybass and Cithara Barbarica by Karoryfer Samples:\nhttps://github.com/sfzinstruments\n"
+        "from the Electric Guitar FSBS by FreePats:\nhttps://github.com/freepats/electric-guitar-FSBS-direct\n"
         "and from VSCO 2 Community Edition and the Versilian Community Sample Library by Versilian Studios:\nhttps://github.com/sgossner\nhttps://vis.versilstudios.com/vsco-community.html\nhttps://creativecommons.org/publicdomain/zero/1.0/\n");
     return 0;
 }

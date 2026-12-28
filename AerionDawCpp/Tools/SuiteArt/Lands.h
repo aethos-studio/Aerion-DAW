@@ -478,6 +478,26 @@ inline std::vector<std::pair<Land, float>> lands()   // with the roughness of th
         };
         all.push_back ({ l, 0.06f });
     }
+    {   // Ring after ring in dark water, each an echo of the one before. Looked at dead level, so that
+        // Voidtide can light them itself (TidePicture::ring): radius 6 round y 4.6, at z -10, -24, -38 ...
+        Land l; l.name = "void-tide"; l.eye = { 0, 4.6f, 12 }; l.look = { 0, 4.6f, -100 }; l.view = 0.95f;
+        l.sun = { 0.0f, 0.045f, -1 }; l.sunLight = { 1.0f, 0.50f, 0.85f }; l.top = { 0.010f, 0.007f, 0.034f }; l.horizon = { 0.21f, 0.09f, 0.29f }; l.haze = { 0.10f, 0.055f, 0.19f };
+        l.fog = 0.0034f; l.lowFog = 0.010f; l.lowFogTop = 1.0f; l.cloud = 0.22f; l.stars = 1.7f; l.aurora = 0.30f; l.disc = 0.035f; l.discLight = { 1.0f, 0.72f, 0.85f }; l.water = 0; l.exposure = 1.5f; l.rock = { 0.085f, 0.075f, 0.10f };
+        l.ground = [] (float x, float z)
+        {   // sharp rocks to both sides, open water between
+            const float ax = std::abs (x); return -3 + 15 * soft (15, 60, ax) * ridge (x / 21 + 5.1f, z / 21, 5) + 60 * soft (60, 260, ax) * ridge (x / 120, z / 120 + 4, 6);
+        };
+        l.things = [] (V p, int& w)
+        {
+            const float k = std::clamp (std::round ((-10 - p.z) / 14), 0.0f, 11.0f); const V q = p - V { 0, 4.6f, -10 - 14 * k };
+            const float r = std::hypot (q.x, q.y), a = std::atan2 (q.y, q.x) * 12 / kPi, joint = std::abs (a - std::round (a)) * r * kPi / 12; w = 1;
+            const float edge = 0.10f * noise (a * 1.7f + k * 9, q.z * 1.3f) + 0.05f * noise (a * 6, q.z * 5 + k);   // worn stones, set in a ring
+            const float u = std::abs (r - 6.35f) - 0.42f, v = std::abs (q.z) - 0.50f; const float d = std::hypot (std::max (u, 0.0f), std::max (v, 0.0f)) + std::min (std::max (u, v), 0.0f) - 0.10f;
+            return (d + edge + 0.07f * std::max (0.0f, 1 - joint / 0.05f)) * 0.62f;
+        };
+        l.lamps = { { { -3, 9, 0 }, { 60, 34, 84 } }, { { 7, 6, -17 }, { 70, 30, 66 } }, { { -7, 6, -45 }, { 110, 50, 120 } } };
+        all.push_back ({ l, 0.10f });
+    }
     {   // A harp taller than a man on a mound by the water, at nightfall. Looked at dead level, so that
         // Feywind can draw the strings itself (HarpPicture::at): 7.9 to the picture's side at the harp.
         Land l; l.name = "fey-harp"; l.eye = { 0, 3.9f, 12.74f }; l.look = { 0, 3.9f, -40 }; l.view = 0.62f;

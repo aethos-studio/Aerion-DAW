@@ -249,6 +249,72 @@ inline void renderBass (const juce::File& out, int samples, float scale)
     r.bloom (0.3f, { juce::jmax (1, (int) (6 * scale)), juce::jmax (1, (int) (24 * scale)) }); save (r.picture (1.6f, false), out.getChildFile ("bass.jpg"));
 }
 
+inline void renderGuitar (const juce::File& out, int samples, float scale)
+{
+    constexpr float W = 896, H = 210, kNut = 86, m = H * 0.54f, neck = W * 0.70f; constexpr int kFrets = 19, kStrings = 6;
+    Front f; auto& s = f.s;
+    f.backdrop (W, H, { 0.42f, 0.26f, 1.0f });
+    auto fretX = [&] (float n) { auto part = [] (float k) { return 1.0f - std::pow (2.0f, -k / 12.0f); }; return kNut + (neck - kNut) * part (n) / part ((float) kFrets); };
+    auto stringY = [&] (int i, float x) { return m + (2.5f - (float) i) * (10.0f + 2.6f * std::clamp ((x - kNut) / (W - kNut), 0.0f, 1.0f)); };
+
+    Material finish { { 0.05f, 0.05f, 0.055f }, 0, 0.45f, 0, 1, 0.10f };
+    finish.detail = [] (Material& q, V& n, const Hit& h, V p)
+    {
+        // Rows of feathers under the lacquer: black, with the violet and green of a raven's wing.
+        const float u = p.x * 2.6f + p.y * 1.1f, v = p.y * 5.2f - p.x * 1.5f, row = std::floor (u), x = u - row, y = v + 0.5f * (float) ((int) row & 1) + 0.25f * noise (row * 3.1f, 0.5f), c = y - std::floor (y) - 0.5f;
+        const float quill = std::exp (-std::pow (c / 0.030f, 2.0f)), tip = std::clamp ((x - 0.72f + 1.5f * c * c) / 0.28f, 0.0f, 1.0f), barb = 0.5f + 0.5f * std::sin ((x * 34 + std::abs (c) * 46));
+        const float edge = std::clamp (h.local.z / 0.40f, 0.0f, 1.0f), sheen = fbm (p.x * 0.9f + 3, p.y * 1.3f, 3);
+        q.colour = (mix (V { 0.050f, 0.026f, 0.15f }, V { 0.014f, 0.095f, 0.10f }, std::clamp (2.4f * sheen - 0.7f, 0.0f, 1.0f)) * (0.35f + 0.65f * barb) * (1 - 0.85f * tip) + V { 0.12f, 0.11f, 0.17f } * quill * 0.7f) * (0.25f + 0.95f * edge) + V { 0.004f, 0.004f, 0.006f };
+        n = unit (n + V { 0.10f * tip, (c > 0 ? 0.10f : -0.10f) * (1 - quill), 0 });
+    };
+    Material board { { 0.045f, 0.032f, 0.026f }, 0, 0.48f };
+    board.detail = [] (Material& q, V& n, const Hit&, V p) { const float g = fbm (p.x * 2.2f, p.y * 55), fine = noise (p.x * 14, p.y * 240); q.colour = q.colour * (0.45f + 1.1f * g) * (0.8f + 0.4f * fine); n = unit (n + V { 0, (fine - 0.5f) * 0.12f + (p.y + 1.134f) * 0.55f, 0 }); };
+    const int body = s.add (finish), fb = s.add (board), steel = s.add ({ { 0.80f, 0.82f, 0.85f }, 1, 0.14f }), nickel = s.add (Front::rough ({ 0.11f, 0.115f, 0.125f }, 1, 0.30f, 1, 50, 0.06f)), dark = s.add (Front::rough ({ 0.018f, 0.018f, 0.020f }, 0, 0.40f, 0, 80, 0.10f));
+    const int pearl = s.add ({ { 0.55f, 0.60f, 0.62f }, 0.3f, 0.22f, 0, 1, 0.05f }), bone = s.add ({ { 0.07f, 0.07f, 0.075f }, 0, 0.3f }), side = s.add ({ { 0.30f, 0.29f, 0.28f }, 0, 0.35f, 0, 0.6f, 0.1f });
+
+    const float x = neck - 26;
+    juce::Path b; b.startNewSubPath (W + 40, m - 150);
+    b.cubicTo (x + 150, m - 116, x + 104, m - 74, x + 40, m - 84); b.cubicTo (x - 10, m - 92, x - 52, m - 108, x - 96, m - 122); b.cubicTo (x - 62, m - 84, x - 26, m - 52, x + 14, m - 40); b.lineTo (x + 14, m + 40);
+    b.cubicTo (x - 8, m + 48, x - 34, m + 74, x - 60, m + 106); b.cubicTo (x - 12, m + 92, x + 22, m + 80, x + 58, m + 78); b.cubicTo (x + 112, m + 76, x + 150, m + 116, W + 40, m + 150); b.closeSubPath();
+    f.slab (b, -8, 34, 13, body);
+    juce::Path head; head.startNewSubPath (kNut + 4, m - 31); head.lineTo (kNut - 14, m - 34); head.lineTo (kNut - 40, m - 47); head.lineTo (-20, m - 60); head.lineTo (-20, m + 30); head.lineTo (kNut - 46, m + 44); head.lineTo (kNut - 14, m + 34); head.lineTo (kNut + 4, m + 31); head.closeSubPath();
+    f.slab (head, -10, 14, 5, body);
+    juce::Path n; n.startNewSubPath (kNut, m - 32); n.lineTo (neck, m - 38); n.lineTo (neck, m + 38); n.lineTo (kNut, m + 32); n.closeSubPath();
+    f.slab (n, -2, 7, 2.5f, fb); juce::Path under; under.startNewSubPath (kNut, m - 32.8f); under.lineTo (neck, m - 38.8f); under.lineTo (neck, m + 38.8f); under.lineTo (kNut, m + 32.8f); under.closeSubPath(); f.slab (under, -4, 14, 2, side);
+
+    for (int k : { 3, 5, 7, 9, 12, 15, 17, 19 })   // slanted blades for markers
+        for (float o : k == 12 ? std::vector<float> { -17, 17 } : std::vector<float> { 0 })
+        {
+            const float c = (fretX ((float) k - 1) + fretX ((float) k)) * 0.5f, half = k == 12 ? 9.0f : 17.0f; juce::Path q;
+            q.startNewSubPath (c + 7, m + o - half); q.lineTo (c + 2, m + o - half); q.lineTo (c - 7, m + o + half); q.lineTo (c - 2, m + o + half); q.closeSubPath(); f.slab (q, -1.7f, 1, 0.6f, pearl);
+        }
+    for (int k = 1; k <= kFrets; ++k) { const float fx = fretX ((float) k), h = 31 + 6 * (fx - kNut) / (neck - kNut); f.rod (fx, m - h, -1.6f, fx, m + h, -1.6f, 1.25f, steel); }
+    f.block (kNut - 5, m - 32, kNut + 1, m + 32, -6, 3, 1.5f, bone);
+    for (int i = 0; i < kStrings; ++i)
+    {
+        const float px = 10 + (float) (5 - i) * 11, py = stringY (i, 0); f.turned (px, py, -10, { { 0, 8 }, { 1.8f, 8 }, { 2.6f, 7 }, { 2.3f, 4.5f }, { 2.6f, 2.2f }, { 4.4f, 1.8f }, { 4.9f, 0 } }, steel);
+    }
+
+    for (float px : { x + 62, x + 146 })
+    {
+        juce::Path p; p.addRoundedRectangle (px - 17, m - 41, 34.0f, 82.0f, 4.0f); f.slab (p, 3, 14, 3, dark);
+        juce::Path rim; rim.addRoundedRectangle (px - 20, m - 45, 40.0f, 90.0f, 5.0f); f.slab (rim, -6.5f, 4, 1.5f, nickel);
+        for (int i = 0; i < kStrings; ++i) for (float o : { -8.5f, 8.5f }) f.turned (px + o, stringY (i, px), 3, { { 0, 1.0f }, { 1.9f, 0.9f }, { 2.3f, 0 } }, steel);
+    }
+    juce::Path plate; plate.addRoundedRectangle (W - 62, m - 47, 48.0f, 94.0f, 3.0f); f.slab (plate, -4, 4, 1.5f, nickel);
+    for (int i = 0; i < kStrings; ++i)
+    {
+        const float y = stringY (i, W - 40); f.block (W - 56, y - 5.2f, W - 20, y + 5.2f, -4, 4, 1.6f, nickel); f.turned (W - 41, y, 4, { { 0, 4 }, { 2.4f, 3.8f }, { 3.8f, 0 } }, steel);
+        for (float o : { -3.0f, 3.0f }) f.turned (W - 27, y + o, 4, { { 0, -0.5f }, { 1, -0.5f }, { 1.1f, 0.6f }, { 1.9f, 0.5f }, { 2.1f, 0 } }, steel);
+    }
+    // Light from behind the guitar.
+    for (float y : { m - 50, m + 50 }) f.lamp (Front::at (340, y, -38), Front::at (340, y, -55), 5.4f, 0.05f, V { 0.42f, 0.26f, 1.0f } * 30.0f);
+    s.build();
+    const Camera cam { { W * 0.005f, H * -0.005f, 10 }, { W * 0.005f, H * -0.005f, 0 }, W * 0.01f, true };
+    Render r; r.run (s, cam, juce::roundToInt (W * 2 * scale), juce::roundToInt (H * 2 * scale), samples, [] (int) { return true; });
+    r.bloom (0.3f, { juce::jmax (1, (int) (6 * scale)), juce::jmax (1, (int) (24 * scale)) }); save (r.picture (1.6f, false), out.getChildFile ("guitar.jpg"));
+}
+
 /** A knob from above without its pointer, which the window draws. */
 inline void renderKnob (const juce::File& out, int samples, float scale)
 {

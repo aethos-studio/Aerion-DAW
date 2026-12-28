@@ -26,13 +26,14 @@ int main (int argc, char* argv[])
     const auto only = args.getValueForOption ("--only");
     const int samples = args.containsOption ("--samples") ? args.getValueForOption ("--samples").getIntValue() : 400;
     const float scale = args.containsOption ("--scale") ? args.getValueForOption ("--scale").getFloatValue() : 1.0f;
-    for (const char* name : { "rock", "metal", "amp", "bass", "knob" })
+    for (const char* name : { "rock", "metal", "amp", "bass", "guitar", "knob" })
         if (only.isEmpty() || only.contains (name))
         {
             const auto start = juce::Time::getMillisecondCounter();
             const juce::String n (name);
             if (n == "amp") Art::renderAmp (out, samples, scale);
             else if (n == "bass") Art::renderBass (out, samples, scale);
+            else if (n == "guitar") Art::renderGuitar (out, samples, scale);
             else if (n == "knob") Art::renderKnob (out, samples, scale);
             else Art::renderKit (n, out, samples, scale);
             std::cout << name << " " << (juce::Time::getMillisecondCounter() - start) / 1000 << " s\n";

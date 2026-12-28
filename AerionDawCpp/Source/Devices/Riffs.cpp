@@ -181,6 +181,35 @@ namespace
         { "bass", "Drum & Bass", "Half-Step Growl", 174, 5, "0! - - - . . 0 - . . 1 - - - . . / 0! - - - . . 0 - 6 - - - 5 - 3 -" },
         { "bass", "Latin & Reggae", "Roots Line",  76, 9, ". . . 0! . 0 3 . 5 . . . / 0! . 0 3 . 5 . . 7 . 5 3" },
 
+        // ---- Guitar. Root 4 = the open low E. The short quiet notes are the palm-muted ones.
+        { "guitar", "Rock", "Open Road", 118, 4, "0! . 0 . 3! . 5 . 0! . 0 . 3 5 3 . / 0! . 0 . 3! . 5 . 7! - - . 5! - 3 -" },
+        { "guitar", "Rock", "Arena Hits", 124, 4, "0! - - - . . 0 0 / 8! - - - . . 8 8 / 3! - - - . . 3 3 / 10! - - - 10 - 7 -" },
+        { "guitar", "Rock", "Blues Box", 104, 4, "0! . 3 0 5 . 3 0 7! . 5 3 5 3 0 . / 0! . 3 0 5 . 3 0 10! . 7 5 3 . 0 ." },
+        { "guitar", "Rock", "Ringing Eighths", 132, 4, "0! 7 12 7 0 7 12 7 / 8! 15 20 15 8 15 20 15 / 3! 10 15 10 3 10 15 10 / 10! 17 22 17 10 17 22 17" },
+        { "guitar", "Punk", "Three Chords", 184, 4, "0! 0 0 0 0 0 0 0 / 5! 5 5 5 5 5 5 5 / 7! 7 7 7 7 7 7 7 / 5! 5 5 5 7! 7 7 7" },
+        { "guitar", "Punk", "Stop and Go", 176, 4, "0! 0 . 0! 0 . 0! . / 3! 3 . 3! 3 . 5! . / 0! 0 . 0! 0 . 0! . / 8! - - - 7! - - -" },
+        { "guitar", "Metal", "Gallop and Climb", 150, 4, "0! . 0' 0' 0! . 0' 0' 3! . 0' 0' 5! . 0' 0' / 0! . 0' 0' 0! . 0' 0' 7! . 0' 0' 6! . 5 ." },
+        { "guitar", "Metal", "Down-Picked March", 190, 4, "0' 0' 0' 0' 5! . 0' 0' / 0' 0' 0' 0' 6! . 5! . / 0' 0' 0' 0' 5! . 0' 0' / 3! - 2! - 1! - 0! -" },
+        { "guitar", "Metal", "Tritone Bells", 96, 4, "0! - - - 6! - - - / 0' 0' 0' 0' 7! - 6! - / 0! - - - 6! - - - / 5! - 3! - 1! - - -" },
+        { "guitar", "Metal", "Galloping Threes", 140, 4, "0! 0' 0' 0! 0' 0' 3! 0' 0' 2! 0' 0' / 0! 0' 0' 0! 0' 0' 5! 0' 0' 6! 0' 0'" },
+        { "guitar", "Metal", "Harmony Run", 144, 4, "12! 14 15 17 19 17 15 14 12! 14 15 17 19 20 19 17 / 8! 10 12 14 15 14 12 10 7! 8 10 12 14 12 10 8" },
+        { "guitar", "Metal", "Cold Tremolo", 180, 4, "12 12 12 12 12 12 12 12 15 15 15 15 15 15 15 15 / 14 14 14 14 14 14 14 14 11 11 11 11 11 11 11 11 / 8 8 8 8 8 8 8 8 12 12 12 12 12 12 12 12 / 7 7 7 7 7 7 7 7 11 11 11 11 11 11 11 11" },
+        { "guitar", "Metalcore", "Breakdown Open", 140, 4, "0! . . 0' . . 0! . . . 0' . 0! . . . / 0! . . 0' . . 0! . . . 0' . 1! - - -" },
+        { "guitar", "Metalcore", "Ghost Chugs", 132, 4, "0' . 0' 0' . . 0' . 0' 0' . . 6! - - - / 0' . 0' 0' . . 0' . 0' 0' . . 5! - 1! -" },
+        { "guitar", "Metalcore", "Two-Step Riff", 170, 4, "0' 0' 3! . 0' 0' 5! . / 0' 0' 3! . 6! . 5! . / 0' 0' 3! . 0' 0' 5! . / 8! - - . 7! - - ." },
+        { "guitar", "Metalcore", "Melodic Lead", 160, 4, "12! - 15 14 12 - 10 12 / 7! - 10 12 14 - 15 14 / 12! - 15 14 19 - 17 15 / 14! - - - 10 - 11 -" },
+        { "guitar", "Metalcore", "Call of the Low", 120, 4, "0! - - - 0' . 0' 0' . 0' . 0' 1! . 0' . / 0! - - - 0' . 0' 0' . 0' . 0' 8! . 7! ." },
+        { "guitar", "Metalcore", "Wide Chorus", 150, 4, "0! - - 0 8! - - 8 / 3! - - 3 10! - - 10 / 0! - - 0 8! - - 8 / 5! - - 5 7! - - 7" },
+        { "guitar", "Doom", "Procession", 60, 4, "0! - - - - - - - 3! - - - 1! - - - / 0! - - - - - - - 6! - - - 5! - - -" },
+        { "guitar", "Doom", "Crushing Shuffle", 72, 4, "0! - 0' 3! - 0' 5! - 3 0! - . / 0! - 0' 3! - 0' 6! - 5 3! - 1" },
+        { "guitar", "Clean", "Broken Chords", 92, 4, "0! 7 12 15 19 15 12 7 / 8! 15 20 24 27 24 20 15 / 3! 10 15 19 22 19 15 10 / 10! 17 22 26 29 26 22 17" },
+        { "guitar", "Clean", "Winter Intro", 76, 4, "12! - 7 - 15 - 7 - 14! - 7 - 12 - 7 - / 8! - 3 - 12 - 3 - 10! - 3 - 7 - 3 -" },
+        { "guitar", "Clean", "Rolling Six", 84, 4, "0! 7 12 16 12 7 / 9! 16 21 24 21 16 / 5! 12 17 21 17 12 / 7! 14 19 23 19 14", 3 },
+        { "guitar", "Clean", "Echo Steps", 110, 4, "12! . . 15 . . 19 . . 17 . . 14 . . . / 12! . . 15 . . 22 . . 19 . . 17 . . ." },
+        { "guitar", "Funk", "Muted Scratch", 104, 4, "0! 0' 0' 12 0' 0' 10! 0' 0' 12 0' 0' 7 0' 10 . / 0! 0' 0' 12 0' 0' 15! 0' 0' 12 0' 10 0' 7 5 3" },
+        { "guitar", "Blues", "Slow Bends", 72, 4, "12! - - 15 17 15 12 10 12 - - . / 7! - - 10 12 10 7 5 7 - - ." },
+        { "guitar", "Blues", "Boogie", 120, 4, "0+7! . 0+7 0+9 . 0+9 0+10! . 0+10 0+9 . 0+9 / 5+12! . 5+12 5+14 . 5+14 5+15! . 5+15 5+14 . 5+14" },
+
         // ---- Synth and Sampler. Root in the middle of the keyboard.
         { "synth", "Chords", "Epic Minor",         90, 9, "0+3+7 - - - / -4+0+3 - - - / 3+7+10 - - - / -2+2+5 - - -" },
         { "synth", "Chords", "Hopeful Major",     100, 0, "0+4+7 - - - / 7+11+14 - - - / 9+12+16 - - - / 5+9+12 - - -" },
@@ -325,7 +354,7 @@ namespace
         {
             Riff r; r.instrument = t.instrument; r.style = t.style; r.name = t.name; r.bpm = t.bpm; r.bars = t.bars; r.beatsPerBar = t.beats; r.root = t.root;
             auto seed = seedOf (r.style + r.name);
-            const int base = r.instrument == "bass" ? 28 + (t.root + 8) % 12 : t.root < 0 ? 48 : (r.instrument == "celtic" ? 60 : 48) + t.root;
+            const int base = r.instrument == "bass" ? 28 + (t.root + 8) % 12 : r.instrument == "guitar" ? 40 + (t.root + 8) % 12 : t.root < 0 ? 48 : (r.instrument == "celtic" ? 60 : 48) + t.root;
             const auto segments = juce::StringArray::fromTokens (t.steps, "/", {});
             for (int bar = 0; bar < t.bars; ++bar)
             {
@@ -353,8 +382,8 @@ namespace
 }
 
 const std::vector<Riff>& all()                             { static const auto list = build(); return list; }
-juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "synth" || id == "celtic" || id == "soundscape" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
-juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "celtic" ? "Celtic" : instrument == "soundscape" ? "Soundscapes" : "Synth and Keys"; }
+juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "guitar" || id == "synth" || id == "celtic" || id == "soundscape" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
+juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "guitar" ? "Guitar" : instrument == "celtic" ? "Celtic" : instrument == "soundscape" ? "Soundscapes" : "Synth and Keys"; }
 
 juce::String Riff::title() const   { return style + " - " + name; }
 
@@ -365,6 +394,7 @@ Riff Riff::inKey (int newRoot) const
     int by = (newRoot - root + 18) % 12 - 6;
     int lowest = 127; for (auto& n : notes) lowest = juce::jmin (lowest, n.note);
     if (instrument == "bass" && lowest + by < 28) by += 12;
+    if (instrument == "guitar" && lowest + by < 38) by += 12;   // drop D, and no lower
     for (auto& n : r.notes) n.note += by;
     r.root = newRoot % 12;
     return r;
@@ -447,6 +477,7 @@ juce::String presetFor (const juce::String& instrument, const juce::String& styl
         { "drums", "Rock", "Arena Rock" }, { "drums", "Punk", "Dry Garage" }, { "drums", "Metal", "Metal" }, { "drums", "Metalcore", "Metalcore" }, { "drums", "Blast Beats", "Blast Beats" }, { "drums", "Doom", "Sludge / Doom" },
         { "drums", "Big Kit", "Iron Fist" }, { "drums", "Funk", "Dry Garage" }, { "drums", "Blues & Jazz", "Jazz Club" }, { "drums", "Hip-Hop", "Dry Garage" }, { "drums", "Trap", "Long 808" }, { "drums", "House", "Tight House" }, { "drums", "Techno", "Electronic" },
         { "bass", "Rock", "Classic Rock" }, { "bass", "Punk", "Punk Drive" }, { "bass", "Metal", "Metal Grind" }, { "bass", "Metalcore", "Metal Grind" }, { "bass", "Doom", "Metal Grind" }, { "bass", "Soul", "Motown Mute" }, { "bass", "Hip-Hop", "Round and Deep" }, { "bass", "Trap", "Round and Deep" }, { "bass", "Latin & Reggae", "Round and Deep" },
+        { "guitar", "Rock", "Edge of Breaking" }, { "guitar", "Punk", "Punk Fist" }, { "guitar", "Metal", "Thrash Engine" }, { "guitar", "Metalcore", "Black Feather" }, { "guitar", "Doom", "Funeral Bell" }, { "guitar", "Clean", "Glass Morning" }, { "guitar", "Funk", "Edge of Breaking" }, { "guitar", "Blues", "Edge of Breaking" },
         { "synth", "Chords", "Warm Pad" }, { "synth", "Rhythm Chords", "Super Saw" }, { "synth", "Arpeggios", "Pluck" }, { "synth", "Piano", "Soft Keys" },
         { "celtic", "Reels", "Village Reel" }, { "celtic", "Jigs", "Shepherd's Whistle" }, { "celtic", "Airs", "Cliffs at Dawn" }, { "celtic", "Harp Patterns", "Harp in the Mist" }, { "celtic", "Marches", "Clan Gathering" }, { "celtic", "Breakdown Melodies", "Widow's Lament" }, { "celtic", "Frame Drum", "War Council" },
         { "soundscape", "Journeys", "Over the Glen" }, { "soundscape", "Laments", "Harbour Farewell" }, { "soundscape", "Battles", "Shield Wall" }, { "soundscape", "Wonders", "Through the Veil" }, { "soundscape", "Heavy Intros", "Breakdown from Beyond" },
@@ -487,7 +518,7 @@ juce::StringArray mistakes()
 juce::String instrumentFor (const juce::File& f)
 {
     for (auto& root : { libraryFolder(), tempFolder() })
-        for (auto* i : { "drums", "bass", "synth", "celtic", "soundscape" })
+        for (auto* i : { "drums", "bass", "guitar", "synth", "celtic", "soundscape" })
             if (f.isAChildOf (root.getChildFile (folderName (i)))) return i;
     return {};
 }

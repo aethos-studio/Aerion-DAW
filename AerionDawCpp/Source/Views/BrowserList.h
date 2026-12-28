@@ -72,7 +72,8 @@ namespace BrowserUI
             { "modulation", "Chorus and more" }, { "utility", "Gain and width" },       { "amp", "Amps and cabinets" },
             { "tuner", "Tune your guitar" },     { "synth", "Leads, pads, keys" },      { "sampler", "Play any sound" },
             { "drums", "Kits and pads" },        { "bass", "Electric bass" },         { "celtic", "Harp, pipes, whistles" },
-            { "soundscape", "Cinematic worlds" }, { "ambience", "Vast, slow spaces" } };
+            { "soundscape", "Cinematic worlds" }, { "ambience", "Vast, slow spaces" },
+            { "guitar", "Electric guitar" },     { "voidtide", "Echoes into clouds" } };
         const auto it = texts.find (deviceId);
         return it != texts.end() ? it->second : "";
     }
@@ -148,6 +149,17 @@ namespace BrowserUI
             p.startNewSubPath (2, 11); p.cubicTo (3, 14.3f, 13, 14.3f, 14, 11); line ({ { 8, 6 }, { 14, 1.5f } });
         }
         else if (id == "bass")        { for (float x : { 4.0f, 8.0f, 12.0f }) line ({ { x, 2 }, { x, 14 } }); line ({ { 2, 5 }, { 14, 5 } }); line ({ { 2, 10 }, { 14, 10 } }); }
+        else if (id == "guitar")
+        {
+            // A body with two horns, and the neck.
+            p.startNewSubPath (9.5f, 6.5f); p.cubicTo (7, 4.5f, 5.5f, 7, 6, 8); p.cubicTo (2.5f, 7.5f, 0.5f, 12, 2.5f, 13.7f); p.cubicTo (4.5f, 15.5f, 8.5f, 13.5f, 8, 10); p.cubicTo (9, 10.5f, 11.5f, 9, 9.5f, 6.5f);
+            line ({ { 7, 9 }, { 14.5f, 1.5f } });
+        }
+        else if (id == "voidtide")
+        {
+            // Rings within rings, going away.
+            p.addEllipse (1.2f, 1.2f, 13.6f, 13.6f); p.addEllipse (4.4f, 3.6f, 8.0f, 8.0f); p.addEllipse (6.6f, 5.2f, 3.8f, 3.8f);
+        }
         else if (id == "soundscape")
         {
             // Two peaks and the moon.

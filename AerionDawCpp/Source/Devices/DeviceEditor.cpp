@@ -35,6 +35,7 @@ namespace
         if (id == "delay")      return { 0xff4fd1c5, 700, 230, nullptr, nullptr, { "sync", "note", "time", "fb", "pp", "duck", "mix" } };
         if (id == "reverb")     return { 0xff9f7aea, 700, 240, nullptr, nullptr, { "decay", "size", "pre", "damp", "mix" } };
         if (id == "ambience")   return { 0xff8fb4ff, 900, 298, "space", nullptr, { "decay", "size", "bloom", "shim", "mot", "pre", "duck", "freeze", "mix" }, false, false, true };
+        if (id == "voidtide")   return { 0xffd58bf5, 900, 298, "tide", nullptr, { "sync", "note", "time", "fb", "scat", "blur", "sink", "hold", "duck", "mix" }, false, false, true };
         if (id == "modulation") return { 0xffb794f4, 680, 200, "type", nullptr, { "sync", "note", "rate", "depth", "fb", "spread", "mix" } };
         if (id == "pump")       return { 0xffd53f8c, 640, 220, nullptr, nullptr, { "note", "depth", "hold", "curve", "off" } };
         if (id == "utility")    return { 0xff90cdf4, 640, 230, nullptr, nullptr, { "gain", "pan", "width", "bass", "mono" } };
@@ -42,6 +43,7 @@ namespace
         if (id == "sampler")    return { 0xff4fd1c5, 820, 200, nullptr, nullptr, { "root", "shot", "loop", "rev", "a", "r", "cut", "gain" }, true, true, true };
         if (id == "drums")      return { 0xfff56565, 960, 406, "kit", nullptr, { "mk", "ms", "mt", "mc", "sbite", "cbite", "view", nullptr, "attack", "dyn", "hard", "close", "over", "room", "size", "punch", "bright", "drive", "gain" }, false, false, true };
         if (id == "bass")       return { 0xfff6ad55, 960, 210, nullptr, nullptr, { "fing", "mute", "grit", "comp", "bass", "mid", "treb", "gain" }, true, true, true };
+        if (id == "guitar")     return { 0xffa78bfa, 960, 210, "play", "model", { "pick", "mute", "soft", "strum", "gl", "vib", "r", "mono", "tune", "twin", nullptr, "drive", "bass", "mid", "treb", "bon", "gon", "cab", "room", "gain" }, true, true, true };
         if (id == "celtic")     return { 0xff5fd0a5, 960, 262, "kind", nullptr, { "orn", "a", "r", "gl", "vib", "air", "warm", "bright", "tune", nullptr, "drone", "key", "fifth", "mist", "room", "size", "mono", "gain" }, true, true, true };
         if (id == "soundscape") return { 0xff7fd6c2, 960, 321, "world", nullptr, { "one", "pace", "lead", "a", "r", "dist", "warm", "bright", "tune", "gain" }, true, true, true };
         if (id == "amp")        return { 0xffecc94b, 860, 230, "model", "cab", { "gain", "bass", "mid", "treb", "pres", "depth", "vol", "room" } };
@@ -64,11 +66,13 @@ namespace
         if (id == "delay")      return std::make_unique<DelayPicture> (d, t);
         if (id == "reverb")     return std::make_unique<ReverbPicture> (d, t);
         if (auto* p = dynamic_cast<Ambience*> (&d))   return std::make_unique<SpacePicture> (*p, t);
+        if (auto* p = dynamic_cast<Voidtide*> (&d))   return std::make_unique<TidePicture> (*p, t);
         if (id == "modulation") return std::make_unique<MotionPicture> (d, t);
         if (id == "pump")       return std::make_unique<PumpPicture> (d, t);
         if (id == "utility")    return std::make_unique<StereoPicture> (d, t);
         if (id == "synth")      return std::make_unique<SynthPicture> (d, t);
-        if (id == "bass")       return std::make_unique<BassPicture> (d, t);
+        if (id == "bass")       return std::make_unique<NeckPicture> (d, t, NeckPicture::bass());
+        if (id == "guitar")     return std::make_unique<NeckPicture> (d, t, NeckPicture::guitar());
         if (id == "celtic")     return std::make_unique<HarpPicture> (d, t);
         if (auto* p = dynamic_cast<Soundscapes*> (&d)) return std::make_unique<WorldPicture> (*p, t);
         if (id == "tuner")      return std::make_unique<TunerPicture> (d, t);

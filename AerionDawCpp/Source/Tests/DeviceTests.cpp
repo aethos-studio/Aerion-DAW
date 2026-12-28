@@ -7,6 +7,8 @@
 #include "../Devices/Celtic.h"
 #include "../Devices/Soundscapes.h"
 #include "../Devices/Ambience.h"
+#include "../Devices/Voidtide.h"
+#include "../Devices/Ravenstring.h"
 #include "../Devices/Guitar.h"
 #include "../Devices/Help.h"
 #include "../Devices/Riffs.h"
@@ -150,7 +152,7 @@ public:
             auto unique = ids;
             unique.removeDuplicates (false);
             expectEquals (unique.size(), ids.size());
-            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic soundscape ambience"),
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic soundscape ambience guitar voidtide"),
                           "saved in projects: ids may be added, never changed");
         }
 
@@ -403,6 +405,57 @@ public:
                 expectWithinAbsoluteError (db (rms (all, 25, 29) / rms (all, 3, 7)), 0.0f, 1.0f, "holds its level");
                 expectWithinAbsoluteError (db (rms (all, 32, 38) / rms (all, 3, 7)), 0.0f, 1.0f, "new sound does not enter");
                 expect (rms (all, 3, 7) > 0.003f, "there is something to hold");
+            }
+        }
+
+        beginTest ("Echo Cloud: echoes come in time, die away as Feedback says, and it stays in bounds");
+        {
+            auto click = [&] (double seconds) { Buffer b (2, (int) (seconds * kRate)); b.clear(); const auto h = noise (0.5f, 0.01); for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, h, c, 0, h.getNumSamples()); return b; };
+            {   // One clear echo: nothing between, and half as loud each time.
+                Voidtide v; set (v, "tide", 0); set (v, "sync", 0); set (v, "time", 500); set (v, "scat", 0); set (v, "blur", 0); set (v, "mot", 0); set (v, "fb", 50); set (v, "mix", 100); set (v, "lc", 20); set (v, "hc", 20000);
+                auto b = click (3); run (v, b);
+                const float one = rms (b, 0.495, 0.52), two = rms (b, 0.995, 1.02), three = rms (b, 1.495, 1.52);
+                expect (one > 0.02f, "an echo at half a second: " + juce::String (db (one), 1)); expect (rms (b, 0.05, 0.49) < 0.001f * one + 1.0e-6f, "nothing before it");
+                expectWithinAbsoluteError (db (two / one), -6.0f, 1.5f); expectWithinAbsoluteError (db (three / two), -6.0f, 1.5f);
+            }
+            {   // In time: a quarter note at 120 is the same half second.
+                Voidtide v; set (v, "tide", 0); set (v, "note", 8); set (v, "scat", 0); set (v, "blur", 0); set (v, "mot", 0); set (v, "mix", 100); auto b = click (1); run (v, b);
+                expect (rms (b, 0.495, 0.53) > 30 * rms (b, 0.2, 0.49), "synced");
+            }
+            for (int t = 0; t < Voidtide::kTides; ++t)
+            {
+                const juce::String who (Voidtide::tides()[(size_t) t].name);
+                {   // Scattered and blurred it still loses 60 dB in ten Times of 50 %.
+                    Voidtide v; set (v, "tide", (float) t); set (v, "sync", 0); set (v, "time", 300); set (v, "scat", 100); set (v, "blur", 100); set (v, "fb", 70); set (v, "mix", 100); set (v, "lc", 20); set (v, "hc", 20000);
+                    auto b = noise (0.3f, 0.5); Buffer longer (2, (int) (6 * kRate)); longer.clear(); for (int c = 0; c < 2; ++c) longer.copyFrom (c, 0, b, c, 0, b.getNumSamples()); run (v, longer);
+                    const float fall = db (rms (longer, 3.0, 3.9) / rms (longer, 1.2, 2.1));   // six Times
+                    expectWithinAbsoluteError (fall, 6 * db (0.7f), 5.0f, who + " falls by " + juce::String (fall, 1));
+                }
+                for (float sink : { -12.0f, 0.0f, 12.0f })
+                {
+                    Voidtide v; set (v, "tide", (float) t); set (v, "sync", 0); set (v, "time", t % 2 ? 40.0f : 700.0f); set (v, "scat", 100); set (v, "blur", 100); set (v, "fb", 100); set (v, "sink", sink); set (v, "mot", 100); set (v, "speed", 4); set (v, "mix", 100); set (v, "lc", 20); set (v, "hc", 20000); set (v, "width", 150);
+                    auto b = noise (0.7f, 15); run (v, b);
+                    const float peak = b.getMagnitude (0, b.getNumSamples()); expect (std::isfinite (peak) && peak < 6.0f, who + " at its loudest " + juce::String (peak, 2));
+                }
+            }
+            {   // Held: as loud twenty seconds later, and new sound stays out.
+                Voidtide v; set (v, "fb", 60); set (v, "mix", 100); set (v, "scat", 80); set (v, "blur", 60);
+                v.setRateAndBufferSizeDetails (kRate, 512); v.prepareToPlay (kRate, 512);
+                Buffer all (2, (int) (30 * kRate)); all.clear(); const auto h = noise (0.3f, 1.5), late = noise (0.5f, 0.5);
+                for (int c = 0; c < 2; ++c) { all.copyFrom (c, 0, h, c, 0, h.getNumSamples()); all.copyFrom (c, (int) (20 * kRate), late, c, 0, late.getNumSamples()); }
+                for (int at = 0; at + 512 <= all.getNumSamples(); at += 512)
+                {
+                    if (at < kRate && at + 512 >= kRate) set (v, "hold", 1);
+                    Buffer b (all.getArrayOfWritePointers(), 2, at, 512); juce::MidiBuffer m; v.processBlock (b, m);
+                }
+                expect (rms (all, 3, 7) > 0.003f); expectWithinAbsoluteError (db (rms (all, 15, 19) / rms (all, 3, 7)), 0.0f, 1.0f, "holds its level"); expectWithinAbsoluteError (db (rms (all, 24, 28) / rms (all, 3, 7)), 0.0f, 1.0f, "new sound does not enter");
+            }
+            {   // Turning the time while it sounds makes no click.
+                Voidtide v; set (v, "sync", 0); set (v, "time", 400); set (v, "mix", 100); set (v, "fb", 80); set (v, "mot", 0); v.setRateAndBufferSizeDetails (kRate, 512); v.prepareToPlay (kRate, 512);
+                auto b = sine (220, 0.3f, 4); float worst = 0, last = 0;
+                for (int at = 0; at + 512 <= b.getNumSamples(); at += 512) { if (at > 2 * kRate) set (v, "time", 400.0f + (float) ((at / 512) % 40) * 20); Buffer part (b.getArrayOfWritePointers(), 2, at, 512); juce::MidiBuffer m; v.processBlock (part, m); }
+                for (int i = (int) (2 * kRate); i < b.getNumSamples() - 512; ++i) { worst = juce::jmax (worst, std::abs (b.getSample (0, i) - last)); last = b.getSample (0, i); if (i == (int) (2 * kRate)) worst = 0; }
+                expect (worst < 0.12f, "largest step " + juce::String (worst, 3));
             }
         }
 
@@ -680,6 +733,55 @@ public:
                 expectWithinAbsoluteError (periodPitch (b), hz, hz * 0.015, (recorded ? "note " : "calculated note ") + juce::String (n));
                 expect (rms (b, 0.0, 0.5) > 0.02f && b.getMagnitude (0, 48000) <= 1.0f);
                 expect (rms (b, 2.5, 3.0) < 1.0e-4f, "ends");
+            }
+            RecordingLibrary::otherFolder = juce::File();
+        }
+
+        beginTest ("Guitar: in tune over the neck, chords, palm mutes, two guitarists, and every preset at a sane level");
+        for (bool recorded : { true, false })
+        {
+            if (! recorded) RecordingLibrary::otherFolder = folder;
+            const juce::String how (recorded ? "" : "calculated ");
+            auto close = [] (const Buffer& b, double hz)
+            {   // how well the sound repeats at this pitch, against a little beside it
+                const float* x = b.getReadPointer (0) + 14000; double best = -1, at = 0;
+                for (double lag = 48000 / hz / 1.05; lag < 48000 / hz * 1.05; lag += 0.05)
+                {
+                    const int k = (int) lag; const float f = (float) (lag - k); double xy = 0, xx = 1e-9, yy = 1e-9;
+                    for (int i = 0; i < 8000; ++i) { const double y = x[i + k] * (1 - f) + x[i + k + 1] * f; xy += x[i] * y; xx += x[i] * x[i]; yy += y * y; }
+                    if (const double q = xy / std::sqrt (xx * yy); q > best) { best = q; at = lag; }
+                }
+                return 48000.0 / at;
+            };
+            for (int n : { 36, 40, 45, 52, 59, 64, 71, 80 })
+            {
+                Ravenstring d; d.setNonRealtime (true); set (d, "model", (float) Ravenstring::kDirect); set (d, "room", 0);
+                Buffer b (2, 48000 * 3); b.clear(); run (d, b, note (n, 0.0, 1.2));
+                const double hz = 440.0 * std::pow (2.0, (n - 69) / 12.0);
+                expectWithinAbsoluteError (close (b, hz), hz, hz * 0.012, how + "note " + juce::String (n));
+                expect (rms (b, 0.05, 0.5) > 0.01f && b.getMagnitude (0, 48000) <= 1.0f, how + "note " + juce::String (n) + " level " + juce::String (db (rms (b, 0.05, 0.5)), 1));
+                expect (rms (b, 2.6, 3.0) < 2.0e-4f, how + "ends");
+            }
+            auto play = [&] (std::initializer_list<std::pair<const char*, float>> values, float velocity = 0.9f)
+            {
+                Ravenstring d; d.setNonRealtime (true); for (auto& [id, v] : values) set (d, id, v);
+                Buffer b (2, 48000 * 2); b.clear(); juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 40, velocity), 0); m.addEvent (juce::MidiMessage::noteOff (1, 40), 60000); run (d, b, m); return b;
+            };
+            const auto open = play ({ { "model", 5 } }), muted = play ({ { "model", 5 }, { "mute", 90 } }), soft = play ({ { "model", 5 }, { "soft", 1 } }, 0.45f), hard = play ({ { "model", 5 }, { "soft", 1 } });
+            auto ring = [&] (const Buffer& b) { return db (rms (b, 0.5, 0.9) / rms (b, 0.0, 0.1)); };
+            expect (ring (muted) < ring (open) - 12, how + "a palm mute is short: " + juce::String (ring (open), 1) + " and " + juce::String (ring (muted), 1));
+            expect (ring (soft) < ring (hard) - 9, how + "soft notes are muted: " + juce::String (ring (hard), 1) + " and " + juce::String (ring (soft), 1));
+            if (recorded)
+            {
+                auto apart = [&] (const Buffer& b) { double s = 0, m = 1e-12; for (int i = 4800; i < 48000; ++i) { const double l = b.getSample (0, i), r = b.getSample (1, i); s += (l - r) * (l - r); m += (l + r) * (l + r); } return s / m; };
+                expect (apart (play ({ { "twin", 0 }, { "room", 0 } })) < 1.0e-6 && apart (play ({ { "twin", 100 }, { "room", 0 } })) > 0.2, "Double is one guitar on each side");
+                for (int p = 0; p < Ravenstring().getNumPrograms(); ++p)
+                {
+                    Ravenstring d; d.setNonRealtime (true); d.setCurrentProgram (p); Buffer b (2, 48000 * 5); b.clear(); run (d, b, note (40, 0.0, 1.0));
+                    const float loud = db (rms (b, 0.0, 0.6)); if (logKits) logMessage (d.getProgramName (p).paddedRight (' ', 26) + juce::String (loud, 1) + "  peak " + juce::String (db (b.getMagnitude (0, b.getNumSamples())), 1));
+                    expect (loud > -32 && loud < -6 && b.getMagnitude (0, b.getNumSamples()) <= 1.0f, d.getProgramName (p) + " level " + juce::String (loud, 1));
+                    expect (rms (b, 4.8, 5.0) < 0.003f, d.getProgramName (p) + " ends");
+                }
             }
             RecordingLibrary::otherFolder = juce::File();
         }
@@ -1113,13 +1215,13 @@ public:
                     for (auto& n : r.inKey (root).notes)
                     {
                         if (! (n.beat >= 0 && n.beat < r.beats() && n.beat + n.length <= r.beats() + 0.26 && n.velocity > 0 && n.velocity <= 1)) expect (false, r.title() + " at " + juce::String (n.beat));
-                        if (r.instrument == "drums" ? Drums::pieceFor (n.note) < 0 : r.instrument == "bass" ? n.note < 28 || n.note > 67 : n.note < 20 || n.note > 100) expect (false, r.title() + " note " + juce::String (n.note));
+                        if (r.instrument == "drums" ? Drums::pieceFor (n.note) < 0 : r.instrument == "bass" ? n.note < 28 || n.note > 67 : r.instrument == "guitar" ? n.note < 38 || n.note > 88 : n.note < 20 || n.note > 100) expect (false, r.title() + " note " + juce::String (n.note));
                     }
                 auto d = create (r.instrument); const auto preset = Riffs::presetFor (r.instrument, r.style); bool found = preset == "Init";
                 for (int i = 0; i < d->getNumPrograms(); ++i) found = found || d->getProgramName (i) == preset;
                 expect (found, "no preset " + preset);
             }
-            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["synth"] >= 25 && count["celtic"] >= 20 && count["soundscape"] >= 16, "enough of them");
+            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["guitar"] >= 25 && count["synth"] >= 25 && count["celtic"] >= 20 && count["soundscape"] >= 16, "enough of them");
         }
 
         beginTest ("Beats & Riffs: listening, and adding to a track");

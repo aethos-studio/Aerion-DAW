@@ -68,6 +68,28 @@ inline void render (const juce::File& dir, const juce::String& name, const char*
               << "  tone" << tone (out, (int) (beats * perBeat), rate) << std::endl;
 }
 
+/** Ravenstring: chords, a chugging riff and a melody; then Voidtide behind a few notes. */
+inline int runGuitar (const juce::File& dir)
+{
+    std::vector<Note> chords, riff, lead;
+    const int roots[4] = { 40, 48, 43, 45 };
+    for (int bar = 0; bar < 4; ++bar)
+    {
+        const double b = bar * 4;
+        for (int i = 0; i < 4; ++i) chords.push_back ({ b + i, roots[bar], i ? 0.75f : 0.95f, 0.95 });
+        for (int i = 0; i < 16; ++i) if (i % 8 != 3 && i % 8 != 6) riff.push_back ({ b + i * 0.25, 40 + (i > 11 ? bar % 2 : 0), i % 8 == 0 ? 0.95f : 0.40f, i % 8 == 0 ? 0.45 : 0.2 });
+        for (int i = 0; i < 4; ++i) lead.push_back ({ b + i, std::array { 64, 67, 71, 69 }[(size_t) i] + (bar == 2 ? -2 : 0), 0.85f, 1.05 });
+    }
+    const auto device = Devices::create ("guitar");
+    for (auto& p : device->getPresets())
+    {
+        const juce::String name (p.name); const bool tight = name == "Thrash Engine" || name == "Black Feather" || name == "Drop C Hammer" || name == "Chug Machine";
+        const bool song = name.contains ("Cry") || name.contains ("Twin") || name.contains ("Lighthouse") || name.contains ("Morning") || name.contains ("Storm");
+        render (dir, name.toLowerCase().replaceCharacter (' ', '-').removeCharacters ("'"), "guitar", p.name, tight ? 140 : 110, 16, tight ? riff : song ? lead : chords);
+    }
+    return 0;
+}
+
 /** Every world of Soundscapes over a chord progression, then its layers one by one. */
 inline int runWorlds (const juce::File& dir)
 {

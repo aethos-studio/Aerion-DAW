@@ -4,6 +4,8 @@
 #include "Celtic.h"
 #include "Soundscapes.h"
 #include "Ambience.h"
+#include "Voidtide.h"
+#include "Ravenstring.h"
 #include "Guitar.h"
 #include "UserPresets.h"
 
@@ -388,7 +390,7 @@ namespace
     {
         static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
                                                entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
-                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>(), entry<Soundscapes>(), entry<Ambience>() };
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>(), entry<Soundscapes>(), entry<Ambience>(), entry<Ravenstring>(), entry<Voidtide>() };
         return list;
     }
 

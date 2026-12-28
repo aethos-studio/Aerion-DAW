@@ -79,6 +79,7 @@ public:
     std::atomic<float> fill { 0.0f };
 
 private:
+    friend class Voidtide;   // the same delays
     static constexpr int kLines = 16, kShifters = 4;
     static constexpr float kLineMs[kLines]  = { 37.1f, 41.9f, 46.3f, 52.7f, 58.1f, 63.7f, 69.1f, 75.7f, 82.3f, 88.9f, 96.1f, 104.3f, 113.3f, 123.1f, 135.7f, 148.9f };
     static constexpr float kShortMs[4]      = { 4.77f, 7.31f, 11.93f, 17.21f };

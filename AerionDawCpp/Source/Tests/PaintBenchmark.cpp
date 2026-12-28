@@ -899,6 +899,11 @@ int main (int argc, char* argv[])
     if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-folk-sounds"), ",", {}); folders.size() >= 2)   // only the folk ones (or those whose name begins with a third word), into a folder that has the others
         return MakeSounds::runFolk (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]), folders[2]);
 
+    if (auto folders = juce::StringArray::fromTokens (stringArg (args, "--make-guitar-sounds"), ",", {}); folders.size() == 2)
+        return MakeSounds::runGuitar (juce::File::getCurrentWorkingDirectory().getChildFile (folders[0]), juce::File::getCurrentWorkingDirectory().getChildFile (folders[1]));
+    if (auto folder = stringArg (args, "--demo-guitar"); folder.isNotEmpty())
+        return SuiteDemo::runGuitar (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
+
     if (auto folder = stringArg (args, "--demo-worlds"); folder.isNotEmpty())
         return SuiteDemo::runWorlds (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     // --demo=<folder>: short pieces played by its instruments.
