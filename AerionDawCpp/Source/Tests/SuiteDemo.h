@@ -8,6 +8,31 @@ namespace SuiteDemo
 {
 struct Note { double beat; int note; float velocity; double length = 0.25; };
 
+/** How loud each part of the sound is: below 120 Hz, to 500, to 2000, to 8000, and above, against the whole. */
+inline juce::String tone (const juce::AudioBuffer<float>& b, int n, double rate)
+{
+    using F = Devices::Svf;
+    static constexpr double kEdges[4] = { 120, 500, 2000, 8000 };
+    double sums[5] {}, all = 1.0e-12;
+    for (int band = 0; band < 5; ++band)
+    {
+        F low[2], high[2];
+        const auto up = band < 4 ? F::Coefficients::make (F::Type::lowPass, rate, kEdges[band], 0.71) : F::Coefficients();
+        const auto down = band > 0 ? F::Coefficients::make (F::Type::highPass, rate, kEdges[band - 1], 0.71) : F::Coefficients();
+        for (int i = 0; i < n; ++i)
+        {
+            float x = 0.5f * (b.getSample (0, i) + b.getSample (1, i));
+            if (band == 0) all += x * x;
+            if (band < 4) for (auto& f : low) x = f.process (x, up);
+            if (band > 0) for (auto& f : high) x = f.process (x, down);
+            sums[band] += x * x;
+        }
+    }
+    juce::String s;
+    for (double v : sums) s << juce::String (10.0 * std::log10 (v / all + 1.0e-12), 1).paddedLeft (' ', 7);
+    return s;
+}
+
 inline void render (const juce::File& dir, const juce::String& name, const char* id, const char* preset, double bpm, double beats, std::vector<Note> notes, std::vector<std::pair<const char*, float>> set = {})
 {
     auto d = Devices::create (id);
@@ -38,7 +63,8 @@ inline void render (const juce::File& dir, const juce::String& name, const char*
     w->writeFromAudioSampleBuffer (out, 0, total);
     std::cout << name.paddedRight (' ', 26) << "peak " << juce::String (Devices::gainToDb (out.getMagnitude (0, total)), 1).paddedLeft (' ', 6)
               << "  left " << juce::String (Devices::gainToDb (out.getRMSLevel (0, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
-              << "  right " << juce::String (Devices::gainToDb (out.getRMSLevel (1, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6) << std::endl;
+              << "  right " << juce::String (Devices::gainToDb (out.getRMSLevel (1, 0, (int) (beats * perBeat))), 1).paddedLeft (' ', 6)
+              << "  tone" << tone (out, (int) (beats * perBeat), rate) << std::endl;
 }
 
 inline int run (const juce::File& dir)

@@ -696,7 +696,10 @@ public:
         closeMics = &knob ("close", "Close Mics", -36, 6, 0, Unit::dB, -8);
         overheads = &knob ("over", "Overheads", -36, 6, 0, Unit::dB, -8);
         room  = &knob ("room", "Room", 0, 100, 25, Unit::percent);
+        roomSize = &knob ("size", "Room Size", 0, 100, 35, Unit::percent);
+        attack = &knob ("attack", "Attack", 0, 100, 45, Unit::percent);
         punch = &knob ("punch", "Punch", 0, 100, 30, Unit::percent);
+        bright = &knob ("bright", "Brightness", -12, 12, 0, Unit::dB);
         for (int i = 0; i < numPieces; ++i)
         {
             const juce::String id ("d" + juce::String (i)), name (kNames[i]);
@@ -717,7 +720,11 @@ public:
                     { "Sludge / Doom", { { "kit", 0 }, { "room", 55 }, { "d0t", -3 }, { "d10t", -4 }, { "d0d", 160 }, { "d1t", -4 }, { "d1d", 150 }, { "d5t", -4 }, { "d6t", -4 }, { "drive", 12 }, { "gain", -6 } } },
                     { "Electronic",  { { "kit", 2 }, { "room", 0 } } },
                     { "Long 808",    { { "kit", 2 }, { "room", 0 }, { "d0d", 400 }, { "d0t", -3 }, { "d1d", 80 }, { "drive", 8 } } },
-                    { "Tight House", { { "kit", 2 }, { "room", 0 }, { "d0d", 70 }, { "d0t", 1 }, { "d3d", 80 }, { "d4d", 70 }, { "drive", 5 } } } };
+                    { "Tight House", { { "kit", 2 }, { "room", 0 }, { "d0d", 70 }, { "d0t", 1 }, { "d3d", 80 }, { "d4d", 70 }, { "drive", 5 } } },
+                    { "Stadium Lights", { { "room", 70 }, { "size", 90 }, { "attack", 65 }, { "punch", 55 }, { "bright", 2 }, { "d1d", 150 }, { "d1t", -1 }, { "drive", 5 }, { "gain", -4 } } },
+                    { "Polished Steel", { { "kit", 1 }, { "room", 22 }, { "size", 45 }, { "attack", 85 }, { "punch", 60 }, { "bright", 3 }, { "over", -2 }, { "d0d", 75 }, { "drive", 6 }, { "gain", -4 } } },
+                    { "Crushed Room",   { { "room", 85 }, { "size", 55 }, { "close", -4 }, { "attack", 30 }, { "punch", 100 }, { "drive", 12 }, { "gain", -7 } } },
+                    { "Tight and Snappy", { { "room", 10 }, { "size", 10 }, { "attack", 75 }, { "punch", 40 }, { "bright", 2 }, { "d0d", 65 }, { "d1d", 65 }, { "d1t", 1 }, { "d5d", 65 }, { "d6d", 65 }, { "d10d", 65 }, { "drive", 4 } } } };
     }
     double getTailLengthSeconds() const override   { return 5.0; }
 
@@ -787,9 +794,42 @@ private:
         float close = 0, over = 0, choke = 1, t = 0;
         bool choked = false;
         juce::uint32 order = 0;
+        Svf shape[4], left[2], right[2], tick;
+        float fast = 0, slow = 0;   // how loud it is now, and was a moment ago: apart at each strike
     };
 
-    void prepare() override   { hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.75f, 0.8f); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
+    /** What an engineer does to each microphone first: weight, less cardboard, stick and air. */
+    void designMicrophones()
+    {
+        struct Band { float hz, db, q; };
+        struct Mic { float cut; Band body, box; float stick, air; };   // Hz and dB; stick is a bell, air a shelf
+        static constexpr Mic kDrumMics[2][4] = {   // kick, snare, toms, metal
+            { {  28, {  62, 4.0f, 0.9f }, { 330, -8.0f, 0.8f },  9.0f, 14.0f }, {  85, { 195, 1.0f, 1.0f }, { 480, -6.0f, 0.8f }, 9.0f, 14.0f },
+              {  50, {  98, 2.5f, 0.9f }, { 420, -8.0f, 0.8f }, 11.0f, 16.0f }, { 260, { 900, 0.0f, 0.7f }, { 600, -3.0f, 0.8f }, 1.0f,  4.0f } },
+            { {  32, {  66, 4.0f, 1.0f }, { 380, -9.0f, 0.7f }, 12.0f, 11.0f }, {  95, { 205, 1.5f, 1.0f }, { 480, -6.0f, 0.8f }, 9.0f, 14.0f },
+              {  55, { 104, 2.5f, 0.9f }, { 450, -9.0f, 0.8f }, 13.0f, 16.0f }, { 300, { 900, 0.0f, 0.7f }, { 600, -3.0f, 0.8f }, 1.0f,  4.0f } } };
+        static constexpr float kStickHz[2][4] = { { 3200, 4200, 3600, 5000 }, { 5000, 5200, 4400, 5000 } };
+        using T = Svf::Type;
+        auto make = [this] (T t, double hz, double q, double db) { return Svf::Coefficients::make (t, rate, hz, q, db); };
+        for (int k = 0; k < 2; ++k)
+        {
+            for (int d = 0; d < 4; ++d)
+            {
+                const auto& m = kDrumMics[k][d];
+                auto& c = closeTone[k][d];
+                c[0] = make (T::highPass, m.cut, 0.71, 0);
+                c[1] = make (T::bell, m.body.hz, m.body.q, m.body.db);
+                c[2] = make (T::bell, m.box.hz, m.box.q, m.box.db);
+                c[3] = make (T::highShelf, kStickHz[k][d] * 0.8, 0.6, 0.5f * (m.stick + m.air));
+                tickTone[k][d] = make (T::bandPass, kStickHz[k][d] * 1.25, 0.55, 0);
+            }
+            overTone[k][0] = make (T::bell, 420, 0.7, -3.5);
+            overTone[k][1] = make (T::highShelf, 7000, 0.6, k == rock ? 6.0 : 5.0);
+        }
+    }
+    static int microphoneFor (int p)   { return p == kick ? 0 : p == lowTom || p == midTom || p == highTom ? 2 : isMetal (p) ? 3 : 1; }
+
+    void prepare() override   { hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.45f, 0.55f); hall.prepare (rate, 1.5f, 1.35f); designMicrophones(); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
     void timerCallback() override   { if (hasRecordingsHere) loadKit(); }
 
     /** Not on the audio thread, except when a song is exported. */
@@ -852,8 +892,11 @@ private:
                                                         { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f } };
         static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.28f, 0.5f, -0.5f, -0.65f, -0.05f, -0.5f, 0.05f, 0.4f, 0.05f };
         static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f };   // seconds
-        const float nearby = dbToGain (closeMics->get()), above = dbToGain (overheads->get());
+        // How much stick each microphone gets from Attack: the strike itself, and a click on top.
+        static constexpr float kSnap[4] = { 1.5f, 1.3f, 1.4f, 0.3f }, kTick[2][4] = { { 1.6f, 0.7f, 1.5f, 0 }, { 2.8f, 0.9f, 2.0f, 0 } };
+        const float nearby = dbToGain (closeMics->get()), above = dbToGain (overheads->get()), hit = attack->get() * 0.01f;
         const float dt = 1.0f / (float) rate, fade = onePole (22.0f, rate);
+        const float letGo = onePole (9.0f, rate), follow = onePole (11.0f, rate);
 
         for (auto& v : rings)
         {
@@ -865,6 +908,11 @@ private:
             const float cl = c * std::sqrt (1.0f - kPlace[p]), cr = c * std::sqrt (1.0f + kPlace[p]);
             // Shorter fades sooner. Longer lifts the end up, within reason.
             const float bend = (1.0f - 100.0f / juce::jmax (10.0f, decay[p]->get())) * 4.6f / kRing[p];
+            const int mic = microphoneFor (p);
+            const auto& tone = closeTone[style][mic];
+            const auto& tickBand = tickTone[style][mic];
+            const auto& air = overTone[style];
+            const float snap = hit * kSnap[mic], click = hit * kTick[style][mic];
             for (int i = 0; i < n; ++i)
             {
                 const int at = (int) v.position;
@@ -872,7 +920,17 @@ private:
                 const float f = (float) (v.position - at);
                 if (v.choked) v.choke -= fade * v.choke;
                 const float g = v.choke * (bend == 0.0f ? 1.0f : juce::jmin (3.0f, std::exp (v.t * bend)));
-                const float x = v.sound->at (v.take, 0, at, f) * g, y = v.sound->at (v.take, 1, at, f) * g * o, z = v.sound->at (v.take, 2, at, f) * g * o;
+                const float raw = v.sound->at (v.take, 0, at, f), size = std::abs (raw);
+                v.fast = size > v.fast ? size : v.fast + letGo * (size - v.fast);
+                v.slow += follow * (v.fast - v.slow);
+                const float strike = juce::jmax (0.0f, v.fast - v.slow);
+                float x = raw;
+                for (int k = 0; k < 4; ++k) x = v.shape[k].process (x, tone[(size_t) k]);
+                x *= 1.0f + snap * strike / (v.fast + 1.0e-6f);
+                if (click > 0) x += click * strike * v.tick.process (grit.next(), tickBand);
+                x *= g;
+                float y = v.sound->at (v.take, 1, at, f) * g * o, z = v.sound->at (v.take, 2, at, f) * g * o;
+                for (int k = 0; k < 2; ++k) { y = v.left[k].process (y, air[k]); z = v.right[k].process (z, air[k]); }
                 a[i] += x * cl + y; b[i] += x * cr + z;
                 send[i] += 0.7f * (y + z) + 0.30f * x * c;
                 v.position += step; v.t += dt;
@@ -886,7 +944,10 @@ private:
         for (auto& h : hits) h = {};
         for (auto& v : rings) v = {};
         turns.fill (0); count = 0; squeeze = 0;
-        space.clear();
+        space.clear(); hall.clear(); roomCrush = 0;
+        for (auto* f : { &roomLeft, &roomRight, &skyLeft, &skyRight }) *f = {};
+        grit = {}; away = roomSize->get() * 0.01f; sky = bright->get(); skyTone = Svf::Coefficients::make (Svf::Type::highShelf, rate, 5500, 0.6, sky);
+        roomTone = Svf::Coefficients::make (Svf::Type::highPass, rate, 140, 0.71);
         source = {}; push = dbToGain (drive->get()); out = dbToGain (gain->get()); wet = room->get() * 0.01f;
     }
 
@@ -921,6 +982,9 @@ private:
         glide (push, dbToGain (drive->get()), n);
         glide (out, dbToGain (gain->get()), n);
         glide (wet, room->get() * 0.01f, n);
+        glide (away, roomSize->get() * 0.01f, n);
+        if (const float was = sky; glide (sky, bright->get(), n), sky != was) skyTone = Svf::Coefficients::make (Svf::Type::highShelf, rate, 5500, 0.6, sky);
+        const float hit = attack->get() * 0.01f;
         const int style = kit->getIndex();
         const float dt = 1.0f / (float) rate, fade = onePole (4.0f, rate);
         float a[kRun] {}, b[kRun] {}, send[kRun] {};
@@ -951,7 +1015,7 @@ private:
                     const int at = (int) h.position;
                     const float t = (float) (h.position - at);
                     if (h.choked) h.choke -= fade * h.choke;
-                    const float g = loud * h.choke * std::exp (-h.t * shorter);
+                    const float g = loud * h.choke * std::exp (-h.t * shorter) * (1.0f + hit * std::exp (-h.t * 110.0f));
                     const float x = Sample::hermite (dl, at, s->length, t) * g, y = Sample::hermite (dr, at, s->length, t) * g;
                     a[i] += x; b[i] += y; send[i] += 0.5f * (x + y);
                     h.position += step; h.t += dt;
@@ -966,7 +1030,7 @@ private:
             {
                 float x = style == electronic ? electronicHit (like, h, pitch, tau, dt, c1, c2) : acousticHit (style == metal, like, h, pitch, tau, dt, c1, c2, c3);
                 if (h.choked) h.choke -= fade * h.choke;
-                x *= h.choke * juce::jmin (1.0f, h.t * 5000.0f);
+                x *= h.choke * juce::jmin (1.0f, h.t * 5000.0f) * (1.0f + 0.8f * hit * std::exp (-h.t * 110.0f));
                 a[i] += x * gl; b[i] += x * gr;
                 send[i] += x * loud * (p == kick ? 0.35f : isMetal (p) ? 0.5f : 1.0f);
                 h.t += dt;
@@ -977,11 +1041,19 @@ private:
 
         playRecorded (a, b, send, n);
 
+        // The room: a small one and a hall, blended, through microphones that are squeezed hard so that it breathes.
+        const float close = std::cos (away * juce::MathConstants<float>::halfPi), wide = std::sin (away * juce::MathConstants<float>::halfPi);
+        const float grab = onePole (3.0f, rate), breathe = onePole (180.0f, rate);
         for (int i = 0; i < n; ++i)
         {
-            float x = 0, y = 0;
-            space.process (send[i], x, y);
-            a[i] += wet * 1.6f * x; b[i] += wet * 1.6f * y;
+            float x = 0, y = 0, u = 0, w = 0;
+            space.process (send[i] * close, x, y);
+            hall.process (send[i] * wide, u, w);
+            x = roomLeft.process (x + 0.8f * u, roomTone); y = roomRight.process (y + 0.8f * w, roomTone);
+            const float over = juce::jmax (0.0f, gainToDb (juce::jmax (std::abs (x), std::abs (y)) + 1.0e-6f) + 26.0f) * 0.7f;
+            roomCrush += (over > roomCrush ? grab : breathe) * (over - roomCrush);
+            const float g = wet * 1.6f * dbToGain (7.0f - roomCrush);
+            a[i] += g * x; b[i] += g * y;
         }
 
         // Punch: a compressor that lets the stick through, mixed in under the kit.
@@ -996,6 +1068,9 @@ private:
                 a[i] *= g; b[i] *= g;
             }
         }
+
+        if (std::abs (sky) > 0.01f)
+            for (int i = 0; i < n; ++i) { a[i] = skyLeft.process (a[i], skyTone); b[i] = skyRight.process (b[i], skyTone); }
 
         // Drive rounds the loud parts off and leaves the level of quiet ones.
         for (int i = 0; i < n; ++i)
@@ -1144,8 +1219,13 @@ private:
     juce::AudioParameterFloat *level[numPieces], *tune[numPieces], *decay[numPieces], *drive, *gain, *room;
     std::array<Hit, numPieces> hits;
     std::array<SampleSlot, numPieces> slots;
-    juce::AudioParameterFloat *closeMics, *overheads, *punch;
-    Space space;
+    juce::AudioParameterFloat *closeMics, *overheads, *punch, *attack, *bright, *roomSize;
+    Space space, hall;
+    std::array<Svf::Coefficients, 4> closeTone[2][4];
+    Svf::Coefficients tickTone[2][4], overTone[2][2], skyTone, roomTone;
+    Svf roomLeft, roomRight, skyLeft, skyRight;
+    float away = 0, sky = 0, roomCrush = 0;
+    Noise grit;
     juce::SharedResourcePointer<RecordingLibrary> library;
     juce::CriticalSection loading;
     juce::ReferenceCountedArray<Recording> held;   // until the plugin goes: the audio thread may be playing them

@@ -476,6 +476,42 @@ public:
             for (int k = 1; k < 4; ++k) expect (rms (ramp, k, k + 0.2) > 1.3f * rms (ramp, k - 1, k - 0.8), "step " + juce::String (k));
         }
 
+        beginTest ("Drums: kick, snare and toms have stick and air, and Attack, Brightness and Room Size do what they say");
+        if (Drums::hasRecordings())
+        {
+            auto hit = [&] (int n, std::initializer_list<std::pair<const char*, float>> values)
+            {
+                Drums d;
+                d.setNonRealtime (true);
+                set (d, "room", 0);
+                for (auto& [id, v] : values) set (d, id, v);
+                Buffer b (2, 48000); b.clear();
+                run (d, b, note (n, 0.0, 0.01));
+                return b;
+            };
+            auto treble = [] (const Buffer& b, double hz)   // against the whole sound, in dB
+            {
+                Svf f[2]; const auto c = Svf::Coefficients::make (Svf::Type::highPass, kRate, hz, 0.71);
+                double high = 0, all = 1.0e-12;
+                for (int i = 0; i < b.getNumSamples(); ++i) { float x = b.getSample (0, i); all += x * x; for (auto& s : f) x = s.process (x, c); high += x * x; }
+                return (float) (10.0 * std::log10 (high / all + 1.0e-12));
+            };
+            for (float k : { 0.0f, 1.0f })
+                for (int n : { 36, 38, 45, 47, 50 })
+                {
+                    const juce::String name ("kit " + juce::String (k) + " note " + juce::String (n));
+                    expect (treble (hit (n, { { "kit", k } }), 8000) > -34.0f, name + " " + juce::String (treble (hit (n, { { "kit", k } }), 8000), 1));
+                    expect (treble (hit (n, { { "kit", k }, { "bright", 9.0f } }), 6000) > treble (hit (n, { { "kit", k }, { "bright", -9.0f } }), 6000) + 8.0f, name + " brightness");
+                    const auto soft = hit (n, { { "kit", k }, { "attack", 0.0f }, { "punch", 0.0f } }), sharp = hit (n, { { "kit", k }, { "attack", 100.0f }, { "punch", 0.0f } });
+                    auto strike = [this] (const Buffer& b) { return db (b.getMagnitude (0, 4800)) - db (rms (b, 0.05, 0.25)); };   // against the ring after it
+                    expect (strike (sharp) > strike (soft) + 1.0f, name + " attack");
+                    if (n != 38) expect (treble (sharp, 3000) > treble (soft, 3000) + 4.0f, name + " click");   // a snare has its wires for that
+                    expect (sharp.getMagnitude (0, 48000) < 1.0f, name + " stays below full scale");
+                }
+            const auto small = hit (38, { { "room", 100.0f }, { "size", 0.0f } }), big = hit (38, { { "room", 100.0f }, { "size", 100.0f } });
+            expect (rms (big, 0.7, 0.95) > 2.0f * rms (small, 0.7, 0.95), "a hall rings longer");
+        }
+
         beginTest ("Bass: in tune over the neck, a new note ends the last, and it falls silent");
         for (bool recorded : { true, false })
         {

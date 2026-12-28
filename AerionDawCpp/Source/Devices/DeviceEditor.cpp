@@ -39,7 +39,7 @@ namespace
         if (id == "utility")    return { 0xff90cdf4, 640, 230, nullptr, nullptr, { "gain", "pan", "width", "bass", "mono" } };
         if (id == "synth")      return { 0xff76a9fa, 960, 206, nullptr, nullptr, {}, true, true, true, true };
         if (id == "sampler")    return { 0xff4fd1c5, 820, 200, nullptr, nullptr, { "root", "shot", "loop", "rev", "a", "r", "cut", "gain" }, true, true, true };
-        if (id == "drums")      return { 0xfff56565, 960, 412, "kit", nullptr, { "close", "over", "room", "punch", "drive", "gain" }, false, false, true };
+        if (id == "drums")      return { 0xfff56565, 960, 412, "kit", nullptr, { "close", "over", "room", "size", "attack", "punch", "bright", "drive", "gain" }, false, false, true };
         if (id == "bass")       return { 0xfff6ad55, 960, 210, nullptr, nullptr, { "fing", "mute", "grit", "comp", "bass", "mid", "treb", "gain" }, true, true, true };
         if (id == "amp")        return { 0xffecc94b, 860, 230, "model", "cab", { "gain", "bass", "mid", "treb", "pres", "depth", "vol", "room" } };
         if (id == "tuner")      return { 0xff48bb78, 600, 270, nullptr, nullptr, { "tun", "a4", "mute" } };
