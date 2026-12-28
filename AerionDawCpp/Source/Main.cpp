@@ -153,6 +153,11 @@ public:
                 {
                     splashWindow->setStatus ("Ready");
                     splashWindow->setReady();
+                    if (mc != nullptr)
+                        juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<MainComponent> (mc)]
+                        {
+                            if (safe != nullptr) safe->offerWorkspaceOnFirstStart();
+                        });
                     juce::Logger::writeToLog ("Startup: main window ready after "
                                               + juce::String (juce::Time::getMillisecondCounterHiRes() - startupStartedMs, 1)
                                               + " ms");

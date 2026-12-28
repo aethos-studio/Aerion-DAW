@@ -3,6 +3,9 @@
 // Top toolbar.
 
 #include "ViewShared.h"
+#include "../Actions/ActionRegistry.h"
+#include "../Workspace/Arrangement.h"
+#include <deque>
 
 //==============================================================================
 // Top toolbar. Controls sit in groups by what they are for (tools, recording,
@@ -51,11 +54,26 @@ public:
                                            : "Follow playback (off)";
             case 13: return updateNoticeTooltip;
             case 14: return hintTooltip;
-            default: return {};
+            default: break;
         }
+        if (auto* extra = extraAt (hoverPos)) return extra->tooltip;
+        return {};
     }
 
     static constexpr int kHeight = 42;
+
+    /** What buttons other than Aerion's own do. */
+    const Aerion::ActionRegistry* actions = nullptr;
+    std::function<void()> onCustomise, onArrangementChanged;
+
+    /** Repaints if an action shown as a button was switched on or off elsewhere. */
+    void refreshExtras()
+    {
+        juce::int64 now = 0;
+        if (actions != nullptr)
+            for (auto& e : extras) now = now * 4 + (actions->isEnabled (e.id) ? 1 : 0) + (actions->isTicked (e.id) ? 2 : 0);
+        if (std::exchange (extrasState, now) != now) repaint();
+    }
 
     std::function<void()> onToggleSnap;
     std::function<void()> onStopMidiLearn;
@@ -180,24 +198,56 @@ public:
         // set while working in the centre of the window, the rest on the right.
         // In each, groups of square icon buttons at an even pitch, with the
         // drop-down lists beside the buttons they belong to.
-        struct Item { juce::Rectangle<int>* bounds; int listWidth = 0; };   // 0: a button
-        struct Group { std::vector<Item> items; int hideOrder = 0; };       // 1 goes first; 0 never
+        // Which buttons, and in which order, is up to the user (Workspace/Arrangement.h).
+        struct Item { juce::Rectangle<int>* bounds; int listWidth = 0; int width = 0; };   // both 0: an icon
+        struct Group { std::vector<Item> items; int hideOrder = 0; };                      // 1 goes first; 0 never
         using Section = std::vector<Group>;
-        const Section left   { { { { &inspectorBtn } } }, { { { &undoBtn }, { &redoBtn } }, 3 } };
-        const Section centre { { { { &selectBounds }, { &razorBounds }, { &compBounds }, { &drawBtn }, { &eraseBtn }, { &muteBtn } } },
-                               { { { &quantizeListBtn, 76 }, { &quantizeBtn }, { &gridBtn, 78 }, { &snapBounds } } },
-                               { { { &followBtn }, { &xfadeBounds }, { &rippleBtn }, { &automationBtn } } },
-                               { { { &punchBtn }, { &clickBtn }, { &countInBtn, 74 } } } };
-        const Section right  { { { { &zoomSongBtn }, { &zoomLoopBtn } }, 1 }, { { { &pdcBtn } }, 2 }, { { { &browserBtn } } } };
+        Section sections[3];
+        {
+            extras.clear();
+            int part = 0;
+            bool fresh = true, atSide = false;
+            for (auto& b : ownButtons()) *b.bounds = {};
+            for (auto& id : Aerion::Arrangement::get (Aerion::Arrangement::Place::toolbar))
+            {
+                if (id == "|") { part = juce::jmin (part + 1, 2); fresh = true; continue; }
+                if (id == "-") { fresh = true; continue; }
+                if (std::exchange (fresh, false)) { sections[part].push_back ({}); atSide = false; }
+                auto& group = sections[part].back();
+                atSide = atSide || id == "view.inspector" || id == "view.browser";
+                if (atSide) group.hideOrder = -1;   // never
+                bool own = false;
+                for (auto& b : ownButtons())
+                    if (id == b.id) { group.items.push_back ({ b.bounds, b.listWidth }); own = true; break; }
+                if (! own)
+                {
+                    auto* item = Aerion::Arrangement::findItem (Aerion::Arrangement::Place::toolbar, id);
+                    const auto name = item != nullptr ? item->name : id;
+                    extras.push_back ({ id, Aerion::Arrangement::shortName (name), name, {} });
+                    group.items.push_back ({ &extras.back().bounds, 0,
+                                             juce::jmax (kButton, juce::roundToInt (juce::TextLayout::getStringWidth (extraFont(), extras.back().label)) + 14) });
+                }
+            }
+        }
+        const Section &left = sections[0], &centre = sections[1], &right = sections[2];
+
+        // In a narrow window whole groups go, those in the right-hand part first.
+        int numHideable = 0;
+        for (auto* section : { &sections[2], &sections[0] })
+            for (auto& group : *section)
+                group.hideOrder = group.hideOrder < 0 ? 0 : ++numHideable;
+        for (int i = (int) sections[1].size(); --i >= 1;)
+            sections[1][(size_t) i].hideOrder = ++numHideable;
+        if (! sections[1].empty()) sections[1].front().hideOrder = 0;
 
         // Narrow windows close everything up in steps, then drop the groups
         // that are also in the menus.
         struct Metrics { int button, buttonGap, groupGap, edge; float lists; int hidden; };
-        static constexpr Metrics sizes[] = { { 28, 3, 14, 12, 1.0f, 0 }, { 26, 2, 9, 8, 0.92f, 0 }, { 24, 1, 5, 5, 0.84f, 0 },
-                                             { 24, 1, 5, 5, 0.84f, 1 },  { 24, 1, 5, 5, 0.84f, 2 }, { 24, 1, 5, 5, 0.84f, 3 } };
+        std::vector<Metrics> sizes { { 28, 3, 14, 12, 1.0f, 0 }, { 26, 2, 9, 8, 0.92f, 0 }, { 24, 1, 5, 5, 0.84f, 0 } };
+        for (int i = 1; i <= numHideable; ++i) sizes.push_back ({ 24, 1, 5, 5, 0.84f, i });
         Metrics m = sizes[0];
         auto isHidden   = [&] (const Group& group) { return group.hideOrder > 0 && group.hideOrder <= m.hidden; };
-        auto itemWidth  = [&] (const Item& item) { return item.listWidth > 0 ? juce::roundToInt ((float) item.listWidth * m.lists) : m.button; };
+        auto itemWidth  = [&] (const Item& item) { return item.width > 0 ? item.width : item.listWidth > 0 ? juce::roundToInt ((float) item.listWidth * m.lists) : m.button; };
         auto groupWidth = [&] (const Group& group)
         {
             int w = 2 * kWellPad - m.buttonGap;
@@ -263,7 +313,7 @@ public:
         const int noticeGap = juce::jmin (kGroupGap, m.groupGap);
 
         // The corner of the metronome button opens its settings.
-        clickMenuBtn = clickBtn.withTrimmedLeft (clickBtn.getWidth() - 12).withTrimmedTop (kButton - 12);
+        clickMenuBtn = clickBtn.isEmpty() ? juce::Rectangle<int>() : clickBtn.withTrimmedLeft (clickBtn.getWidth() - 12).withTrimmedTop (kButton - 12);
         // Notices go between the centre and the right-hand section.
         const int noticeLeft = centreX + centreW + noticeGap;
         learnPill = { noticeLeft, (kHeight - 20) / 2, 56, 20 };
@@ -366,7 +416,15 @@ public:
         controls.push_back (toggle ("pdc",       "Plugin delay compensation",   pdcBtn,       [this] { return pdcEnabled; }));
         controls.push_back (toggle ("browser", "Browser", browserBtn, [this] { return browserVisible; }));
 
-        // Groups a narrow window leaves out.
+        for (auto& e : extras)
+        {
+            auto c = actions != nullptr && actions->canBeTicked (e.id)
+                         ? toggle (e.id, e.tooltip, e.bounds, [this, id = e.id] { return actions->isTicked (id); })
+                         : dropDown (e.id, e.tooltip, e.bounds);
+            controls.push_back (c);
+        }
+
+        // Groups a narrow window leaves out, and buttons the user took away.
         std::erase_if (controls, [] (auto& control) { return control.bounds.isEmpty(); });
         proxies.sync (controls);
     }
@@ -421,6 +479,8 @@ public:
         drawButton (g, zoomSongBtn, iconZoomSong.get(), false);
         drawButton (g, zoomLoopBtn, iconZoomLoop.get(), false);
         drawButton (g, pdcBtn, iconPdc.get(), pdcEnabled);
+
+        for (auto& e : extras) drawExtra (g, e);
 
         drawButton (g, inspectorBtn, iconInspector.get(), inspectorVisible);
         drawButton (g, browserBtn,   iconBrowser.get(),   browserVisible);
@@ -507,6 +567,20 @@ public:
         if (hintPill.contains (e.getPosition()))
         {
             clickHint();
+            return;
+        }
+
+        // The metronome and the grid have menus of their own.
+        if (e.mods.isPopupMenu() && ! clickBtn.contains (e.getPosition()) && ! snapBounds.contains (e.getPosition()))
+        {
+            showArrangeMenu (e.getPosition());
+            return;
+        }
+
+        if (auto* extra = extraAt (e.getPosition()))
+        {
+            if (actions != nullptr) actions->perform (juce::String (extra->id));   // may rebuild the buttons
+            refreshExtras();
             return;
         }
 
@@ -685,6 +759,70 @@ public:
     juce::Rectangle<int> getClickBtnBounds() const { return clickBtn; }
 
 private:
+    /** Any action without a picture of its own: its name on a button. */
+    struct Extra { juce::String id, label, tooltip; juce::Rectangle<int> bounds; };
+    std::deque<Extra> extras;
+    juce::int64 extrasState = 0;
+    static juce::Font extraFont()   { return Theme::uiSize (10.0f); }
+
+    const Extra* extraAt (juce::Point<int> p) const
+    {
+        for (auto& e : extras) if (e.bounds.contains (p)) return &e;
+        return nullptr;
+    }
+
+    void drawExtra (juce::Graphics& g, const Extra& e) const
+    {
+        if (e.bounds.isEmpty()) return;
+        const bool on = actions != nullptr && actions->isTicked (e.id), enabled = actions == nullptr || actions->isEnabled (e.id);
+        const bool over = enabled && e.bounds.contains (hoverPos);
+        drawBackdrop (g, e.bounds.toFloat(), on, over, Theme::active);
+        g.setColour (on ? juce::Colours::white : Theme::textMain.withAlpha (! enabled ? 0.35f : over ? 1.0f : 0.85f));
+        g.setFont (extraFont());
+        g.drawText (e.label, e.bounds, juce::Justification::centred, false);
+    }
+
+    struct Own { const char* id; juce::Rectangle<int>* bounds; int listWidth; };
+    std::array<Own, 25> ownButtons()
+    {
+        return { { { "view.inspector", &inspectorBtn, 0 }, { "edit.undo", &undoBtn, 0 }, { "edit.redo", &redoBtn, 0 },
+                   { "tool.select", &selectBounds, 0 }, { "tool.razor", &razorBounds, 0 }, { "tool.comp", &compBounds, 0 },
+                   { "tool.draw", &drawBtn, 0 }, { "tool.erase", &eraseBtn, 0 }, { "tool.mute", &muteBtn, 0 },
+                   { "quantizeStep", &quantizeListBtn, 76 }, { "clip.quantize", &quantizeBtn, 0 }, { "grid", &gridBtn, 78 },
+                   { "edit.snap", &snapBounds, 0 }, { "transport.follow", &followBtn, 0 }, { "audio.autoCrossfade", &xfadeBounds, 0 },
+                   { "edit.ripple", &rippleBtn, 0 }, { "view.automation", &automationBtn, 0 }, { "transport.punch", &punchBtn, 0 },
+                   { "transport.metronome", &clickBtn, 0 }, { "countIn", &countInBtn, 74 }, { "view.fitProject", &zoomSongBtn, 0 },
+                   { "view.zoomToLoop", &zoomLoopBtn, 0 }, { "audio.delayCompensation", &pdcBtn, 0 }, { "view.browser", &browserBtn, 0 },
+                   { "", &clickMenuBtn, 0 } } };
+    }
+
+    juce::String idAt (juce::Point<int> p)
+    {
+        if (auto* e = extraAt (p)) return e->id;
+        for (auto& b : ownButtons()) if (b.bounds->contains (p) && juce::String (b.id).isNotEmpty()) return b.id;
+        return {};
+    }
+
+    void showArrangeMenu (juce::Point<int> p)
+    {
+        using namespace Aerion::Arrangement;
+        juce::PopupMenu m;
+        if (const auto id = idAt (p); id.isNotEmpty())
+            m.addItem ("Remove " + findItem (Place::toolbar, id)->name, [safe = juce::Component::SafePointer<DAWToolbar> (this), id]
+            {
+                if (safe == nullptr) return;
+                auto tokens = get (Place::toolbar);
+                tokens.removeString (id);
+                set (Place::toolbar, tokens.joinIntoString (" "));
+                if (safe->onArrangementChanged) safe->onArrangementChanged();
+            });
+        m.addItem ("Customise Toolbar...", [safe = juce::Component::SafePointer<DAWToolbar> (this)]
+        {
+            if (safe != nullptr && safe->onCustomise) safe->onCustomise();
+        });
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+
     // Icon drawables
     std::unique_ptr<juce::Drawable> iconInspector, iconSelect, iconCut, iconComp;
     std::unique_ptr<juce::Drawable> iconPunch, iconPdc;
@@ -734,6 +872,7 @@ private:
         for (auto& [bounds, zone] : zones)
             if (bounds.contains (p))
                 return zone;
+        if (auto* e = extraAt (p)) return 100 + (int) (std::find_if (extras.begin(), extras.end(), [e] (auto& x) { return &x == e; }) - extras.begin());
         return 0;
     }
 
@@ -770,6 +909,7 @@ private:
     /** The small triangle in the metronome button's corner: settings behind it. */
     void drawMenuCorner (juce::Graphics& g) const
     {
+        if (clickBtn.isEmpty()) return;
         const auto corner = clickBtn.toFloat().getBottomRight().translated (-3.0f, -3.0f);
         juce::Path p;
         p.addTriangle (corner, corner.translated (-6.0f, 0.0f), corner.translated (0.0f, -6.0f));
@@ -780,6 +920,8 @@ private:
     /** A setting: its name over its value, with a triangle; bright while it applies. */
     void drawDropDown (juce::Graphics& g, juce::Rectangle<int> b, const char* name, const juce::String& value, bool on) const
     {
+        if (b.isEmpty())
+            return;
         const bool over = b.contains (hoverPos);
         drawBackdrop (g, b.toFloat(), false, over, Theme::active);
 

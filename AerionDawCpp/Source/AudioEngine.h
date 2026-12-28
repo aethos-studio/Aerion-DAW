@@ -63,9 +63,11 @@ public:
     /** Where the user settings file lives; for reading a setting before the engine exists. */
     static juce::PropertiesFile::Options userSettingsOptions();
 
-    void play()  { edit->getTransport().play(false); }
-    void stop()  { edit->getTransport().stop(false, false); }
-    void record() { edit->getTransport().record(false); }
+    void play()    { rememberStart(); edit->getTransport().play (false); }
+    /** Stops; if the user wants that (Behaviour "stop"), the playhead goes back
+        to where playback or recording began. */
+    void stop();
+    void record()  { rememberStart(); edit->getTransport().record (false); }
     
     bool isPlaying() const   { return edit->getTransport().isPlaying(); }
     bool isRecording() const { return edit->getTransport().isRecording(); }
@@ -822,6 +824,10 @@ public:
 
 private:
     friend struct FreezeListener;
+
+    double playStartedAt = 0.0;
+    void rememberStart()   { if (! isPlaying() && ! isRecording()) playStartedAt = getTransportPosition(); }
+    void addImportFades (tracktion::WaveAudioClip&);
 
     static std::unique_ptr<tracktion::UIBehaviour> makeUIBehaviour (AudioEngineManager&);
     static std::unique_ptr<tracktion::EngineBehaviour> makeEngineBehaviour();

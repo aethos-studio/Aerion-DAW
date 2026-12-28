@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "Behaviour.h"
 #include "PluginListCleanup.h"
 #include "AutomationLanes.h"
 #include "ScannerProcesses.h"
@@ -3977,6 +3978,22 @@ void AudioEngineManager::applySyncToEdit()
     edit->updateMidiTimecodeDevices();
 }
 
+void AudioEngineManager::stop()
+{
+    const bool wasRunning = isPlaying() || isRecording();
+    edit->getTransport().stop (false, false);
+    if (wasRunning && Aerion::Behaviour::is ("stop", "return"))
+        setTransportPosition (playStartedAt);
+}
+
+void AudioEngineManager::addImportFades (tracktion::WaveAudioClip& clip)
+{
+    const auto fade = te::TimeDuration::fromSeconds (Aerion::Behaviour::get ("fade.import").getDoubleValue() / 1000.0);
+    if (fade.inSeconds() <= 0.0 || clip.getPosition().getLength() < fade + fade) return;
+    clip.setFadeIn (fade);
+    clip.setFadeOut (fade);
+}
+
 void AudioEngineManager::importAudioFile (const juce::File& file)
 {
     if (isMidiFile (file))
@@ -3993,9 +4010,10 @@ void AudioEngineManager::importAudioFile (const juce::File& file)
         te::AudioFile af (engine, file);
         auto len = af.getLength();
         
-        track->insertWaveClip (file.getFileNameWithoutExtension(), file,
-                               { { te::TimePosition::fromSeconds (0.0), te::TimeDuration::fromSeconds (len) }, te::TimeDuration::fromSeconds (0.0) },
-                               false);
+        if (auto clip = track->insertWaveClip (file.getFileNameWithoutExtension(), file,
+                                               { { te::TimePosition::fromSeconds (0.0), te::TimeDuration::fromSeconds (len) }, te::TimeDuration::fromSeconds (0.0) },
+                                               false))
+            addImportFades (*clip);
         broadcastChange();
     }
 }
@@ -4020,7 +4038,10 @@ tracktion::WaveAudioClip* AudioEngineManager::insertAudioClipOnTrack (
 
     auto* waveClip = dynamic_cast<tracktion::WaveAudioClip*> (clip.get());
     if (waveClip != nullptr)
+    {
+        addImportFades (*waveClip);
         broadcastChange();
+    }
     return waveClip;
 }
 

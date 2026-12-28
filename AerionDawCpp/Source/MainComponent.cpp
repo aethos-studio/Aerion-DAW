@@ -1,6 +1,8 @@
 #include "MainComponent.h"
 #include "UI/GlobalKeys.h"
 #include "UI/Dialogs.h"
+#include "Views/CustomisePanels.h"
+#include "Views/WorkspaceChooser.h"
 #include "CrashReporter.h"
 
 namespace te = tracktion;
@@ -713,6 +715,7 @@ MainComponent::MainComponent()
         return known;
     };
 
+    timeline.onOpenMidiClipInWindow = [this] (tracktion::MidiClip& clip) { openPianoRollWindow (clip); };
     // MIDI clip double-click callback for embedded editor
     timeline.onMidiClipDoubleClicked = [this] (tracktion::MidiClip& clip)
     {
@@ -783,6 +786,16 @@ MainComponent::MainComponent()
         uiSizeChoice = s->getIntValue (UiScale::settingsKey, 0);
         setFollowPlayback (s->getBoolValue (kFollowPlaybackKey, true));
     }
+
+    // What the user shows, and how Aerion behaves.
+    loadCustomisation();
+    toolbar.actions = &actions;
+    toolbar.onArrangementChanged = [this] { buttonsChanged(); };
+    toolbar.onCustomise = [this] { showCustomise (0); };
+    toolbar.resized();
+    transport.resized();
+    applyNewProjectChoices();
+    markProjectClean();
 
     // The panels as they were left; else the workspace last chosen.
     loadWorkspaceLayouts();
@@ -860,6 +873,7 @@ void MainComponent::doCreateNewProject()
     localAI.projectChanged();
     currentProjectFile = juce::File();
     assistant.projectOpened ({});
+    applyNewProjectChoices();
     markProjectClean();
     syncInspectorToTrack (nullptr);
     updateTitleBar();
@@ -2560,6 +2574,7 @@ void MainComponent::timerCallback()
     lastChoreMs = nowMs;
 
     updateJobChip();
+    toolbar.refreshExtras();
 
     // Stopped: refresh the transport CPU / buffer readout so it doesn't look frozen.
     if (! audioEngine.isPlaying() && ! audioEngine.isRecording())
@@ -2751,28 +2766,29 @@ MainComponent::WorkspaceLayout MainComponent::captureCurrentLayout (juce::String
 {
     WorkspaceLayout l { name, workspace.layout };
     // The insert bar's height belongs to the project, and its window is not reopened.
-    if (l.layout.isStacked (Panel::inserts)) l.layout.setSize (Panel::inserts, 0);
-    l.layout.setFloating (Panel::inserts, false);
+    if (l.layout->isStacked (Panel::inserts)) l.layout->setSize (Panel::inserts, 0);
+    l.layout->setFloating (Panel::inserts, false);
     return l;
 }
 
 void MainComponent::applyWorkspaceLayout (const WorkspaceLayout& layout)
 {
+    const auto places      = layout.layout.value_or (Aerion::Workspace::Layout());
     const auto barHeight   = workspace.layout.isStacked (Panel::inserts) ? workspace.layout.getSize (Panel::inserts) : 0;
     const auto barDetached = isInsertBarDetached();
-    workspace.layout = layout.layout;
+    workspace.layout = places;
     if (barHeight > 0 && workspace.layout.isStacked (Panel::inserts)) workspace.layout.setSize (Panel::inserts, barHeight);
     workspace.layout.setFloating (Panel::inserts, barDetached);
     setInsertBarShown (isInsertBarShown());
 
-    if (layout.layout.getState (Panel::mixer).floating)
+    if (places.getState (Panel::mixer).floating)
     {
         if (! mixer.detached) detachMixer();
     }
     else if (mixer.detached)
         reattachMixer();
     for (auto p : { Panel::inspector, Panel::browser })
-        setPanelInWindow (p, layout.layout.getState (p).floating);
+        setPanelInWindow (p, places.getState (p).floating);
 
     activeLayoutName = layout.name;
 
@@ -2797,7 +2813,7 @@ void MainComponent::resetWorkspace()
 void MainComponent::rememberWorkspace()
 {
     if (auto* s = audioEngine.getUserSettings())
-        s->setValue ("workspaceCurrent", captureCurrentLayout ({}).layout.toTree().toXmlString (juce::XmlElement::TextFormat().singleLine()));
+        s->setValue ("workspaceCurrent", captureCurrentLayout ({}).layout->toTree().toXmlString (juce::XmlElement::TextFormat().singleLine()));
 }
 
 void MainComponent::usePanelPlaces (Panel moved, const Aerion::Workspace::Layout& places)
@@ -2942,7 +2958,189 @@ void MainComponent::applyWorkspaceLayoutByName (const juce::String& name)
         if (l.name == name) { applyWorkspaceLayout (l); return; }
 
     for (const auto& l : customLayouts)
-        if (l.name == name) { applyWorkspaceLayout (l); return; }
+        if (l.name == name) { applyProfile (WorkspaceLayout (l), false); return; }
+}
+
+Aerion::Workspace::Profile MainComponent::currentProfile (const juce::String& name) const
+{
+    auto p = captureCurrentLayout (name);
+    for (auto place : Aerion::Arrangement::kPlaces)
+        p.buttons[place] = Aerion::Arrangement::toText (place);
+    p.keys      = const_cast<AudioEngineManager&> (audioEngine).getKeymap().toXml();
+    p.behaviour = Aerion::Behaviour::values();
+    p.theme     = Theme::findTheme (themeName);
+    return p;
+}
+
+void MainComponent::applyProfile (const Aerion::Workspace::Profile& p, bool keepCurrent)
+{
+    if (keepCurrent)
+    {
+        auto kept = currentProfile ("Before " + p.name);
+        kept.theme.reset();   // themes have names of their own
+        std::erase_if (customLayouts, [&kept] (auto& l) { return l.name == kept.name; });
+        customLayouts.push_back (std::move (kept));
+        persistWorkspaceLayouts();
+    }
+
+    for (auto& [place, text] : p.buttons)
+        Aerion::Arrangement::set (place, text);
+    if (! p.buttons.empty()) buttonsChanged();
+
+    if (p.keys != nullptr)
+    {
+        auto& keymap = audioEngine.getKeymap();
+        keymap.restore (*p.keys);
+        keymap.saveTo (audioEngine.getUserSettings());
+    }
+    if (p.behaviour)
+    {
+        Aerion::Behaviour::values() = *p.behaviour;
+        behaviourChanged();
+    }
+    if (p.theme)
+    {
+        auto theme = *p.theme;
+        const auto known = Theme::findTheme (theme.name);
+        if (! known || ! known->sameColours (theme))
+        {
+            theme.builtIn = false;
+            theme.name = Theme::freeThemeName (theme.name);
+            Theme::saveTheme (theme);
+        }
+        applyTheme (theme);
+    }
+    if (p.layout) applyWorkspaceLayout (p);
+    if (customiseWindow != nullptr)
+        if (auto* panel = dynamic_cast<CustomisePanel*> (customiseWindow->getContentComponent())) panel->refresh();
+    syncMenuBarState();
+}
+
+void MainComponent::loadCustomisation()
+{
+    auto* s = audioEngine.getUserSettings();
+    if (s == nullptr) return;
+    isFirstStart = ! s->containsKey ("workspaceCurrent") && ! s->containsKey ("workspaceOffered");
+    for (auto place : Aerion::Arrangement::kPlaces)
+    {
+        const auto key = "buttons." + Aerion::Arrangement::infoOf (place).id;
+        Aerion::Arrangement::set (place, s->getValue (key, Aerion::Arrangement::infoOf (place).standard));
+    }
+    if (auto xml = s->getXmlValue ("behaviour")) Aerion::Behaviour::values() = Aerion::Behaviour::fromXml (*xml);
+    else                                         Aerion::Behaviour::values().clear();
+}
+
+void MainComponent::buttonsChanged()
+{
+    if (auto* s = audioEngine.getUserSettings())
+        for (auto place : Aerion::Arrangement::kPlaces)
+        {
+            const auto key = "buttons." + Aerion::Arrangement::infoOf (place).id;
+            // Aerion's own is not kept, so it can get better with a new version.
+            if (Aerion::Arrangement::isStandard (place)) s->removeValue (key);
+            else                                         s->setValue (key, Aerion::Arrangement::toText (place));
+        }
+    toolbar.resized();
+    transport.resized();
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &toolbar, &transport, &inspector, &mixer, &timeline })
+        c->repaint();
+}
+
+void MainComponent::behaviourChanged()
+{
+    if (auto* s = audioEngine.getUserSettings())
+    {
+        if (Aerion::Behaviour::values().empty()) s->removeValue ("behaviour");
+        else                                     s->setValue ("behaviour", Aerion::Behaviour::toXml (Aerion::Behaviour::values()).get());
+    }
+}
+
+void MainComponent::applyNewProjectChoices()
+{
+    projectData.getProjectTree().setProperty (IDs::snapEnabled, Aerion::Behaviour::is ("snap.new", "on"), nullptr);
+    const auto grid = Aerion::Behaviour::get ("grid.new");
+    setGrid (grid == "adaptive" ? 1.0 : grid.getDoubleValue(), grid == "adaptive");
+}
+
+void MainComponent::showCustomise (int page)
+{
+    if (customiseWindow == nullptr)
+    {
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (new CustomisePanel ([this] (Aerion::Arrangement::Place) { buttonsChanged(); }, [this] { behaviourChanged(); }));
+        o.dialogTitle                  = "Customise Aerion";
+        o.dialogBackgroundColour       = Theme::bgPanel;
+        o.escapeKeyTriggersCloseButton = true;
+        o.useNativeTitleBar            = Theme::nativeTitleBars;
+        o.resizable                    = false;
+        customiseWindow = o.launchAsync();
+    }
+    customiseWindow->toFront (true);
+    if (auto* panel = dynamic_cast<CustomisePanel*> (customiseWindow->getContentComponent()))
+    {
+        if (page < 0) panel->showBehaviour();
+        else          panel->showPlace (page);
+    }
+}
+
+static void launchChooser (std::vector<Aerion::Workspace::Profile> list, const juce::String& title, const juce::String& text,
+                           std::function<void (const Aerion::Workspace::Profile&)> use)
+{
+    juce::DialogWindow::LaunchOptions o;
+    o.content.setOwned (new WorkspaceChooser (std::move (list), text, std::move (use)));
+    o.dialogTitle                  = title;
+    o.dialogBackgroundColour       = Theme::bgPanel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar            = Theme::nativeTitleBars;
+    o.resizable                    = false;
+    o.launchAsync();
+}
+
+void MainComponent::showWorkspaceChooser()
+{
+    if (auto* s = audioEngine.getUserSettings()) s->setValue ("workspaceOffered", true);
+    launchChooser (Aerion::Workspace::profilesForUsers(), "Choose a Workspace",
+                   "Coming from another DAW? Aerion can arrange its panels, buttons and keys the way you are used to. "
+                   "Your present workspace is kept under View > Workspace.",
+                   [this] (const Aerion::Workspace::Profile& p) { applyProfile (p, true); });
+}
+
+void MainComponent::offerWorkspaceOnFirstStart()
+{
+    if (std::exchange (isFirstStart, false)) showWorkspaceChooser();
+}
+
+void MainComponent::exportWorkspace()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Export Workspace", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                                           .getChildFile (juce::String ("My Workspace") + Aerion::Workspace::kProfileFileType),
+                                                       juce::String ("*") + Aerion::Workspace::kProfileFileType);
+    fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr || fc.getResult() == juce::File()) return;
+            const auto file = fc.getResult().withFileExtension (Aerion::Workspace::kProfileFileType);
+            if (! Aerion::Workspace::saveProfile (safe->currentProfile (file.getFileNameWithoutExtension()), file))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Export Workspace",
+                                                        "The file could not be written:\n" + file.getFullPathName());
+        });
+}
+
+void MainComponent::importWorkspace()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Workspace", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+                                                       juce::String ("*") + Aerion::Workspace::kProfileFileType);
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr || ! fc.getResult().existsAsFile()) return;
+            if (auto p = Aerion::Workspace::loadProfile (fc.getResult()))
+                launchChooser ({ *p }, "Import Workspace", "Choose what to take from this workspace. Your present one is kept under View > Workspace.",
+                               [safe] (const Aerion::Workspace::Profile& chosen) { if (safe != nullptr) safe->applyProfile (chosen, true); });
+            else
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Import Workspace",
+                                                        "This file is not an Aerion workspace, or it is damaged. Nothing was changed.");
+        });
 }
 
 void MainComponent::saveCurrentWorkspaceLayout()
@@ -3009,9 +3207,7 @@ void MainComponent::persistWorkspaceLayouts()
     juce::XmlElement root ("Workspaces");
     for (const auto& l : customLayouts)
     {
-        auto* e = root.createNewChildElement ("Layout");
-        e->setAttribute ("name", l.name);
-        e->addChildElement (l.layout.toTree().createXml().release());
+        l.addTo (*root.createNewChildElement ("Layout"));
     }
 
     // Not under the key v0.5.6 uses, so that version still finds its own.
@@ -3039,11 +3235,10 @@ void MainComponent::loadWorkspaceLayouts()
 
                 WorkspaceLayout l;
                 l.name = e->getStringAttribute ("name");
-                if (auto* saved = e->getFirstChildElement())
+                if (e->getFirstChildElement() != nullptr)
                 {
-                    auto layout = Aerion::Workspace::Layout::fromTree (juce::ValueTree::fromXml (*saved));
-                    if (! layout) continue;   // damaged
-                    l.layout = *layout;
+                    l = WorkspaceLayout::fromParent (*e);
+                    if (! l.layout) continue;   // damaged
                 }
                 else
                     l.layout = Aerion::Workspace::Layout::fromLegacy ({

@@ -154,6 +154,11 @@ struct AerionActionCatalog
         add ("view.saveWorkspace",     "View",       "Save Current Layout",  "");
         add ("view.resetWorkspace",    "View",       "Reset Workspace",      "");
         add ("view.editTheme",         "View",       "Edit Theme",           "");
+        add ("view.customise",         "View",       "Customise Buttons and Panels", "");
+        add ("view.behaviour",         "View",       "Mouse and Playback Behaviour", "");
+        add ("view.workspacePresets",  "View",       "Workspaces for Users of Other DAWs", "");
+        add ("view.exportWorkspace",   "View",       "Export Workspace",     "");
+        add ("view.importWorkspace",   "View",       "Import Workspace",     "");
         add ("view.transportTop",      "View",       "Transport at the Top", "");
 
         add ("track.mute",             "Track",      "Toggle Mute",          "M");
@@ -519,6 +524,13 @@ public:
     bool exportToFile (const juce::File& f) const
     {
         return toXml()->writeTo (f);
+    }
+
+    /** Takes over a keymap saved with toXml(). */
+    void restore (const juce::XmlElement& xml)
+    {
+        resetToDefaults();
+        applyXml (xml);
     }
 
     bool importFromFile (const juce::File& f)

@@ -2,6 +2,8 @@
 
 // Arranger Timeline and its playhead overlay.
 
+#include "../Workspace/Arrangement.h"
+#include "../Behaviour.h"
 #include "ViewShared.h"
 #include "TargetCommands.h"
 #include "PluginManagerWindow.h"
@@ -76,6 +78,8 @@ public:
     std::function<void(tracktion::Track*, const AudioEngineManager::PluginChoice&)> onPluginDroppedOnTrack;
     // MIDI clip double-clicked in timeline (MainComponent uses this for embedded Piano Roll)
     std::function<void(tracktion::MidiClip&)> onMidiClipDoubleClicked;
+    /** The same, when the user wants it in a window (Behaviour "double.midi"). */
+    std::function<void (tracktion::MidiClip&)> onOpenMidiClipInWindow;
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
     // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
@@ -1610,6 +1614,13 @@ public:
         if (x >= left && x < right)
         {
             followPlayheadInView = true;
+            const float centre = std::floor ((left + right) * 0.5f);
+            if (! scrolledByUser && x > centre + 1.0f && Aerion::Behaviour::is ("follow", "centre"))
+            {
+                scrollTo (pixelsForStartTime (seconds - (double) (centre - left) / pxPerSec), scrollY);
+                updateScrollBar();
+                followScrollPx = scrollPx;
+            }
             return;
         }
 
@@ -2867,38 +2878,50 @@ public:
     {
         bool compact = false;
         juce::Rectangle<int> name, chevron, submixBadge, m, s, r, a, fx, mode;
+
+        juce::Rectangle<int>& areaOf (const juce::String& id)
+        {
+            return id == "mute" ? m : id == "solo" ? s : id == "arm" ? r : id == "automation" ? a : id == "mode" ? mode : fx;
+        }
     };
 
     static HeaderLayout getHeaderLayout (int y, int laneH, int indent)
     {
         HeaderLayout l;
+        const auto& shown = Aerion::Arrangement::get (Aerion::Arrangement::Place::tracks);
         const int textX = 14 + indent;
         l.compact = laneH < kMinTrackH;
 
         if (! l.compact)
         {
-            const int btnY = y + 32;
             l.name        = { textX, y + 8, kHeaderWidth - textX - 8, 20 };
             l.chevron     = { textX - 10, y + 10, 10, 10 };
             l.submixBadge = { kHeaderWidth - 22, y + 6, 14, 14 };
-            l.m = { textX,      btnY, 24, 22 };
-            l.s = { textX + 28, btnY, 24, 22 };
-            l.r = { textX + 56, btnY, 24, 22 };
-            l.a = { textX + 84, btnY, 24, 22 };
-            l.mode = { textX + 112, btnY, 46, 22 };   // automation mode
-            if (laneH >= kTrackH)
-                l.fx = { textX, btnY + 24, 76, 20 };
+            int x = textX;
+            for (auto& id : shown)
+            {
+                if (id == "fx") continue;
+                const int w = id == "mode" ? 46 : 24;   // automation mode
+                l.areaOf (id) = { x, y + 32, w, 22 };
+                x += w + 4;
+            }
+            if (laneH >= kTrackH && shown.contains ("fx"))
+                l.fx = { textX, y + (x > textX ? 56 : 32), 76, 20 };
             return l;
         }
 
         const int bh = juce::jmin (20, laneH - 6);
         const int by = y + (laneH - bh) / 2;
         const int bw = 20, step = 22;
-        const int firstX = kHeaderWidth - 8 - 4 * step + (step - bw);
-        l.m = { firstX,            by, bw, bh };
-        l.s = { firstX + step,     by, bw, bh };
-        l.r = { firstX + step * 2, by, bw, bh };
-        l.a = { firstX + step * 3, by, bw, bh };
+        const int numButtons = shown.size() - (shown.contains ("fx") ? 1 : 0) - (shown.contains ("mode") ? 1 : 0);
+        const int firstX = kHeaderWidth - 8 - numButtons * step + (step - bw);
+        int x = firstX;
+        for (auto& id : shown)
+            if (id != "fx" && id != "mode")
+            {
+                l.areaOf (id) = { x, by, bw, bh };
+                x += step;
+            }
         l.submixBadge = { firstX - 20, y + (laneH - 14) / 2, 14, 14 };
         l.chevron     = { textX - 10, y + (laneH - 10) / 2, 10, 10 };
         l.name        = { textX, by, l.submixBadge.getX() - 4 - textX, bh };
@@ -2921,6 +2944,7 @@ public:
         {
             auto& cached = trackButtonCache[track->itemID.toString()];
             cached = { track, layout.m, layout.s, layout.r, layout.a, layout.mode, {} };
+            cached.anchor = layout.m.isEmpty() ? layout.name : layout.m;
             for (auto& lane : getAutoLaneLayouts (track, y))
             {
                 const auto header = getAutoLaneHeader (lane.top, lane.height);
@@ -3036,10 +3060,10 @@ public:
             bool isSolo = track->isSolo(false);
             bool isArm  = audioEngine.isTrackArmed(track);
 
-            paintLetterButton (g, mB, "M", isMute, Theme::meterYellow);
-            paintLetterButton (g, sB, "S", isSolo, Theme::accent);
-            paintLetterButton (g, rB, "R", isArm,  Theme::recordRed);
-            paintLetterButton (g, aB, "A", isAuto, Theme::active);
+            if (! mB.isEmpty()) paintLetterButton (g, mB, "M", isMute, Theme::meterYellow);
+            if (! sB.isEmpty()) paintLetterButton (g, sB, "S", isSolo, Theme::accent);
+            if (! rB.isEmpty()) paintLetterButton (g, rB, "R", isArm,  Theme::recordRed);
+            if (! aB.isEmpty()) paintLetterButton (g, aB, "A", isAuto, Theme::active);
 
             if (! layout.mode.isEmpty())
                 drawAutomationModeButton (g, layout.mode, audioEngine.getTrackAutomationMode (track));
@@ -4897,8 +4921,20 @@ public:
         }
         else
         {
+            if (! e.mods.isPopupMenu() && Aerion::Behaviour::is ("click.empty", "playhead"))
+                audioEngine.setTransportPosition (snappedTimeAt ((float) e.x));
             dragMode = DragMode::none;
         }
+    }
+
+    /** The time under `x`, on the grid if clips snap to it. */
+    double snappedTimeAt (float x)
+    {
+        const double t = juce::jmax (0.0, xToTime (x));
+        if (! snapEnabled || snapInterval <= 0.0) return t;
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        const double beats = ts.toBeats (tracktion::TimePosition::fromSeconds (t)).inBeats();
+        return ts.toTime (tracktion::BeatPosition::fromBeats (std::round (beats / snapInterval) * snapInterval)).inSeconds();
     }
 
     // -- Draw, Erase and Mute tools -------------------------------------------
@@ -6236,8 +6272,10 @@ public:
                 {
                     if (auto* midi = dynamic_cast<tracktion::MidiClip*>(existingClip))
                     {
+                        if (onOpenMidiClipInWindow && Aerion::Behaviour::is ("double.midi", "window"))
+                            onOpenMidiClipInWindow (*midi);
                         // Notify MainComponent about MIDI clip double-click (for embedded editor)
-                        if (onMidiClipDoubleClicked)
+                        else if (onMidiClipDoubleClicked)
                             onMidiClipDoubleClicked (*midi);
                         else
                         {
@@ -6316,6 +6354,19 @@ public:
                         repaint();
                         return;
                     }
+                    else if (auto* plain = dynamic_cast<tracktion::WaveAudioClip*> (existingClip))
+                    {
+                        if (Aerion::Behaviour::is ("double.audio", "gain"))
+                            ClipGainEnvelope::setShown (*plain, true);
+                        else if (Aerion::Behaviour::is ("double.audio", "split"))
+                            if (auto* ct = plain->getClipTrack())
+                            {
+                                audioEngine.getUndoManager().beginNewTransaction ("Split Clip");
+                                ct->splitClip (*plain, tracktion::TimePosition::fromSeconds (snappedTimeAt ((float) e.x)));
+                            }
+                        repaint();
+                        return;
+                    }
                 }
 
                 // Empty space  -  insert a new 2-bar MIDI clip (only on MIDI tracks)
@@ -6334,19 +6385,27 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        // Zoom over the ruler, or with Ctrl held (Cmd on macOS).
-        if ((e.y < rulerH() && e.x >= kHeaderWidth) || e.mods.isCommandDown())
+        // Over the ruler the wheel always zooms. Elsewhere the user decides, per
+        // modifier key (Behaviour.h). A trackpad's sideways swipe scrolls sideways;
+        // a swipe can carry both, and each moves the view separately, so both can
+        // reuse cached pixels.
+        const auto action = e.y < rulerH() && e.x >= kHeaderWidth ? juce::String ("zoomTime")
+                          : Aerion::Behaviour::get (e.mods.isCommandDown() ? "wheel.command" : e.mods.isAltDown() ? "wheel.alt"
+                                                  : e.mods.isShiftDown() ? "wheel.shift" : "wheel.plain");
+        if (action == "zoomTime")
         {
             zoomAround ((float) e.x, 1.0 + wheel.deltaY * 0.1);
             return;
         }
+        if (action == "zoomTracks" && wheel.deltaY != 0.0f)
+        {
+            zoomVerticallyBy (1.0 + juce::jlimit (-0.5f, 0.5f, wheel.deltaY) * 0.3);
+            return;
+        }
 
-        // Sideways: a trackpad's sideways swipe, or Shift with a mouse wheel
-        // (macOS sends that as sideways itself). Up and down: the track list.
-        // A trackpad swipe can carry both; each moves the view separately, so
-        // both can reuse cached pixels.
-        const float sideways = wheel.deltaX + (e.mods.isShiftDown() ? wheel.deltaY : 0.0f);
-        const float vertical = e.mods.isShiftDown() ? 0.0f : wheel.deltaY;
+        const bool sidewaysWheel = action == "time";
+        const float sideways = wheel.deltaX + (sidewaysWheel ? wheel.deltaY : 0.0f);
+        const float vertical = sidewaysWheel ? 0.0f : wheel.deltaY;
 
         if (sideways != 0.0f)
             scrollTo (pixelsForStartTime (getStartTime() - sideways * (100.0 / pxPerSec)), scrollY);
@@ -6531,6 +6590,7 @@ private:
 
         struct LaneHeader { juce::String paramKey; juce::Rectangle<int> param, add, remove; };
         std::vector<LaneHeader> lanes;    // the shown automation lanes' headers
+        juce::Rectangle<int> anchor;      // where the row is, for finding and sorting
     };
     std::map<juce::String, TrackButtonBounds> trackButtonCache;
 
@@ -6596,7 +6656,7 @@ private:
         std::vector<const TrackButtonBounds*> rows;
         for (auto& [id, b] : trackButtonCache)
             rows.push_back (&b);
-        std::sort (rows.begin(), rows.end(), [] (auto* x, auto* y) { return x->m.getY() < y->m.getY(); });
+        std::sort (rows.begin(), rows.end(), [] (auto* x, auto* y) { return x->anchor.getY() < y->anchor.getY(); });
 
         // Header column below the action bar: rows scrolled under it are left out.
         const auto visible = juce::Rectangle<int> (0, laneTop(), kHeaderWidth, laneBottom() - laneTop());
@@ -6604,7 +6664,7 @@ private:
         for (auto* b : rows)
         {
             auto* t = b->track;
-            if (t == nullptr || ! visible.contains (b->m))
+            if (t == nullptr || ! visible.contains (b->anchor))
                 continue;
 
             const auto id = t->itemID.toString();
@@ -6635,6 +6695,7 @@ private:
             }
         }
 
+        std::erase_if (controls, [] (auto& control) { return control.bounds.isEmpty(); });   // taken away by the user
         headerProxies.sync (std::move (controls));
     }
 

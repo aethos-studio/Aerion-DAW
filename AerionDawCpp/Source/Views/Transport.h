@@ -2,6 +2,7 @@
 
 // Bottom transport bar and the metronome settings popup.
 
+#include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
 
 //==============================================================================
@@ -182,47 +183,83 @@ public:
         const int panelY = (getHeight() - kPanelH) / 2;
         auto panel = [panelY] (int x, int w) { return juce::Rectangle<int> (x, panelY, w, kPanelH); };
 
-        // Widths of the three groups; optional readouts drop out, least useful
-        // first, until everything fits with at least kGroupGap between groups.
-        auto leftWidth   = [&] { return kSrW + kBufW + kCpuW + (showRecordTime ? kRecW : 0); };
-        auto centreWidth = [&] { return kDockW + kGap + kPrimaryW + (showSecondary ? kSecondaryW : 0); };
-        auto rightWidth  = [&] { return (showChannel ? kChannelW + kGap : 0) + (showKey ? kKeyW : 0) + kTempoW + kSigW
-                                        + (showMaster ? kGap + kMasterW : 0); };
-
-        showSecondary = showRecordTime = showKey = showMaster = showChannel = true;
-        bool* dropOrder[] = { &showSecondary, &showRecordTime, &showChannel, &showKey, &showMaster };
-        for (auto* flag : dropOrder)
+        // Which readouts, and in which order, is up to the user (Workspace/Arrangement.h).
+        namespace Arrange = Aerion::Arrangement;
+        std::vector<juce::String> leftIds, rightIds;
+        showSecondary = false;
+        int part = 0;
+        for (auto& id : Arrange::get (Arrange::Place::transport))
         {
-            if (2 * kMargin + leftWidth() + centreWidth() + rightWidth() + 2 * kGroupGap <= W)
-                break;
-            *flag = false;
+            if (id == "|")                  ++part;
+            else if (id == "secondaryTime") showSecondary = true;
+            else                            (part == 0 ? leftIds : rightIds).push_back (id);
         }
 
-        // Left: one status panel.
-        int x = kMargin;
-        srBounds  = panel (x, kSrW);  x += kSrW;
-        bufBounds = panel (x, kBufW); x += kBufW;
-        cpuBounds = panel (x, kCpuW); x += kCpuW;
-        recordTimeBounds = showRecordTime ? panel (x, kRecW) : juce::Rectangle<int>();
-        statusBounds = srBounds.getUnion (cpuBounds).getUnion (recordTimeBounds);
+        // Readouts beside each other share a panel; the channel and the master
+        // have their own. Optional ones drop out, least useful first, until
+        // everything fits with at least kGroupGap between groups.
+        juce::StringArray dropped;
+        auto runsOf = [&] (const std::vector<juce::String>& ids)
+        {
+            std::vector<Run> runs;
+            for (auto& id : ids)
+            {
+                if (dropped.contains (id)) continue;
+                const bool alone = id == "channel" || id == "master";
+                if (runs.empty() || alone || runs.back().alone) runs.push_back ({ alone, {} });
+                for (auto& c : cells()) if (id == c.id) runs.back().cells.push_back (c);
+            }
+            return runs;
+        };
+        auto widthOf = [] (const std::vector<Run>& runs)
+        {
+            int w = 0;
+            for (auto& run : runs)
+            {
+                if (w > 0) w += kGap;
+                for (auto& c : run.cells) w += c.width;
+            }
+            return w;
+        };
+        auto centreWidth = [&] { return kDockW + kGap + kPrimaryW + (showSecondary ? kSecondaryW : 0); };
+        for (auto* id : { "secondaryTime", "recordTime", "channel", "key", "master", "" })
+        {
+            leftRuns  = runsOf (leftIds);
+            rightRuns = runsOf (rightIds);
+            if (2 * kMargin + widthOf (leftRuns) + centreWidth() + widthOf (rightRuns) + 2 * kGroupGap <= W)
+                break;
+            dropped.add (id);
+            if (dropped.contains ("secondaryTime")) showSecondary = false;
+        }
 
-        // Right: key, tempo and time signature in one panel, then the master.
-        x = W - kMargin;
-        masterBounds = showMaster ? panel (x -= kMasterW, kMasterW) : juce::Rectangle<int>();
-        if (showMaster) x -= kGap;
-        timeSigBounds = panel (x -= kSigW, kSigW);
-        tempoBounds   = panel (x -= kTempoW, kTempoW);
-        keyBounds     = showKey ? panel (x -= kKeyW, kKeyW) : juce::Rectangle<int>();
-        if (showChannel) x -= kGap;
-        channelBounds = showChannel ? panel (x -= kChannelW, kChannelW) : juce::Rectangle<int>();
-        const int rightStart = x;
+        for (auto& c : cells()) *c.bounds = {};
+        auto place = [&] (std::vector<Run>& runs, int x)
+        {
+            for (auto& run : runs)
+            {
+                const int start = x;
+                for (auto& c : run.cells) { *c.bounds = panel (x, c.width); x += c.width; }
+                run.bounds = panel (start, x - start);
+                x += kGap;
+            }
+        };
+        place (leftRuns, kMargin);
+        const int leftEnd    = kMargin + widthOf (leftRuns);
+        const int rightStart = W - kMargin - widthOf (rightRuns);
+        place (rightRuns, rightStart);
+        showRecordTime = ! recordTimeBounds.isEmpty();
+        showKey        = ! keyBounds.isEmpty();
+        showMaster     = ! masterBounds.isEmpty();
+        showChannel    = ! channelBounds.isEmpty();
 
+        tempoLabel.setVisible (! tempoBounds.isEmpty());
+        timeSigLabel.setVisible (! timeSigBounds.isEmpty());
         timeSigLabel.setBounds (timeSigBounds.withTrimmedBottom (kCaptionH).reduced (3, 4));
         tempoLabel.setBounds (tempoBounds.withTrimmedBottom (kCaptionH).reduced (3, 4));
 
         // Centre: the dock and the time panel, centred in the bar when there is
         // room, else centred between the other two groups.
-        const int lo = statusBounds.getRight() + kGroupGap;
+        const int lo = leftEnd + kGroupGap;
         const int hi = rightStart - kGroupGap - centreWidth();
         int cx = juce::jlimit (lo, juce::jmax (lo, hi), (W - centreWidth()) / 2);
 
@@ -303,46 +340,22 @@ public:
 
         const double pos = audioEngine.getTransportPosition();
 
-        // -- Left: sample rate, buffer, CPU and recording time left -----------
-        {
-            drawDisplayPanel (g, statusBounds);
-            const auto bi = audioEngine.getBufferInfo();
-            const float cpu = juce::jlimit (0.0f, 1.0f, bi.cpuUsage);
-
-            drawValue (g, srBounds, juce::String (bi.sampleRate / 1000.0, 1) + " kHz", Theme::textMain, 10.5f);
-            drawCaption (g, srBounds, "SAMPLE RATE");
-            drawPanelDivider (g, srBounds.getRight(), statusBounds);
-
-            drawValue (g, bufBounds, juce::String (bi.blockSize) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "))
-                                       + juce::String (bi.oneBlockMs, 1) + " ms", Theme::textMain, 10.5f);
-            drawCaption (g, bufBounds, "BUFFER");
-            drawPanelDivider (g, bufBounds.getRight(), statusBounds);
-
-            const auto cpuCol = cpu > 0.85f ? Theme::meterRed : cpu > 0.60f ? Theme::meterYellow : Theme::accent;
-            const auto bar = cpuBounds.withTrimmedBottom (kCaptionH).toFloat().reduced (10.0f, 0.0f)
-                                      .withSizeKeepingCentre ((float) cpuBounds.getWidth() - 20.0f, 4.0f).translated (0.0f, 2.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.07f));
-            g.fillRoundedRectangle (bar, 2.0f);
-            g.setColour (cpuCol);
-            g.fillRoundedRectangle (bar.withWidth (juce::jmax (bar.getHeight(), bar.getWidth() * cpu)), 2.0f);
-            drawCaption (g, cpuBounds, "CPU " + juce::String (juce::roundToInt (cpu * 100.0f)) + "%");
-
-            if (showRecordTime)
+        for (auto* runs : { &leftRuns, &rightRuns })
+            for (auto& run : *runs)
             {
-                drawPanelDivider (g, cpuBounds.getRight(), statusBounds);
-
-                const auto nowMs = juce::Time::getMillisecondCounter();
-                if (lastRecordTimeCheckMs == 0 || nowMs - lastRecordTimeCheckMs > 2000)
+                if (run.alone)
                 {
-                    recordTimeSecs = audioEngine.getRecordTimeRemainingSeconds();
-                    lastRecordTimeCheckMs = nowMs;
+                    if (run.cells.front().bounds == &masterBounds) drawMaster (g);
+                    else                                           drawChannel (g);
+                    continue;
                 }
-
-                const bool low = recordTimeSecs >= 0.0 && recordTimeSecs < 600.0;
-                drawValue (g, recordTimeBounds, formatRecordTime (recordTimeSecs), low ? Theme::meterRed : Theme::textMain, 10.5f);
-                drawCaption (g, recordTimeBounds, "RECORD LEFT");
+                drawDisplayPanel (g, run.bounds);
+                for (size_t i = 0; i < run.cells.size(); ++i)
+                {
+                    drawCell (g, run.cells[i].bounds, pos);
+                    if (i + 1 < run.cells.size()) drawPanelDivider (g, run.cells[i].bounds->getRight(), run.bounds);
+                }
             }
-        }
 
         // -- Centre: transport buttons in one dock ------------------------------
         drawDock (g, dockBounds.toFloat());
@@ -364,52 +377,85 @@ public:
                 drawTimeDisplay (g, secondaryBounds, secondaryFormat, pos, 11.0f, Theme::textMain.withAlpha (0.82f));
             }
         }
+    }
 
-        // -- Right: key, tempo and time signature in one panel, then master ----
+    /** One readout of a shared panel. */
+    void drawCell (juce::Graphics& g, const juce::Rectangle<int>* cell, double pos)
+    {
+        const auto bi = audioEngine.getBufferInfo();
+        if (cell == &srBounds)
         {
-            const auto first = showKey ? keyBounds : tempoBounds;
-            const auto rightPanel = first.getUnion (timeSigBounds);
-            drawDisplayPanel (g, rightPanel);
-
-            if (showKey)
+            drawValue (g, srBounds, juce::String (bi.sampleRate / 1000.0, 1) + " kHz", Theme::textMain, 10.5f);
+            drawCaption (g, srBounds, "SAMPLE RATE");
+        }
+        else if (cell == &bufBounds)
+        {
+            drawValue (g, bufBounds, juce::String (bi.blockSize) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 "))
+                                       + juce::String (bi.oneBlockMs, 1) + " ms", Theme::textMain, 10.5f);
+            drawCaption (g, bufBounds, "BUFFER");
+        }
+        else if (cell == &cpuBounds)
+        {
+            const float cpu = juce::jlimit (0.0f, 1.0f, bi.cpuUsage);
+            const auto cpuCol = cpu > 0.85f ? Theme::meterRed : cpu > 0.60f ? Theme::meterYellow : Theme::accent;
+            const auto bar = cpuBounds.withTrimmedBottom (kCaptionH).toFloat().reduced (10.0f, 0.0f)
+                                      .withSizeKeepingCentre ((float) cpuBounds.getWidth() - 20.0f, 4.0f).translated (0.0f, 2.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRoundedRectangle (bar, 2.0f);
+            g.setColour (cpuCol);
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (bar.getHeight(), bar.getWidth() * cpu)), 2.0f);
+            drawCaption (g, cpuBounds, "CPU " + juce::String (juce::roundToInt (cpu * 100.0f)) + "%");
+        }
+        else if (cell == &recordTimeBounds)
+        {
+            const auto nowMs = juce::Time::getMillisecondCounter();
+            if (lastRecordTimeCheckMs == 0 || nowMs - lastRecordTimeCheckMs > 2000)
             {
-                if (hovered == &keyBounds)
-                {
-                    g.setColour (Theme::accent.withAlpha (0.07f));
-                    g.fillRoundedRectangle (keyBounds.toFloat().reduced (2.0f), 5.0f);
-                }
-
-                drawValue (g, keyBounds, AudioEngineManager::getKeyName (audioEngine.getProjectKey()), Theme::textMain, 12.0f);
-                drawCaption (g, keyBounds, "KEY", true);
-                drawPanelDivider (g, keyBounds.getRight(), rightPanel);
+                recordTimeSecs = audioEngine.getRecordTimeRemainingSeconds();
+                lastRecordTimeCheckMs = nowMs;
             }
 
+            const bool low = recordTimeSecs >= 0.0 && recordTimeSecs < 600.0;
+            drawValue (g, recordTimeBounds, formatRecordTime (recordTimeSecs), low ? Theme::meterRed : Theme::textMain, 10.5f);
+            drawCaption (g, recordTimeBounds, "RECORD LEFT");
+        }
+        else if (cell == &keyBounds)
+        {
+            if (hovered == &keyBounds)
+            {
+                g.setColour (Theme::accent.withAlpha (0.07f));
+                g.fillRoundedRectangle (keyBounds.toFloat().reduced (2.0f), 5.0f);
+            }
+
+            drawValue (g, keyBounds, AudioEngineManager::getKeyName (audioEngine.getProjectKey()), Theme::textMain, 12.0f);
+            drawCaption (g, keyBounds, "KEY", true);
+        }
+        else if (cell == &tempoBounds)
+        {
             if (! tempoLabel.isBeingEdited())
                 tempoLabel.setText (juce::String::formatted ("%.2f", audioEngine.getTempoAtPosition (pos)),
                                     juce::dontSendNotification);
             drawCaption (g, tempoBounds, "TEMPO");
-            drawPanelDivider (g, tempoBounds.getRight(), rightPanel);
-
+        }
+        else if (cell == &timeSigBounds)
+        {
             if (! timeSigLabel.isBeingEdited())
                 timeSigLabel.setText (audioEngine.getTimeSigAtPosition (pos), juce::dontSendNotification);
             drawCaption (g, timeSigBounds, "TIME SIG");
         }
+    }
 
-        if (showMaster)
-            drawMaster (g);
-
-        // -- Channel: the selected track; opens its Plugin Overview ----------
-        if (showChannel)
-        {
-            drawDisplayPanel (g, channelBounds, hovered == &channelBounds);
-            const auto name = getChannelName ? getChannelName() : juce::String();
-            g.setColour (name.isNotEmpty() ? Theme::textMain : Theme::textMuted);
-            g.setFont (Theme::uiSize (10.5f).withStyle (juce::Font::bold));
-            g.drawFittedText (name.isNotEmpty() ? name : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")),
-                              channelBounds.withTrimmedBottom (kCaptionH).reduced (8, 0).translated (0, 2),
-                              juce::Justification::centred, 1, 0.8f);
-            drawCaption (g, channelBounds, "CHANNEL", true);
-        }
+    /** The selected track; opens its Plugin Overview. */
+    void drawChannel (juce::Graphics& g)
+    {
+        drawDisplayPanel (g, channelBounds, hovered == &channelBounds);
+        const auto name = getChannelName ? getChannelName() : juce::String();
+        g.setColour (name.isNotEmpty() ? Theme::textMain : Theme::textMuted);
+        g.setFont (Theme::uiSize (10.5f).withStyle (juce::Font::bold));
+        g.drawFittedText (name.isNotEmpty() ? name : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")),
+                          channelBounds.withTrimmedBottom (kCaptionH).reduced (8, 0).translated (0, 2),
+                          juce::Justification::centred, 1, 0.8f);
+        drawCaption (g, channelBounds, "CHANNEL", true);
     }
 
     /** A value in the upper part of a display cell. */
@@ -647,7 +693,17 @@ private:
     ProjectData& projectData;
     juce::Rectangle<int> playBounds, stopBounds, recBounds, rewindBounds, forwardBounds, loopBounds, tempoBounds, timeSigBounds;
     juce::Rectangle<int> primaryBounds, secondaryBounds, recordTimeBounds, keyBounds, masterBounds, channelBounds;
-    juce::Rectangle<int> statusBounds, srBounds, bufBounds, cpuBounds, dockBounds;
+    juce::Rectangle<int> srBounds, bufBounds, cpuBounds, dockBounds;
+
+    struct Cell { const char* id; int width; juce::Rectangle<int>* bounds; };
+    struct Run  { bool alone = false; std::vector<Cell> cells; juce::Rectangle<int> bounds; };   // readouts in one panel
+    std::vector<Run> leftRuns, rightRuns;
+    std::array<Cell, 9> cells()
+    {
+        return { { { "sampleRate", kSrW, &srBounds }, { "buffer", kBufW, &bufBounds }, { "cpu", kCpuW, &cpuBounds },
+                   { "recordTime", kRecW, &recordTimeBounds }, { "channel", kChannelW, &channelBounds }, { "key", kKeyW, &keyBounds },
+                   { "tempo", kTempoW, &tempoBounds }, { "timeSig", kSigW, &timeSigBounds }, { "master", kMasterW, &masterBounds } } };
+    }
     bool showSecondary = true, showRecordTime = true, showKey = true, showMaster = true, showChannel = true;
     bool draggingMaster = false;
     TimeFormat primaryFormat = TimeFormat::bars, secondaryFormat = TimeFormat::seconds;

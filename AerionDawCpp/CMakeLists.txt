@@ -329,6 +329,7 @@ target_sources(AerionDaw PRIVATE
     Source/Actions/ActionRegistry.h
     Source/Actions/ActionRegistry.cpp
     Source/Workspace/LayoutModel.cpp
+    Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
@@ -624,6 +625,7 @@ if (AERION_BUILD_TESTS)
         Source/ProcessExit.cpp
         Source/Actions/ActionRegistry.cpp
         Source/Workspace/LayoutModel.cpp
+    Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
@@ -754,6 +756,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/ProcessExit.cpp
         Source/Actions/ActionRegistry.cpp
         Source/Workspace/LayoutModel.cpp
+    Source/Workspace/Profile.cpp
     Source/Devices/Device.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp

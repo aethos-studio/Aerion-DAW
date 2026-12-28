@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "ProjectData.h"
+#include "Workspace/Profile.h"
 #include "AudioEngine.h"
 #include "GoogleDriveClient.h"
 #include "AI/InferenceService.h"
@@ -42,6 +43,9 @@ public:
     void parentHierarchyChanged() override { graphicsEngine.apply(); }
 
     bool keyPressed (const juce::KeyPress& key, juce::Component* origin) override;
+
+    /** Asks a new user once whether they come from another DAW. */
+    void offerWorkspaceOnFirstStart();
 
     // AudioEngineManager::Listener
     void editStateChanged() override;
@@ -92,11 +96,7 @@ private:
     // Workspaces: where the panels are, by name. They belong to the user, not the
     // project, and are kept in the settings next to the keymap.
     using Panel = Aerion::Workspace::Panel;
-    struct WorkspaceLayout
-    {
-        juce::String name;
-        Aerion::Workspace::Layout layout;
-    };
+    using WorkspaceLayout = Aerion::Workspace::Profile;
 
     static std::vector<WorkspaceLayout> builtInLayouts();
     WorkspaceLayout captureCurrentLayout (juce::String name) const;
@@ -105,6 +105,23 @@ private:
     void saveCurrentWorkspaceLayout();
     void deleteWorkspaceLayout (const juce::String& name);
     void loadWorkspaceLayouts();
+    /** Uses the parts a workspace has. What it replaces is kept as a workspace
+        of its own first, so nothing the user made is lost. */
+    void applyProfile (const Aerion::Workspace::Profile&, bool keepCurrent);
+    /** Everything as it is now, for sharing. */
+    Aerion::Workspace::Profile currentProfile (const juce::String& name) const;
+    void showWorkspaceChooser();
+    void exportWorkspace();
+    void importWorkspace();
+    /** Reads what the user chose to show and how Aerion behaves (at startup). */
+    void loadCustomisation();
+    void buttonsChanged();
+    void behaviourChanged();
+    void applyNewProjectChoices();
+    /** `page`: an Arrangement::Place, or -1 for how Aerion behaves. */
+    void showCustomise (int page);
+    juce::Component::SafePointer<juce::DialogWindow> customiseWindow;
+    bool isFirstStart = false;
     void persistWorkspaceLayouts();
     void resetWorkspace();
     /** Keeps the panels as they are now for the next start. */

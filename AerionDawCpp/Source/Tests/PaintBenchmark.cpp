@@ -9,6 +9,7 @@
 #include "AssistantCheck.h"
 #include "BrowserCheck.h"
 #include "ThemeCheck.h"
+#include "CustomiseCheck.h"
 #include "MessagePump.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
@@ -1172,6 +1173,7 @@ int main (int argc, char* argv[])
         startupFailures += runAssistantChecks (audioEngine, nullptr);
         startupFailures += runBrowserChecks (audioEngine, nullptr);
         startupFailures += runThemeChecks();
+        startupFailures += runCustomiseChecks();
 
         // Manage Plugins redraws from its track all the time: deleting the track
         // under it crashed the withdrawn v0.6.0.
@@ -1627,6 +1629,36 @@ int main (int argc, char* argv[])
 
                 runAssistantChecks (audioEngine, shot);
                 runBrowserChecks (audioEngine, shot);
+
+                // Panels as a user might arrange them.
+                {
+                    namespace Arrange = Aerion::Arrangement;
+                    CustomisePanel customise ({}, {});
+                    shot (customise, "customise_toolbar");
+                    customise.showPlace (1);
+                    shot (customise, "customise_transport");
+                    customise.showBehaviour();
+                    shot (customise, "customise_behaviour");
+                    WorkspaceChooser chooser (Aerion::Workspace::profilesForUsers(), "Coming from another DAW? Aerion can arrange its panels, buttons and keys the way you are used to. "
+                                              "Your present workspace is kept under View > Workspace.", {});
+                    chooser.choose (2);
+                    shot (chooser, "workspace_chooser");
+
+                    Arrange::set (Arrange::Place::mixer, "inserts buttons fader pan");
+                    mixer.setBounds (0, 0, 620, 420);
+                    shot (mixer, "mixer_rearranged");
+                    Arrange::set (Arrange::Place::mixer, "fader");
+                    shot (mixer, "mixer_fader_only");
+                    Arrange::set (Arrange::Place::toolbar, "view.browser file.export edit.undo - transport.loop view.refract | tool.select grid | track.addMidi - view.inspector");
+                    DAWToolbar bar;
+                    bar.setBounds (0, 0, 1100, DAWToolbar::kHeight);
+                    shot (bar, "toolbar_rearranged");
+                    Arrange::set (Arrange::Place::transport, "tempo key cpu master | | timeSig channel buffer");
+                    Transport display (audioEngine, projectData);
+                    display.setBounds (0, 0, 1300, 60);
+                    shot (display, "transport_rearranged");
+                    Arrange::reset();
+                }
                 {
                     ThemeEditorPanel editor (Theme::builtInThemes()[0], {});
                     shot (editor, "theme_editor");

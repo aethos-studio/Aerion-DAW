@@ -649,6 +649,10 @@ private:
         wsSub.addSeparator();
         addAction (wsSub, "view.saveWorkspace", "Save Current Layout...");
         addAction (wsSub, "view.resetWorkspace", "Reset Workspace");
+        wsSub.addSeparator();
+        addAction (wsSub, "view.workspacePresets", "For Users of Other DAWs...");
+        addAction (wsSub, "view.importWorkspace", "Import Workspace...");
+        addAction (wsSub, "view.exportWorkspace", "Export Workspace...");
 
         if (customWorkspaceNames.size() > 0)
         {
@@ -659,6 +663,8 @@ private:
         }
 
         m.addSubMenu ("Workspace", wsSub);
+        addAction (m, "view.customise", "Customise Buttons and Panels...");
+        addAction (m, "view.behaviour", "Mouse and Playback...");
         if (onFillPanelsMenu)
         {
             juce::PopupMenu panels;

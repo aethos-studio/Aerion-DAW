@@ -27,7 +27,7 @@ public:
        #endif
 
         setOpaque (true);
-        setSize (440, 492);
+        setSize (440, 536);
     }
 
     void paint (juce::Graphics& g) override
@@ -94,6 +94,13 @@ public:
                 creditRow.getX(), (int) creditRow.getY() + 10,
                 (int) creditRow.getWidth(), juce::Justification::centred);
         }
+
+        // The names in the keymap presets and workspaces for their users.
+        g.setFont (Theme::uiSize (8.5f));
+        g.setColour (Theme::textMuted);
+        g.drawFittedText ("Cubase, Pro Tools, Logic Pro, Ableton Live, Studio One and REAPER are trademarks of their owners, "
+                          "who have no part in Aerion. The names only say whose users a preset is meant for.",
+                          b.removeFromTop (40.0f).toNearestInt(), juce::Justification::centred, 3, 0.9f);
 
        #if JUCE_WINDOWS && JUCE_ASIO
         if (asioLogo != nullptr)

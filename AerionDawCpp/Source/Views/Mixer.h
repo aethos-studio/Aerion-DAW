@@ -2,6 +2,7 @@
 
 // Mixer console.
 
+#include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
 #include "TargetCommands.h"
 #include "InsertRack.h"
@@ -465,17 +466,11 @@ public:
 
         inner = inner.reduced (7, 0).withTrimmedBottom (6);
         inner.removeFromTop (6);
-        auto panArea = inner.removeFromTop (kPanAreaH);
-        inner.removeFromTop (4);
-        const auto buttonRow = inner.removeFromTop (kButtonH);
-        inner.removeFromTop (8);
-
-        auto stripBody = inner;
-        auto insertCol = stripBody.removeFromRight (kInsertColW);
-        stripBody.removeFromRight (4);
+        juce::Rectangle<int> panArea, buttonRow, insertCol;
+        auto stripBody = layoutStripParts (inner, panArea, buttonRow, insertCol);
 
         // The master's short-term loudness, under its inserts (Window > Loudness Meter has the rest).
-        if (isMaster)
+        if (isMaster && ! insertCol.isEmpty())
         {
             hit.loudnessArea = insertCol.removeFromBottom (32);
             insertCol.removeFromBottom (4);
@@ -488,9 +483,9 @@ public:
 
         // Pan knob row
         hit.panArea = panArea;
-        const bool panPainted = needsPaint (panArea);
+        const bool panPainted = panArea.isEmpty() || needsPaint (panArea);
 
-        if (panPainted)
+        if (panPainted && ! panArea.isEmpty())
         {
             drawPanKnob (g, panArea, pan, tColor);
 
@@ -503,6 +498,7 @@ public:
         }
 
         // M / S / MONO
+        if (! buttonRow.isEmpty())
         {
             auto row = buttonRow;
             const int w = (row.getWidth() - 8) / 7;
@@ -626,6 +622,44 @@ public:
 
         stripHits.add (hit);
     }
+
+        /** Splits a strip below its name plate as the user wants it: what comes
+            before the fader is above it, the rest below; the inserts are beside
+            it on the side they are listed. Returns the fader's part. */
+        static juce::Rectangle<int> layoutStripParts (juce::Rectangle<int> inner, juce::Rectangle<int>& panArea,
+                                                      juce::Rectangle<int>& buttonRow, juce::Rectangle<int>& insertCol)
+        {
+            using namespace Aerion::Arrangement;
+            auto shown = get (Place::mixer);
+            const int fader = shown.indexOf ("fader"), inserts = shown.indexOf ("inserts");
+            auto isRow   = [] (const juce::String& id)   { return id == "pan" || id == "buttons"; };
+            auto areaOf  = [&] (const juce::String& id) -> juce::Rectangle<int>&   { return id == "pan" ? panArea : buttonRow; };
+            auto heightOf = [] (const juce::String& id)   { return id == "pan" ? kPanAreaH : kButtonH; };
+
+            bool above = false;
+            for (int i = 0; i < fader; ++i)
+                if (isRow (shown[i]))
+                {
+                    if (above) inner.removeFromTop (4);
+                    areaOf (shown[i]) = inner.removeFromTop (heightOf (shown[i]));
+                    above = true;
+                }
+            inner.removeFromTop (above ? 8 : 12);   // the cap reaches above its zone
+
+            bool below = false;
+            for (int i = shown.size(); --i > fader;)
+                if (isRow (shown[i]))
+                {
+                    if (below) inner.removeFromBottom (4);
+                    areaOf (shown[i]) = inner.removeFromBottom (heightOf (shown[i]));
+                    below = true;
+                }
+            if (below) inner.removeFromBottom (8);
+
+            if (inserts > fader)     { insertCol = inner.removeFromRight (kInsertColW); inner.removeFromRight (4); }
+            else if (inserts >= 0)   { insertCol = inner.removeFromLeft (kInsertColW);  inner.removeFromLeft (4); }
+            return inner;
+        }
 
         void paintMasterLoudness (juce::Graphics& g, juce::Rectangle<int> area)
         {

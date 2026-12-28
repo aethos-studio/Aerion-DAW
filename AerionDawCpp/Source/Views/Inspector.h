@@ -2,6 +2,7 @@
 
 // Left-hand Inspector panel.
 
+#include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
 #include "DAWPanel.h"
 #include "../Audio/ClipGainEnvelope.h"
@@ -188,35 +189,6 @@ public:
 
         b.removeFromTop (16);
 
-        // Quick Filters (Phase 1)
-        if (selectedTrack != nullptr && ! master)
-        {
-            auto filterSection = b.removeFromTop (filtersExpanded ? 80 : 20);
-            juce::Rectangle<int> dummy;
-            drawSectionHeader (g, filterSection.removeFromTop (18), "QUICK FILTERS", dummy);
-            filterAddBtn = dummy; // reuse dummy but it won't be used
-            
-            if (filtersExpanded)
-            {
-                filterSection.removeFromTop (4);
-                auto hpfRow = filterSection.removeFromTop (24);
-                g.setColour (Theme::textMuted);
-                g.setFont (Theme::uiSize (10.0f));
-                g.drawText ("HPF", hpfRow.removeFromLeft (30), juce::Justification::centredLeft);
-                hpfBounds = hpfRow.reduced (0, 4);
-                drawFilterSlider (g, hpfBounds, audioEngine.getTrackHPF (selectedTrack), 20.0f, 20000.0f);
-                
-                filterSection.removeFromTop (4);
-                auto lpfRow = filterSection.removeFromTop (24);
-                g.setColour (Theme::textMuted);
-                g.setFont (Theme::uiSize (10.0f));
-                g.drawText ("LPF", lpfRow.removeFromLeft (30), juce::Justification::centredLeft);
-                lpfBounds = lpfRow.reduced (0, 4);
-                drawFilterSlider (g, lpfBounds, audioEngine.getTrackLPF (selectedTrack), 20.0f, 20000.0f);
-            }
-            b.removeFromTop (10);
-        }
-
         // The track's devices (third-party and stock) and sends.
         auto externals = AudioEngineManager::getInsertDevices (selectedTrack);
         juce::Array<tracktion::AuxSendPlugin*>  sends;
@@ -225,35 +197,70 @@ public:
                 if (auto* a = dynamic_cast<tracktion::AuxSendPlugin*> (p))
                     sends.add (a);
 
-        // Selected audio clip
-        if (auto* wave = getSelectedWaveClip())
+        // The sections below, in the order the user wants them (Workspace/Arrangement.h).
+        hpfBounds = lpfBounds = filterAddBtn = insertAddBtn = {};
+        clipGainBounds = clipPitchBounds = clipSpeedBounds
+                       = clipReverseBounds = clipNormaliseBounds = clipFollowBounds
+                       = clipGainEnvBounds = clipWarpBounds
+                       = clipDetectTempoBounds = clipDetectKeyBounds = {};
+        for (auto& section : Aerion::Arrangement::get (Aerion::Arrangement::Place::inspector))
         {
-            drawClipSection (g, b.removeFromTop (172), *wave);
-            b.removeFromTop (10);
-        }
-        else
-        {
-            clipGainBounds = clipPitchBounds = clipSpeedBounds
-                           = clipReverseBounds = clipNormaliseBounds = clipFollowBounds
-                           = clipGainEnvBounds = clipWarpBounds
-                           = clipDetectTempoBounds = clipDetectKeyBounds = {};
-        }
-
-        // Inserts
-        const int insertsH = juce::jmax (60, 40 + externals.size() * 38);
-        drawInsertSection (g, b.removeFromTop (insertsH), externals);
-        b.removeFromTop (10);
-
-        // Sends
-        if (! master)
-        {
-            const int sendsH = juce::jmax (60, 40 + sends.size() * 36);
-            drawSendSection (g, b.removeFromTop (sendsH), sends, 0.4f);
-            b.removeFromTop (20);
+            if (section == "filters" && selectedTrack != nullptr && ! master)
+            {
+                paintFilters (g, b);
+            }
+            else if (section == "clip")
+            {
+                if (auto* wave = getSelectedWaveClip())
+                {
+                    drawClipSection (g, b.removeFromTop (172), *wave);
+                    b.removeFromTop (10);
+                }
+            }
+            else if (section == "inserts")
+            {
+                const int insertsH = juce::jmax (60, 40 + externals.size() * 38);
+                drawInsertSection (g, b.removeFromTop (insertsH), externals);
+                b.removeFromTop (10);
+            }
+            else if (section == "sends" && ! master)
+            {
+                const int sendsH = juce::jmax (60, 40 + sends.size() * 36);
+                drawSendSection (g, b.removeFromTop (sendsH), sends, 0.4f);
+                b.removeFromTop (20);
+            }
         }
 
         if (layoutSignature() != syncedLayout)
             triggerAsyncUpdate();
+    }
+
+    void paintFilters (juce::Graphics& g, juce::Rectangle<int>& b)
+    {
+        auto filterSection = b.removeFromTop (filtersExpanded ? 80 : 20);
+        juce::Rectangle<int> dummy;
+        drawSectionHeader (g, filterSection.removeFromTop (18), "QUICK FILTERS", dummy);
+        filterAddBtn = dummy; // reuse dummy but it won't be used
+        
+        if (filtersExpanded)
+        {
+            filterSection.removeFromTop (4);
+            auto hpfRow = filterSection.removeFromTop (24);
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (10.0f));
+            g.drawText ("HPF", hpfRow.removeFromLeft (30), juce::Justification::centredLeft);
+            hpfBounds = hpfRow.reduced (0, 4);
+            drawFilterSlider (g, hpfBounds, audioEngine.getTrackHPF (selectedTrack), 20.0f, 20000.0f);
+            
+            filterSection.removeFromTop (4);
+            auto lpfRow = filterSection.removeFromTop (24);
+            g.setColour (Theme::textMuted);
+            g.setFont (Theme::uiSize (10.0f));
+            g.drawText ("LPF", lpfRow.removeFromLeft (30), juce::Justification::centredLeft);
+            lpfBounds = lpfRow.reduced (0, 4);
+            drawFilterSlider (g, lpfBounds, audioEngine.getTrackLPF (selectedTrack), 20.0f, 20000.0f);
+        }
+        b.removeFromTop (10);
     }
 
     void paintOverChildren (juce::Graphics& g) override
@@ -467,7 +474,7 @@ public:
         }
 
         // Quick Filters Section Header (collapse/expand)
-        if (selectedTrack != nullptr && ! isMasterSelected())
+        if (selectedTrack != nullptr && ! isMasterSelected() && Aerion::Arrangement::shows (Aerion::Arrangement::Place::inspector, "filters"))
         {
             auto headerRect = juce::Rectangle<int> (12, filterAddBtn.getY(), getWidth() - 24, 18);
             if (headerRect.contains (e.getPosition()))

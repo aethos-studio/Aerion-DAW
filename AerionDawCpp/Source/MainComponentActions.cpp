@@ -219,6 +219,11 @@ void MainComponent::registerActions()
     actions.add ("view.saveWorkspace",  [this] { saveCurrentWorkspaceLayout(); });
     actions.add ("view.resetWorkspace", [this] { resetWorkspace(); });
     actions.add ("view.editTheme",      [this] { showThemeEditor(); });
+    actions.add ("view.customise",      [this] { showCustomise (0); });
+    actions.add ("view.behaviour",      [this] { showCustomise (-1); });
+    actions.add ("view.workspacePresets", [this] { showWorkspaceChooser(); });
+    actions.add ("view.exportWorkspace",  [this] { exportWorkspace(); });
+    actions.add ("view.importWorkspace",  [this] { importWorkspace(); });
     actions.add ("view.transportTop",   [this]
     {
         movePanel (Panel::transport, {}, isTransportAtTop() ? Aerion::Workspace::Layout::Side::below : Aerion::Workspace::Layout::Side::above);
