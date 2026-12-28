@@ -142,9 +142,79 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # The recorded sounds of the Aetheris Suite, made from public-domain
+  # recordings at fixed commits. Cached until the recordings or the way they are
+  # treated change.
+  sounds:
+    name: Recorded sounds of the Aetheris Suite
+    needs: validate-tag
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore the sounds
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: sounds
+          key: sounds-${{ hashFiles('AerionDawCpp/Source/Tests/MakeSounds.h', 'AerionDawCpp/Source/Tests/MakeFolkSounds.h', 'AerionDawCpp/Tools/Sounds/fetch_sources.sh') }}
+
+      - name: Set up MSVC (x64)
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * `
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "No Visual Studio with the C++ x64 tools found" }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          }
+
+      - name: Fetch the recordings
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: tr -d '\r' < AerionDawCpp/Tools/Sounds/fetch_sources.sh | bash -s -- sample-sources   # Windows checkouts may have CRLF
+
+      - name: Build the tool that makes the sounds
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v3.2.0 https://github.com/Tracktion/tracktion_engine.git tracktion_engine-src
+          Push-Location tracktion_engine-src
+          git submodule set-url modules/juce https://github.com/juce-framework/JUCE.git
+          git submodule update --init --recursive --depth 1
+          Pop-Location
+          cmake -S AerionDawCpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAERION_BUILD_TESTS=ON -DAERION_ENABLE_ASIO=NEVER "-DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE=$env:GITHUB_WORKSPACE\tracktion_engine-src"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build build --target AerionBench --parallel
+
+      - name: Make the sounds
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          $bench = (Get-ChildItem -Path build\AerionBench_artefacts -Recurse -Filter "AerionBench.exe" | Select-Object -First 1).FullName
+          Start-Process $bench -ArgumentList "--make-sounds=$env:GITHUB_WORKSPACE\sample-sources,$env:GITHUB_WORKSPACE\sounds" -Wait -NoNewWindow
+
+      - name: Check that they are complete
+        shell: pwsh
+        run: |
+          foreach ($f in 'sounds.json', 'LICENSE.txt') { if (-not (Test-Path "sounds\$f")) { Write-Error "sounds\$f is missing"; exit 1 } }
+          $n = (Get-ChildItem sounds -Recurse -File).Count
+          Write-Output "$n files"
+          if ($n -lt 62) { Write-Error "Only $n sound files were made"; exit 1 }
+
+      - name: Upload the sounds for the installer jobs
+        uses: actions/upload-artifact@v7
+        with:
+          name: aerion-sounds
+          path: sounds
+          retention-days: 1
+          compression-level: 0
+
   windows-installer:
     name: Windows installer (NSIS)
-    needs: [validate-tag, models]
+    needs: [validate-tag, models, sounds]
     if: ${{ inputs.platforms != 'macos' }}
     runs-on: windows-latest
 
@@ -189,6 +259,12 @@ jobs:
           name: aerion-models
           path: models
 
+      - name: Download the recorded sounds
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-sounds
+          path: sounds
+
       - name: Configure (Release)
         shell: pwsh
         env:
@@ -198,6 +274,8 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DAERION_PACKAGE_VERSION="$($env:TAG_NAME -replace '^[vV]', '')"
           -DAERION_MODELS_DIR="${{ github.workspace }}\models"
+          -DAERION_SOUNDS_DIR="${{ github.workspace }}\sounds"
+          -DAERION_REQUIRE_SOUNDS=ON
           -DAERION_REQUIRE_BUNDLED_MODELS=ON
           -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="${{ github.workspace }}\tracktion_engine-src"
 
@@ -308,7 +386,7 @@ jobs:
 
   macos-installer:
     name: macOS installer (DMG)
-    needs: [validate-tag, models]
+    needs: [validate-tag, models, sounds]
     if: ${{ inputs.platforms != 'windows' }}
     runs-on: macos-latest
 
@@ -341,6 +419,12 @@ jobs:
           name: aerion-models
           path: models
 
+      - name: Download the recorded sounds
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-sounds
+          path: sounds
+
       - name: Configure (Release, universal)
         env:
           TAG_NAME: ${{ inputs.tag_name }}
@@ -349,6 +433,8 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DAERION_PACKAGE_VERSION="${TAG_NAME#[vV]}"
           -DAERION_MODELS_DIR="$GITHUB_WORKSPACE/models"
+          -DAERION_SOUNDS_DIR="$GITHUB_WORKSPACE/sounds"
+          -DAERION_REQUIRE_SOUNDS=ON
           -DAERION_REQUIRE_BUNDLED_MODELS=ON
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0

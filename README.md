@@ -271,13 +271,15 @@ Build output (`build/`), IDE caches, and local scratch folders are gitignored.
 
 This project is licensed under the terms in [`LICENSE`](LICENSE) (GNU GPL v3).
 
-Third-party libraries and notices:
-- **JUCE 8** (Raw Material Software Limited) — GPLv3. JUCE is a trademark of Raw Material Software Limited.
+Aerion is built on the work of many others, and we want you to know whose. **[CREDITS.md](CREDITS.md)** names every library, recording, AI model and font in Aerion and the Aetheris Suite, and the tools we build with. The full licence texts are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+
+The most important ones:
+- **JUCE 8** (Raw Material Software Limited) — AGPLv3.
 - **Tracktion Engine v3.2** (Tracktion Software Corporation) — GPLv3.
-- **SoundTouch Audio Processing Library** (Copyright © Olli Parviainen) — GNU LGPL v2.1 or later (time-stretching and pitch-shifting).
-- **Steinberg ASIO SDK** — GPLv3. ASIO and VST are trademarks of Steinberg Media Technologies GmbH.
-- **ONNX Runtime** (Microsoft) — MIT (runs the local AI models).
-- **Basic Pitch** model (Spotify) — Apache 2.0 (Convert to MIDI).
-- **HTDemucs** model (Meta, Demucs v4), exported to ONNX by Aerion — MIT (Separate Stems).
+- **SoundTouch** (Olli Parviainen) — LGPL v2.1 or later. Time-stretching and pitch-shifting.
+- **Steinberg ASIO SDK** and **VST 3 SDK** — GPLv3.
+- **ONNX Runtime** (Microsoft) — MIT. Runs the AI models **Basic Pitch** (Spotify, Apache 2.0) and **HTDemucs** (Meta, MIT).
+- **NeuralAmpModelerCore** (Steven Atkinson) — MIT. Plays amp captures.
+- **Recordings** by Karoryfer Samples and Versilian Studios — public domain (CC0). The drums, basses and Celtic instruments of the Aetheris Suite.
 
 **Trademarks:** ASIO is a trademark of Steinberg Media Technologies GmbH. JUCE is a trademark of Raw Material Software Limited. VST is a trademark of Steinberg Media Technologies GmbH. Aerion uses VST3 plugin hosting only.
