@@ -57,6 +57,7 @@ public:
 
     int getNumMediaSlots() const override                { return 1; }
     juce::File getMediaFile (int = 0) const override     { return ownFile; }
+    juce::String getMediaSlotName (int) const override   { return "Cabinet impulse response, heard when Cabinet is Your Own"; }
     /** An impulse response of a cabinet, for "Your Own". */
     bool setMediaFile (const juce::File& f, int = 0) override
     {

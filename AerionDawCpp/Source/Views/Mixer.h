@@ -99,7 +99,17 @@ public:
         }
     }
 
-    void resized() override   { updateScrollRange(); }
+    void resized() override                  { updateScrollRange(); centreIfWaiting(); }
+    void visibilityChanged() override        { centreIfWaiting(); }
+    void parentHierarchyChanged() override   { centreIfWaiting(); }
+
+    /** Scrolls so that `track`'s strip is in the middle, as far as the row allows.
+        A Mixer that cannot be seen does it when it is opened. */
+    void centreTrack (const tracktion::Track* track)
+    {
+        waitingToCentre = track;
+        centreIfWaiting();
+    }
 
     /** How far the track strips are scrolled, in pixels. */
     int getScrollX() const noexcept   { return scrollX; }
@@ -1083,6 +1093,15 @@ private:
         return nullptr;
     }
 
+    void centreIfWaiting()
+    {
+        if (waitingToCentre == nullptr || ! isShowing() || stripsViewport().isEmpty()) return;
+        const auto* track = std::exchange (waitingToCentre, nullptr);   // compared, never used: it may be gone
+        for (auto& strip : layoutStrips())
+            if (strip.track == track && ! strip.isMaster)
+                setScrollX (scrollX + strip.bounds.getCentreX() - stripsViewport().getCentreX());
+    }
+
     void setScrollX (int x)
     {
         x = juce::jlimit (0, maxScrollX(), x);
@@ -1116,6 +1135,7 @@ private:
     juce::ScrollBar          scrollBar { false };
     int                      scrollX = 0;
     const tracktion::Track*  selectedTrack = nullptr;
+    const tracktion::Track*  waitingToCentre = nullptr;
 
     juce::Rectangle<int>     detachBtn, rackBtn;
     bool                     rackShown = false;

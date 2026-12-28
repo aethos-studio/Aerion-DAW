@@ -204,6 +204,7 @@ namespace Devices
         virtual int getNumMediaSlots() const                         { return 0; }
         virtual juce::File getMediaFile (int /*slot*/ = 0) const     { return {}; }
         virtual bool setMediaFile (const juce::File&, int /*slot*/ = 0)   { return false; }
+        virtual juce::String getMediaSlotName (int /*slot*/) const   { return "Sound"; }
         bool usesMediaFile() const                                   { return getNumMediaSlots() > 0; }
 
         /** The window was left with every control showing. */

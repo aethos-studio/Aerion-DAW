@@ -682,17 +682,43 @@ public:
     static Info describeDevice()   { return { "drums", "Drums", "Drums", "Recorded rock and metal kits, an electronic one, and your own sounds", true }; }
 
     enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china,
-                 midTom, rideBell, sideStick, footHat, rimshot, numPieces };   // the order is saved in projects
+                 midTom, rideBell, sideStick, footHat, rimshot,
+                 kick2, sideSnare, floorTom, smallTom, looseHat, crash2, stack, sizzleRide, sizzleCrash, rideEdge, numPieces };   // the order is saved in projects
     enum Kit { rock, metal, electronic };
     static constexpr const char* kNames[numPieces] = { "Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Crash", "Ride", "China",
-                                                        "Mid Tom", "Ride Bell", "Side Stick", "Foot Hat", "Rimshot" };
-    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52, 47, 53, 37, 44, 40 };
-    static bool isMetal (int p)   { return p == closedHat || p == openHat || p == footHat || p == crash || p == ride || p == rideBell || p == china; }
+                                                        "Mid Tom", "Ride Bell", "Side Stick", "Foot Hat", "Rimshot",
+                                                        "Kick 2", "Side Snare", "Floor Tom", "Small Tom", "Loose Hat", "Crash 2", "Stack", "Sizzle Ride", "Sizzle Crash", "Ride Edge" };
+    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52, 47, 53, 37, 44, 40, 35, 63, 41, 60, 61, 57, 55, 59, 58, 62 };
+    static bool isMetal (int p)   { return p == closedHat || p == openHat || p == footHat || p == crash || p == ride || p == rideBell || p == china
+                                             || p == looseHat || p == crash2 || p == stack || p == sizzleRide || p == sizzleCrash || p == rideEdge; }
+    static bool isKick (int p)    { return p == kick || p == kick2; }
+    static bool isTom (int p)     { return p == lowTom || p == midTom || p == highTom || p == floorTom || p == smallTom; }
+    /** The piece it is calculated like, and is at the same stand as. */
+    static int kinOf (int p)
+    {
+        switch (p)
+        {
+            case kick2: return kick;
+            case sideSnare: case sideStick: case rimshot: return snare;
+            case floorTom: return lowTom;
+            case smallTom: case midTom: return highTom;
+            case looseHat: return openHat;
+            case footHat: return closedHat;
+            case crash2: case sizzleCrash: return crash;
+            case stack: return china;
+            case sizzleRide: case rideEdge: case rideBell: return ride;
+            default: return p;
+        }
+    }
 
     Drums() : Device (describeDevice())
     {
         section ("Kit");
         kit  = &choice ("kit", "Kit", { "Rock", "Metal", "Electronic" }, 0);
+        kickModel   = &choice ("mk", "Kick Drum", { "Kit's own", "24 in, felt", "24 in, open", "20 in, tight", "20 in, rattling" }, 0);
+        snareModel  = &choice ("ms", "Snare Drum", { "Kit's own", "14 in, rock", "13 in, metal", "14 in, bright", "22 in, huge" }, 0);
+        tomModel    = &choice ("mt", "Toms", { "Kit's own", "Open", "Tight" }, 0);
+        cymbalModel = &choice ("mc", "Cymbals", { "Kit's own", "Rock", "Metal" }, 0);
         closeMics = &knob ("close", "Close Mics", -36, 6, 0, Unit::dB, -8);
         overheads = &knob ("over", "Overheads", -36, 6, 0, Unit::dB, -8);
         room  = &knob ("room", "Room", 0, 100, 25, Unit::percent);
@@ -700,6 +726,10 @@ public:
         attack = &knob ("attack", "Attack", 0, 100, 45, Unit::percent);
         punch = &knob ("punch", "Punch", 0, 100, 30, Unit::percent);
         bright = &knob ("bright", "Brightness", -12, 12, 0, Unit::dB);
+        snareBite  = &knob ("sbite", "Snare Bite", 0, 100, 0, Unit::percent);
+        cymbalBite = &knob ("cbite", "Cymbal Bite", 0, 100, 0, Unit::percent);
+        dynamics   = &knob ("dyn", "Dynamics", 0, 200, 100, Unit::percent);
+        hardness   = &knob ("hard", "Hit Hardness", 0, 100, 0, Unit::percent);
         for (int i = 0; i < numPieces; ++i)
         {
             const juce::String id ("d" + juce::String (i)), name (kNames[i]);
@@ -724,7 +754,17 @@ public:
                     { "Stadium Lights", { { "room", 70 }, { "size", 90 }, { "attack", 65 }, { "punch", 55 }, { "bright", 2 }, { "d1d", 150 }, { "d1t", -1 }, { "drive", 5 }, { "gain", -4 } } },
                     { "Polished Steel", { { "kit", 1 }, { "room", 22 }, { "size", 45 }, { "attack", 85 }, { "punch", 60 }, { "bright", 3 }, { "over", -2 }, { "d0d", 75 }, { "drive", 6 }, { "gain", -4 } } },
                     { "Crushed Room",   { { "room", 85 }, { "size", 55 }, { "close", -4 }, { "attack", 30 }, { "punch", 100 }, { "drive", 12 }, { "gain", -7 } } },
-                    { "Tight and Snappy", { { "room", 10 }, { "size", 10 }, { "attack", 75 }, { "punch", 40 }, { "bright", 2 }, { "d0d", 65 }, { "d1d", 65 }, { "d1t", 1 }, { "d5d", 65 }, { "d6d", 65 }, { "d10d", 65 }, { "drive", 4 } } } };
+                    { "Tight and Snappy", { { "room", 10 }, { "size", 10 }, { "attack", 75 }, { "punch", 40 }, { "bright", 2 }, { "d0d", 65 }, { "d1d", 65 }, { "d1t", 1 }, { "d5d", 65 }, { "d6d", 65 }, { "d10d", 65 }, { "drive", 4 } } },
+                    // Snare, cymbals and the way the drummer hits, all forward.
+                    { "Snare Cannon",   { { "ms", 3 }, { "sbite", 85 }, { "hard", 60 }, { "attack", 80 }, { "d1l", 2 }, { "d1d", 150 }, { "d1t", -1 }, { "room", 50 }, { "size", 50 }, { "punch", 60 }, { "drive", 6 }, { "gain", -3 } } },
+                    { "Broken Glass",   { { "cbite", 90 }, { "sbite", 40 }, { "hard", 50 }, { "attack", 70 }, { "over", 2 }, { "bright", 2 }, { "d9l", 2 }, { "room", 25 }, { "drive", 5 }, { "gain", -2.5f } } },
+                    { "Iron Fist",      { { "kit", 1 }, { "sbite", 75 }, { "cbite", 60 }, { "hard", 80 }, { "attack", 90 }, { "punch", 75 }, { "bright", 2 }, { "d0d", 75 }, { "d1l", 1.5f }, { "room", 25 }, { "size", 40 }, { "drive", 8 }, { "gain", -3 } } },
+                    { "Breakdown",      { { "kit", 1 }, { "mc", 1 }, { "sbite", 90 }, { "cbite", 80 }, { "hard", 100 }, { "dyn", 60 }, { "attack", 80 }, { "punch", 85 }, { "d1t", -2 }, { "d1d", 170 }, { "d9l", 3 }, { "room", 45 }, { "size", 65 }, { "drive", 9 }, { "gain", -2 } } },
+                    { "Street Riot",    { { "sbite", 65 }, { "cbite", 75 }, { "hard", 70 }, { "attack", 60 }, { "punch", 90 }, { "d1t", 2 }, { "d1d", 75 }, { "room", 40 }, { "size", 15 }, { "drive", 14 }, { "gain", -2 } } },
+                    { "Whisper to War", { { "dyn", 170 }, { "sbite", 50 }, { "cbite", 40 }, { "attack", 75 }, { "punch", 15 }, { "room", 35 }, { "size", 45 }, { "drive", 3 }, { "gain", -3 } } },
+                    { "No Mercy",       { { "kit", 1 }, { "dyn", 15 }, { "hard", 100 }, { "sbite", 60 }, { "cbite", 45 }, { "attack", 95 }, { "punch", 70 }, { "d0d", 60 }, { "d1d", 80 }, { "d1t", 1 }, { "bright", 2 }, { "room", 15 }, { "size", 20 }, { "drive", 7 }, { "gain", -2 } } },
+                    { "Giant Snare",    { { "ms", 4 }, { "sbite", 55 }, { "hard", 60 }, { "attack", 70 }, { "mk", 2 }, { "punch", 60 }, { "room", 45 }, { "size", 60 }, { "drive", 5 }, { "gain", -3 } } },
+                    { "Arena Hybrid",   { { "kit", 2 }, { "ms", 3 }, { "mt", 1 }, { "mc", 1 }, { "sbite", 45 }, { "cbite", 25 }, { "room", 30 }, { "size", 60 }, { "attack", 55 }, { "drive", 5 }, { "gain", -3 } } } };
     }
     double getTailLengthSeconds() const override   { return 5.0; }
 
@@ -732,7 +772,17 @@ public:
     {
         switch (note)
         {
-            case 35: case 36: return kick;
+            case 36: return kick;
+            case 35: return kick2;
+            case 63: return sideSnare;
+            case 41: return floorTom;
+            case 60: return smallTom;
+            case 61: return looseHat;
+            case 57: return crash2;
+            case 55: return stack;
+            case 59: return sizzleRide;
+            case 58: return sizzleCrash;
+            case 62: return rideEdge;
             case 38: return snare;
             case 37: return sideStick;
             case 40: return rimshot;
@@ -740,11 +790,11 @@ public:
             case 42: return closedHat;
             case 44: return footHat;
             case 46: return openHat;
-            case 41: case 43: case 45: return lowTom;
+            case 43: case 45: return lowTom;
             case 47: case 48: return midTom;
             case 50: return highTom;
-            case 49: case 55: case 57: return crash;
-            case 51: case 59: return ride;
+            case 49: return crash;
+            case 51: return ride;
             case 53: return rideBell;
             case 52: return china;
             default: return -1;
@@ -753,6 +803,7 @@ public:
 
     int getNumMediaSlots() const override                { return numPieces; }
     juce::File getMediaFile (int s = 0) const override   { return juce::isPositiveAndBelow (s, (int) numPieces) ? slots[(size_t) s].file : juce::File(); }
+    juce::String getMediaSlotName (int s) const override   { return juce::isPositiveAndBelow (s, (int) numPieces) ? kNames[s] : ""; }
     /** An empty file gives the pad its own sound back. */
     bool setMediaFile (const juce::File& f, int s = 0) override
     {
@@ -771,7 +822,7 @@ private:
         bool on = false, choked = false;
         float velocity = 0, t = 0, choke = 1, phase[6] {};
         double position = 0;
-        Svf a, b, c;
+        Svf a, b, c, bite[4];
     };
 
     void saveExtra (juce::XmlElement& xml) const override
@@ -794,7 +845,7 @@ private:
         float close = 0, over = 0, choke = 1, t = 0;
         bool choked = false;
         juce::uint32 order = 0;
-        Svf shape[4], left[2], right[2], tick;
+        Svf shape[4], left[2], right[2], tick, bite[6];
         float fast = 0, slow = 0;   // how loud it is now, and was a moment ago: apart at each strike
     };
 
@@ -827,47 +878,141 @@ private:
             overTone[k][1] = make (T::highShelf, 7000, 0.6, k == rock ? 6.0 : 5.0);
         }
     }
-    static int microphoneFor (int p)   { return p == kick ? 0 : p == lowTom || p == midTom || p == highTom ? 2 : isMetal (p) ? 3 : 1; }
+    /** Bite: the crack of a snare or the clang of a cymbal lifted, then overdriven, so that
+        what rings after the strike comes forward. `drive` is 1 for none. */
+    struct Teeth { Svf::Coefficients crack, edge; float drive = 1, level = 1; };
+    static bool isSnare (int p)   { return p == snare || p == rimshot || p == sideStick || p == clap || p == sideSnare; }
+    void sharpen()
+    {
+        using T = Svf::Type;
+        for (int k = 0; k < 2; ++k)
+        {
+            const float b = bite[k];
+            teeth[k].crack = Svf::Coefficients::make (T::bell, rate, k == 0 ? 2300 : 3400, 0.7, (k == 0 ? 6.0 : 5.0) * b);
+            teeth[k].edge  = Svf::Coefficients::make (T::highShelf, rate, k == 0 ? 6000 : 8500, 0.6, (k == 0 ? 4.0 : 2.5) * b);
+            teeth[k].drive = 1.0f + (k == 0 ? 7.0f : 6.0f) * b;
+            teeth[k].level = std::pow (teeth[k].drive, k == 0 ? -0.45f : -0.68f);
+        }
+    }
+    /** Which bite a piece gets, or null for none. */
+    const Teeth* teethFor (int p) const noexcept
+    {
+        const int k = isMetal (p) ? 1 : 0;
+        return (k == 1 || isSnare (p)) && bite[k] > 0.001f ? &teeth[k] : nullptr;
+    }
+    static float chew (float x, const Teeth& t, Svf& one, Svf& two) noexcept
+    {
+        return t.level * std::tanh (t.drive * two.process (one.process (x, t.crack), t.edge));
+    }
+    static constexpr float kHot = 0.3f;   // calculated hits and the user's own files are this much hotter than recordings
+
+    /** How strong a hit is, in dB below the loudest. Dynamics turns about a firm stroke:
+        more of it makes accents louder and ghost notes quieter. */
+    float strengthOf (float velocity) const noexcept
+    {
+        static constexpr float kFirm = -4.0f;
+        const float db = 40.0f * std::log10 (juce::jmax (0.01f, velocity));
+        return juce::jlimit (-46.0f, 6.0f, kFirm + (db - kFirm) * dynamics->get() * 0.01f);
+    }
+
+    static int microphoneFor (int p)   { return isKick (p) ? 0 : isTom (p) ? 2 : isMetal (p) ? 3 : 1; }
 
     void prepare() override   { hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.45f, 0.55f); hall.prepare (rate, 1.5f, 1.35f); designMicrophones(); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
     void timerCallback() override   { if (hasRecordingsHere) loadKit(); }
 
+    /** Every recording there is; soundFor() names them by place. */
+    static constexpr const char* kSounds[] = {
+        "rock-kick", "rock-snare", "rock-hat", "rock-hat-open", "rock-tom-low", "rock-tom-high", "rock-crash", "rock-ride", "rock-china", "rock-tom-mid", "rock-bell", "rock-stick", "rock-hat-foot", "rock-rim",
+        "metal-kick", "metal-snare", "metal-hat", "metal-hat-open", "metal-tom-low", "metal-tom-high", "metal-crash", "metal-ride", "metal-tom-mid", "metal-bell", "metal-stick", "metal-hat-foot", "metal-snare-2",
+        "rock-kick-open", "metal-kick-loose", "metal-snare-14", "metal-snare-14-rim", "metal-snare-22", "metal-snare-22-edge", "rock-tom-floor", "metal-tom-floor", "rock-tom-small", "metal-tom-small",
+        "rock-hat-loose", "metal-hat-loose", "metal-ride-edge", "rock-ride-sizzle", "rock-crash-sizzle", "rock-stack" };
+    static constexpr int kNumSounds = (int) std::size (kSounds);
+    static constexpr int soundNamed (std::string_view name)   { for (int i = 0; i < kNumSounds; ++i) if (name == kSounds[i]) return i; return -1; }
+
+    /** Which recording a piece plays with this kit and these drums in it, or -1: it is calculated. */
+    int soundFor (int style, int p) const noexcept
+    {
+        #define AERION_SOUND(name) []{ constexpr int s = soundNamed (name); static_assert (s >= 0); return s; }()
+        if (isKick (p))
+        {
+            static const int kKicks[] = { AERION_SOUND ("rock-kick"), AERION_SOUND ("rock-kick-open"), AERION_SOUND ("metal-kick"), AERION_SOUND ("metal-kick-loose") };
+            const int m = kickModel->getIndex();
+            if (p == kick) return m > 0 ? kKicks[m - 1] : style == rock ? kKicks[0] : style == metal ? kKicks[2] : -1;
+            return style == electronic ? (m > 0 ? kKicks[m - 1] : -1) : kKicks[style == rock ? 1 : 3];
+        }
+        if (p == sideSnare) return style == electronic ? -1 : style == rock ? AERION_SOUND ("metal-snare-14") : AERION_SOUND ("rock-snare");
+        if (isSnare (p) && p != clap)
+        {
+            static const int kSnares[4][3] = { { AERION_SOUND ("rock-snare"), AERION_SOUND ("rock-rim"), AERION_SOUND ("rock-stick") }, { AERION_SOUND ("metal-snare"), AERION_SOUND ("metal-snare-2"), AERION_SOUND ("metal-stick") },
+                                               { AERION_SOUND ("metal-snare-14"), AERION_SOUND ("metal-snare-14-rim"), AERION_SOUND ("metal-stick") }, { AERION_SOUND ("metal-snare-22"), AERION_SOUND ("metal-snare-22-edge"), AERION_SOUND ("metal-stick") } };
+            int m = snareModel->getIndex() - 1;
+            if (m < 0) m = style == electronic ? -1 : style;
+            return m < 0 ? -1 : kSnares[m][p == snare ? 0 : p == rimshot ? 1 : 2];
+        }
+        const int model = (isTom (p) ? tomModel : cymbalModel)->getIndex(), set = model > 0 ? model - 1 : style;
+        if (p == clap || set == electronic) return -1;
+        #define AERION_PAIR(a, b) (set == rock ? AERION_SOUND (a) : AERION_SOUND (b))
+        switch (p)
+        {
+            case lowTom:      return AERION_PAIR ("rock-tom-low", "metal-tom-low");
+            case midTom:      return AERION_PAIR ("rock-tom-mid", "metal-tom-mid");
+            case highTom:     return AERION_PAIR ("rock-tom-high", "metal-tom-high");
+            case floorTom:    return AERION_PAIR ("rock-tom-floor", "metal-tom-floor");
+            case smallTom:    return AERION_PAIR ("rock-tom-small", "metal-tom-small");
+            case closedHat:   return AERION_PAIR ("rock-hat", "metal-hat");
+            case openHat:     return AERION_PAIR ("rock-hat-open", "metal-hat-open");
+            case footHat:     return AERION_PAIR ("rock-hat-foot", "metal-hat-foot");
+            case looseHat:    return AERION_PAIR ("rock-hat-loose", "metal-hat-loose");
+            case crash:       return AERION_PAIR ("rock-crash", "metal-crash");
+            case crash2:      return AERION_PAIR ("metal-crash", "rock-crash");
+            case ride:        return AERION_PAIR ("rock-ride", "metal-ride");
+            case rideBell:    return AERION_PAIR ("rock-bell", "metal-bell");
+            case rideEdge:    return AERION_SOUND ("metal-ride-edge");
+            case china:       return AERION_SOUND ("rock-china");
+            case stack:       return AERION_SOUND ("rock-stack");
+            case sizzleRide:  return AERION_SOUND ("rock-ride-sizzle");
+            case sizzleCrash: return AERION_SOUND ("rock-crash-sizzle");
+            default:          return -1;
+        }
+        #undef AERION_PAIR
+        #undef AERION_SOUND
+    }
+
     /** Not on the audio thread, except when a song is exported. */
     void loadKit()
     {
-        const int k = kit->getIndex();
-        if (k == electronic || kits[(size_t) k][0].load() != nullptr) return;
-        const juce::ScopedLock sl (loading);
-        if (kits[(size_t) k][0].load() != nullptr) return;
-        static constexpr const char* kSounds[2][numPieces] = {
-            { "rock-kick", "rock-snare", nullptr, "rock-hat", "rock-hat-open", "rock-tom-low", "rock-tom-high", "rock-crash", "rock-ride", "rock-china",
-              "rock-tom-mid", "rock-bell", "rock-stick", "rock-hat-foot", "rock-rim" },
-            { "metal-kick", "metal-snare", nullptr, "metal-hat", "metal-hat-open", "metal-tom-low", "metal-tom-high", "metal-crash", "metal-ride", "rock-china",
-              "metal-tom-mid", "metal-bell", "metal-stick", "metal-hat-foot", "metal-snare-2" } };
-        for (int p = numPieces; --p >= 0;)   // the kick last: it says the kit is there
-            if (kSounds[k][p] != nullptr) { held.add (library->get (kSounds[k][p]).get()); kits[(size_t) k][(size_t) p].store (held.getLast().get(), std::memory_order_release); }
+        const int style = kit->getIndex();
+        for (int p = 0; p < numPieces; ++p)
+        {
+            const int s = soundFor (style, p);
+            if (s < 0 || sounds[(size_t) s].load() != nullptr) continue;
+            const juce::ScopedLock sl (loading);
+            if (sounds[(size_t) s].load() != nullptr) continue;
+            held.add (library->get (kSounds[s]).get());
+            sounds[(size_t) s].store (held.getLast().get(), std::memory_order_release);
+        }
     }
 
-    /** Null: this piece is calculated. */
-    const Recording* recorded (int style, int p)
+    /** Null: this piece is calculated, or its recording is not asked for yet. */
+    const Recording* recorded (int s)
     {
-        if (style == electronic || p == clap || ! hasRecordingsHere) return nullptr;
         if (isNonRealtime()) loadKit();
-        const Recording* r = kits[(size_t) style][(size_t) p].load (std::memory_order_acquire);
+        const Recording* r = sounds[(size_t) s].load (std::memory_order_acquire);
         if (r != nullptr && isNonRealtime()) RecordingLibrary::wait (*r);
         return r;
     }
 
     bool startRecorded (int p, float velocity)
     {
-        const int style = kit->getIndex();
-        const auto* sound = recorded (style, p);
-        if (sound == nullptr) return style != electronic && p != clap && hasRecordingsHere;
+        const int s = hasRecordingsHere ? soundFor (kit->getIndex(), p) : -1;
+        if (s < 0) return false;
+        const auto* sound = recorded (s);
+        if (sound == nullptr) return true;
         if (! sound->ready.load (std::memory_order_acquire)) return true;   // still loading: better silent than another drum
         if (! sound->found) return false;
 
-        const float db = juce::jmax (-46.0f, 40.0f * std::log10 (juce::jmax (0.01f, velocity)));
-        const auto* layer = sound->layerFor (0, db);
+        const float db = strengthOf (velocity);
+        const auto* layer = sound->layerFor (0, db + 0.24f * hardness->get());   // a harder stroke, as loud as before
         auto& turn = turns[(size_t) p];
         const int takes = (int) layer->takes.size();
         turn = (turn + 1 + (takes > 2 && source.next() > 0.3f ? 1 : 0)) % takes;   // never the same one twice running
@@ -880,18 +1025,21 @@ private:
         *pick = {};
         pick->sound = sound; pick->take = layer->takes[(size_t) turn]; pick->piece = p; pick->order = ++count;
         pick->close = pick->over = dbToGain (db - layer->level);
+        if (p == closedHat && cymbalModel->getIndex() > 0)   // the metal kit's hats are mixed much louder: swapped, they fit in
+            if (const bool loud = sound->name.startsWithChar ('m'); loud != (kit->getIndex() == metal))
+                pick->close = pick->over = pick->close * (loud ? 0.5f : 1.8f);
         return true;
     }
 
     void playRecorded (float* a, float* b, float* send, int n) noexcept
     {
         // Balance of the microphones, kit by kit, and where each drum stands.
-        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.12f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f },
-                                                        { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f } };
-        static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f },
-                                                        { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f } };
-        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.28f, 0.5f, -0.5f, -0.65f, -0.05f, -0.5f, 0.05f, 0.4f, 0.05f };
-        static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f };   // seconds
+        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.12f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f, 0.80f, 0.72f, 0.64f, 0.60f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f },
+                                                        { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f, 0.88f, 0.78f, 0.70f, 0.66f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f } };
+        static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f, 0.35f, 0.60f, 0.62f, 0.45f, 0.62f, 1.10f, 1.00f, 0.75f, 1.10f, 0.85f },
+                                                        { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f, 0.16f, 0.55f, 0.40f, 0.30f, 0.62f, 1.05f, 1.00f, 0.70f, 1.05f, 0.75f } };
+        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.28f, 0.5f, -0.5f, -0.65f, -0.05f, -0.5f, 0.05f, 0.4f, 0.05f, 0, 0.6f, -0.62f, 0.42f, 0.4f, -0.35f, 0.25f, -0.2f, 0.05f, -0.5f };
+        static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f, 0.6f, 0.4f, 1.3f, 0.7f, 0.8f, 2.4f, 0.6f, 2.4f, 2.6f, 2.4f };   // seconds
         // How much stick each microphone gets from Attack: the strike itself, and a click on top.
         static constexpr float kSnap[4] = { 1.5f, 1.3f, 1.4f, 0.3f }, kTick[2][4] = { { 1.6f, 0.7f, 1.5f, 0 }, { 2.8f, 0.9f, 2.0f, 0 } };
         const float nearby = dbToGain (closeMics->get()), above = dbToGain (overheads->get()), hit = attack->get() * 0.01f;
@@ -913,6 +1061,8 @@ private:
             const auto& tickBand = tickTone[style][mic];
             const auto& air = overTone[style];
             const float snap = hit * kSnap[mic], click = hit * kTick[style][mic];
+            const auto* bites = teethFor (p);
+            const float clang = bites != nullptr && isMetal (p) ? 1.6f * bite[1] : 0.0f;
             for (int i = 0; i < n; ++i)
             {
                 const int at = (int) v.position;
@@ -926,11 +1076,19 @@ private:
                 const float strike = juce::jmax (0.0f, v.fast - v.slow);
                 float x = raw;
                 for (int k = 0; k < 4; ++k) x = v.shape[k].process (x, tone[(size_t) k]);
-                x *= 1.0f + snap * strike / (v.fast + 1.0e-6f);
+                const float onset = strike / (v.fast + 1.0e-6f);
+                if (bites != nullptr) x = chew (x * v.close, *bites, v.bite[0], v.bite[1]) / v.close;
+                x *= 1.0f + snap * onset;
                 if (click > 0) x += click * strike * v.tick.process (grit.next(), tickBand);
                 x *= g;
-                float y = v.sound->at (v.take, 1, at, f) * g * o, z = v.sound->at (v.take, 2, at, f) * g * o;
+                float y = v.sound->at (v.take, 1, at, f), z = v.sound->at (v.take, 2, at, f);
                 for (int k = 0; k < 2; ++k) { y = v.left[k].process (y, air[k]); z = v.right[k].process (z, air[k]); }
+                if (bites != nullptr)
+                {
+                    const float more = (1.0f + clang * onset) / v.over;
+                    y = more * chew (y * v.over, *bites, v.bite[2], v.bite[3]); z = more * chew (z * v.over, *bites, v.bite[4], v.bite[5]);
+                }
+                y *= g * o; z *= g * o;
                 a[i] += x * cl + y; b[i] += x * cr + z;
                 send[i] += 0.7f * (y + z) + 0.30f * x * c;
                 v.position += step; v.t += dt;
@@ -946,6 +1104,7 @@ private:
         turns.fill (0); count = 0; squeeze = 0;
         space.clear(); hall.clear(); roomCrush = 0;
         for (auto* f : { &roomLeft, &roomRight, &skyLeft, &skyRight }) *f = {};
+        bite[0] = snareBite->get() * 0.01f; bite[1] = cymbalBite->get() * 0.01f; sharpen();
         grit = {}; away = roomSize->get() * 0.01f; sky = bright->get(); skyTone = Svf::Coefficients::make (Svf::Type::highShelf, rate, 5500, 0.6, sky);
         roomTone = Svf::Coefficients::make (Svf::Type::highPass, rate, 140, 0.71);
         source = {}; push = dbToGain (drive->get()); out = dbToGain (gain->get()); wet = room->get() * 0.01f;
@@ -958,32 +1117,34 @@ private:
         const int p = pieceFor (m.getNoteNumber());
         if (p < 0) return;
         slots[(size_t) p].takeNew();   // or process() would find it and stop this hit
-        if (p == closedHat || p == footHat)
-        {
-            hits[openHat].choked = true;
-            for (auto& v : rings) if (v.piece == openHat) v.choked = true;
-        }
+        for (int open : { openHat, looseHat })   // one pair of hats: a tighter stroke ends a looser one
+            if (p == closedHat || p == footHat || (p == looseHat && open == openHat) || (p == openHat && open == looseHat))
+            {
+                hits[(size_t) open].choked = true;
+                for (auto& v : rings) if (v.piece == open) v.choked = true;
+            }
         if (slots[(size_t) p].playing == nullptr && startRecorded (p, m.getFloatVelocity())) return;
         auto& h = hits[(size_t) p];
         h = {};
-        h.on = true; h.velocity = m.getFloatVelocity();
+        h.on = true; h.velocity = std::pow (10.0f, strengthOf (m.getFloatVelocity()) / 40.0f);
     }
 
     static float sine (float x) noexcept   { return std::sin (x * juce::MathConstants<float>::twoPi); }
 
     void process (float* l, float* r, const float*, const float*, int n) override
     {
-        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.25f, 0.5f, -0.55f, -0.65f, -0.05f, -0.55f, 0, 0.35f, 0 };
-        static constexpr float kTrim[numPieces] = { 1, 1, 1, 0.5f, 0.5f, 1, 1, 0.4f, 0.4f, 0.4f, 1, 0.4f, 0.6f, 0.4f, 1 };
+        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.25f, 0.5f, -0.55f, -0.65f, -0.05f, -0.55f, 0, 0.35f, 0, 0, 0.5f, -0.6f, 0.4f, 0.35f, -0.35f, 0.25f, -0.2f, 0.05f, -0.55f };
+        static constexpr float kTrim[numPieces] = { 1, 1, 1, 0.5f, 0.5f, 1, 1, 0.4f, 0.4f, 0.4f, 1, 0.4f, 0.6f, 0.4f, 1, 1, 1, 1, 1, 0.5f, 0.4f, 0.45f, 0.4f, 0.4f, 0.4f };
         // Seconds to -40 dB for each kit at 100 % length.
-        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f, 0.65f, 2.4f, 0.10f, 0.06f, 0.30f },
-                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f, 0.56f, 2.1f, 0.10f, 0.05f, 0.26f },
-                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f, 0.30f, 1.0f, 0.06f, 0.04f, 0.19f } };
+        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f, 0.65f, 2.4f, 0.10f, 0.06f, 0.30f, 0.45f, 0.26f, 0.95f, 0.45f, 0.30f, 2.2f, 0.45f, 2.6f, 2.6f, 2.4f },
+                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f, 0.56f, 2.1f, 0.10f, 0.05f, 0.26f, 0.26f, 0.24f, 0.80f, 0.40f, 0.26f, 1.9f, 0.40f, 2.2f, 2.2f, 2.0f },
+                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f, 0.30f, 1.0f, 0.06f, 0.04f, 0.19f, 0.60f, 0.12f, 0.45f, 0.20f, 0.16f, 1.1f, 0.25f, 0.9f, 1.8f, 0.8f } };
         glide (push, dbToGain (drive->get()), n);
         glide (out, dbToGain (gain->get()), n);
         glide (wet, room->get() * 0.01f, n);
         glide (away, roomSize->get() * 0.01f, n);
         if (const float was = sky; glide (sky, bright->get(), n), sky != was) skyTone = Svf::Coefficients::make (Svf::Type::highShelf, rate, 5500, 0.6, sky);
+        if (const float s = bite[0], c = bite[1]; glide (bite[0], snareBite->get() * 0.01f, n), glide (bite[1], cymbalBite->get() * 0.01f, n), s != bite[0] || c != bite[1]) sharpen();
         const float hit = attack->get() * 0.01f;
         const int style = kit->getIndex();
         const float dt = 1.0f / (float) rate, fade = onePole (4.0f, rate);
@@ -998,10 +1159,12 @@ private:
 
             const float ratio = std::pow (2.0f, tune[p]->get() / 12.0f), length = decay[p]->get() * 0.01f;
             const float loud = dbToGain (level[p]->get()) * kTrim[p] * h.velocity * h.velocity;
-            const int like = p == midTom ? highTom : p == rideBell ? ride : p == footHat ? closedHat : p == sideStick || p == rimshot ? snare : p;   // calculated as
-            const float pitch = p == midTom ? ratio * 0.82f : p == sideStick ? ratio * 1.9f : p == rimshot ? ratio * 1.12f : p == rideBell ? ratio * 1.3f : ratio;
+            static constexpr float kPitch[numPieces] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.82f, 1.3f, 1.9f, 1, 1.12f, 0.86f, 1.18f, 0.78f, 1.22f, 1, 1.14f, 1.35f, 0.92f, 0.88f, 0.94f };
+            const int like = kinOf (p);
+            const float pitch = ratio * kPitch[p];
             const float gl = loud * std::sqrt (0.5f * (1.0f - kPan[p])) * 1.414f, gr = loud * std::sqrt (0.5f * (1.0f + kPan[p])) * 1.414f;
             const float tau = kLength[style][p] * length / 4.6f;
+            const auto* bites = teethFor (p);
 
             if (auto* s = slot.playing.get())   // the user's own sound
             {
@@ -1016,7 +1179,9 @@ private:
                     const float t = (float) (h.position - at);
                     if (h.choked) h.choke -= fade * h.choke;
                     const float g = loud * h.choke * std::exp (-h.t * shorter) * (1.0f + hit * std::exp (-h.t * 110.0f));
-                    const float x = Sample::hermite (dl, at, s->length, t) * g, y = Sample::hermite (dr, at, s->length, t) * g;
+                    float x = Sample::hermite (dl, at, s->length, t), y = Sample::hermite (dr, at, s->length, t);
+                    if (bites != nullptr) { x = chew (x * kHot, *bites, h.bite[0], h.bite[1]) / kHot; y = chew (y * kHot, *bites, h.bite[2], h.bite[3]) / kHot; }
+                    x *= g; y *= g;
                     a[i] += x; b[i] += y; send[i] += 0.5f * (x + y);
                     h.position += step; h.t += dt;
                     if (h.choke < 1.0e-3f) h.on = false;
@@ -1029,10 +1194,11 @@ private:
             for (int i = 0; i < n; ++i)
             {
                 float x = style == electronic ? electronicHit (like, h, pitch, tau, dt, c1, c2) : acousticHit (style == metal, like, h, pitch, tau, dt, c1, c2, c3);
+                if (bites != nullptr) x = chew (x * kHot, *bites, h.bite[0], h.bite[1]) / kHot;
                 if (h.choked) h.choke -= fade * h.choke;
                 x *= h.choke * juce::jmin (1.0f, h.t * 5000.0f) * (1.0f + 0.8f * hit * std::exp (-h.t * 110.0f));
                 a[i] += x * gl; b[i] += x * gr;
-                send[i] += x * loud * (p == kick ? 0.35f : isMetal (p) ? 0.5f : 1.0f);
+                send[i] += x * loud * (isKick (p) ? 0.35f : isMetal (p) ? 0.5f : 1.0f);
                 h.t += dt;
             }
             if (h.t > 0.05f && (std::exp (-h.t / tau) < 3.0e-5f || h.choke < 1.0e-3f))
@@ -1119,7 +1285,7 @@ private:
         static constexpr float kSkin[5] = { 1.0f, 1.593f, 2.136f, 2.296f, 2.653f };
         const float t = h.t, env = std::exp (-t / tau), white = source.next();
         auto partial = [&] (int k, float hz) { h.phase[k] += hz * ratio * dt; h.phase[k] -= std::floor (h.phase[k]); return sine (h.phase[k]); };
-        const float hard = 0.4f + 0.6f * h.velocity;   // hit harder, it is also brighter
+        const float hard = 0.4f + 0.6f * juce::jmin (1.2f, h.velocity + 0.006f * hardness->get());   // hit harder, it is also brighter
 
         switch (p)
         {
@@ -1217,19 +1383,21 @@ private:
 
     juce::AudioParameterChoice* kit;
     juce::AudioParameterFloat *level[numPieces], *tune[numPieces], *decay[numPieces], *drive, *gain, *room;
+    juce::AudioParameterChoice *kickModel, *snareModel, *tomModel, *cymbalModel;
     std::array<Hit, numPieces> hits;
     std::array<SampleSlot, numPieces> slots;
-    juce::AudioParameterFloat *closeMics, *overheads, *punch, *attack, *bright, *roomSize;
+    juce::AudioParameterFloat *closeMics, *overheads, *punch, *attack, *bright, *roomSize, *snareBite, *cymbalBite, *dynamics, *hardness;
     Space space, hall;
     std::array<Svf::Coefficients, 4> closeTone[2][4];
     Svf::Coefficients tickTone[2][4], overTone[2][2], skyTone, roomTone;
     Svf roomLeft, roomRight, skyLeft, skyRight;
-    float away = 0, sky = 0, roomCrush = 0;
+    Teeth teeth[2];   // snare, cymbals
+    float bite[2] {}, away = 0, sky = 0, roomCrush = 0;
     Noise grit;
     juce::SharedResourcePointer<RecordingLibrary> library;
     juce::CriticalSection loading;
     juce::ReferenceCountedArray<Recording> held;   // until the plugin goes: the audio thread may be playing them
-    std::array<std::array<std::atomic<Recording*>, numPieces>, 2> kits {};
+    std::array<std::atomic<Recording*>, (size_t) kNumSounds> sounds {};
     std::array<Ring, 40> rings;
     std::array<int, numPieces> turns {};
     juce::uint32 count = 0;

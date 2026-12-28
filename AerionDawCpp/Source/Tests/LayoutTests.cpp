@@ -2,6 +2,7 @@
 #include "../Workspace/LayoutModel.h"
 #include "../UI/WindowPlace.h"
 #include "../Workspace/WorkspaceHost.h"
+#include "../Views/Mixer.h"
 
 using namespace Aerion::Workspace;
 
@@ -210,6 +211,29 @@ struct LayoutTests : public juce::UnitTest
             expectEquals (l.compute (window, m).find (Panel::inspector)->getWidth(), 300);
             for (auto& d : after.dividers) if (d.bounds.getX() == 260) l.toggleFold (d.node);
             expect (l.isFolded (Panel::inspector));
+        }
+
+        beginTest ("The Mixer brings a chosen track's strip to the middle");
+        {
+            AudioEngineManager engine; engine.createNewProject();
+            while (engine.getMixerTracks().size() < 30) engine.addAudioTrack();
+            ProjectData data; data.syncWithEngine (engine.getEdit());
+            const auto tracks = engine.getMixerTracks();
+            Mixer mixer (engine, data);
+            mixer.setBounds (0, 0, 1000, 320);
+            mixer.centreTrack (tracks[15]);
+            expectEquals (mixer.getScrollX(), 0, "nothing moves while it is not shown");
+            mixer.addToDesktop (0); mixer.setVisible (true);
+            const int step = Mixer::kStripW + Mixer::kStripGap;
+            const int middle = (1000 - 2 * Mixer::kMargin - Mixer::kStripW - Mixer::kMasterGap) / 2;   // of the strips' place
+            auto placeOf = [&] (int i) { return i * step + Mixer::kStripW / 2 - mixer.getScrollX(); };
+            expect (std::abs (placeOf (15) - middle) <= 1, "opened: " + juce::String (placeOf (15)) + " of " + juce::String (middle));
+            mixer.centreTrack (tracks[8]);  expect (std::abs (placeOf (8) - middle) <= 1, "to the left");
+            mixer.centreTrack (tracks[22]); expect (std::abs (placeOf (22) - middle) <= 1, "to the right");
+            mixer.centreTrack (tracks[0]);  expectEquals (mixer.getScrollX(), 0, "the first strip stays at the edge");
+            mixer.centreTrack (tracks[29]); const int end = mixer.getScrollX(); expect (end > 0 && placeOf (29) < 2 * middle, "the last one can be seen");
+            mixer.centreTrack (nullptr);    expectEquals (mixer.getScrollX(), end, "no track, no move");
+            mixer.removeFromDesktop();
         }
 
         beginTest ("Moving panels");

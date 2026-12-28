@@ -508,6 +508,58 @@ public:
                     if (n != 38) expect (treble (sharp, 3000) > treble (soft, 3000) + 4.0f, name + " click");   // a snare has its wires for that
                     expect (sharp.getMagnitude (0, 48000) < 1.0f, name + " stays below full scale");
                 }
+            // Bite: more of the crack or clang and a denser ring, on its own pieces only, for every kit.
+            for (float k : { 0.0f, 1.0f, 2.0f })
+                for (int n : { 36, 38, 40, 42, 46, 49, 51, 52 })
+                {
+                    const juce::String name ("kit " + juce::String (k) + " note " + juce::String (n));
+                    const bool cymbal = n >= 42;
+                    const auto plain = hit (n, { { "kit", k }, { "punch", 0.0f } }), other = hit (n, { { "kit", k }, { "punch", 0.0f }, { cymbal ? "sbite" : "cbite", 100.0f } }),
+                               bitten = hit (n, { { "kit", k }, { "punch", 0.0f }, { cymbal ? "cbite" : "sbite", 100.0f } });
+                    float same = 0, changed = 0;
+                    for (int i = 0; i < plain.getNumSamples(); ++i) { same = juce::jmax (same, std::abs (plain.getSample (0, i) - other.getSample (0, i))); changed = juce::jmax (changed, std::abs (plain.getSample (0, i) - bitten.getSample (0, i))); }
+                    expectEquals (same, 0.0f, name + ": not its bite");
+                    if (n == 36) { expectEquals (changed, 0.0f, name + ": a kick has none"); continue; }
+                    const float louder = db (rms (bitten, 0, 0.2)) - db (rms (plain, 0, 0.2));
+                    if (logKits) logMessage (name + " bite: loudness " + juce::String (louder, 1) + " dB, treble " + juce::String (treble (bitten, 3000) - treble (plain, 3000), 1) + " dB, peak " + juce::String (db (bitten.getMagnitude (0, 48000)) - db (plain.getMagnitude (0, 48000)), 1));
+                    expect (louder > 0.4f && louder < 10.0f, name + " louder by " + juce::String (louder, 1));
+                    expect (bitten.getMagnitude (0, 48000) < 1.0f, name + " stays below full scale");
+                }
+            // Dynamics: the step between a soft and a hard note. Hardness: another recording, about as loud.
+            auto velocity = [&] (float v, std::initializer_list<std::pair<const char*, float>> values)
+            {
+                Drums d; d.setNonRealtime (true); set (d, "room", 0); set (d, "punch", 0); set (d, "drive", 0);
+                for (auto& [id, x] : values) set (d, id, x);
+                Buffer b (2, 24000); b.clear();
+                juce::MidiBuffer m; m.addEvent (juce::MidiMessage::noteOn (1, 38, v), 0); run (d, b, m); return b;
+            };
+            auto step = [&] (float amount) { return db (rms (velocity (1.0f, { { "dyn", amount } }), 0, 0.2)) - db (rms (velocity (0.5f, { { "dyn", amount } }), 0, 0.2)); };
+            const float none = step (0), natural = step (100), wide = step (200);
+            expect (std::abs (none) < 2.0f && natural > 6.0f && wide > natural + 5.0f, "dynamics " + juce::String (none, 1) + " " + juce::String (natural, 1) + " " + juce::String (wide, 1));
+            const auto gentle = velocity (0.4f, {}), firm = velocity (0.4f, { { "hard", 100.0f } });
+            expect (std::abs (db (rms (gentle, 0, 0.2)) - db (rms (firm, 0, 0.2))) < 5.0f, "hardness keeps the level");
+            {
+                float apart = 0; for (int i = 0; i < 24000; ++i) apart = juce::jmax (apart, std::abs (gentle.getSample (0, i) - firm.getSample (0, i)));
+                expect (apart > 0.02f, "a harder stroke is another recording");
+            }
+            // Other drums in the kit, also beside the electronic one.
+            for (float k : { 0.0f, 1.0f, 2.0f })
+                for (auto [id, n, models] : { std::tuple { "mk", 36, 4 }, { "ms", 38, 4 }, { "ms", 40, 4 }, { "mt", 45, 2 }, { "mc", 49, 2 }, { "mc", 42, 2 } })
+                {
+                    const auto own = hit (n, { { "kit", k } });
+                    int same = 0;
+                    for (int m = 1; m <= models; ++m)
+                    {
+                        const auto other = hit (n, { { "kit", k }, { id, (float) m } });
+                        const auto name = "kit " + juce::String (k) + " " + id + " " + juce::String (m) + " note " + juce::String (n);
+                        const float level = db (rms (other, 0, 0.2)), before = db (rms (own, 0, 0.2));
+                        if (logKits) logMessage (name + ": " + juce::String (level - before, 1) + " dB");
+                        expect (std::abs (level - before) < 9.0f, name + " level " + juce::String (level - before, 1));
+                        float apart = 0; for (int i = 0; i < 24000; ++i) apart = juce::jmax (apart, std::abs (own.getSample (0, i) - other.getSample (0, i)));
+                        same += apart < 1.0e-6f ? 1 : 0;
+                    }
+                    expectEquals (same, k == 2.0f ? 0 : 1, juce::String (id) + " note " + juce::String (n) + ": only the kit's own is the same");
+                }
             const auto small = hit (38, { { "room", 100.0f }, { "size", 0.0f } }), big = hit (38, { { "room", 100.0f }, { "size", 100.0f } });
             expect (rms (big, 0.7, 0.95) > 2.0f * rms (small, 0.7, 0.95), "a hall rings longer");
         }
@@ -848,7 +900,8 @@ public:
             std::set<int> there; const auto map = Devices::Art::load ("kit-map.png");
             expect (map.isValid());
             for (int y = 0; y < map.getHeight(); ++y) for (int x = 0; x < map.getWidth(); ++x) there.insert (map.getPixelAt (x, y).getRed());
-            for (int p : { Drums::kick, Drums::snare, Drums::closedHat, Drums::openHat, Drums::lowTom, Drums::midTom, Drums::highTom, Drums::crash, Drums::ride, Drums::rideBell, Drums::china }) expect (there.count (40 + p) == 1, Drums::kNames[p]);
+            for (int p : { Drums::kick, Drums::snare, Drums::closedHat, Drums::openHat, Drums::lowTom, Drums::midTom, Drums::highTom, Drums::crash, Drums::ride, Drums::rideBell, Drums::china,
+                             Drums::kick2, Drums::sideSnare, Drums::floorTom, Drums::smallTom, Drums::crash2, Drums::stack, Drums::sizzleRide, Drums::sizzleCrash }) expect (there.count (40 + p) == 1, Drums::kNames[p]);
             expect (there.count (1 + Drums::snare) == 1 && there.count (1 + Drums::footHat) == 1);
             for (auto* f : { "kit-rock.jpg", "kit-metal.jpg", "amp.jpg", "bass.jpg", "knob.png", "mic.png" }) expect (Devices::Art::load (f).isValid(), f);
         }
@@ -913,7 +966,7 @@ public:
             d->showsEverything = everything;
             d->setRateAndBufferSizeDetails (kRate, 512);
             std::unique_ptr<juce::AudioProcessorEditor> e (d->createEditorIfNeeded());
-            expect (e != nullptr && e->getWidth() >= 200 && e->getWidth() <= 1000 && e->getHeight() >= 120 && e->getHeight() <= 720,
+            expect (e != nullptr && e->getWidth() >= 200 && e->getWidth() <= 1000 && e->getHeight() >= 120 && e->getHeight() <= 760,
                     juce::String (info.name) + " " + (e != nullptr ? e->getLocalBounds().toString() : juce::String()));
         }
     }

@@ -57,6 +57,15 @@ namespace
         { "Metalcore", "Running Verse",      165, "d X...X...X...X...; k X.xxx.x.X.xxx.xx; s ....X.......X..." },
         { "Metalcore", "Build on the Toms",  140, "3 X.x.X.x.X.x.X.x.; 2 _/_/X.x.X.x.X.x.X.x.; s _/_/_/X.X.X.X.XXXXXXXX; k X...X...X...X..." },
 
+        { "Big Kit", "Sloshy Hats",         152, "w X.x.X.x.X.x.X.x.; k X..x..X.X.x.....; s ....X.......X...; c X.............../_" },
+        { "Big Kit", "Crash the Ride",      168, "q X...X...X...X...; k X.x...x.X.xx..x.; s ....X.......X...; e X/_/_/_" },
+        { "Big Kit", "Stack Breakdown",     132, "t X...X...X...X...; k X..XX.X...X.XX..; s ........X.......; e X/_" },
+        { "Big Kit", "Two Crashes",         176, "c X.......X.......; e ....X.......X...; k X.x.X.x.X.x.X.x.; s ....X.......X..." },
+        { "Big Kit", "Ghosts and Cannons",  104, "h x.m.x.m.x.m.x.m.; k X.....x..X......; s ..g.X..g.g..X.gg; t ..............x." },
+        { "Big Kit", "Around Five Toms",    144, "0 XXXX............; 1 ....XXX.........; 2 .......XXX......; 3 ..........XXX...; 4 .............XXX; k X...X...X...X...; c X..............." },
+        { "Big Kit", "Floor Tom March",     118, "4 X.x.X.x.X.xxX.x.; 3 X...X...X...X...; k X...X...X...X...; s ....X.......X...; z X/_/_/_" },
+        { "Big Kit", "Stops and Slams",     126, "e X.....X...X.....; z X.....X...X.....; k X.....X...X..xxx; s X.....X...X....." },
+
         { "Blast Beats", "Traditional",  210, "d X.X.X.X.X.X.X.X.; k X.X.X.X.X.X.X.X.; s .X.X.X.X.X.X.X.X" },
         { "Blast Beats", "Hammer",       200, "h X.X.X.X.X.X.X.X.; k X.X.X.X.X.X.X.X.; s X.X.X.X.X.X.X.X." },
         { "Blast Beats", "Bomb",         220, "n X...X...X...X...; k xxxxxxxxxxxxxxxx; s X...X...X...X..." },
@@ -210,6 +219,7 @@ namespace
             case 'k': return 36; case 's': return 38; case 'r': return 40; case 'i': return 37; case 'l': return 39;
             case 'h': return 42; case 'o': return 46; case 'p': return 44; case 'c': return 49; case 'd': return 51;
             case 'b': return 53; case 'n': return 52; case '1': return 50; case '2': return 47; case '3': return 45;
+            case '0': return 60; case '4': return 41; case 'w': return 61; case 'e': return 57; case 't': return 55; case 'q': return 62; case 'z': return 58;   // the larger kit
             default:  jassertfalse; return 36;
         }
     }
@@ -395,7 +405,7 @@ juce::String presetFor (const juce::String& instrument, const juce::String& styl
     static const std::tuple<const char*, const char*, const char*> table[] =
     {
         { "drums", "Rock", "Arena Rock" }, { "drums", "Punk", "Dry Garage" }, { "drums", "Metal", "Metal" }, { "drums", "Metalcore", "Metalcore" }, { "drums", "Blast Beats", "Blast Beats" }, { "drums", "Doom", "Sludge / Doom" },
-        { "drums", "Funk", "Dry Garage" }, { "drums", "Blues & Jazz", "Jazz Club" }, { "drums", "Hip-Hop", "Dry Garage" }, { "drums", "Trap", "Long 808" }, { "drums", "House", "Tight House" }, { "drums", "Techno", "Electronic" },
+        { "drums", "Big Kit", "Iron Fist" }, { "drums", "Funk", "Dry Garage" }, { "drums", "Blues & Jazz", "Jazz Club" }, { "drums", "Hip-Hop", "Dry Garage" }, { "drums", "Trap", "Long 808" }, { "drums", "House", "Tight House" }, { "drums", "Techno", "Electronic" },
         { "bass", "Rock", "Classic Rock" }, { "bass", "Punk", "Punk Drive" }, { "bass", "Metal", "Metal Grind" }, { "bass", "Metalcore", "Metal Grind" }, { "bass", "Doom", "Metal Grind" }, { "bass", "Soul", "Motown Mute" }, { "bass", "Hip-Hop", "Round and Deep" }, { "bass", "Trap", "Round and Deep" }, { "bass", "Latin & Reggae", "Round and Deep" },
         { "synth", "Chords", "Warm Pad" }, { "synth", "Rhythm Chords", "Super Saw" }, { "synth", "Arpeggios", "Pluck" }, { "synth", "Piano", "Soft Keys" },
     };
@@ -411,7 +421,7 @@ juce::StringArray mistakes()
         for (auto lane : juce::StringArray::fromTokens (lanes, ";", {}))
         {
             lane = lane.trim();
-            if (! juce::String ("ksrilhopcdbn123").containsChar (lane[0]) || lane[1] != ' ') bad.add (name + ": " + lane);
+            if (! juce::String ("ksrilhopcdbn12304wetqz").containsChar (lane[0]) || lane[1] != ' ') bad.add (name + ": " + lane);
             for (auto s : juce::StringArray::fromTokens (lane.substring (2), "/", {}))
             {
                 s = s.trim(); const double grid = s.length() / beats;

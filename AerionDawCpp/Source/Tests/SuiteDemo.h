@@ -96,6 +96,9 @@ inline int run (const juce::File& dir)
     render (dir, "drums-arena", "drums", "Arena Rock", 112, 22, rock);
     render (dir, "drums-metal", "drums", "Metal", 150, 16, metal);
     render (dir, "drums-metalcore", "drums", "Metalcore", 150, 16, metal);
+    for (auto* p : { "Snare Cannon", "Broken Glass", "Street Riot", "Whisper to War", "Stadium Lights" }) render (dir, "drums-" + juce::String (p).toLowerCase().replaceCharacter (' ', '-'), "drums", p, 112, 22, rock);
+    for (auto* p : { "Giant Snare", "Arena Hybrid" }) render (dir, "drums-" + juce::String (p).toLowerCase().replaceCharacter (' ', '-'), "drums", p, 112, 22, rock);
+    for (auto* p : { "Iron Fist", "Breakdown", "No Mercy", "Polished Steel" }) render (dir, "drums-" + juce::String (p).toLowerCase().replaceCharacter (' ', '-'), "drums", p, 150, 16, metal);
     render (dir, "drums-blast", "drums", "Blast Beats", 210, 16, blast);
     render (dir, "drums-electronic", "drums", "Electronic", 124, 22, rock);
     render (dir, "bass-clean", "bass", "Init", 112, 16, bass);
@@ -108,7 +111,7 @@ inline int run (const juce::File& dir)
     for (auto* p : { "Super Saw", "Warm Pad", "Pluck", "Soft Keys", "Rock Organ", "Dark Strings", "Horror Choir" }) render (dir, "synth-" + juce::String (p).toLowerCase().replaceCharacter (' ', '-'), "synth", p, 100, 16, chords);
     // Every drum by itself, to compare levels.
     for (int kit = 0; kit < 3; ++kit)
-        for (int note : { 36, 38, 40, 37, 42, 46, 44, 50, 47, 45, 49, 51, 53, 52, 39 })
+        for (int note : { 36, 38, 40, 37, 42, 46, 44, 50, 47, 45, 49, 51, 53, 52, 39, 35, 63, 41, 60, 61, 57, 55, 59, 58, 62 })
             render (dir.getChildFile ("single"), juce::String (kit) + "-" + juce::String (note), "drums", "Init", 120, 1, { { 0, note, 0.85f } }, { { "kit", (float) kit } });
     return 0;
 }

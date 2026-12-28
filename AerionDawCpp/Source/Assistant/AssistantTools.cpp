@@ -3,6 +3,9 @@
 #include "../ProjectData.h"
 #include "MixMeasurement.h"
 #include "../Devices/UserPresets.h"
+#include "../Devices/Help.h"
+#include "../Devices/Riffs.h"
+#include <set>
 
 namespace te = tracktion;
 
@@ -50,7 +53,7 @@ namespace Aerion::Assistant
  "properties":{"text":{"type":"string"}}},
 {"name":"add_plugin","title":"Add a plugin","description":"Adds an installed plugin after the ones on the track, before its fader. Give the plugin_id from find_plugins.",
  "properties":{"track_id":{"type":"string"},"plugin_id":{"type":"string"}},"required":["track_id","plugin_id"]},
-{"name":"get_plugin_parameters","title":"Read a plugin's parameters","description":"The parameters of a plugin on a track with their index, name, shown value, and position from 0 to 1. Large plugins have hundreds: narrow them with text. automated means the song moves it, so a setting will not last.","readOnly":true,
+{"name":"get_plugin_parameters","title":"Read a plugin's parameters","description":"The parameters of a plugin on a track with their index, name, shown value, and position from 0 to 1. Large plugins have hundreds: narrow them with text. automated means the song moves it, so a setting will not last. does explains a control of the Aetheris Suite; controls of the same kind have it once. choices are the values a control can have.","readOnly":true,
  "properties":{"plugin_id":{"type":"string","description":"The id from get_project"},"text":{"type":"string","description":"Only parameters whose name contains this"}},"required":["plugin_id"]},
 {"name":"set_plugin","title":"Set a plugin","description":"Sets one or more parameters of a plugin together, or bypasses it. Give each parameter either value, as the plugin shows it (\"-18 dB\", \"2.5 kHz\", \"4:1\", \"Bell\"), or position from 0 to 1. Nothing changes if one of them cannot be set. Returns each one before and after.",
  "properties":{"plugin_id":{"type":"string"},"changes":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"parameter_index":{"type":"integer","minimum":0},"value":{"type":"string"},"position":{"type":"number","minimum":0,"maximum":1}},"required":["parameter_index"],"additionalProperties":false}},"bypass":{"type":"boolean"}},"required":["plugin_id"]},
@@ -60,6 +63,18 @@ namespace Aerion::Assistant
  "properties":{"plugin_id":{"type":"string"},"preset":{"type":"string"}},"required":["plugin_id","preset"]},
 {"name":"save_plugin_preset","title":"Save a plugin preset","description":"Saves the present settings of an Aetheris Suite plugin as a preset of the user's own, for all projects. If they already have one with this name, the user is asked before it is replaced. Names of built-in presets are taken.",
  "properties":{"plugin_id":{"type":"string"},"name":{"type":"string","description":"At most 60 characters"}},"required":["plugin_id","name"]},
+{"name":"remove_plugin","title":"Remove a plugin","description":"Takes a plugin off its track. The user is asked first.","destructive":true,
+ "properties":{"plugin_id":{"type":"string"}},"required":["plugin_id"]},
+{"name":"move_plugin","title":"Move a plugin","description":"Changes the order of the plugins on a track. The sound runs through them from the first, position 0, to the last.",
+ "properties":{"plugin_id":{"type":"string"},"position":{"type":"integer","minimum":0}},"required":["plugin_id","position"]},
+{"name":"get_plugin_sounds","title":"List a plugin's sound files","description":"The places of an Aetheris Suite plugin that take the user's own sound file, with the file's name: every drum of Drums, the sample of the Sampler, the cabinet of the Guitar Amp.","readOnly":true,
+ "properties":{"plugin_id":{"type":"string"}},"required":["plugin_id"]},
+{"name":"set_plugin_sound","title":"Load a sound file into a plugin","description":"Loads a sound file from the user's computer into a place from get_plugin_sounds. Use only a path the user gave you. Without file, a drum gets the kit's own sound back. Undo does not take it back.",
+ "properties":{"plugin_id":{"type":"string"},"slot":{"type":"integer","minimum":0},"file":{"type":"string","description":"Full path of a WAV, AIFF, FLAC, OGG or MP3 file"}},"required":["plugin_id","slot"]},
+{"name":"find_beats","title":"Find beats and riffs","description":"Aerion's ready-made MIDI patterns for Drums, Bass and Synth whose style or name contains the text. Without text: the styles and how many each has.","readOnly":true,
+ "properties":{"text":{"type":"string"},"instrument":{"type":"string","enum":["drums","bass","synth"]}}},
+{"name":"add_beat","title":"Add a beat or riff","description":"Puts a pattern from find_beats on a MIDI track as a clip.",
+ "properties":{"track_id":{"type":"string"},"beat_id":{"type":"string","description":"From find_beats"},"start_beat":{"type":"number","minimum":0,"description":"Where the clip starts in the song"},"key":{"type":"string","description":"The root to play it from, e.g. F#. Not for drums."}},"required":["track_id","beat_id","start_beat"]},
 {"name":"measure_mix","title":"Measure the sound","description":"Renders a part of the song in the background, unheard, and measures the whole mix: loudness (LUFS), true peak, crest factor, stereo, and how the energy is spread over the frequency bands, in dB relative to the whole. With track_ids also each of those tracks alone, after its plugins and fader but before folder and master. Muted tracks are silent; solo is ignored. Pick a part where everything that matters plays, such as a chorus.","readOnly":true,
  "properties":{"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","description":"At most 60 seconds after the start"},"track_ids":{"type":"array","maxItems":24,"items":{"type":"string"},"description":"Audio and MIDI tracks"}},"required":["start_seconds","end_seconds"]},
 {"name":"undo","title":"Undo","description":"Takes back the last edit in Aerion, whoever made it.",
@@ -515,6 +530,8 @@ namespace Aerion::Assistant
             {
                 juce::Array<juce::var> out;
                 int index = 0, matches = 0;
+                auto* device = aerions (plugin());
+                std::set<juce::String> explained;
                 for (auto* p : plugin().getAutomatableParameters())
                 {
                     if ((text ("text").isEmpty() || p->getParameterName().containsIgnoreCase (text ("text"))) && ++matches <= 300)
@@ -524,6 +541,13 @@ namespace Aerion::Assistant
                         v.getDynamicObject()->setProperty ("name", p->getParameterName());
                         if (p->hasAutomationPoints())
                             v.getDynamicObject()->setProperty ("automated", true);
+                        if (device != nullptr)
+                            if (const auto does = Devices::helpFor (device->info.id, p->paramID); does.isNotEmpty() && explained.insert (does).second)
+                                v.getDynamicObject()->setProperty ("does", does);
+                        if (device != nullptr)
+                            for (auto* own : device->getParameters())
+                                if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (own); c != nullptr && c->paramID == p->paramID)
+                                    v.getDynamicObject()->setProperty ("choices", juce::var (c->choices));
                         out.add (v);
                     }
                     ++index;
@@ -613,6 +637,104 @@ namespace Aerion::Assistant
             {
                 auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
                 return ext != nullptr ? dynamic_cast<Devices::Device*> (ext->getAudioPluginInstance()) : nullptr;
+            }
+
+            Devices::Device& deviceWithSounds() const
+            {
+                auto* d = aerions (plugin());
+                if (d == nullptr || ! d->usesMediaFile()) throw Problem { plugin().getName() + " takes no sound files here." };
+                return *d;
+            }
+
+            /** Names only: where the user keeps their files is not the model's business. */
+            static juce::var sound (const Devices::Device& d, int slot)
+            {
+                const auto f = d.getMediaFile (slot);
+                return object ({ { "slot", slot }, { "name", d.getMediaSlotName (slot) }, { "file", f == juce::File() ? juce::var() : juce::var (f.getFileName()) },
+                                 { "missing", f != juce::File() && ! f.existsAsFile() } });
+            }
+            juce::var sounds() const
+            {
+                auto& d = deviceWithSounds();
+                juce::Array<juce::var> out;
+                for (int i = 0; i < d.getNumMediaSlots(); ++i) out.add (sound (d, i));
+                return object ({ { "plugin", plugin().getName() }, { "sounds", out } });
+            }
+            juce::var setSound() const
+            {
+                auto& d = deviceWithSounds();
+                refuseIfFrozen (plugin());
+                const double wanted = number ("slot");
+                const int slot = (int) wanted;
+                if (wanted != slot || ! juce::isPositiveAndBelow (slot, d.getNumMediaSlots())) throw Problem { "There is no slot " + text ("slot") + ". get_plugin_sounds lists them." };
+                const auto path = text ("file").trim();
+                if (path.isNotEmpty() && ! juce::File::isAbsolutePath (path)) throw Problem { "Give the full path of the file, as the user wrote it." };
+                const auto file = path.isEmpty() ? juce::File() : juce::File (path);
+                if (path.isNotEmpty() && (! file.existsAsFile() || ! file.hasFileExtension ("wav;aif;aiff;flac;ogg;mp3"))) throw Problem { "There is no sound file at this path. Nothing was changed." };
+                const auto before = sound (d, slot);
+                if (! d.setMediaFile (file, slot)) throw Problem { path.isEmpty() ? "This place has no sound of its own to go back to." : "The file cannot be read as sound. Nothing was changed." };
+                engine.getEdit().pluginChanged (plugin());
+                return object ({ { "before", before }, { "now", sound (d, slot) } });
+            }
+
+            juce::var movePlugin() const
+            {
+                auto& p = plugin();
+                refuseIfFrozen (p);
+                auto* t = p.getOwnerTrack();
+                const int last = AudioEngineManager::getInsertDevices (t).size() - 1;
+                const double wanted = number ("position");
+                if (wanted < 0 || wanted > last) throw Problem { "position must be from 0 to " + juce::String (last) + "." };
+                begin ("Move Plugin");
+                engine.moveInsertDevice (t, &p, (int) wanted);
+                return describe (*t);
+            }
+
+            static juce::String beatId (const Devices::Riffs::Riff& r)   { return r.instrument + "/" + r.style + "/" + r.name; }
+            juce::var findBeats() const
+            {
+                const auto wanted = text ("text").trim(), instrument = text ("instrument");
+                juce::Array<juce::var> found;
+                std::map<juce::String, int> styles;
+                for (auto& r : Devices::Riffs::all())
+                {
+                    if (instrument.isNotEmpty() && r.instrument != instrument) continue;
+                    ++styles[r.instrument + "/" + r.style];
+                    if (wanted.isEmpty() || ! (r.style + " " + r.name).containsIgnoreCase (wanted) || found.size() >= 100) continue;
+                    auto v = object ({ { "beat_id", beatId (r) }, { "bpm", r.bpm }, { "bars", r.bars }, { "length_beats", r.beats() } });
+                    if (r.root >= 0) v.getDynamicObject()->setProperty ("root", juce::MidiMessage::getMidiNoteName (r.root, true, false, 4));
+                    found.add (v);
+                }
+                if (wanted.isNotEmpty()) return object ({ { "beats", found } });
+                juce::Array<juce::var> list;
+                for (auto& [name, n] : styles) list.add (object ({ { "style", name }, { "patterns", n } }));
+                return object ({ { "styles", list } });
+            }
+            juce::var addBeat() const
+            {
+                auto* t = dynamic_cast<te::AudioTrack*> (&track (text ("track_id")));
+                if (t == nullptr || ! (bool) t->state[IDs::isMidiTrack]) throw Problem { "A pattern needs a MIDI track. add_track makes one." };
+                if (engine.isTrackFrozen (t) || engine.isTrackFreezing (t)) throw Problem { "This track is frozen. It has to be unfrozen in Aerion first." };
+                const double start = number ("start_beat");
+                if (start < 0) throw Problem { "start_beat must not be negative." };
+                for (auto& r : Devices::Riffs::all())
+                {
+                    if (! beatId (r).equalsIgnoreCase (text ("beat_id"))) continue;
+                    auto riff = r;
+                    if (const auto key = text ("key").trim(); key.isNotEmpty())
+                    {
+                        static const juce::StringArray sharp { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, flat { "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B" };
+                        const int root = juce::jmax (sharp.indexOf (key, true), flat.indexOf (key, true));
+                        if (root < 0) throw Problem { "key must be a note, such as F# or Bb." };
+                        if (r.root < 0) throw Problem { "A drum pattern has no key." };
+                        riff = r.inKey (root);
+                    }
+                    begin ("Add Beat");
+                    auto* c = engine.importMidiFile (Devices::Riffs::fileFor (riff), t, engine.getEdit().tempoSequence.toTime (te::BeatPosition::fromBeats (start)).inSeconds());
+                    if (c == nullptr) throw Problem { "The pattern could not be added." };
+                    return object ({ { "clip_id", c->itemID.toString() }, { "written_for_bpm", r.bpm }, { "suits_preset", Devices::Riffs::presetFor (r.instrument, r.style) }, { "track", describe (*t) } });
+                }
+                throw Problem { "There is no pattern with this id. find_beats lists them." };
             }
 
             static int currentPreset (te::Plugin& p)
@@ -947,6 +1069,28 @@ namespace Aerion::Assistant
                 return;
             }
 
+            if (name == "remove_plugin")
+            {
+                auto& p = run.plugin();
+                run.refuseIfFrozen (p);
+                const auto what = p.getName() + " from " + p.getOwnerTrack()->getName().quoted();
+                confirm ("Remove " + p.getName() + "?", "Refract wants to remove " + what + ".", "Remove",
+                         [&engine, id = run.text ("plugin_id"), what, answer, done] (bool yes)
+                {
+                    if (! yes) return done ({ "The user said no. Nothing was removed.", true });
+                    try
+                    {
+                        const auto a = object ({ { "plugin_id", id } });
+                        const Runner again { engine, a };
+                        auto& found = again.plugin();
+                        again.begin ("Remove Plugin");
+                        engine.removePlugin (&found);
+                        done (answer (object ({ { "removed", what } })));
+                    }
+                    catch (const Problem& problem) { done ({ problem.text, true }); }
+                });
+                return;
+            }
             if (name == "measure_mix")
                 return run.measure (done);   // a copy: a Problem is answered below
             if (name == "save_plugin_preset")
@@ -970,6 +1114,11 @@ namespace Aerion::Assistant
             else if (name == "set_plugin")             result = run.setPlugin();
             else if (name == "get_plugin_presets")     result = run.presets();
             else if (name == "load_plugin_preset")     result = run.loadPreset();
+            else if (name == "move_plugin")            result = run.movePlugin();
+            else if (name == "get_plugin_sounds")      result = run.sounds();
+            else if (name == "set_plugin_sound")       result = run.setSound();
+            else if (name == "find_beats")             result = run.findBeats();
+            else if (name == "add_beat")               result = run.addBeat();
             else if (name == "undo")                   result = run.undo();
             else throw Problem { "Unknown tool: " + name };
             done (answer (result));

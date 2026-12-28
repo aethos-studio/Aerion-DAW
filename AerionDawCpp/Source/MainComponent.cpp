@@ -578,6 +578,7 @@ MainComponent::MainComponent()
     timeline.onTrackSelected = [this] (tracktion::Track* track)
     {
         syncInspectorToTrack (track);
+        mixer.centreTrack (track);   // not for a click in the Mixer: the strip would leave the mouse
     };
 
     timeline.onClipSelected = [this] (tracktion::Clip* clip)

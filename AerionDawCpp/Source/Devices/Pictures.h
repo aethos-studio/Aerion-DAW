@@ -1040,14 +1040,16 @@ public:
     }
 private:
     static constexpr int kOrder[Drums::numPieces] = { Drums::kick, Drums::snare, Drums::rimshot, Drums::sideStick, Drums::closedHat, Drums::openHat, Drums::footHat, Drums::highTom, Drums::midTom, Drums::lowTom,
-                                                      Drums::crash, Drums::ride, Drums::rideBell, Drums::china, Drums::clap };
-    static constexpr float kChips = 44.0f;
+                                                      Drums::crash, Drums::ride, Drums::rideBell, Drums::china, Drums::clap,
+                                                      Drums::kick2, Drums::sideSnare, Drums::smallTom, Drums::floorTom, Drums::looseHat, Drums::crash2, Drums::sizzleCrash, Drums::sizzleRide, Drums::rideEdge, Drums::stack };
+    static constexpr int kChipRows = 2, kPerRow = (Drums::numPieces + kChipRows - 1) / kChipRows;
+    static constexpr float kChips = 66.0f;
     bool electronic() const   { return index ("kit") == Drums::electronic; }
     juce::String look() const   { return index ("kit") == Drums::metal ? "kit-metal" : "kit-rock"; }
 
     // The pictures are kArtW x kArtH and cover the stage; the numbers in kit-map.png say
     // which piece is where (Tools/SuiteArt/Kit.h): 1 + piece, and 40 + piece for heads and cymbals.
-    static constexpr float kArtW = 1872, kArtH = 776;
+    static constexpr float kArtW = 1872, kArtH = 683;
     juce::AffineTransform scene() const
     {
         const float w = (float) getWidth(), h = (float) getHeight() - kChips, k = juce::jmax (w / kArtW, h / kArtH);
@@ -1059,7 +1061,7 @@ private:
         return map.isNull() || ! map.getBounds().contains (x, y) ? 0 : map.getPixelAt (x, y).getRed();
     }
     /** What lights up and is outlined together. */
-    static int group (int p)   { return p == Drums::rimshot || p == Drums::sideStick ? (int) Drums::snare : p == Drums::openHat || p == Drums::footHat ? (int) Drums::closedHat : p; }
+    static int group (int p)   { return p == Drums::rimshot || p == Drums::sideStick ? (int) Drums::snare : p == Drums::openHat || p == Drums::footHat || p == Drums::looseHat ? (int) Drums::closedHat : p == Drums::rideEdge ? (int) Drums::ride : p; }
     static int pieceOf (int id)   { return id >= 40 ? id - 40 : id > 0 ? id - 1 : -1; }
 
     /** Part of a layer: only where there is something in it. */
@@ -1077,19 +1079,31 @@ private:
         }
         return a.isEmpty() ? Sprite {} : Sprite { im.getClippedImage (a), a };
     }
+    static juce::String spriteName (int p)
+    {
+        switch (p)
+        {
+            case Drums::china: return "china";       case Drums::ride: return "ride";               case Drums::crash: return "crash";
+            case Drums::crash2: return "crash2";     case Drums::sizzleRide: return "ride2";         case Drums::sizzleCrash: return "crash3";
+            case Drums::stack: return "stack";       case Drums::kick: return "kick";               case Drums::kick2: return "kick2";
+            case Drums::snare: return "snare";       case Drums::sideSnare: return "snare2";        case Drums::lowTom: return "low";
+            case Drums::midTom: return "mid";        case Drums::highTom: return "high";            case Drums::smallTom: return "small";
+            case Drums::floorTom: return "floor";    default: return "hat";
+        }
+    }
     /** A cymbal at the size it is shown. */
     const Sprite& cymbal (int p, float scale)
     {
         if (std::exchange (spriteScale, scale) != scale || std::exchange (spriteLook, look()) != look()) sprites.clear();
         auto& s = sprites[p];
         if (s.image.isNull())
-            s = trim (Art::fitted (look() + (p == Drums::china ? "-china.png" : p == Drums::ride ? "-ride.png" : p == Drums::crash ? "-crash.png" : "-hat.png"), juce::roundToInt (kArtW * scale), juce::roundToInt (kArtH * scale)));
+            s = trim (Art::fitted (look() + "-" + spriteName (p) + ".png", juce::roundToInt (kArtW * scale), juce::roundToInt (kArtH * scale)));
         return s;
     }
     const Sprite& glowOf (int p)
     {
         auto& s = glows[p];
-        if (s.image.isNull()) s = trim (Art::light (p == Drums::kick ? "kit-glow-kick.jpg" : p == Drums::snare ? "kit-glow-snare.jpg" : p == Drums::lowTom ? "kit-glow-low.jpg" : p == Drums::midTom ? "kit-glow-mid.jpg" : "kit-glow-high.jpg"));
+        if (s.image.isNull()) s = trim (Art::light ("kit-glow-" + spriteName (p) + ".jpg"));
         return s;
     }
     /** A line round a piece, from the map. */
@@ -1114,14 +1128,14 @@ private:
     juce::Rectangle<float> chip (int piece) const
     {
         int place = 0; while (kOrder[place] != piece) ++place;
-        const float w = ((float) getWidth() - 16) / (float) Drums::numPieces;
-        return { 8 + (float) place * w + 1.5f, (float) getHeight() - kChips + 3, w - 3, kChips - 10 };
+        const float w = ((float) getWidth() - 16) / (float) kPerRow, h = (kChips - 6) / (float) kChipRows;
+        return { 8 + (float) (place % kPerRow) * w + 1.5f, (float) getHeight() - kChips + 3 + (float) (place / kPerRow) * h, w - 3, h - 3 };
     }
     juce::Rectangle<float> pad (int piece) const
     {
         int place = 0; while (kOrder[place] != piece) ++place;
         const auto r = getLocalBounds().toFloat().reduced (14).withTrimmedTop (18);
-        const float w = (r.getWidth() - 40) / 5, h = (r.getHeight() - 20) / 3;
+        const float w = (r.getWidth() - 40) / 5, h = (r.getHeight() - 40) / 5;
         return { r.getX() + (float) (place % 5) * (w + 10), r.getY() + (float) (place / 5) * (h + 10), w, h };
     }
     int pieceAt (juce::Point<float> at) const
@@ -1145,7 +1159,7 @@ private:
     int count (int piece) const
     {
         int n = 0;
-        for (int k = 35; k <= 59; ++k) if (Drums::pieceFor (k) == piece) n += drums.noteHits[(size_t) k].load (std::memory_order_relaxed);
+        for (int k = 35; k <= 63; ++k) if (Drums::pieceFor (k) == piece) n += drums.noteHits[(size_t) k].load (std::memory_order_relaxed);
         return n;
     }
     void menu (int i)
@@ -1231,17 +1245,18 @@ private:
             const float k = whole.getWidth() / kArtW * 2;   // from half-size pixels
             auto at = [&] (juce::Rectangle<int> a) { return a.toFloat() * k + whole.getPosition(); };
             const auto hot = tint.interpolatedWith (juce::Colours::white, 0.45f);
-            for (int p : { Drums::lowTom, Drums::midTom, Drums::highTom, Drums::snare, Drums::kick })
+            for (int p : { Drums::floorTom, Drums::lowTom, Drums::midTom, Drums::highTom, Drums::smallTom, Drums::sideSnare, Drums::snare, Drums::kick2, Drums::kick })
                 if (const float l = p == Drums::snare ? juce::jmax (lit (p), lit (Drums::rimshot), lit (Drums::sideStick)) : lit (p); l > 0.02f)
                 { const auto& s = glowOf (p); g.setColour (hot.withAlpha (juce::jmin (1.0f, l))); g.drawImage (s.image, at (s.area), juce::RectanglePlacement::stretchToFit, true); }
 
             const float pixels = Art::pixelScale (g), size = whole.getWidth() * pixels / kArtW;
-            for (int p : { Drums::china, Drums::ride, Drums::crash, Drums::closedHat })
+            for (int p : { Drums::sizzleCrash, Drums::crash2, Drums::crash, Drums::china, Drums::sizzleRide, Drums::ride, Drums::stack, Drums::closedHat })
             {
                 const auto& s = cymbal (p, size); if (s.image.isNull()) continue;
                 const auto r = s.area.toFloat() / pixels + whole.getPosition();
-                const float l = p == Drums::ride ? juce::jmax (lit (p), lit (Drums::rideBell)) : p == Drums::closedHat ? juce::jmax (lit (p), lit (Drums::openHat), lit (Drums::footHat)) : lit (p);
-                const float turn = p == Drums::ride ? swing (since[Drums::rideBell] < since[Drums::ride] ? (int) Drums::rideBell : p, 0.035f) : p == Drums::closedHat ? swing (Drums::openHat, 0.03f) : swing (p, p == Drums::crash ? 0.12f : 0.10f);
+                const float l = p == Drums::ride ? juce::jmax (lit (p), lit (Drums::rideBell), lit (Drums::rideEdge)) : p == Drums::closedHat ? juce::jmax (lit (p), lit (Drums::openHat), lit (Drums::footHat), lit (Drums::looseHat)) : lit (p);
+                const float turn = p == Drums::ride ? (since[Drums::rideEdge] < juce::jmin (since[Drums::ride], since[Drums::rideBell]) ? swing (Drums::rideEdge, 0.09f) : swing (since[Drums::rideBell] < since[Drums::ride] ? (int) Drums::rideBell : p, 0.035f))
+                                 : p == Drums::closedHat ? swing (since[Drums::looseHat] < since[Drums::openHat] ? Drums::looseHat : Drums::openHat, 0.03f) : p == Drums::sizzleRide ? swing (p, 0.035f) : p == Drums::stack ? swing (p, 0.05f) : swing (p, Drums::kinOf (p) == Drums::crash ? 0.12f : 0.10f);
                 juce::Graphics::ScopedSaveState spin (g);
                 if (turn != 0) g.addTransform (juce::AffineTransform::rotation (turn, r.getCentreX(), r.getCentreY()));
                 g.setOpacity (1.0f); g.drawImage (s.image, r);

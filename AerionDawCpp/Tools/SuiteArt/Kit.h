@@ -9,7 +9,8 @@ void save (const juce::Image&, const juce::File&);
     and 40 + piece for what lights up when the drum is hit. 0 is the stage. */
 struct KitScene
 {
-    enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china, midTom, rideBell, sideStick, footHat, rimshot };
+    enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china, midTom, rideBell, sideStick, footHat, rimshot,
+                 kick2, sideSnare, floorTom, smallTom, looseHat, crash2, stack, sizzleRide, sizzleCrash, rideEdge };
     static constexpr int kHead = 40;
     Scene s;
     bool metal;
@@ -143,7 +144,7 @@ struct KitScene
 
         // Riser with a light under its edge.
         const int top = s.add ({ { 0.016f, 0.016f, 0.018f }, 0, 0.55f, 0, 0.35f, 0.3f });
-        s.add (Block (Frame { { 0, 0.03f, -0.30f } }, { 1.62f, 0.03f, 0.95f }, 0.006f), top);
+        s.add (Block (Frame { { 0, 0.03f, -0.30f } }, { 1.86f, 0.03f, 0.95f }, 0.006f), top);
     }
 
     static constexpr float kFloor = 0.06f;   // the riser's top
@@ -187,10 +188,12 @@ struct KitScene
         }
     }
 
-    void drums()
+    static constexpr float kKicks = 0.315f;   // each side of the middle
+
+    void bassDrum (float x, int kick)
     {
-        // Kick: its front head towards us.
-        const float r = 0.285f, half = 0.22f; const V c { 0, kFloor + r + 0.012f, 0.10f };
+        // Its front head towards us.
+        const float r = 0.285f, half = 0.22f; const V c { x, kFloor + r + 0.012f, 0.10f };
         auto f = Frame::along (c, { 0, 0, 1 });
         // Which way the picture lies on the head.
         markX = f.x.x < 0 ? 1.0f : -1.0f; markY = f.z.y > 0 ? 1.0f : -1.0f;
@@ -210,26 +213,41 @@ struct KitScene
         }
         for (float d : { -1.0f, 1.0f })   // spurs
         {
-            const V a = c + V { d * (r + 0.004f) * 0.94f, -0.07f, 0.10f }, b { d * (r + 0.125f), kFloor + 0.014f, 0.34f };
+            const V a = c + V { d * (r + 0.004f) * 0.94f, -0.07f, 0.10f }, b { x + d * (r + (d * x < 0 ? 0.02f : 0.125f)), kFloor + 0.014f, 0.34f };
             tube (a, b, 0.0075f, chrome); tube (b, b + unit (b - a) * 0.004f, 0.0135f, rubber); s.add (Lathe (Frame::along (a, { d, 0, 0 }), { { 0, 0.016f }, { 0.024f, 0.012f }, { 0.026f, -0.012f } }, true), hoop, 1 + kick);
         }
 
-        const V lean = unit (V { 0, 1, -0.10f });
-        drum ({ -0.205f, 0.895f, 0.02f }, unit (V { 0.05f, 1, -0.02f }), 0.160f, 0.200f, 6, midTom, shell, false);
-        drum ({  0.190f, 0.905f, 0.02f }, unit (V { -0.05f, 1, -0.02f }), 0.142f, 0.180f, 6, highTom, shell, false);
-        const V post { 0, c.y + r, 0.0f };
-        tube (post, post + V { 0, 0.17f, -0.01f }, 0.0145f, chrome); s.add (Lathe (Frame { post }, { { 0.030f, -0.004f }, { 0.030f, 0.012f }, { 0.018f, 0.020f } }, true), hoop);
-        for (float d : { -1.0f, 1.0f }) tube (post + V { 0, 0.14f, -0.01f }, post + V { d * 0.075f, 0.165f, 0.0f }, 0.0095f, chrome);
+        // The post the rack stands on.
+        const V post { x, c.y + r, -0.10f };
+        tube (post, post + V { 0, 0.20f, 0 }, 0.0145f, chrome); s.add (Lathe (Frame { post }, { { 0.030f, -0.004f }, { 0.030f, 0.012f }, { 0.018f, 0.020f } }, true), hoop);
+        s.add (Block (Frame { post + V { 0, 0.19f, 0 } }, { 0.022f, 0.026f, 0.022f }, 0.006f), nickel);
+    }
+    void floorDrum (V low, float r, float h, int piece)
+    {
+        drum (low, unit (V { 0.03f, 1, 0.02f }), r, h, 8, piece, shell, false);
+        for (float a : { 0.45f, 2.55f, 4.65f }) { const V o { std::sin (a) * (r + 0.023f), 0, std::cos (a) * (r + 0.023f) }; tube (V { low.x + o.x, low.y - 0.17f, low.z + o.z }, V { low.x + o.x, kFloor + 0.05f, low.z + o.z }, 0.0055f, chrome); tube (V { low.x + o.x, kFloor + 0.05f, low.z + o.z }, V { low.x + o.x * 1.08f, kFloor + 0.015f, low.z + o.z * 1.08f }, 0.012f, rubber); }
+    }
+    void snareDrum (V sn, float r, float h, int piece, int material, float spread)
+    {
+        drum (sn, unit (V { -0.03f, 1, 0.03f }), r, h, 10, piece, material, true);
+        tripod ({ sn.x, sn.y - h - 0.05f, sn.z }, sn, spread, 0.5f);
+        for (int i = 0; i < 3; ++i) { const float a = 0.5f + 2 * kPi * (float) i / 3; const V e { sn.x + std::sin (a) * (r - 0.006f), sn.y - h - 0.008f, sn.z + std::cos (a) * (r - 0.006f) }; tube ({ sn.x, sn.y - h - 0.05f, sn.z }, e, 0.006f, chrome); tube (e, e + V { 0, 0.016f, 0 }, 0.010f, rubber); }
+    }
+    void drums()
+    {
+        bassDrum (kKicks, kick); bassDrum (-kKicks, kick2);
+        const float bar = kFloor + 0.297f + 0.285f + 0.19f;   // the rack across both
+        tube ({ -kKicks - 0.10f, bar, -0.10f }, { kKicks + 0.14f, bar, -0.10f }, 0.0140f, chrome);
 
-        const V low { -0.66f, 0.655f, 0.04f };
-        drum (low, unit (V { 0.03f, 1, 0.02f }), 0.205f, 0.40f, 8, lowTom, shell, false);
-        for (float a : { 0.45f, 2.55f, 4.65f }) { const V o { std::sin (a) * 0.228f, 0, std::cos (a) * 0.228f }; tube (V { low.x + o.x, low.y - 0.17f, low.z + o.z }, V { low.x + o.x, kFloor + 0.05f, low.z + o.z }, 0.0055f, chrome); tube (V { low.x + o.x, kFloor + 0.05f, low.z + o.z }, V { low.x + o.x * 1.08f, kFloor + 0.015f, low.z + o.z * 1.08f }, 0.012f, rubber); }
+        drum ({ -0.355f, 0.905f, 0.05f }, unit (V { 0.05f, 1, 0.03f }), 0.166f, 0.205f, 6, midTom, shell, false);
+        drum ({  0.015f, 0.915f, 0.04f }, unit (V { 0.00f, 1, 0.03f }), 0.147f, 0.180f, 6, highTom, shell, false);
+        drum ({  0.350f, 0.925f, 0.04f }, unit (V { -0.05f, 1, 0.03f }), 0.128f, 0.160f, 6, smallTom, shell, false);
+        for (float x : { -0.355f, 0.015f, 0.350f }) tube ({ x, bar, -0.10f }, { x, bar + 0.01f, 0.0f }, 0.0095f, chrome);
 
-        const V sn { 0.545f, 0.675f, 0.02f };
-        drum (sn, unit (V { -0.03f, 1, 0.03f }), 0.178f, 0.150f, 10, snare, metal ? nickel : chrome, true);
-        tripod ({ sn.x, sn.y - 0.20f, sn.z }, sn, 0.21f, 0.5f);
-        for (int i = 0; i < 3; ++i) { const float a = 0.5f + 2 * kPi * (float) i / 3; const V e { sn.x + std::sin (a) * 0.172f, sn.y - 0.158f, sn.z + std::cos (a) * 0.172f }; tube ({ sn.x, sn.y - 0.20f, sn.z }, e, 0.006f, chrome); tube (e, e + V { 0, 0.016f, 0 }, 0.010f, rubber); }
-        (void) lean;
+        floorDrum ({ -0.900f, 0.655f, 0.06f }, 0.205f, 0.40f, lowTom);
+        floorDrum ({ -1.395f, 0.625f, 0.10f }, 0.240f, 0.44f, floorTom);
+        snareDrum ({ 0.860f, 0.675f, 0.08f }, 0.178f, 0.150f, snare, metal ? nickel : chrome, 0.21f);
+        snareDrum ({ 1.590f, 0.670f, 0.06f }, 0.160f, 0.190f, sideSnare, shell, 0.19f);
     }
 
     static std::vector<std::array<float, 2>> bow (float R, float cup, float rise, float from, float to)
@@ -261,6 +279,12 @@ struct KitScene
         tube (f.toWorld ({ -0.013f, y + 0.024f, 0 }), f.toWorld ({ 0.013f, y + 0.024f, 0 }), 0.0050f, chrome, kHead + piece);
     }
 
+    /** What sizzles. */
+    void rivets (V c, V up, float R, float rise, int piece)
+    {
+        const auto f = Frame::along (c, up);
+        for (int i = 0; i < 8; ++i) { const float a = 2 * kPi * ((float) i + 0.5f) / 8, r = R * 0.86f, y = rise * (1 - 0.86f * 0.86f); s.add (Lathe (Frame::along (f.toWorld ({ std::sin (a) * r, y, std::cos (a) * r }), up), { { 0, 0.0040f }, { 0.0045f, 0.0030f }, { 0.0060f, 0 } }, true), chrome, kHead + piece); }
+    }
     void cymbals()
     {
         auto boom = [&] (V c, V up, V foot)
@@ -268,11 +292,17 @@ struct KitScene
             const V joint { foot.x, c.y - 0.13f, foot.z };
             tripod (joint, foot, 0.27f, 0.3f); tube (joint - (c - unit (up) * 0.05f - joint) * 0.35f, c - unit (up) * 0.05f, 0.0070f, chrome); tube (c - unit (up) * 0.05f, c + unit (up) * 0.02f, 0.0045f, chrome);
         };
-        const V cr { 0.60f, 1.245f, -0.12f }, cu = unit (V { -0.20f, 1, 0.22f }); boom (cr, cu, { 0.80f, 0, -0.42f }); cymbal (cr, cu, 0.232f, 0.055f, 0.022f, crash, crash, false);
-        const V ri { -0.60f, 1.085f, -0.14f }, ru = unit (V { 0.16f, 1, 0.24f }); boom (ri, ru, { -0.80f, 0, -0.46f }); cymbal (ri, ru, 0.258f, 0.066f, 0.024f, ride, rideBell, false);
-        const V ch { -1.10f, 1.245f, -0.16f }, cn = unit (V { 0.34f, 1, 0.28f }); boom (ch, cn, { -1.24f, 0, -0.44f }); cymbal (ch, cn, 0.226f, 0.050f, 0.022f, china, china, true);
+        const V cr { 0.83f, 1.255f, -0.16f }, cu = unit (V { -0.18f, 1, 0.22f }); boom (cr, cu, { 1.02f, 0, -0.46f }); cymbal (cr, cu, 0.225f, 0.055f, 0.022f, crash, crash, false);
+        const V c2 { -0.72f, 1.285f, -0.26f }, u2 = unit (V { 0.12f, 1, 0.22f }); boom (c2, u2, { -0.66f, 0, -0.56f }); cymbal (c2, u2, 0.215f, 0.052f, 0.022f, crash2, crash2, false);
+        const V c3 { 0.13f, 1.270f, -0.26f }, u3 = unit (V { 0.02f, 1, 0.24f }); boom (c3, u3, { 0.18f, 0, -0.58f }); cymbal (c3, u3, 0.225f, 0.055f, 0.022f, sizzleCrash, sizzleCrash, false); rivets (c3, u3, 0.225f, 0.022f, sizzleCrash);
+        const V ri { -1.09f, 1.040f, -0.12f }, ru = unit (V { 0.14f, 1, 0.24f }); boom (ri, ru, { -1.16f, 0, -0.46f }); cymbal (ri, ru, 0.252f, 0.066f, 0.024f, ride, rideBell, false);
+        const V r2 { -0.29f, 1.115f, -0.17f }, v2 = unit (V { 0.05f, 1, 0.24f }); boom (r2, v2, { -0.24f, 0, -0.54f }); cymbal (r2, v2, 0.222f, 0.060f, 0.022f, sizzleRide, sizzleRide, false); rivets (r2, v2, 0.222f, 0.022f, sizzleRide);
+        const V ch { -1.53f, 1.255f, -0.16f }, cn = unit (V { 0.30f, 1, 0.28f }); boom (ch, cn, { -1.64f, 0, -0.44f }); cymbal (ch, cn, 0.222f, 0.050f, 0.022f, china, china, true);
+        // Three thin cymbals on top of each other.
+        const V st { 0.50f, 1.105f, -0.12f }, su = unit (V { -0.08f, 1, 0.24f }); boom (st, su, { 0.62f, 0, -0.50f });
+        cymbal (st - su * 0.016f, su, 0.152f, 0.036f, 0.016f, stack, stack, true, false); cymbal (st - su * 0.007f, su, 0.142f, 0.036f, 0.016f, stack, stack, false, false); cymbal (st, su, 0.122f, 0.036f, 0.016f, stack, stack, true);
 
-        const V hat { 1.00f, 0.905f, 0.00f };
+        const V hat { 1.24f, 0.905f, 0.02f };
         tripod ({ hat.x, hat.y - 0.03f, hat.z }, hat, 0.22f, 0.1f);
         cymbal (hat - V { 0, 0.004f, 0 }, { 0, -1, 0 }, 0.178f, 0.048f, 0.017f, openHat, openHat, false, false);
         cymbal (hat, unit (V { -0.03f, 1, 0.05f }), 0.178f, 0.048f, 0.017f, closedHat, closedHat, false);
@@ -306,7 +336,7 @@ struct KitScene
     }
 };
 
-inline juce::Image composite (const juce::Image& base, std::initializer_list<juce::Image> layers)
+inline juce::Image composite (const juce::Image& base, const std::vector<juce::Image>& layers)
 {
     auto all = base.convertedToFormat (juce::Image::ARGB); juce::Graphics g (all); for (auto& l : layers) g.drawImageAt (l, 0, 0); return all;
 }
@@ -314,27 +344,29 @@ inline juce::Image composite (const juce::Image& base, std::initializer_list<juc
 inline void renderKit (const juce::String& name, const juce::File& out, int samples, float scale)
 {
     KitScene k (name == "metal");
-    const Camera cam { { 0, 1.74f, 4.3f }, { -0.04f, 0.690f, 0 }, 0.835f };
-    const int w = juce::roundToInt (1872 * scale), h = juce::roundToInt (1872 * scale * 0.415f);
+    const Camera cam { { 0, 1.74f, 4.3f }, { 0.0f, 0.692f, 0 }, 0.918f };
+    const int w = juce::roundToInt (1872 * scale), h = juce::roundToInt (1872 * scale * 0.365f);
     using P = KitScene;
     auto head = [] (int id, int piece) { return id == P::kHead + piece; };
-    auto swings = [&] (int id) { return head (id, P::crash) || head (id, P::ride) || head (id, P::rideBell) || head (id, P::china) || head (id, P::closedHat); };
+    auto swings = [&] (int id) { return head (id, P::crash) || head (id, P::ride) || head (id, P::rideBell) || head (id, P::china) || head (id, P::closedHat)
+                                     || head (id, P::crash2) || head (id, P::sizzleCrash) || head (id, P::sizzleRide) || head (id, P::stack); };
     juce::Image base; std::vector<juce::Image> cymbals;
     {
         Render r; r.run (k.s, cam, w, h, samples, [&] (int id) { return ! swings (id); });
         r.bloom (0.55f, { juce::jmax (1, (int) (5 * scale)), juce::jmax (1, (int) (18 * scale)), juce::jmax (1, (int) (60 * scale)) });
         base = r.picture (1, false); save (base, out.getChildFile ("kit-" + name + ".jpg"));
     }
-    for (auto [piece, label] : { std::pair { P::china, "china" }, { P::ride, "ride" }, { P::crash, "crash" }, { P::closedHat, "hat" } })
+    for (auto [piece, label] : { std::pair { P::sizzleCrash, "crash3" }, { P::crash2, "crash2" }, { P::crash, "crash" }, { P::china, "china" }, { P::sizzleRide, "ride2" }, { P::ride, "ride" }, { P::stack, "stack" }, { P::closedHat, "hat" } })
     {
         Render r; r.showLamps = false; r.run (k.s, cam, w, h, samples, [&, p = piece] (int i) { return head (i, p) || (p == P::ride && head (i, P::rideBell)); });
         cymbals.push_back (r.picture (1, true)); save (cymbals.back(), out.getChildFile ("kit-" + name + "-" + label + ".png"));
     }
-    save (composite (base, { cymbals[0], cymbals[1], cymbals[2], cymbals[3] }), out.getChildFile ("preview-" + name + ".jpg"));
+    save (composite (base, cymbals), out.getChildFile ("preview-" + name + ".jpg"));
     if (name != "metal") return;   // both kits stand alike
 
     // The light a drum gives when it is hit, as brightness, and where each piece is.
-    for (auto [piece, label] : { std::pair { P::kick, "kick" }, { P::snare, "snare" }, { P::lowTom, "low" }, { P::midTom, "mid" }, { P::highTom, "high" } })
+    for (auto [piece, label] : { std::pair { P::kick, "kick" }, { P::snare, "snare" }, { P::lowTom, "low" }, { P::midTom, "mid" }, { P::highTom, "high" },
+                                  { P::kick2, "kick2" }, { P::sideSnare, "snare2" }, { P::floorTom, "floor" }, { P::smallTom, "small" } })
     {
         Render r; r.showLamps = false; r.run (k.s, cam, w / 2, h / 2, samples, [&] (int id) { return ! swings (id); }, 1, P::kHead + piece);
         r.bloom (0.8f, { juce::jmax (1, (int) (4 * scale)), juce::jmax (1, (int) (14 * scale)), juce::jmax (1, (int) (40 * scale)) });

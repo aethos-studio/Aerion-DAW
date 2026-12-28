@@ -18,7 +18,7 @@ namespace
         int width, pictureH;
         const char* tiles;                // choices shown as a row of buttons
         const char* moreTiles;
-        std::vector<const char*> main;    // the big controls
+        std::vector<const char*> main;    // the big controls; a null pointer starts another row
         bool keys = false, wheels = false;
         bool cheeks = false;              // an instrument: side pieces
         bool full = false;                // every control on the panel, no "More"
@@ -39,7 +39,7 @@ namespace
         if (id == "utility")    return { 0xff90cdf4, 640, 230, nullptr, nullptr, { "gain", "pan", "width", "bass", "mono" } };
         if (id == "synth")      return { 0xff76a9fa, 960, 206, nullptr, nullptr, {}, true, true, true, true };
         if (id == "sampler")    return { 0xff4fd1c5, 820, 200, nullptr, nullptr, { "root", "shot", "loop", "rev", "a", "r", "cut", "gain" }, true, true, true };
-        if (id == "drums")      return { 0xfff56565, 960, 412, "kit", nullptr, { "close", "over", "room", "size", "attack", "punch", "bright", "drive", "gain" }, false, false, true };
+        if (id == "drums")      return { 0xfff56565, 960, 406, "kit", nullptr, { "mk", "ms", "mt", "mc", "sbite", "cbite", nullptr, "attack", "dyn", "hard", "close", "over", "room", "size", "punch", "bright", "drive", "gain" }, false, false, true };
         if (id == "bass")       return { 0xfff6ad55, 960, 210, nullptr, nullptr, { "fing", "mute", "grit", "comp", "bass", "mid", "treb", "gain" }, true, true, true };
         if (id == "amp")        return { 0xffecc94b, 860, 230, "model", "cab", { "gain", "bass", "mid", "treb", "pres", "depth", "vol", "room" } };
         if (id == "tuner")      return { 0xff48bb78, 600, 270, nullptr, nullptr, { "tun", "a4", "mute" } };
@@ -579,7 +579,7 @@ namespace
         int height (int n) const
         {
             if (instrument != "drums") return n;
-            switch (n) { case 36: return 0; case 44: return 1; case 38: case 40: return 2; case 37: case 39: return 3; case 45: return 4; case 47: return 5; case 50: return 6; case 42: return 7; case 46: return 8; case 51: case 53: return 9; default: return 10; }
+            switch (n) { case 35: case 36: return 0; case 44: return 1; case 38: case 40: return 2; case 37: case 39: case 63: return 3; case 41: case 45: return 4; case 47: return 5; case 50: case 60: return 6; case 42: return 7; case 46: case 61: return 8; case 51: case 53: case 59: case 62: return 9; default: return 10; }
         }
 
         Device& device;
@@ -840,18 +840,23 @@ namespace
             // The big controls: what is selected in the picture, then the rest.
             std::vector<juce::RangedAudioParameter*> shown, row;
             if (picture != nullptr) row = picture->getSelectedControls();
-            for (auto* id : face.main) row.push_back (device.findParameter (id));
-            int total = 0; const size_t first = controls.size();
-            for (auto* p : row) { total += add (*p, true).width(); shown.push_back (p); }
-            const float space = juce::jmin (26.0f, (float) (inner - 16 - total) / (float) juce::jmax (1, (int) row.size() - 1));
-            float x = (float) side + ((float) inner - (float) total - space * (float) (row.size() - 1)) * 0.5f;
-            if (! row.empty()) page.boxes.push_back ({ { side, y, inner, kBigH + 14 }, {} });
-            for (size_t i = first; i < controls.size(); ++i)
+            auto place = [&]
             {
-                controls[i]->setBounds (juce::roundToInt (x), y + 8, controls[i]->width(), kBigH);
-                x += (float) controls[i]->width() + space;
-            }
-            if (! row.empty()) y += kBigH + 14 + kGap;
+                if (row.empty()) return;
+                int total = 0; const size_t first = controls.size();
+                for (auto* p : row) { total += add (*p, true).width(); shown.push_back (p); }
+                const float space = juce::jmin (26.0f, (float) (inner - 16 - total) / (float) juce::jmax (1, (int) row.size() - 1));
+                float x = (float) side + ((float) inner - (float) total - space * (float) (row.size() - 1)) * 0.5f;
+                page.boxes.push_back ({ { side, y, inner, kBigH + 14 }, {} });
+                for (size_t i = first; i < controls.size(); ++i)
+                {
+                    controls[i]->setBounds (juce::roundToInt (x), y + 8, controls[i]->width(), kBigH);
+                    x += (float) controls[i]->width() + space;
+                }
+                y += kBigH + 14 + kGap; row.clear();
+            };
+            for (auto* id : face.main) if (id == nullptr) place(); else row.push_back (device.findParameter (id));
+            place();
             if (face.full) y = panelRows (y, side, inner);
 
             for (auto* id : { face.tiles, face.moreTiles }) if (id != nullptr) shown.push_back (device.findParameter (id));

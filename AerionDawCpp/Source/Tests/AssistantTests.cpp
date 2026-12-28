@@ -367,6 +367,123 @@ public:
             presetFolder.deleteRecursively();
         }
 
+        beginTest ("every control of every Aetheris plugin can be read, understood and set; sounds, beats and order too");
+        {
+            const auto presetFolder = juce::File::createTempFile ("presets");
+            const juce::ScopedValueSetter<juce::File> elsewhere (Devices::UserPresets::otherFolder, presetFolder);
+            AudioEngineManager engine;
+            ToolResult got; int asked = 0; bool answer = true;
+            const Confirm confirm = [&] (const juce::String&, const juce::String&, const juce::String&, std::function<void (bool)> done) { ++asked; done (answer); };
+            auto run = [&] (const char* name, const juce::var& args)
+            {
+                got = {}; runTool (engine, name, args, confirm, [&] (ToolResult r) { got = r; }); return parse (got.text);
+            };
+            auto args = [] (std::initializer_list<std::pair<const char*, juce::var>> list) { auto* o = new juce::DynamicObject(); for (auto& [k, v] : list) o->setProperty (k, v); return juce::var (o); };
+            const auto track = run ("add_track", args ({ { "type", "midi" }, { "name", "All" } }))["id"].toString();
+            std::map<juce::String, juce::String> ids;
+            for (auto& info : Devices::all())
+            {
+                const auto added = run ("add_plugin", args ({ { "track_id", track }, { "plugin_id", Devices::describe (info).createIdentifierString() } }));
+                expect (! got.isError, juce::String (info.name) + ": " + got.text);
+                auto list = added["plugins"].isArray() ? added["plugins"] : added["track"]["plugins"];
+                for (int i = 0; i < list.size(); ++i) if (list[i]["name"].toString() == info.name) ids[info.id] = list[i]["id"].toString();
+                const auto id = ids[info.id];
+                expect (id.isNotEmpty(), info.name);
+
+                const auto own = Devices::create (info.id);
+                std::set<juce::String> wanted; for (auto& s : own->getSections()) for (auto* p : s.parameters) wanted.insert (p->getName (100));
+                const auto read = run ("get_plugin_parameters", args ({ { "plugin_id", id } }))["parameters"];
+                std::set<juce::String> seen; int explained = 0;
+                for (int i = 0; i < read.size(); ++i)
+                {
+                    const auto name = read[i]["name"].toString(), where = juce::String (info.name) + " " + name;
+                    seen.insert (name); explained += read[i].hasProperty ("does") ? 1 : 0;
+                    if (wanted.count (name) == 0) continue;
+                    const auto choices = read[i]["choices"];
+                    for (auto* p : own->getParameters())
+                        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (p); c != nullptr && c->getName (100) == name)
+                            expectEquals (choices.size(), c->choices.size(), where + " lists its choices");
+                    for (int n = 0; n < choices.size(); ++n)
+                    {
+                        auto* c = new juce::DynamicObject(); c->setProperty ("parameter_index", read[i]["index"]); c->setProperty ("value", choices[n]);
+                        const auto r = run ("set_plugin", args ({ { "plugin_id", id }, { "changes", juce::Array<juce::var> { juce::var (c) } } }));
+                        expect (! got.isError && r["parameters"][0]["now"]["shows"].toString() == choices[n].toString(), where + " to " + choices[n].toString() + ": " + got.text);
+                    }
+                    // Both ends and a place between, by position; then back by the text it showed there.
+                    juce::StringArray shows;
+                    for (double at : { 0.0, 1.0, 0.4 })
+                    {
+                        auto* c = new juce::DynamicObject(); c->setProperty ("parameter_index", read[i]["index"]); c->setProperty ("position", at);
+                        const auto r = run ("set_plugin", args ({ { "plugin_id", id }, { "changes", juce::Array<juce::var> { juce::var (c) } } }));
+                        expect (! got.isError, where + ": " + got.text);
+                        shows.add (r["parameters"][0]["now"]["shows"].toString());
+                    }
+                    expect (shows[0] != shows[1], where + " moves");
+                    for (auto& s : shows)
+                    {
+                        auto* c = new juce::DynamicObject(); c->setProperty ("parameter_index", read[i]["index"]); c->setProperty ("value", s);
+                        const auto r = run ("set_plugin", args ({ { "plugin_id", id }, { "changes", juce::Array<juce::var> { juce::var (c) } } }));
+                        expect (! got.isError && r["parameters"][0]["now"]["shows"].toString() == s, where + " to " + s + ": " + got.text);
+                    }
+                }
+                for (auto& n : wanted) expect (seen.count (n) == 1, juce::String (info.name) + " hides " + n);
+                expect (explained > 0, juce::String (info.name) + " explains its controls");
+                run ("load_plugin_preset", args ({ { "plugin_id", id }, { "preset", own->getProgramName (own->getNumPrograms() > 1 ? 1 : 0) } }));
+                expect (! got.isError, got.text);
+                run ("save_plugin_preset", args ({ { "plugin_id", id }, { "name", "By Refract" } }));
+                expect (! got.isError, got.text);
+            }
+
+            // The user's own sounds: loaded, named without their folder, given back.
+            const juce::TemporaryFile wav (".wav");
+            {
+                juce::AudioBuffer<float> b (1, 4410); for (int i = 0; i < 4410; ++i) b.setSample (0, i, std::sin ((float) i * 0.1f) * 0.5f);
+                std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (wav.getFile()), 44100, 1, 16, {}, 0));
+                w->writeFromAudioSampleBuffer (b, 0, 4410);
+            }
+            const auto path = wav.getFile().getFullPathName();
+            for (auto [device, slots] : { std::pair { "drums", (int) Devices::create ("drums")->getNumMediaSlots() }, { "sampler", 1 }, { "amp", 1 } })
+            {
+                expectEquals (run ("get_plugin_sounds", args ({ { "plugin_id", ids[device] } }))["sounds"].size(), slots);
+                const auto r = run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", slots - 1 }, { "file", path } }));
+                expect (! got.isError && r["now"]["file"].toString() == wav.getFile().getFileName(), got.text);
+                expect (! got.text.contains (wav.getFile().getParentDirectory().getFileName()), "the folder stays here");
+                run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", 0 }, { "file", path + "x" } })); expect (got.isError);
+                run ("set_plugin_sound", args ({ { "plugin_id", ids[device] }, { "slot", slots }, { "file", path } }));   expect (got.isError);
+            }
+            expect (run ("set_plugin_sound", args ({ { "plugin_id", ids["drums"] }, { "slot", Devices::create ("drums")->getNumMediaSlots() - 1 } }))["now"]["file"].isVoid() && ! got.isError, got.text);
+            run ("get_plugin_sounds", args ({ { "plugin_id", ids["eq"] } })); expect (got.isError);
+
+            // Beats and riffs.
+            expect (run ("find_beats", args ({}))["styles"].size() > 20, got.text);
+            const auto beats = run ("find_beats", args ({ { "text", "Big Kit" }, { "instrument", "drums" } }))["beats"];
+            expect (beats.size() >= 8, got.text);
+            const auto put = run ("add_beat", args ({ { "track_id", track }, { "beat_id", beats[0]["beat_id"] }, { "start_beat", 8 } }));
+            expect (! got.isError && put["clip_id"].toString().isNotEmpty(), got.text);
+            expect (run ("get_notes", args ({ { "clip_id", put["clip_id"] } }))["notes"].size() >= 4);
+            run ("add_beat", args ({ { "track_id", track }, { "beat_id", beats[0]["beat_id"] }, { "start_beat", 0 }, { "key", "F#" } })); expect (got.isError, "drums have no key");
+            const auto riffs = run ("find_beats", args ({ { "text", "Metal" }, { "instrument", "bass" } }))["beats"];
+            run ("add_beat", args ({ { "track_id", track }, { "beat_id", riffs[0]["beat_id"] }, { "start_beat", 64 }, { "key", "Eb" } })); expect (! got.isError, got.text);
+            run ("add_beat", args ({ { "track_id", track }, { "beat_id", "drums/None/None" }, { "start_beat", 0 } })); expect (got.isError);
+
+            // Order, and taking one away.
+            auto place = [&] (const char* device)
+            {
+                const auto project = run ("get_project", args ({}));
+                for (int t = 0; t < project["tracks"].size(); ++t)
+                    for (int i = 0; i < project["tracks"][t]["plugins"].size(); ++i) if (project["tracks"][t]["plugins"][i]["id"].toString() == ids[device]) return i;
+                return -1;
+            };
+            const int count = (int) ids.size();
+            run ("move_plugin", args ({ { "plugin_id", ids["limiter"] }, { "position", count - 1 } })); expect (! got.isError, got.text); expectEquals (place ("limiter"), count - 1);
+            run ("move_plugin", args ({ { "plugin_id", ids["limiter"] }, { "position", 0 } }));         expect (! got.isError, got.text); expectEquals (place ("limiter"), 0);
+            run ("move_plugin", args ({ { "plugin_id", ids["limiter"] }, { "position", count } }));     expect (got.isError);
+            asked = 0; answer = false; run ("remove_plugin", args ({ { "plugin_id", ids["limiter"] } })); expect (got.isError && place ("limiter") == 0, "no means no");
+            answer = true; run ("remove_plugin", args ({ { "plugin_id", ids["limiter"] } })); expect (! got.isError && place ("limiter") == -1, got.text); expectEquals (asked, 2);
+            run ("undo", args ({})); expect (place ("limiter") >= 0, "undo brings it back");
+            presetFolder.deleteRecursively();
+        }
+
         beginTest ("writes, reads and changes MIDI notes");
         {
             AudioEngineManager engine;
