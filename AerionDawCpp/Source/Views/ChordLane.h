@@ -214,6 +214,8 @@ public:
         std::function<double (double)> snap;
         /** The MIDI track to write to and play: the selected one, or null. */
         std::function<tracktion::AudioTrack*()> midiTrack;
+        /** Chords to MIDI made this track. */
+        std::function<void (tracktion::Track&)> trackMade;
         /** The lane has a selection now; clips give theirs up. */
         std::function<void()> selected;
     };
@@ -278,19 +280,21 @@ public:
         repaint();
     }
 
-    /** The selected chords, or all, as notes on the selected MIDI track. */
+    /** The selected chords, or all, as notes on the selected MIDI track, or a new one. */
     void toMidi()
     {
         auto* track = host.midiTrack();
         juce::String problem;
-        if (track == nullptr)
-            problem = "Select the MIDI track the notes should go to, then choose Chords to MIDI again.";
-        else if (engine.isTrackFrozen (track) || engine.isTrackFreezing (track))
+        tracktion::MidiClip* written = nullptr;
+        if (track != nullptr && (engine.isTrackFrozen (track) || engine.isTrackFreezing (track)))
             problem = "This track is frozen. Unfreeze it first.";
-        else if (engine.chordsToMidi (hasSelection() ? getSelection() : allChords(), *track) == nullptr)
+        else if (written = engine.chordsToMidi (hasSelection() ? getSelection() : allChords(), track); written == nullptr)
             problem = "There are no chords to write. A chord whose name Aerion cannot read is marked with a question mark in the lane.";
         if (problem.isNotEmpty())
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Chords to MIDI", problem);
+        else if (track == nullptr && host.trackMade)
+            if (auto* made = written->getTrack())
+                host.trackMade (*made);
         repaint();
     }
 

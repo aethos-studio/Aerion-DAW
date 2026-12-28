@@ -3038,9 +3038,18 @@ Aerion::Workspace::Profile MainComponent::currentProfile (const juce::String& na
 
 void MainComponent::applyProfile (const Aerion::Workspace::Profile& p, bool keepCurrent)
 {
-    if (keepCurrent)
+    auto state = [this]
     {
-        auto kept = currentProfile ("Before " + p.name);
+        auto now = currentProfile ({});
+        now.theme.reset();
+        juce::XmlElement xml ("STATE");
+        now.addTo (xml);
+        return xml.toString();
+    };
+    // Trying several in a row keeps only the one the user had arranged.
+    if (keepCurrent && state() != offeredWorkspace)
+    {
+        auto kept = currentProfile ("My Workspace before " + (p.name.startsWith ("For ") ? p.name.substring (4).upToLastOccurrenceOf (" users", false, false) : p.name));
         kept.theme.reset();   // themes have names of their own
         std::erase_if (customLayouts, [&kept] (auto& l) { return l.name == kept.name; });
         customLayouts.push_back (std::move (kept));
@@ -3078,6 +3087,7 @@ void MainComponent::applyProfile (const Aerion::Workspace::Profile& p, bool keep
     if (customiseWindow != nullptr)
         if (auto* panel = dynamic_cast<CustomisePanel*> (customiseWindow->getContentComponent())) panel->refresh();
     syncMenuBarState();
+    offeredWorkspace = keepCurrent ? state() : juce::String();
 }
 
 void MainComponent::loadCustomisation()

@@ -344,12 +344,20 @@ namespace Aerion::Workspace
         {
             constexpr int gap = 6;
             size_t next = 0;
-            bool placedInserts = false;
-            const bool insertsHaveTab = std::any_of (geometry.tabStrips.begin(), geometry.tabStrips.end(), [] (auto& s)
-                { return std::find (s.tabs.begin(), s.tabs.end(), Panel::inserts) != s.tabs.end(); });
-            for (auto& strip : geometry.tabStrips)
+            // The button for the insert bar: beside the Mixer or the Piano Roll if one has a tab.
+            auto& strips = geometry.tabStrips;
+            auto stripWith = [&strips] (std::initializer_list<Panel> any)
             {
-                const bool withInserts = insertsButton != nullptr && ! insertsHaveTab && ! placedInserts;
+                return std::find_if (strips.begin(), strips.end(), [&any] (auto& s)
+                    { return std::find_first_of (s.tabs.begin(), s.tabs.end(), any.begin(), any.end()) != s.tabs.end(); });
+            };
+            auto insertsStrip = strips.end();
+            if (insertsButton != nullptr && stripWith ({ Panel::inserts }) == strips.end())
+                if (insertsStrip = stripWith ({ Panel::mixer, Panel::pianoRoll }); insertsStrip == strips.end())
+                    insertsStrip = strips.begin();
+            for (auto& strip : strips)
+            {
+                const bool withInserts = insertsStrip != strips.end() && &strip == &*insertsStrip;
                 const int count = (int) strip.tabs.size() + (withInserts ? 1 : 0);
                 auto r = strip.bounds.reduced (0, 3).withTrimmedLeft (8);
                 const int width = juce::jlimit (24, 104, (r.getWidth() - gap * (count - 1)) / juce::jmax (1, count));
@@ -364,12 +372,9 @@ namespace Aerion::Workspace
                     r.removeFromLeft (gap);
                 }
                 if (withInserts)
-                {
                     insertsButton->setBounds (r.removeFromLeft (width));
-                    placedInserts = true;
-                }
             }
-            if (insertsButton != nullptr) insertsButton->setVisible (placedInserts);
+            if (insertsButton != nullptr) insertsButton->setVisible (insertsStrip != strips.end());
         }
 
         /** One component per item. Spare ones are hidden, not deleted: this can

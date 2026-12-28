@@ -504,7 +504,14 @@ public:
             addClip ("Played", 2.0)->getSequence().addNote (60, tracktion::BeatPosition(), tracktion::BeatDuration::fromBeats (1.0), 90, 0, nullptr);
             auto has = [&] (const char* name) { for (auto* cl : track->getClips()) if (cl->getName() == name) return true; return false; };
             const int clipsBefore = track->getClips().size();
-            auto* midi = engine.chordsToMidi (ids ({ 0, 1, 2, 3 }), *track);
+            const auto countTracks = [&] { return tracktion::getAudioTracks (engine.getEdit()).size(); };
+            const int tracksBefore = countTracks();
+            auto* onNew = engine.chordsToMidi (ids ({ 0, 1, 2, 3 }), nullptr);
+            expect (onNew != nullptr && onNew->getSequence().getNumNotes() == 13 && countTracks() == tracksBefore + 1, "without a track, one is made");
+            engine.getUndoManager().undo();
+            expectEquals (countTracks(), tracksBefore, "track and notes are one undo step");
+
+            auto* midi = engine.chordsToMidi (ids ({ 0, 1, 2, 3 }), track);
             expect (midi != nullptr);
             if (midi != nullptr)
             {

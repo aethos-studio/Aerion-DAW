@@ -6593,6 +6593,7 @@ private:
 public:
     ChordLane chords { audioEngine, { this, [this] (double t) { return timeToX (t); }, [this] (float x) { return xToTime (x); },
                                       [this] (double t) { return snapTime (t); }, [this] { return getSelectedMidiTrack(); },
+                                      [this] (tracktion::Track& made) { selectClickedTrack (made, {}); },
                                       [this] { if (hasSelectedClips()) clearSelectedClip(); } } };
 private:
     ProjectData& projectData;

@@ -216,9 +216,9 @@ public:
                                                     const std::vector<tracktion::EditItemID>& replacing = {});
     /** Names that cannot be read as a chord stay as they are. */
     void transposeChords (const std::vector<tracktion::EditItemID>&, int semitones);
-    /** Writes the chords as notes to a new clip on `track`. Null if there is
-        nothing to write. */
-    tracktion::MidiClip* chordsToMidi (const std::vector<tracktion::EditItemID>&, tracktion::AudioTrack& track);
+    /** Writes the chords as notes to a new clip on `track`, or on a new MIDI track
+        if that is null. Null if there is nothing to write. One undo step. */
+    tracktion::MidiClip* chordsToMidi (const std::vector<tracktion::EditItemID>&, tracktion::AudioTrack* track);
     /** Plays the chord for a moment through `track`, or through the first MIDI
         track. Its notes, or empty if it cannot be read or nothing can play it. */
     std::vector<int> playChord (const juce::String& name, tracktion::AudioTrack* track);

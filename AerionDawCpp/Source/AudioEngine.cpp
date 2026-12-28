@@ -2322,7 +2322,7 @@ void AudioEngineManager::transposeChords (const std::vector<te::EditItemID>& ids
     broadcastChange();
 }
 
-te::MidiClip* AudioEngineManager::chordsToMidi (const std::vector<te::EditItemID>& ids, te::AudioTrack& track)
+te::MidiClip* AudioEngineManager::chordsToMidi (const std::vector<te::EditItemID>& ids, te::AudioTrack* track)
 {
     namespace A = Aerion::AI::Analysis;
     std::vector<std::pair<ChordInBeats, std::vector<int>>> toWrite;
@@ -2334,14 +2334,22 @@ te::MidiClip* AudioEngineManager::chordsToMidi (const std::vector<te::EditItemID
 
     auto& um = edit->getUndoManager();
     Aerion::UndoStep::begin (um, "Chords to MIDI");
+    if (track == nullptr)
+    {
+        const Aerion::UndoStep::Hold hold;
+        track = addMidiTrack();
+        if (track == nullptr)
+            return nullptr;
+        track->setName ("Chords");
+    }
     auto& tempo = edit->tempoSequence;
     const double first = toWrite.front().first.beat, last = toWrite.back().first.beat + toWrite.back().first.length;
     const te::TimeRange range (tempo.toTime (te::BeatPosition::fromBeats (first)), tempo.toTime (te::BeatPosition::fromBeats (last)));
     // An empty clip where the chords go (a new MIDI track has one) would lie hidden under them.
-    for (auto* c : juce::Array<te::Clip*> (track.getClips()))
+    for (auto* c : juce::Array<te::Clip*> (track->getClips()))
         if (auto* old = dynamic_cast<te::MidiClip*> (c); old != nullptr && range.contains (old->getPosition().time) && old->getSequence().isEmpty())
             old->removeFromParent();
-    auto clip = track.insertMIDIClip ("Chords", range, nullptr);
+    auto clip = track->insertMIDIClip ("Chords", range, nullptr);
     if (clip == nullptr)
         return nullptr;
     for (const auto& [c, notes] : toWrite)

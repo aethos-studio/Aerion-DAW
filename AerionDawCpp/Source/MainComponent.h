@@ -374,6 +374,7 @@ private:
     int autoSaveIntervalMs = 5 * 60 * 1000;  // 5 min default
 
     std::vector<WorkspaceLayout> customLayouts;
+    juce::String offeredWorkspace;   // the state right after one was applied; see applyProfile
     juce::String activeLayoutName;
     bool pasteChords = false;   // chords were copied last, not clips
 
