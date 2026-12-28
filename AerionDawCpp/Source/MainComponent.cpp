@@ -522,6 +522,15 @@ MainComponent::MainComponent()
         }
     };
 
+    audioEngine.onNoAudioDevice = [safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        Dialogs::confirm ("No Audio Device",
+                          "Aerion cannot play or record, because no audio device is open. Connect your audio interface or headphones: "
+                          "Aerion uses them as soon as Windows or macOS finds them. You can also choose a device in the Audio Settings.",
+                          "Audio Settings", "Close",
+                          [safe] (bool open) { if (open && safe != nullptr) safe->actions.perform ("app.settings"); });
+    };
+
     timeline.onPluginDroppedOnTrack = [this, addDroppedPlugin] (tracktion::Track* track,
                                                                  const AudioEngineManager::PluginChoice& desc)
     {
@@ -529,9 +538,28 @@ MainComponent::MainComponent()
         timeline.repaint();
     };
 
+    auto newTrackFor = [this] (const AudioEngineManager::PluginChoice& choice) -> tracktion::Track*
+    {
+        auto* added = audioEngine.addMidiTrack();
+        if (added != nullptr)
+            added->setName (choice.preset.isNotEmpty() ? choice.preset : choice.device.name);
+        return added;
+    };
+
+    timeline.onInstrumentDroppedBelowTracks = [this, addDroppedPlugin, newTrackFor] (const AudioEngineManager::PluginChoice& choice)
+    {
+        auto* track = newTrackFor (choice);
+        if (track == nullptr)
+            return;
+        timeline.selectClickedTrack (*track, {});
+        addDroppedPlugin (track, choice);
+        timeline.repaint();
+        mixer.repaint();
+    };
+
     // Double-clicked in the Browser: onto the selected track. An instrument needs
     // a MIDI track without one, and gets a new track if that is not selected.
-    browser.onPluginPicked = [this, addDroppedPlugin] (const AudioEngineManager::PluginChoice& choice)
+    browser.onPluginPicked = [this, addDroppedPlugin, newTrackFor] (const AudioEngineManager::PluginChoice& choice)
     {
         auto* track = inspector.selectedTrack;
         if (choice.device.isInstrument)
@@ -541,12 +569,7 @@ MainComponent::MainComponent()
                 for (auto* p : AudioEngineManager::getInsertDevices (track))
                     free = free && ! p->isSynth();
             if (! free)
-            {
-                auto* added = audioEngine.addMidiTrack();
-                if (added != nullptr)
-                    added->setName (choice.preset.isNotEmpty() ? choice.preset : choice.device.name);
-                track = added;
-            }
+                track = newTrackFor (choice);
         }
         else if (track == nullptr)
         {

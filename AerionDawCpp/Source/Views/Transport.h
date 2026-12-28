@@ -393,7 +393,8 @@ public:
         const auto bi = audioEngine.getBufferInfo();
         if (cell == &srBounds)
         {
-            drawValue (g, srBounds, juce::String (bi.sampleRate / 1000.0, 1) + " kHz", Theme::textMain, 10.5f);
+            if (bi.hasDevice) drawValue (g, srBounds, juce::String (bi.sampleRate / 1000.0, 1) + " kHz", Theme::textMain, 10.5f);
+            else              drawValue (g, srBounds, "No device", Theme::meterRed, 10.5f);
             drawCaption (g, srBounds, "SAMPLE RATE");
         }
         else if (cell == &bufBounds)

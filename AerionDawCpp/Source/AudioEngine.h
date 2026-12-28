@@ -69,11 +69,15 @@ public:
     /** Where the user settings file lives; for reading a setting before the engine exists. */
     static juce::PropertiesFile::Options userSettingsOptions();
 
-    void play()    { rememberStart(); edit->getTransport().play (false); }
+    void play()    { if (refusedWithoutDevice()) return; rememberStart(); edit->getTransport().play (false); }
     /** Stops; if the user wants that (Behaviour "stop"), the playhead goes back
         to where playback or recording began. */
     void stop();
-    void record()  { rememberStart(); edit->getTransport().record (false); }
+    void record()  { if (refusedWithoutDevice()) return; rememberStart(); edit->getTransport().record (false); }
+    /** Asked to play or record while no audio device is open: nothing would
+        move. With this set, the request is dropped and the user is told. */
+    std::function<void()> onNoAudioDevice;
+    bool hasAudioDevice() const;
     
     bool isPlaying() const   { return edit->getTransport().isPlaying(); }
     bool isRecording() const { return edit->getTransport().isRecording(); }
@@ -590,6 +594,7 @@ public:
         float  cpuUsage     = 0;
         double oneBlockMs   = 0; // one audio callback period
         double driverIoMs   = 0; // reported input+output latency (align / monitoring feel)
+        bool   hasDevice    = false;
     };
     BufferInfo getBufferInfo() const;
 
@@ -858,6 +863,8 @@ public:
     }
 
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    bool refusedWithoutDevice() const   { if (! onNoAudioDevice || hasAudioDevice()) return false; onNoAudioDevice(); return true; }
+    juce::String devicesTried;   // the ones that were there when none could be opened
     void timerCallback() override;
 
     // UI editors use this after direct edit mutations (e.g. MIDI note edits)

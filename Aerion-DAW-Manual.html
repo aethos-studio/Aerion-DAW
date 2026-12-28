@@ -970,7 +970,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h3>Adding a device to a track</h3>
   <ul>
-    <li>Drag a plugin, or one of its presets, from the Browser onto a track's header or a Mixer strip.</li>
+    <li>Drag a plugin, or one of its presets, from the Browser onto a track or a Mixer strip. An instrument dropped on the empty space of the Timeline gets a track of its own.</li>
     <li>Double-click it in the Browser to put it on the selected track. An instrument gets a new MIDI track, unless a MIDI track without an instrument is selected.</li>
     <li>Click <span class="btnface">+ FX</span> on a Mixer strip, the Inspector's <span class="ui">+</span> next to INSERTS, or <span class="ui">Add Plugin…</span> in a track's right-click menu, and pick from the list.</li>
   </ul>
@@ -2088,6 +2088,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h3>No sound, or the wrong device</h3>
   <ul>
+    <li>If the sample rate at the bottom left says <span class="ui">No device</span>, Aerion has no audio device to play through. Connect your interface or headphones: Aerion uses them as soon as the computer finds them.</li>
     <li>Check <a href="#audio-setup">Audio Settings</a>: the right output, and the sample rate your interface uses.</li>
     <li>Click <span class="ui">Reset Audio Settings</span> to return to a safe default.</li>
     <li>On a MIDI track, check that it has an instrument plugin and that its input is your keyboard. New MIDI tracks start without one.</li>

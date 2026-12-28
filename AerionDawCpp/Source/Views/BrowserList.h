@@ -301,7 +301,7 @@ namespace BrowserUI
         void listBoxItemClicked (int i, const juce::MouseEvent& e) override
         {
             auto* r = rowAt (i);
-            if (r == nullptr) return;
+            if (r == nullptr || dragStarted) return;   // the end of a drag is no click
             if (e.mods.isPopupMenu()) { if (onMenu) onMenu (Row (*r), e); return; }
             // A heading or folder opens from anywhere on it, a plugin at its arrow.
             const bool isThing = r->plugin.has_value() || r->riff >= 0;

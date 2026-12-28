@@ -1077,8 +1077,29 @@ void AudioEngineManager::setPluginProgram (te::Plugin* plugin, int index)
         }
 }
 
+bool AudioEngineManager::hasAudioDevice() const   { return engine.getDeviceManager().deviceManager.getCurrentAudioDevice() != nullptr; }
+
 void AudioEngineManager::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    // An interface that was plugged in, or switched on, after Aerion started.
+    // Tried once for every change in what is connected.
+    if (auto& adm = engine.getDeviceManager().deviceManager; adm.getCurrentAudioDevice() == nullptr)
+    {
+        juce::StringArray there;
+        for (auto* type : adm.getAvailableDeviceTypes())
+            for (bool inputs : { false, true })
+                there.addArray (type->getDeviceNames (inputs));
+        if (const auto now = there.joinIntoString ("|"); std::exchange (devicesTried, now) != now && ! there.isEmpty())
+        {
+            std::unique_ptr<juce::XmlElement> saved (appProperties.getUserSettings()->getXmlValue ("audioDeviceState"));
+            const auto error = adm.initialise (2, 2, saved.get(), true);
+            juce::Logger::writeToLog ("Audio devices changed: " + (hasAudioDevice() ? "opened " + adm.getCurrentAudioDevice()->getName() : "none opened. " + error));
+            broadcastStatusChange();
+        }
+        if (! hasAudioDevice())
+            return;   // the settings keep the device the user chose
+    }
+
     if (auto state = engine.getDeviceManager().deviceManager.createStateXml())
     {
         appProperties.getUserSettings()->setValue ("audioDeviceState", state.get());
@@ -6845,6 +6866,7 @@ AudioEngineManager::BufferInfo AudioEngineManager::getBufferInfo() const
     bi.cpuUsage   = dm.getCpuUsage();
     bi.oneBlockMs = dm.getBlockSizeMs();
     bi.driverIoMs = dm.getRecordAdjustmentMs();
+    bi.hasDevice  = hasAudioDevice();
     return bi;
 }
 

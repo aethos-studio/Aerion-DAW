@@ -78,6 +78,7 @@ public:
                        double)> onImportFiles;
     // Plugin dropped on a track header from the Browser Plugins tab
     std::function<void(tracktion::Track*, const AudioEngineManager::PluginChoice&)> onPluginDroppedOnTrack;
+    std::function<void(const AudioEngineManager::PluginChoice&)> onInstrumentDroppedBelowTracks;
     // MIDI clip double-clicked in timeline (MainComponent uses this for embedded Piano Roll)
     std::function<void(tracktion::MidiClip&)> onMidiClipDoubleClicked;
     /** The same, when the user wants it in a window (Behaviour "double.midi"). */
@@ -824,6 +825,8 @@ public:
     void itemDragEnter (const juce::DragAndDropTarget::SourceDetails& d) override
     {
         pluginDragActive = true;
+        const auto device = audioEngine.findDevice (d.description.toString());
+        instrumentDragged = device.has_value() && device->device.isInstrument;
         updatePluginDragTarget (d.localPosition.x, d.localPosition.y);
         repaint();
     }
@@ -856,6 +859,13 @@ public:
                     onPluginDroppedOnTrack (track, *device);
             }
         }
+        else if (pluginDragBelowTracks && onInstrumentDroppedBelowTracks)
+        {
+            if (auto device = audioEngine.findDevice (d.description.toString()))
+                onInstrumentDroppedBelowTracks (*device);
+        }
+
+        pluginDragBelowTracks = false;
 
         pluginDragTargetRow = -1;
         repaint();
@@ -2129,7 +2139,7 @@ public:
             if (top.isEmpty()) {
                 g.setColour (Theme::textMuted);
                 g.setFont (Theme::uiSize (13.0f));
-                g.drawText ("No tracks yet. Add one with the buttons above, or drop a file here.",
+                g.drawText ("No tracks yet. Add one with the buttons above, or drop a file or an instrument here.",
                             0, rulerH(), getWidth(), 60, juce::Justification::centred);
             }
 
@@ -2209,6 +2219,23 @@ public:
                     g.setColour (Theme::active.withAlpha (0.75f));
                     g.drawRoundedRectangle (gc, 4.0f, 1.5f);
                 }
+            }
+
+            // -- An instrument over the empty space: it gets a track of its own
+            if (pluginDragActive && pluginDragBelowTracks)
+            {
+                const auto rows = getVisibleRows();
+                const int ry = rulerH() + (rows.isEmpty() ? 0 : rows.getLast().y + rows.getLast().height) - scrollY;
+                const auto lane = juce::Rectangle<int> (0, ry, getWidth() - kVScrollW, kTrackH).toFloat().reduced (1.5f);
+                g.setColour (Theme::accent.withAlpha (0.10f));
+                g.fillRoundedRectangle (lane, 5.0f);
+                g.setColour (Theme::accent.withAlpha (0.95f));
+                g.drawRoundedRectangle (lane, 5.0f, 1.5f);
+                const auto badge = juce::Rectangle<float> (110.0f, 18.0f).withCentre ({ (float) kHeaderWidth * 0.5f, lane.getCentreY() });
+                g.fillRoundedRectangle (badge, 9.0f);
+                g.setColour (Theme::bgBase);
+                g.setFont (Theme::uiSize (9.0f).withStyle (juce::Font::bold));
+                g.drawText ("+ NEW TRACK", badge, juce::Justification::centred, false);
             }
 
             // -- Plugin-drag highlight on track header ---------------------
@@ -6560,6 +6587,7 @@ private:
     // -- Plugin-drag state (DragAndDropTarget from Browser) ------------------
     bool pluginDragActive    = false;
     int  pluginDragTargetRow = -1;
+    bool instrumentDragged = false, pluginDragBelowTracks = false;
 
     AudioEngineManager& audioEngine;
 public:
@@ -6872,6 +6900,7 @@ private:
     void updatePluginDragTarget (int x, int y)
     {
         // Anywhere on a track's row: its header or its clips.
+        pluginDragBelowTracks = false;
         if (x < 0 || y < rulerH() || y >= laneBottom())
         {
             pluginDragTargetRow = -1;
@@ -6883,6 +6912,7 @@ private:
         for (int i = 0; i < rows.size(); ++i)
             if (virtualY >= rows[i].y && virtualY < rows[i].y + rows[i].height)
                 { pluginDragTargetRow = i; break; }
+        pluginDragBelowTracks = instrumentDragged && pluginDragTargetRow < 0;
     }
 };
 

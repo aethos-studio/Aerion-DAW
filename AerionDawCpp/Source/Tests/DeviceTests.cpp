@@ -1236,6 +1236,31 @@ public:
             expectEquals (typed ("C-1"), 0);   expectEquals (typed ("69"), 69);
         }
 
+        beginTest ("Celtic: sweeping across the harp in the window plays its strings, each once");
+        {
+            auto d = create ("celtic"); d->setNonRealtime (true);   // waits for its recordings
+            d->enableAllBuses(); d->setRateAndBufferSizeDetails (kRate, 512); d->prepareToPlay (kRate, 512);
+            std::unique_ptr<juce::AudioProcessorEditor> e (d->createEditorIfNeeded());
+            juce::Component* harp = nullptr;
+            std::function<void (juce::Component&)> find = [&] (juce::Component& c) { if (c.getTitle() == "Harp strings") harp = &c; for (auto* k : c.getChildren()) find (*k); };
+            find (*e);
+            expect (harp != nullptr);
+            if (harp != nullptr)
+            {
+                auto at = [harp] (float x) { const juce::Point<float> p (x * (float) harp->getWidth(), 0.49f * (float) harp->getHeight()), from (0.0f, p.y);
+                                             return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, 1.0f, 0, 0, 0, 0, harp, harp,
+                                                                      juce::Time(), from, juce::Time(), 1, true); };
+                juce::AudioBuffer<float> b (d->getTotalNumOutputChannels(), 512); float loudest = 0;
+                auto run = [&] { juce::MidiBuffer none; b.clear(); d->processBlock (b, none); loudest = juce::jmax (loudest, b.getMagnitude (0, 512)); };
+                harp->mouseDown (at (0.40f)); run();
+                for (float x = 0.40f; x < 0.60f; x += 0.004f) { harp->mouseDrag (at (x)); run(); }
+                harp->mouseUp (at (0.60f)); for (int i = 0; i < 20; ++i) run();
+                int strings = 0, most = 0, held = 0;
+                for (size_t n = 0; n < 128; ++n) { const int h = d->noteHits[n].load(); strings += h > 0; most = juce::jmax (most, h); held += d->noteDown[n].load(); }
+                expect (strings >= 14 && most == 1 && held == 0 && loudest > 0.01f, juce::String (strings) + " strings, " + juce::String (most) + " times, " + juce::String (held) + " held, peak " + juce::String (loudest));
+            }
+        }
+
         beginTest ("editors open at a sensible size");
         for (auto& info : all())
         for (bool everything : { false, true })
