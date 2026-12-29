@@ -1,0 +1,18 @@
+Aetheris Suite: VST3 plugins for other music programs
+=====================================================
+
+Aerion DAW has all 22 Aetheris plugins built in. You only need this folder
+if you want to use them in another program.
+
+1. Copy Aerion DAW to your Applications folder. The recorded instruments
+   (drums, bass, guitar, Feywind, Veilwalker, ...) take their sounds from it.
+2. In the Finder choose Go > Go to Folder... and type
+       /Library/Audio/Plug-Ins/VST3
+3. Drag the whole "Aetheris Suite" folder there. Keep the plugins and the
+   "Shared" folder together: it holds their pictures.
+4. Let your music program scan for plugins again.
+
+If macOS says a plugin cannot be checked, allow it under
+System Settings > Privacy & Security.
+
+To remove the plugins, put the "Aetheris Suite" folder in the Trash.

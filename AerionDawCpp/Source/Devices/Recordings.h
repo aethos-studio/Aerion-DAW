@@ -1,5 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
+#if AETHERIS_PLUGINS
+ #include "../SuitePlugins/Shared.h"
+#endif
 
 #include <atomic>
 #include <map>
@@ -77,6 +80,9 @@ public:
     static juce::File folder()
     {
         if (otherFolder != juce::File()) return otherFolder;
+       #if AETHERIS_PLUGINS   // the VST3 versions (Source/SuitePlugins)
+        return Shared::sounds();
+       #else
        #if JUCE_MAC
         const auto own = juce::File::getSpecialLocation (juce::File::currentApplicationFile).getChildFile ("Contents/Resources/Sounds");
        #else
@@ -87,6 +93,7 @@ public:
         if (! own.isDirectory()) return juce::File (AERION_SOUNDS_DIR);
        #endif
         return own;
+       #endif
     }
     static bool installed()   { return folder().getChildFile ("sounds.json").existsAsFile(); }
 

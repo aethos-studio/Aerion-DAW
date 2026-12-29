@@ -2,6 +2,8 @@
 #include "../AudioEngine.h"
 #include "../ProjectData.h"
 #include "MixMeasurement.h"
+#include "PluginStates.h"
+#include "PluginWindowUse.h"
 #include "../Devices/UserPresets.h"
 #include "../Devices/Help.h"
 #include "../Devices/Riffs.h"
@@ -63,12 +65,16 @@ namespace Aerion::Assistant
  "properties":{"plugin_id":{"type":"string","description":"The id from get_project"},"text":{"type":"string","description":"Only parameters whose name contains this"}},"required":["plugin_id"]},
 {"name":"set_plugin","title":"Set a plugin","description":"Sets one or more parameters of a plugin together, or bypasses it. Give each parameter either value, as the plugin shows it (\"-18 dB\", \"2.5 kHz\", \"4:1\", \"Bell\"), or position from 0 to 1. Nothing changes if one of them cannot be set. Returns each one before and after.",
  "properties":{"plugin_id":{"type":"string"},"changes":{"type":"array","maxItems":64,"items":{"type":"object","properties":{"parameter_index":{"type":"integer","minimum":0},"value":{"type":"string"},"position":{"type":"number","minimum":0,"maximum":1}},"required":["parameter_index"],"additionalProperties":false}},"bypass":{"type":"boolean"}},"required":["plugin_id"]},
-{"name":"get_plugin_presets","title":"List a plugin's presets","description":"The presets a plugin on a track offers, and the current one. own are the user's: only Aerion's plugins (Aetheris Suite) have them, and can_save is true for those. Many other plugins keep their presets to their own window and list none here.","readOnly":true,
+{"name":"get_plugin_presets","title":"List a plugin's presets","description":"The presets a plugin on a track offers, and the current one. own are the user's, saved with save_plugin_preset. Many plugins of other makers keep the presets they came with to their own window and list none of them here.","readOnly":true,
  "properties":{"plugin_id":{"type":"string","description":"The id from get_project"}},"required":["plugin_id"]},
 {"name":"load_plugin_preset","title":"Load a plugin preset","description":"Loads a preset by its name from get_plugin_presets. It replaces all settings of the plugin and undo does not take it back, so the settings it changed are returned with their values before.",
  "properties":{"plugin_id":{"type":"string"},"preset":{"type":"string"}},"required":["plugin_id","preset"]},
-{"name":"save_plugin_preset","title":"Save a plugin preset","description":"Saves the present settings of an Aetheris Suite plugin as a preset of the user's own, for all projects. If they already have one with this name, the user is asked before it is replaced. Names of built-in presets are taken.",
+{"name":"save_plugin_preset","title":"Save a plugin preset","description":"Saves the present settings of a plugin, by any maker, as a preset of the user's own, for all projects. For a sampler this includes the instrument that is loaded. If they already have one with this name, the user is asked before it is replaced. Names of built-in presets are taken.",
  "properties":{"plugin_id":{"type":"string"},"name":{"type":"string","description":"At most 60 characters"}},"required":["plugin_id","name"]},
+{"name":"look_at_plugin","title":"Look at a plugin's window","description":"Opens the window of another maker's plugin and gives a picture of it, with any menus it has open. The user is asked once for each plugin. Use it for what the plugin's parameters do not reach. Aerion's own plugins (Aetheris Suite) need none of this: all of their controls are parameters.","window":true,"readOnly":true,
+ "properties":{"plugin_id":{"type":"string"}},"required":["plugin_id"]},
+{"name":"use_plugin_window","title":"Work in a plugin's window","description":"Uses the mouse and keyboard in the window of another maker's plugin, one action after another, and gives a new picture. Positions are pixels of the last picture of this plugin, from its top left. do: click, double_click, right_click, drag (from x, y to to_x, to_y; most knobs turn up when dragged up), scroll (amount in notches, up is positive), type (text, into a field clicked before), key (text: enter, escape, tab, backspace, delete, up, down, left, right, home, end, page_up, page_down, select_all), wait (amount in milliseconds, for loading). Give several only when none depends on what an earlier one shows. Undo does not take this back; save_plugin_preset before larger changes keeps a way back, if the user agrees to it. It stops when the user moves the mouse.","window":true,
+ "properties":{"plugin_id":{"type":"string"},"actions":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","properties":{"do":{"type":"string","enum":["click","double_click","right_click","drag","scroll","type","key","wait"]},"x":{"type":"number"},"y":{"type":"number"},"to_x":{"type":"number"},"to_y":{"type":"number"},"amount":{"type":"number"},"text":{"type":"string"}},"required":["do"],"additionalProperties":false}}},"required":["plugin_id","actions"]},
 {"name":"remove_plugin","title":"Remove a plugin","description":"Takes a plugin off its track. The user is asked first.","destructive":true,
  "properties":{"plugin_id":{"type":"string"}},"required":["plugin_id"]},
 {"name":"move_plugin","title":"Move a plugin","description":"Changes the order of the plugins on a track. The sound runs through them from the first, position 0, to the last.",
@@ -880,6 +886,12 @@ namespace Aerion::Assistant
                 throw Problem { "There is no pattern with this id. find_beats lists them." };
             }
 
+            static juce::AudioPluginInstance* instanceOf (te::Plugin& p)
+            {
+                auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
+                return ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+            }
+
             static int currentPreset (te::Plugin& p)
             {
                 auto* ext = dynamic_cast<te::ExternalPlugin*> (&p);
@@ -898,8 +910,11 @@ namespace Aerion::Assistant
                 for (int i = 0; i < juce::jmin (count, 512); ++i)
                     if (const auto n = engine.getPluginProgramName (&p, i); n.isNotEmpty())
                         (i < builtIn ? ready : own).add (n);
+                auto* other = device == nullptr ? instanceOf (p) : nullptr;
+                if (other != nullptr)
+                    for (auto& n : Aerion::PluginStates::names (other->getPluginDescription())) own.add (n);
                 return object ({ { "plugin", p.getName() }, { "current", engine.getPluginProgramName (&p, currentPreset (p)) },
-                                 { "built_in", ready }, { "own", own }, { "can_save", device != nullptr } });
+                                 { "built_in", ready }, { "own", own }, { "can_save", device != nullptr || other != nullptr } });
             }
 
             juce::var loadPreset() const
@@ -910,14 +925,24 @@ namespace Aerion::Assistant
                 int found = -1;
                 for (int i = 0; i < engine.getPluginNumPrograms (&p) && found < 0; ++i)
                     if (engine.getPluginProgramName (&p, i).trim().equalsIgnoreCase (text ("preset"))) found = i;
-                if (text ("preset").isEmpty() || found < 0)
+                auto* other = aerions (p) == nullptr ? instanceOf (p) : nullptr;
+                const bool kept = other != nullptr && Aerion::PluginStates::names (other->getPluginDescription()).contains (text ("preset"), true);
+                if (text ("preset").isEmpty() || (found < 0 && ! kept))
                     throw Problem { p.getName() + " has no preset \"" + text ("preset") + "\". get_plugin_presets lists them." };
 
                 const auto was = engine.getPluginProgramName (&p, currentPreset (p));
                 const auto all = p.getAutomatableParameters();
                 juce::StringArray before;
                 for (auto* a : all) before.add (a->getCurrentValueAsStringWithLabel());   // read from the plugin; positions follow later
-                engine.setPluginProgram (&p, found);
+                if (! kept)
+                    engine.setPluginProgram (&p, found);
+                else
+                {
+                    if (const auto r = Aerion::PluginStates::load (*other, text ("preset")); r.failed())
+                        throw Problem { r.getErrorMessage() };
+                    other->updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withParameterInfoChanged (true));   // so that its parameters are read again
+                    engine.getEdit().pluginChanged (p);
+                }
 
                 juce::Array<juce::var> changed;
                 int count = 0;
@@ -925,8 +950,53 @@ namespace Aerion::Assistant
                     if (all[i]->getCurrentValueAsStringWithLabel() != before[i] && ++count <= 64)
                         changed.add (object ({ { "index", i }, { "name", all[i]->getParameterName() }, { "before", before[i] },
                                                { "now", all[i]->getCurrentValueAsStringWithLabel() } }));
-                return object ({ { "plugin", p.getName() }, { "loaded", engine.getPluginProgramName (&p, found) }, { "preset_before", was },
+                return object ({ { "plugin", p.getName() }, { "loaded", kept ? text ("preset") : engine.getPluginProgramName (&p, found) }, { "preset_before", was },
                                  { "settings_changed", count }, { "changes", changed } });
+            }
+
+            /** A plugin of another maker: all it keeps in a project. */
+            void saveOther (const Confirm& confirm, const Reply& done) const
+            {
+                auto* instance = instanceOf (plugin());
+                if (instance == nullptr) throw Problem { plugin().getName() + " cannot save presets: it is not loaded." };
+                const auto name = text ("name");
+                for (int i = 0; i < juce::jmin (512, engine.getPluginNumPrograms (&plugin())); ++i)
+                    if (engine.getPluginProgramName (&plugin(), i).trim().equalsIgnoreCase (name)) throw Problem { "The plugin itself has a preset with this name. Choose another." };
+                auto save = [&e = engine, id = text ("plugin_id"), name]
+                {
+                    const auto a = object ({ { "plugin_id", id } });
+                    auto& p = Runner { e, a }.plugin();
+                    auto* i = instanceOf (p);
+                    if (i == nullptr) throw Problem { "The plugin is gone. Nothing was saved." };
+                    if (const auto r = Aerion::PluginStates::save (*i, name); r.failed()) throw Problem { r.getErrorMessage() };
+                    return ToolResult { toJson (object ({ { "saved", name }, { "plugin", p.getName() } })), false };
+                };
+                if (! Aerion::PluginStates::names (instance->getPluginDescription()).contains (name, true))
+                    return done (save());
+                confirm ("Replace \"" + name + "\"?", "Refract wants to replace your " + plugin().getName() + " preset \"" + name
+                             + "\" with the plugin's present settings.\n\nThis cannot be undone.", "Replace",
+                         [save, done] (bool yes)
+                {
+                    if (! yes) return done ({ "The user said no. The preset was not replaced.", true });
+                    try                         { done (save()); }
+                    catch (const Problem& p)    { done ({ p.text, true }); }
+                });
+            }
+
+            /** For plugins of other makers: a picture of the window, after the actions if there are any. */
+            void useWindow (const Confirm& confirm, const Reply& done, bool act) const
+            {
+                auto& p = plugin();
+                if (aerions (p) != nullptr) throw Problem { "This is one of Aerion's own plugins. set_plugin reaches all of its controls." };
+                std::vector<PluginWindow::Action> actions;
+                if (act)
+                {
+                    refuseIfFrozen (p);
+                    juce::String problem;
+                    actions = PluginWindow::readActions (args["actions"], problem);
+                    if (problem.isNotEmpty()) throw Problem { problem };
+                }
+                PluginWindow::use (engine, p, std::move (actions), confirm, done);
             }
 
             /** May ask first, so it answers through `done`. */
@@ -934,7 +1004,7 @@ namespace Aerion::Assistant
             {
                 auto* device = aerions (plugin());
                 if (device == nullptr)
-                    throw Problem { "Only Aerion's own plugins can save presets here. " + plugin().getName() + " saves its presets in its own window." };
+                    return saveOther (confirm, done);
 
                 // Looked up again after a question: the project may have changed.
                 auto save = [&e = engine, id = text ("plugin_id"), name = text ("name")]
@@ -1132,6 +1202,8 @@ namespace Aerion::Assistant
             if (auto* all = parsed.getArray())
                 for (auto& t : *all)
                 {
+                    if ((bool) t.getProperty ("window", false) && ! PluginWindow::isSupported())
+                        continue;
                     auto schema = object ({ { "type", "object" }, { "properties", t["properties"] }, { "additionalProperties", false } });
                     if (t.hasProperty ("required"))
                         schema.getDynamicObject()->setProperty ("required", t["required"]);
@@ -1238,6 +1310,8 @@ namespace Aerion::Assistant
                 return run.measure (done);   // a copy: a Problem is answered below
             if (name == "save_plugin_preset")
                 return run.savePreset (confirm, done);
+            if ((name == "look_at_plugin" || name == "use_plugin_window") && PluginWindow::isSupported())
+                return run.useWindow (confirm, done, name == "use_plugin_window");
 
             juce::var result;
             if (name == "get_project")                 result = run.project();

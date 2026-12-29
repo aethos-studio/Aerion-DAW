@@ -43,6 +43,9 @@ namespace Aerion::Assistant
     /** What went wrong, for the user. */
     juce::String explain (Provider, const HttpResponse&);
 
+    /** The history with only its last `keep` pictures; the others become a few words. */
+    juce::Array<juce::var> withoutPictures (const juce::Array<juce::var>& history, int keep);
+
     /** One chat in the provider's own format: what is sent, and what an answer
         means. The history only ever grows: the providers check that earlier
         parts come back as they were. */

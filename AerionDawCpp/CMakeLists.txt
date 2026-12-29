@@ -419,6 +419,8 @@ target_sources(AerionDaw PRIVATE
     Source/Assistant/AssistantTools.h
     Source/Assistant/AssistantTools.cpp
     Source/Assistant/MixMeasurement.cpp
+    Source/Assistant/PluginStates.cpp
+    Source/Assistant/PluginWindowUse.cpp
     Source/Assistant/KeyStore.h
     Source/Assistant/KeyStore.cpp
     Source/Assistant/Conversation.h
@@ -709,6 +711,8 @@ if (AERION_BUILD_TESTS)
         Source/Tests/AssistantTests.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp
+        Source/Assistant/PluginStates.cpp
+        Source/Assistant/PluginWindowUse.cpp
         Source/Assistant/KeyStore.cpp
         Source/Assistant/Conversation.cpp
         Source/Assistant/Assistant.cpp
@@ -783,6 +787,8 @@ target_link_libraries(AerionTests PRIVATE
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp
+        Source/Assistant/PluginStates.cpp
+        Source/Assistant/PluginWindowUse.cpp
         Source/Assistant/KeyStore.cpp
         Source/Assistant/Conversation.cpp
         Source/Assistant/Assistant.cpp
@@ -980,6 +986,8 @@ foreach (_aerion_target AerionDaw AerionTests AerionBench)
     endif()
 endforeach()
 
+include(CMake/AetherisPlugins.cmake)
+
 # --- Packaging ----------------------------------------------------------------
 # Shared CPack metadata for both NSIS (Windows) and DragNDrop (macOS). The
 # version is AERION_PACKAGE_VERSION, set at the top of this file.
@@ -1064,7 +1072,7 @@ if (WIN32)
     # escaped double quotes, so the path is in single quotes.
     set(_aerion_wait_nsh "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/WaitForAerionToClose.nsh")
     string(REPLACE "/" "\\\\" _aerion_wait_nsh "${_aerion_wait_nsh}")
-    set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS  "!include '${_aerion_wait_nsh}'")
+    set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS  "!include '${_aerion_wait_nsh}'\n  !insertmacro AERION_REMOVE_SUITE")
 
     # Updates started by Aerion run the installer silently (/S) and may ask it
     # to keep the desktop shortcut (/DESKTOP) and to open Aerion again
@@ -1088,7 +1096,7 @@ if (WIN32)
     # The licence page shows Aerion's licence (GPLv3), not CPack's placeholder.
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE")
     set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!include '${_aerion_wait_nsh}'\n  Call AerionReadUpdateOptions")
-    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "Call AerionRememberComponents\n  Call AerionRelaunchIfAsked")
+    set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "Call AerionInstallSuite\n  Call AerionRememberComponents\n  Call AerionRelaunchIfAsked")
 
     # Start-menu + desktop shortcuts pointing at the installed exe.
     set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
@@ -1099,16 +1107,18 @@ if (WIN32)
     # Installer + uninstaller icon: AerionInstaller.nsh defines them (see above).
     set(CPACK_NSIS_INSTALLED_ICON_NAME "Aerion DAW.exe")
 
-    # What the installer offers. Refract (local AI) is opt-in: unticked unless this
-    # computer chose it before (AerionComponents.nsh remembers the choice
-    # across updates). Aetheris is listed, greyed out, until it exists. Only
-    # these components are packaged, so nothing else a sub-project installs
-    # reaches the installer.
-    set(CPACK_COMPONENTS_ALL core local_ai plugins_aetheris)   # CPack lists them by name
-    # CPack leaves out a component with no files; this note keeps Aetheris on
-    # the list. It is never installed: the entry stays unticked and greyed out.
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Windows/AetherisPlaceholder.txt"
-            DESTINATION Aetheris RENAME README.txt COMPONENT plugins_aetheris)
+    # What the installer offers. Refract (local AI) and the VST3 versions of the
+    # Aetheris Suite are opt-in: unticked unless this computer chose them before
+    # (AerionComponents.nsh remembers the choices across updates). Only these
+    # components are packaged, so nothing else a sub-project installs reaches
+    # the installer.
+    set(CPACK_COMPONENTS_ALL core local_ai)
+    if (AERION_BUILD_SUITE_PLUGINS)
+        # Installed next to Aerion, then moved to Windows' VST3 folder by
+        # AerionInstallSuite, which also tells the plugins where the sounds are.
+        list(APPEND CPACK_COMPONENTS_ALL plugins_aetheris)
+        install(DIRECTORY "${AETHERIS_FOLDER}" DESTINATION . COMPONENT plugins_aetheris PATTERN "Sounds.txt" EXCLUDE)
+    endif()
     # Every page in Theme's colours (AerionLook.nsh): CPack's own NSIS template,
     # copied with AERION_DARK_PAGE before each page so a function themes the
     # page as it is shown. CPack looks for templates in CPACK_MODULE_PATH first.
@@ -1137,10 +1147,12 @@ if (WIN32)
         DISPLAY_NAME "Refract"   # Aerion's AI tools; AerionComponents.nsh finds the section by this name
         DESCRIPTION "Convert to MIDI and Separate Stems, which run only on this computer (about 170 MB), and the Refract chat, which goes online with your own API key. Off until you use them. Your audio never leaves this computer."
         DISABLED)
-    cpack_add_component(plugins_aetheris
-        DISPLAY_NAME "Aetheris Plugin Suite"   # longer names are cut off in the list
-        DESCRIPTION "More plugins from Aethos Studio. Coming later: not available yet. The Aetheris plugins that exist today are part of Aerion DAW."
-        DISABLED REQUIRED)
+    if (AERION_BUILD_SUITE_PLUGINS)
+        cpack_add_component(plugins_aetheris
+            DISPLAY_NAME "Aetheris Suite VST3"   # longer names are cut off in the list; AerionComponents.nsh finds the section by this name
+            DESCRIPTION "The 22 Aetheris plugins as VST3 plugins, for use in other music programs (about 145 MB). Aerion does not need this: it has them built in."
+            DISABLED)
+    endif()
 endif()
 
 if (APPLE)
@@ -1148,6 +1160,10 @@ if (APPLE)
     # is the canonical CMake pattern - CPack's DragNDrop wraps whatever lands at
     # the install root into the .dmg payload.
     install(TARGETS AerionDaw BUNDLE DESTINATION .)
+    if (AERION_BUILD_SUITE_PLUGINS)
+        install(DIRECTORY "${AETHERIS_FOLDER}" DESTINATION . USE_SOURCE_PERMISSIONS PATTERN "Sounds.txt" EXCLUDE)
+        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/macOS/Aetheris Suite - Read Me.txt" DESTINATION .)
+    endif()
 
     set(CPACK_GENERATOR "DragNDrop")
     set(CPACK_DMG_VOLUME_NAME "Aerion DAW ${AERION_PACKAGE_VERSION}")

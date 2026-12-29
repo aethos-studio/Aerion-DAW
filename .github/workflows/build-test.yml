@@ -130,6 +130,7 @@ jobs:
           cmake -S AerionDawCpp -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DAERION_BUILD_TESTS=ON
+          -DAERION_BUILD_SUITE_PLUGINS=ON
           -DAERION_ENABLE_ASIO=NEVER
           -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="$GITHUB_WORKSPACE/tracktion_engine-src"
 
@@ -141,6 +142,11 @@ jobs:
 
       - name: Build AerionBench
         run: cmake --build build --target AerionBench --parallel
+
+      - name: Build and check the Aetheris Suite's VST3 plugins
+        run: |
+          cmake --build build --target AetherisPlugins --parallel
+          ./build/AerionBench_artefacts/Debug/AerionBench "--suite-plugins=build/AetherisSuite/Aetheris Suite"
 
       - name: Run smoke tests
         run: ctest --test-dir build -R "^AerionSmokeTests$" --output-on-failure --verbose

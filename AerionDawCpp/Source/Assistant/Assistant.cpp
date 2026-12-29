@@ -348,7 +348,7 @@ namespace Aerion::Assistant
         Chat chat;
         chat.info = { chatId, getChatTitle(), providerId (conversation->getProvider()), conversation->getModel(), juce::Time::getCurrentTime() };
         chat.entries = entries;
-        chat.history = conversation->getHistory();
+        chat.history = withoutPictures (conversation->getHistory(), 0);   // they are large, and out of date by then
         if (! chats->save (chat))
             juce::Logger::writeToLog ("Refract: a chat could not be saved");
     }
@@ -430,6 +430,7 @@ namespace Aerion::Assistant
         activity = "Stopping...";
         transport->cancel();
         engine.activeMeasurement = nullptr;
+        engine.activeWindowUse = nullptr;
         sendChangeMessage();
     }
 

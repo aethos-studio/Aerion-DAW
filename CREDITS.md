@@ -13,7 +13,7 @@ Is something missing or wrong? Please [open an issue](https://github.com/aethos-
 | [JUCE 8](https://juce.com) | Raw Material Software Limited | AGPL v3 | Windows, drawing, audio devices, plugin hosting: the ground everything stands on |
 | [Tracktion Engine 3.2](https://github.com/Tracktion/tracktion_engine) | Tracktion Software Corporation | GPL v3 | Tracks, clips, playback, recording, automation and rendering |
 | [SoundTouch](https://www.surina.net/soundtouch/) | Olli Parviainen | LGPL v2.1 or later | Time-stretching and pitch-shifting |
-| [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) | Steinberg Media Technologies GmbH | GPL v3 | Hosting VST3 plugins |
+| [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) | Steinberg Media Technologies GmbH | GPL v3 | Hosting VST3 plugins, and the VST3 versions of the Aetheris Suite |
 | [ASIO SDK](https://www.steinberg.net/developers/) | Steinberg Media Technologies GmbH | GPL v3 | ASIO audio devices on Windows |
 | [ONNX Runtime](https://onnxruntime.ai) | Microsoft Corporation | MIT | Runs the AI models on your own computer |
 | [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) | Steven Atkinson | MIT | Plays amp captures (.nam files) in Ironmaw |

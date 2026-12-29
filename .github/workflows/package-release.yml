@@ -276,12 +276,13 @@ jobs:
           -DAERION_MODELS_DIR="${{ github.workspace }}\models"
           -DAERION_SOUNDS_DIR="${{ github.workspace }}\sounds"
           -DAERION_REQUIRE_SOUNDS=ON
+          -DAERION_BUILD_SUITE_PLUGINS=ON
           -DAERION_REQUIRE_BUNDLED_MODELS=ON
           -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="${{ github.workspace }}\tracktion_engine-src"
 
       - name: Build (Release)
         shell: pwsh
-        run: cmake --build build --target AerionDaw --parallel
+        run: cmake --build build --target AerionDaw AetherisPlugins --parallel
 
       # Keeper Secrets Manager: the .pfx attachment goes to a file on the
       # runner, the record's Password field to KEEPER_CERT_PW (masked in logs).
@@ -344,6 +345,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { Write-Error "signtool could not sign the application"; exit 1 }
           # Not `signtool verify /pa`: that also needs a trusted root, which a self-signed certificate lacks.
           & "${{ github.workspace }}\AerionDawCpp\Tools\Test-AerionSignature.ps1" -Path $exe -Thumbprint $env:SIGN_THUMBPRINT
+          # The Aetheris Suite's VST3 plugins: the binaries inside the bundles, in one go.
+          $plugins = @(Get-ChildItem -Path build\AetherisSuite -Recurse -File -Filter "*.vst3" | ForEach-Object FullName)
+          if ($plugins.Count -ne 22) { Write-Error "Expected 22 suite plugins, found $($plugins.Count)"; exit 1 }
+          & $signtool sign /f $env:SIGN_PFX /p $password /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $plugins
+          if ($LASTEXITCODE -ne 0) { Write-Error "signtool could not sign the suite plugins"; exit 1 }
 
       - name: Install NSIS (for CPack)
         shell: pwsh
@@ -435,6 +441,7 @@ jobs:
           -DAERION_MODELS_DIR="$GITHUB_WORKSPACE/models"
           -DAERION_SOUNDS_DIR="$GITHUB_WORKSPACE/sounds"
           -DAERION_REQUIRE_SOUNDS=ON
+          -DAERION_BUILD_SUITE_PLUGINS=ON
           -DAERION_REQUIRE_BUNDLED_MODELS=ON
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
@@ -442,7 +449,7 @@ jobs:
           -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="$GITHUB_WORKSPACE/tracktion_engine-src"
 
       - name: Build (Release)
-        run: cmake --build build --target AerionDaw --parallel
+        run: cmake --build build --target AerionDaw AetherisPlugins --parallel
 
       - name: Import Developer ID certificate
         if: ${{ env.MACOS_CERT_B64 != '' }}
@@ -478,6 +485,9 @@ jobs:
             --entitlements AerionDawCpp/Packaging/macOS/AerionDaw.entitlements \
             --sign "$SIGN_IDENTITY" "$app"
           codesign --verify --strict --verbose=2 "$app"
+          find "build/AetherisSuite/Aetheris Suite" -maxdepth 1 -name "*.vst3" -print0 | while IFS= read -r -d '' plugin; do
+            codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$plugin"
+          done
 
       - name: Package (DMG)
         run: cpack --config build/CPackConfig.cmake -G DragNDrop -C Release -B dist

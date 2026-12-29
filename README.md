@@ -38,12 +38,13 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 - **Pitch Editor**: move, tune and stretch the single notes of a voice or instrument, or correct a selection to the key. The recording itself is never changed
 
 ### Aetheris Suite
-Twenty instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
-- **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps) and **Feywind** (Celtic instruments), played from public-domain recordings
+22 instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
+- **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps, steel-string and nylon-string acoustic guitars) and **Feywind** (Celtic instruments), played from public-domain recordings
 - **Veilwalker**: hold a chord and hear a cinematic landscape; **Nightspire** (synth) and **Shardkeeper** (sampler)
 - **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
 - **Everdeep** (very long, swelling reverb), **Voidtide** (echoes that dissolve into clouds), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
 - **Beats & Riffs**: ready-made MIDI patterns by style, to drag onto a track
+- **As VST3 plugins** too, for other music programs: a component of the Windows installer, a folder in the macOS disk image
 
 ### Make it yours
 - **Workspaces**: dock, tab, resize and detach every panel; themes (dark, light, high contrast) and a theme editor; presets for users of other DAWs
@@ -62,8 +63,9 @@ Twenty instruments and effects come with Aerion, each with presets, a page of he
 
 - A chat in the Browser, or in its own window, that does things in the open project: write and change MIDI parts (melodies, basslines, chords, drums), name, colour and group tracks, set levels, move clips, add plugins and set their parameters, add markers
 - Helps mix: measures the song or single tracks (loudness, true peak, frequency balance, stereo), sets plugins by their real values, measures again, and tells you what it changed
+- Works in other makers' plugins as well: sets their parameters, saves and loads presets for any of them, and on Windows, once you allow it, uses their windows by looking at them and clicking
 - Uses your own API key from **Anthropic (Claude)**, **OpenAI** or **Google (Gemini)**, set up once for all projects and kept in Windows Credential Manager or the macOS Keychain; the provider bills you by use
-- Sends what you type and project details (track, clip and plugin names and settings, notes, measured levels) to that provider, never audio; off until you enter a key
+- Sends what you type and project details (track, clip and plugin names and settings, notes, measured levels, and pictures of the plugin windows you let it work in) to that provider, never audio; off until you enter a key
 - Asks before it deletes anything, and never records
 
 ### Record

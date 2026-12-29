@@ -1041,6 +1041,8 @@ private:
 public:
     /** The assistant's running measurement (Assistant/MixMeasurement.h); null ends it. */
     std::shared_ptr<void> activeMeasurement;
+    /** What it is doing in a plugin's window (Assistant/PluginWindowUse.h); null ends it. */
+    std::shared_ptr<void> activeWindowUse;
 
 private:
 

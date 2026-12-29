@@ -1,2 +1,0 @@
-Aetheris Plugin Suite by Aethos Studio.
-Not available yet: this part of the installer is a placeholder and installs nothing.

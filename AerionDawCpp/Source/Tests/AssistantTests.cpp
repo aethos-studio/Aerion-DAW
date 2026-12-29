@@ -2,6 +2,8 @@
 #include "../AudioEngine.h"
 #include "../Assistant/Assistant.h"
 #include "../Assistant/MixMeasurement.h"
+#include "../Assistant/PluginStates.h"
+#include "../Assistant/PluginWindowUse.h"
 #include "../Devices/UserPresets.h"
 
 // The assistant without a provider: the two message formats, the tools, and the
@@ -578,6 +580,65 @@ public:
             asked = 0; answer = false; run ("remove_plugin", args ({ { "plugin_id", ids["limiter"] } })); expect (got.isError && place ("limiter") == 0, "no means no");
             answer = true; run ("remove_plugin", args ({ { "plugin_id", ids["limiter"] } })); expect (! got.isError && place ("limiter") == -1, got.text); expectEquals (asked, 2);
             run ("undo", args ({})); expect (place ("limiter") >= 0, "undo brings it back");
+            presetFolder.deleteRecursively();
+        }
+
+        beginTest ("pictures reach every provider in its form, and old ones are let go");
+        for (auto provider : kProviders)
+        {
+            Conversation c (provider, "m");
+            c.addUser ("Look");
+            auto count = [&] (const juce::String& s) { int n = 0; for (int at = 0; (at = s.indexOf (at, "AQID")) >= 0; ++at) ++n; return n; };
+            const char bytes[] = { 1, 2, 3 };
+            for (int i = 0; i < 8; ++i) c.addResults ({ { { "id" + juce::String (i), "look_at_plugin", {} }, { "{}", false, { bytes, 3 } } } });
+            auto body = c.request ("KEY").body;
+            expectEquals (count (body), 8, providerName (provider));   // base64 of 1 2 3
+            const auto last = parse (body)[provider == Provider::claude ? "messages" : "input"][8];
+            const auto picture = provider == Provider::claude ? last["content"][0]["content"][1] : provider == Provider::openAI ? last["output"][1] : last["result"][1];
+            if (provider == Provider::claude)        expect (picture["source"]["data"].toString() == "AQID" && picture["source"]["media_type"].toString() == "image/jpeg");
+            else if (provider == Provider::openAI)   expect (picture["image_url"].toString() == "data:image/jpeg;base64,AQID" && picture["type"].toString() == "input_image");
+            else                                     expect (picture["data"].toString() == "AQID" && picture["mime_type"].toString() == "image/jpeg");
+            c.addResults ({ { { "x", "look_at_plugin", {} }, { "{}", false, { bytes, 3 } } } });
+            body = c.request ("KEY").body;
+            expectEquals (count (body), 3, "the last two and the new one");
+            expect (body.contains ("an earlier picture"));
+            expectEquals (count (juce::JSON::toString (withoutPictures (c.getHistory(), 0))), 0);
+            expectEquals (count (c.request ("KEY").body), 3, "a saved copy leaves the chat as it is");
+        }
+
+        beginTest ("what is to be done in a plugin's window is checked first");
+        {
+            juce::String problem;
+            const auto good = PluginWindow::readActions (parse (R"([{"do":"click","x":10,"y":20.4},{"do":"drag","x":1,"y":2,"to_x":3,"to_y":4},{"do":"scroll","x":1,"y":1,"amount":-3},{"do":"type","text":"Strings"},{"do":"key","text":"enter"},{"do":"wait","amount":500}])"), problem);
+            expect (good.size() == 6 && problem.isEmpty() && good[0].at == juce::Point<int> (10, 20) && good[1].to == juce::Point<int> (3, 4) && good[3].text == "Strings", problem);
+            for (auto* bad : { "[]", "{}", R"([{"do":"dance"}])", R"([{"do":"click","x":1}])", R"([{"do":"drag","x":1,"y":2}])", R"([{"do":"scroll","x":1,"y":1,"amount":99}])",
+                               R"([{"do":"type","text":"a\nb"}])", R"([{"do":"type","text":""}])", R"([{"do":"key","text":"f4"}])", R"([{"do":"wait","amount":99999}])", R"([{"do":"click","x":"1","y":2}])" })
+                expect (PluginWindow::readActions (parse (bad), problem).empty() && problem.isNotEmpty(), bad);
+        }
+
+        beginTest ("presets for plugins of other makers: the whole state, kept per plugin");
+        {
+            const auto presetFolder = juce::File::createTempFile ("states");
+            const juce::ScopedValueSetter<juce::File> elsewhere (Devices::UserPresets::otherFolder, presetFolder);
+            namespace States = Aerion::PluginStates;
+            const auto eq = Devices::create ("eq"), limiter = Devices::create ("limiter");
+            auto stateOf = [] (juce::AudioPluginInstance& p) { juce::MemoryBlock b; p.getStateInformation (b); return b; };
+            eq->setCurrentProgram (3);
+            const auto third = stateOf (*eq);
+            expect (States::save (*eq, "Mine: loud?").wasOk() && States::save (*eq, " ").failed());
+            eq->setCurrentProgram (1);
+            expect (stateOf (*eq) != third);
+            expect (States::load (*eq, "mine: LOUD?").wasOk() && stateOf (*eq) == third);
+            expect (States::names (eq->getPluginDescription()) == juce::StringArray ("Mine: loud?") && States::names (limiter->getPluginDescription()).isEmpty());
+            eq->setCurrentProgram (1);
+            const auto first = stateOf (*eq);
+            expect (States::save (*eq, "MINE: loud?").wasOk() && States::names (eq->getPluginDescription()).size() == 1, "replaced");
+            eq->setCurrentProgram (3);
+            expect (States::load (*eq, "Mine: loud?").wasOk() && stateOf (*eq) == first);
+            const auto file = States::folderFor (eq->getPluginDescription()).findChildFiles (juce::File::findFiles, false)[0];
+            juce::MemoryBlock whole; file.loadFileAsData (whole); file.replaceWithData (whole.getData(), whole.getSize() / 2);
+            expect (States::load (*eq, "Mine: loud?").failed() && stateOf (*eq) == first, "a damaged one changes nothing");
+            expect (States::load (*eq, "Other").failed());
             presetFolder.deleteRecursively();
         }
 

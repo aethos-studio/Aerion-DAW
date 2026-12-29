@@ -20,6 +20,7 @@ namespace Aerion::Assistant
     {
         juce::String text;
         bool isError = false;
+        juce::MemoryBlock picture {};   // a JPEG for the model to look at, if any
     };
 
     /** The position (0 to 1) at which a parameter shows the wanted value, found

@@ -651,6 +651,7 @@ AudioEngineManager::~AudioEngineManager()
     closing.store (true);
     Devices::Riffs::addToTrack = nullptr;
     activeMeasurement = nullptr;   // it renders with this engine
+    activeWindowUse = nullptr;
     cancelActiveFreezeJobs();
 
     // Clear crash detection sentinel: this session is terminating cleanly
@@ -700,6 +701,7 @@ AudioEngineManager::~AudioEngineManager()
     engine.getDeviceManager().closeDevices();
     releaseEditResources();
     pluginFaults->onFault = nullptr;
+    activeWindowUse = nullptr;   // it holds a plugin of the project
     edit = nullptr;
     removeMasterTap();   // after the Edit's graph, which holds the tap's nodes
 }
@@ -1112,6 +1114,7 @@ void AudioEngineManager::setupInitialEdit()
     if (edit != nullptr && editListener != nullptr)
         edit->removeListener (editListener.get());
 
+    activeWindowUse = nullptr;
     edit = te::Edit::createSingleTrackEdit (engine);
 
     attachEditListenerToCurrentEdit();
@@ -4791,6 +4794,7 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
 
         auto vt = juce::ValueTree::fromXml (*editXml);
         releaseEditResources();
+        activeWindowUse = nullptr;
         edit = loadEdit (engine, vt, te::Edit::forEditing);
         ++editGeneration;
         projectId = xml->getStringAttribute ("id");
@@ -6531,7 +6535,16 @@ namespace
 
                 // Its note of the plugin being tried has a file of its own: the
                 // scanner takes every line in it for a plugin that crashed.
-                juce::PluginDirectoryScanner scanner (list, *format, path, /*recursive=*/ true, cache.getSiblingFile ("PluginBeingScanned.txt"));
+                juce::PluginDirectoryScanner scanner (list, *format, {}, /*recursive=*/ true, cache.getSiblingFile ("PluginBeingScanned.txt"));
+
+                // The Aetheris Suite's VST3 versions are for other programs: Aerion
+                // has these plugins built in, and would list them twice.
+                path.removeRedundantPaths();
+                auto files = format->searchPathsForPlugins (path, true, false);
+                for (int i = files.size(); --i >= 0;)
+                    if (juce::File::isAbsolutePath (files[i]) && juce::File (files[i]).getParentDirectory().getFileName() == "Aetheris Suite")
+                        files.remove (i);
+                scanner.setFilesOrIdentifiersToScan (files);
                 juce::String pluginName;
 
                 while (! threadShouldExit() && scanner.scanNextFile (true, pluginName))

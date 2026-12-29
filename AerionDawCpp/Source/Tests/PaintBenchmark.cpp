@@ -872,6 +872,8 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
 }
 
 #include "MakePlayedSounds.h"
+#include "PluginWindowCheck.h"
+#include "SuitePluginCheck.h"
 #include "SuiteDemo.h"
 #include "MemoryCheck.h"
 #include "LargeProjectCheck.h"
@@ -916,6 +918,13 @@ int main (int argc, char* argv[])
     if (auto folder = stringArg (args, "--demo"); folder.isNotEmpty())
         return SuiteDemo::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 
+    if (auto folder = stringArg (args, "--suite-plugins"); folder.isNotEmpty())
+        return SuitePluginCheck::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder), {});
+    if (auto what = juce::StringArray::fromTokens (stringArg (args, "--plugin-window"), ",", {}); what.size() >= 2)
+    {
+        const juce::ScopedValueSetter<juce::File> elsewhere (Devices::UserPresets::otherFolder, juce::File (what[1]).getChildFile ("presets"));
+        return PluginWindowCheck::run (juce::File (what[0]), juce::File (what[1]), what.size() > 2 ? juce::File (what[2]) : juce::File());
+    }
     if (auto project = stringArg (args, "--memory"); project.isNotEmpty())
         return MemoryCheck::run (project);
     if (auto project = stringArg (args, "--previews"); project.isNotEmpty())
