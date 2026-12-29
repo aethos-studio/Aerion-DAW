@@ -74,6 +74,10 @@ public:
 
         setTitle ("Transport");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
+        // Like the Inspector: a click takes focus here. Otherwise JUCE hands it to
+        // the first focusable child, its first button, and Space pressed that
+        // instead of starting playback.
+        setWantsKeyboardFocus (true);
     }
 
     ~Transport() override { projectData.getProjectTree().removeListener (this); }

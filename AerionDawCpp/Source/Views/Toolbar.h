@@ -187,6 +187,10 @@ public:
 
         setTitle ("Toolbar");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
+        // Like the Inspector: a click takes focus here. Otherwise JUCE hands it to
+        // the first focusable child, the Inspector button, and Space pressed that
+        // instead of starting playback.
+        setWantsKeyboardFocus (true);
     }
 
     void resized() override

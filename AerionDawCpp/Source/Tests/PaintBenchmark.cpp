@@ -1414,11 +1414,13 @@ int main (int argc, char* argv[])
             transportBar.setSize (width, 56);
             check ("transport controls labelled", allLabelled (transportBar.getAccessibleControls()),
                    juce::String (transportBar.getAccessibleControls().size()) + " controls");
+            check ("a click on the transport keeps Space for playback", transportBar.getWantsKeyboardFocus(), "takes focus itself");
 
             DAWToolbar toolbarBar;
             toolbarBar.setSize (width, 40);
             check ("toolbar controls labelled", allLabelled (toolbarBar.getAccessibleControls()),
                    juce::String (toolbarBar.getAccessibleControls().size()) + " controls");
+            check ("a click on the toolbar keeps Space for playback", toolbarBar.getWantsKeyboardFocus(), "takes focus itself");
 
             if (auto tracks = audioEngine.getAudioTracks(); ! tracks.isEmpty())
             {
