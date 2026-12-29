@@ -101,4 +101,45 @@ namespace MemoryCheck
         say ("stopped");
         return 0;
     }
+
+    /** --previews=<project>[,<times>]: opens the project and starts the preview of the export
+        window, which renders the live plugins, over and over. Says how long each step holds
+        up the window. */
+    inline int runPreviews (const juce::String& arg)
+    {
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (arg.upToFirstOccurrenceOf (",", false, false));
+        const int rounds = juce::jlimit (1, 200, arg.contains (",") ? arg.fromFirstOccurrenceOf (",", false, false).getIntValue() : 6);
+        AudioEngineManager engine;
+        ProjectData data;
+        pumpMessages (1500);
+        findPlugins (engine, file);
+        for (int i = 1; i <= rounds; ++i)
+        {
+            auto since = [t = juce::Time::getMillisecondCounterHiRes()]() mutable
+            {
+                const auto now = juce::Time::getMillisecondCounterHiRes();
+                return juce::String (juce::roundToInt (now - std::exchange (t, now))) + " ms";
+            };
+            engine.loadProject (file, &data);
+            std::cout << i << ": opened " << since() << std::flush;
+            pumpMessages (i % 3 * 700);
+            const juce::TemporaryFile out (".wav");
+            auto& edit = engine.getEdit();
+            const tracktion::TimeRange all (tracktion::TimePosition(), tracktion::TimePosition() + edit.getLength());
+            since();
+            for (int k = 0; k < 2; ++k)
+            {
+                MixdownExportJob job (engine.getEngine(), edit, out.getFile(), all, 44100.0, 2, 1000, -1, false);
+                job.start();
+                std::cout << ", started " << since() << std::flush;
+                pumpMessages (k == 0 ? 30 : 1500);
+                since();
+                job.cancel();
+                job.waitForCancel();
+                std::cout << ", stopped " << since() << std::flush;
+            }
+            std::cout << std::endl;
+        }
+        return 0;
+    }
 }

@@ -916,6 +916,8 @@ int main (int argc, char* argv[])
 
     if (auto project = stringArg (args, "--memory"); project.isNotEmpty())
         return MemoryCheck::run (project);
+    if (auto project = stringArg (args, "--previews"); project.isNotEmpty())
+        return MemoryCheck::runPreviews (project);
 
     // --devices=<folder>: Aerion's own plugins, a picture of each and the share
     // of one CPU core it uses (128 samples at 48 kHz; instruments play 8 notes).
