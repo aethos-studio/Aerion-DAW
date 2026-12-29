@@ -767,6 +767,7 @@ target_link_libraries(AerionTests PRIVATE
     target_compile_features(AerionTests PRIVATE cxx_std_20)
 
     add_test(NAME AerionSmokeTests COMMAND AerionTests)
+    set_tests_properties(AerionSmokeTests PROPERTIES TIMEOUT 2700)   # a stuck test ends CI instead of holding it for hours
 
     # --- Headless paint benchmark ----------------------------------------------
     # Renders the real Timeline offscreen so paint cost is measurable without a
@@ -942,6 +943,12 @@ target_compile_features(AerionNam PUBLIC cxx_std_20)
 target_include_directories(AerionNam SYSTEM PUBLIC "${nam_core_SOURCE_DIR}" "${nam_core_SOURCE_DIR}/NAM" "${nam_core_SOURCE_DIR}/Dependencies/eigen" "${nam_core_SOURCE_DIR}/Dependencies/nlohmann")
 target_compile_definitions(AerionNam PUBLIC NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST NOMINMAX EIGEN_MPL2_ONLY)
 target_compile_options(AerionNam PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/w /bigobj $<$<CONFIG:Release>:/O2>> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w $<$<CONFIG:Release>:-O3>>)
+set(_aerion_capture_json "${CMAKE_CURRENT_SOURCE_DIR}/Source/Devices/CaptureJson.h")
+if (MSVC)
+    target_compile_options(AerionNam PRIVATE "/FI${_aerion_capture_json}")
+else()
+    target_compile_options(AerionNam PRIVATE "SHELL:-include \"${_aerion_capture_json}\"")
+endif()
 foreach (_aerion_target AerionDaw AerionTests AerionBench)
     if (TARGET ${_aerion_target})
         target_link_libraries(${_aerion_target} PRIVATE AerionNam)

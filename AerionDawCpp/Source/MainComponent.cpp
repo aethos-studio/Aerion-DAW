@@ -98,7 +98,7 @@ MainComponent::MainComponent()
     // and disk scan starts. The scan runs on a background thread and fires
     // onScanFinished / broadcastChange when done.
     if (audioEngine.shouldRunStartupScan())
-        juce::MessageManager::callAsync ([this] { audioEngine.scanPlugins(); });
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->audioEngine.scanPlugins(); });
 
     browser.onRescanRequested = [this] { audioEngine.scanPlugins(); };
 
@@ -2164,7 +2164,7 @@ void MainComponent::saveProjectAs()
                               if (file != juce::File())
                               {
                                   if (file.getFileExtension() != ".aerion")
-                                      file = file.withFileExtension (".aerion");
+                                      file = file.getSiblingFile (file.getFileName() + ".aerion");   // "Song v1.2" keeps its .2
                                   assistant.projectSavedAs (file, currentProjectFile);
                                   audioEngine.saveProject (file, &projectData);
                                   currentProjectFile = file;
@@ -2197,7 +2197,7 @@ void MainComponent::collectAndSaveAs()
                               if (file != juce::File())
                               {
                                   if (file.getFileExtension() != ".aerion")
-                                      file = file.withFileExtension (".aerion");
+                                      file = file.getSiblingFile (file.getFileName() + ".aerion");   // "Song v1.2" keeps its .2
                                   assistant.projectSavedAs (file, currentProjectFile);
                                   auto skipped = audioEngine.collectAndSave (file, &projectData);
                                   currentProjectFile = file;
@@ -2406,7 +2406,8 @@ void MainComponent::exportMixdown()
     juce::Logger::writeToLog ("ExportMixdown: constructing dialog");
     auto* dialog = new MixdownExportDialog (audioEngine.getEngine(),
                                             audioEngine.getEdit(),
-                                            menuBar.projectTitle,
+                                            currentProjectFile.existsAsFile() ? currentProjectFile.getFileNameWithoutExtension()
+                                                                              : juce::String ("My Song"),   // the title bar's has stars when unsaved
                                             sel);
     juce::Logger::writeToLog ("ExportMixdown: dialog constructed");
 

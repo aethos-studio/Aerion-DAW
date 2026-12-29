@@ -228,10 +228,10 @@ void MixdownExportJob::start()
                     return;
 
                 Result r;
+                r.outputFile = file;
                 if (error.isEmpty())
                 {
                     r.ok = file.existsAsFile();
-                    r.outputFile = file;
                     if (!r.ok)
                         r.error = "Output file missing after render";
                     juce::Logger::writeToLog ("MixdownExportJob::jobFinished - render succeeded, file exists");

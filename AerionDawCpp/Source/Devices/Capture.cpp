@@ -3,6 +3,7 @@
 #if JUCE_MSVC
  #pragma warning (push, 0)
 #endif
+#include "CaptureJson.h"
 #include "NAM/get_dsp.h"
 #if JUCE_MSVC
  #pragma warning (pop)

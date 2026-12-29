@@ -1,12 +1,16 @@
 #include <JuceHeader.h>
 #include "../ProcessExit.h"
 #include <iostream>
+#if JUCE_MSVC
+ #include <crtdbg.h>
+#endif
 #include "../ProjectData.h"
 #include "../Keymap.h"
 #include "../UI/GraphicsEngine.h"
 #include "../UI/UiScale.h"
 #include "../UI/Dialogs.h"
 #include "../CrashReporter.h"
+#include "../Export/ExportFileName.h"
 #include "../UserManual.h"
 #include "../Updates/UpdateChecker.h"
 #include "../Updates/Downloader.h"
@@ -415,6 +419,38 @@ public:
     }
 };
 
+class ExportFileTests final : public juce::UnitTest
+{
+public:
+    ExportFileTests() : juce::UnitTest ("Export file names", "Aerion") {}
+
+    void runTest() override
+    {
+        const auto folder = juce::File::createTempFile ("exports");
+
+        beginTest ("any song name gives a file that can be written");
+        expect (folder.createDirectory().wasOk());
+        for (auto* name : { "*Intro2*_0.000s-120.000s", "AC/DC: Who? <live> \"x\" | y\\z", "..", "", "***", "~song", "Ends with a dot.", "Caf\xc3\xa9 \xe2\x99\xaa" })
+        {
+            const auto file = exportFileFor (folder, juce::String::fromUTF8 (name), ".wav");
+            expect (file.getParentDirectory() == folder && file.hasFileExtension ("wav"), file.getFullPathName());
+            expect (file.replaceWithText ("x") && file.existsAsFile(), file.getFullPathName());
+        }
+
+        beginTest ("dots in the name stay, the extension is not doubled, an earlier export is kept");
+        expectEquals (exportFileFor (folder, "Intro_0.000s-120.000s_2026-12-29_01-02-03", ".wav").getFileName(), juce::String ("Intro_0.000s-120.000s_2026-12-29_01-02-03.wav"));
+        const auto first = exportFileFor (folder, "Mix.WAV", ".wav");
+        expectEquals (first.getFileName(), juce::String ("Mix.wav"));
+        expect (first.replaceWithText ("first"));
+        const auto second = exportFileFor (folder, "Mix", ".wav");
+        expect (second != first && ! second.exists(), second.getFileName());
+
+        folder.deleteRecursively();
+    }
+};
+
+static ExportFileTests exportFileTests;
+
 class UiScaleTests final : public juce::UnitTest
 {
 public:
@@ -744,6 +780,17 @@ static int checkUpdatesAs (const juce::String& versionText)
 
 int main (int argc, char* argv[])
 {
+   #if JUCE_MSVC
+    // A failed assert is printed and ends the run. Its message box waits for a click that never comes in CI.
+    _set_error_mode (_OUT_TO_STDERR);
+    _set_abort_behavior (0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    for (int kind : { _CRT_WARN, _CRT_ERROR, _CRT_ASSERT })
+    {
+        _CrtSetReportMode (kind, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile (kind, _CRTDBG_FILE_STDERR);
+    }
+   #endif
+
     juce::ScopedJuceInitialiser_GUI juceInit;
 
     if (argc == 4 && juce::String (argv[1]) == "--crash-into")
@@ -774,17 +821,21 @@ int main (int argc, char* argv[])
     ConsoleUnitTestRunner runner;
     runner.setAssertOnFailure (false);
 
-    // "--only <name>": one test, e.g. AerionTests --only "Metronome bus".
-    if (argc == 3 && juce::String (argv[1]) == "--only")
+    // "--only <name>...": these tests, one after the other, e.g. AerionTests --only "Metronome bus".
+    if (argc >= 3 && juce::String (argv[1]) == "--only")
     {
         juce::Array<juce::UnitTest*> chosen;
-        for (auto* t : juce::UnitTest::getTestsInCategory ("Aerion"))
-            if (t->getName() == juce::String::fromUTF8 (argv[2]))
-                chosen.add (t);
-        if (chosen.isEmpty())
+        for (int i = 2; i < argc; ++i)
         {
-            std::cout << "No test is called " << argv[2] << std::endl;
-            return 1;
+            const int before = chosen.size();
+            for (auto* t : juce::UnitTest::getTestsInCategory ("Aerion"))
+                if (t->getName() == juce::String::fromUTF8 (argv[i]))
+                    chosen.add (t);
+            if (chosen.size() == before)
+            {
+                std::cout << "No test is called " << argv[i] << std::endl;
+                return 1;
+            }
         }
         runner.runTests (chosen);
     }

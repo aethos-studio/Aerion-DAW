@@ -82,7 +82,8 @@ public:
        #else
         const auto own = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("Sounds");
        #endif
-       #ifdef AERION_SOUNDS_DIR   // tests and bench
+       #ifdef AERION_SOUNDS_DIR   // tests and bench; the variable tries a computer without the recordings, as in CI
+        if (juce::SystemStats::getEnvironmentVariable ("AERION_NO_SOUNDS", {}).isNotEmpty()) return juce::File (AERION_SOUNDS_DIR).getSiblingFile ("no-sounds");
         if (! own.isDirectory()) return juce::File (AERION_SOUNDS_DIR);
        #endif
         return own;

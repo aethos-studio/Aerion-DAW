@@ -735,6 +735,7 @@ public:
         beginTest ("Bass: in tune over the neck, a new note ends the last, and it falls silent");
         for (bool recorded : { true, false })
         {
+            if (recorded && ! RecordingLibrary::installed()) continue;   // CI has none
             if (! recorded) RecordingLibrary::otherFolder = folder;   // nothing there: the calculated string
             Bass d;
             d.setNonRealtime (true);
@@ -769,6 +770,7 @@ public:
         beginTest ("Guitar: in tune over the neck, chords, palm mutes, two guitarists, and every preset at a sane level");
         for (bool recorded : { true, false })
         {
+            if (recorded && ! RecordingLibrary::installed()) continue;   // CI has none
             if (! recorded) RecordingLibrary::otherFolder = folder;
             const juce::String how (recorded ? "" : "calculated ");
             auto close = [] (const Buffer& b, double hz)
@@ -818,6 +820,7 @@ public:
         beginTest ("Celtic: every instrument is in tune and holds or rings as it should");
         for (bool recorded : { true, false })
         {
+            if (recorded && ! RecordingLibrary::installed()) continue;   // CI has none
             if (! recorded) RecordingLibrary::otherFolder = folder;
             auto periodPitch = [] (const Buffer& b, double from, double near)
             {
@@ -883,6 +886,7 @@ public:
         beginTest ("Soundscapes: every world and layer sounds, ends, and is the same every time");
         for (bool recorded : { true, false })
         {
+            if (recorded && ! RecordingLibrary::installed()) continue;   // CI has none
             if (! recorded) RecordingLibrary::otherFolder = folder;
             Soundscapes keeps; keeps.setNonRealtime (true); { Buffer b (2, 512); b.clear(); run (keeps, b, note (50, 0, 0.01)); }
             auto play = [&] (int world, std::initializer_list<std::pair<const char*, float>> values, double until, double seconds)

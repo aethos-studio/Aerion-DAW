@@ -1,4 +1,5 @@
 #include "MixdownExportDialog.h"
+#include "ExportFileName.h"
 
 namespace te = tracktion;
 
@@ -422,7 +423,7 @@ void MixdownExportDialog::exportFinished (const MixdownExportJob::Result& r)
     if (! r.ok)
     {
         showThemedAlert ("Export Mixdown",
-                        r.error.isNotEmpty() ? r.error : "Export failed.",
+                        (r.error.isNotEmpty() ? r.error : juce::String ("Export failed.")) + "\n" + r.outputFile.getFullPathName(),
                         /*isError*/ true);
         return;
     }
@@ -501,10 +502,6 @@ juce::File MixdownExportDialog::expandedOutputFile() const
     if (! dir.isDirectory())
         dir = defaultExportDir();
 
-    auto base = applyWildcards (nameEdit.getText().trim());
-    if (base.isEmpty())
-        base = "render";
-
     juce::String ext = ".wav";
     if (auto* fmt = engine.getAudioFileFormatManager().getNamedFormat (formatBox.getText()))
     {
@@ -513,7 +510,7 @@ juce::File MixdownExportDialog::expandedOutputFile() const
             ext = exts[0];
     }
 
-    return dir.getChildFile (base).withFileExtension (ext);
+    return exportFileFor (dir, applyWildcards (nameEdit.getText()), ext);
 }
 
 void MixdownExportDialog::startPreviewRender()

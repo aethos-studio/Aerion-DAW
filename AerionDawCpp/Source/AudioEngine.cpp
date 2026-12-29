@@ -581,9 +581,9 @@ AudioEngineManager::AudioEngineManager()
                               + " ms");
     startTimerHz (30);
 
-    juce::MessageManager::callAsync ([this]
+    juce::MessageManager::callAsync ([this, safe = juce::WeakReference<AudioEngineManager> (this)]
     {
-        if (closing.load()) return;
+        if (safe == nullptr || closing.load()) return;   // closed before its first message
 
         const auto deviceStartMs = juce::Time::getMillisecondCounterHiRes();
 
