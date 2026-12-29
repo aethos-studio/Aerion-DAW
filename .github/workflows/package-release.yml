@@ -81,7 +81,7 @@ jobs:
   # is reproducible: the result must match the sha256 in models.json, or the
   # release stops. Cached between runs; Basic Pitch is fetched by CMake.
   models:
-    name: Bundled Local AI models
+    name: Bundled Refract models
     needs: validate-tag
     runs-on: ubuntu-latest
     steps:
