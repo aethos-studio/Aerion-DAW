@@ -946,6 +946,9 @@ FetchContent_MakeAvailable(nam_core)
 file(GLOB_RECURSE _aerion_nam_sources "${nam_core_SOURCE_DIR}/NAM/*.cpp")
 add_library(AerionNam OBJECT ${_aerion_nam_sources})
 target_compile_features(AerionNam PUBLIC cxx_std_20)
+# Hidden, or macOS shares NAM's list of model types between Aerion and every suite plugin
+# in the process: the second to load signs its types up again, and NAM ends the host.
+set_target_properties(AerionNam PROPERTIES VISIBILITY_INLINES_HIDDEN ON CXX_VISIBILITY_PRESET hidden)
 target_include_directories(AerionNam SYSTEM PUBLIC "${nam_core_SOURCE_DIR}" "${nam_core_SOURCE_DIR}/NAM" "${nam_core_SOURCE_DIR}/Dependencies/eigen" "${nam_core_SOURCE_DIR}/Dependencies/nlohmann")
 target_compile_definitions(AerionNam PUBLIC NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST NOMINMAX EIGEN_MPL2_ONLY)
 target_compile_options(AerionNam PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/w /bigobj $<$<CONFIG:Release>:/O2>> $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w $<$<CONFIG:Release>:-O3>>)
