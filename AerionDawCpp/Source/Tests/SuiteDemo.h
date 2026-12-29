@@ -180,6 +180,17 @@ inline int runGuitar (const juce::File& dir)
     return 0;
 }
 
+/** Every preset of Feywind: a tune, with a held chord under its second half. */
+inline int runFolkTunes (const juce::File& dir)
+{
+    std::vector<Note> tune;
+    for (int i = 0; i < 16; ++i) tune.push_back ({ i * 1.0, std::array { 62, 65, 69, 67, 65, 64, 62, 69, 74, 72, 69, 67, 65, 67, 64, 62 }[(size_t) i], 0.8f, 0.95 });
+    for (int k : { 50, 57, 62 }) tune.push_back ({ 16, k, 0.8f, 7.5 });
+    const auto device = Devices::create ("celtic");
+    for (auto& p : device->getPresets()) render (dir, juce::String (p.name).toLowerCase().replaceCharacter (' ', '-').removeCharacters ("'"), "celtic", p.name, 96, 24, tune);
+    return 0;
+}
+
 /** Every world of Soundscapes over a chord progression, then its layers one by one. */
 inline int runWorlds (const juce::File& dir)
 {

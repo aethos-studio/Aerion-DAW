@@ -3,7 +3,7 @@
 
 namespace Devices
 {
-/** Whole landscapes from a held chord: string sections, voices, horns, a drone,
+/** Whole landscapes from a held chord: string sections, voices, horns, basses,
     a harp, a far melody, bells, war drums and the weather. Each world says what
     every layer does; the layers' levels are relative to that. What moves follows
     the song's beat, and is the same every time the song plays. */
@@ -15,7 +15,7 @@ public:
     enum Layer { strings, voices, horns, depths, harp, melody, bells, drums, nature, numLayers };
     static constexpr const char* kLayerIds[numLayers] = { "str", "voc", "horn", "deep", "harp", "mel", "bell", "drum", "nat" };
     static constexpr const char* kLayerNames[numLayers] = { "Strings", "Voices", "Horns", "Depths", "Harp", "Melody", "Bells", "War Drums", "Nature" };
-    enum Sound { violins, violas, cellos, hornSound, chimes, bowed, glass, bigDrum, harpSound, fiddle, whistle, lowWhistle, flute, frameDrum, numSounds };
+    enum Sound { violins, violas, cellos, basses, men, hornSound, chimes, bowed, glass, bigDrum, harpSound, fiddle, whistle, lowWhistle, flute, frameDrum, numSounds };
 
     /** What a world is made of. */
     struct World
@@ -181,7 +181,7 @@ private:
 
     void load()
     {
-        static const char* const kNames[numSounds] = { "land-violins", "land-violas", "land-cellos", "land-horns", "land-chimes", "land-bowed", "land-glass", "land-drum", "celtic-harp", "celtic-fiddle", "celtic-whistle", "celtic-low-whistle", "celtic-flute", "celtic-drum" };
+        static const char* const kNames[numSounds] = { "land-violins", "land-violas", "land-cellos", "land-basses", "land-men", "land-horns", "land-chimes", "land-bowed", "land-glass", "land-drum", "celtic-harp", "celtic-fiddle", "celtic-whistle", "celtic-low-whistle", "celtic-flute", "celtic-drum" };
         const auto& w = worlds()[(size_t) world->getIndex()];
         const juce::ScopedLock sl (loading);
         bool waiting = false;
@@ -229,12 +229,12 @@ private:
     double pause() const   { return std::find (std::begin (held), std::end (held), true) != std::end (held) ? 0.045 : 0.22; }
 
     //== starting sounds ===================================================
-    Tone* play (int soundId, int layer, float note, float velocity, float pan, float riseMs, float fallMs, bool veiled = false, int key = -1)
-    {
+    Tone* play (int soundId, int layer, float note, float velocity, float pan, float riseMs, float fallMs, bool veiled = false, int key = -1, int other = 0)
+    {   // other: the recording of a neighbouring note, so that one singer sounds like several
         const auto* s = ready (soundId);
         if (s == nullptr || velocity <= 0) return nullptr;
         const Recording::Layer* pick = nullptr; const bool drum = soundId == bigDrum || soundId == frameDrum;
-        const int wanted = drum ? (soundId == frameDrum ? 2 : 0) : juce::roundToInt (note);
+        const int wanted = drum ? (soundId == frameDrum ? 2 : 0) : juce::roundToInt (note) + other;
         int nearest = 1000, strengths = 0;
         for (auto& l : s->layers) if (std::abs (l.note - wanted) < std::abs (nearest - wanted)) nearest = l.note;
         for (auto& l : s->layers) if (l.note == nearest) ++strengths;
@@ -301,6 +301,14 @@ private:
             bool there = false; for (auto& t : tones) there = there || (t.sound != nullptr && t.layer == horns && ! t.letGo && t.key == note);
             if (! there) play (hornSound, horns, (float) note, 0.8f, 0.25f, rise * 1.3f, release->get(), true, note);
         }
+        // The ground: the basses on the root.
+        const int ground = 28 + (chord.root + 8) % 12;
+        for (auto& t : tones) if (t.sound != nullptr && t.layer == depths && ! t.letGo && t.key != ground) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
+        {
+            bool there = false; for (auto& t : tones) there = there || (t.sound != nullptr && t.layer == depths && ! t.letGo);
+            if (! there) { play (basses, depths, (float) ground, 0.52f, -0.2f, rise, release->get(), false, ground); play (basses, depths, (float) ground + 12, 0.32f, -0.1f, rise * 1.2f, release->get(), false, ground); }
+        }
+        singMen (rise, fall);
         // Voices: four parts close to where they were.
         for (int i = 0; i < kSingers; ++i)
         {
@@ -309,6 +317,21 @@ private:
             auto& s = singers[(size_t) i];
             s.goal = note; if (s.amp < 0.01f) { s.hz = note; for (size_t k = 0; k < 6; ++k) s.phase[k] = chance (i, (int) k + 20); }
             s.target = 1;
+        }
+    }
+
+    /** Recorded men: three to a part, each from another recording and a hair off. */
+    void singMen (float rise, float fall)
+    {
+        int parts[3]; for (int i = 0; i < 3; ++i) parts[i] = rung (chord, 41 + 6 * i, 0);
+        for (auto& t : tones) if (t.sound != nullptr && t.layer == voices && ! t.letGo && std::find (parts, parts + 3, t.key) == parts + 3) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
+        for (int i = 0; i < 3; ++i)
+        {
+            bool there = i > 0 && parts[i] == parts[i - 1]; for (auto& t : tones) there = there || (t.sound != nullptr && t.layer == voices && ! t.letGo && t.key == parts[i]);
+            if (there) continue;
+            static constexpr int kOther[3] = { 0, 2, -2 }; static constexpr float kOff[3] = { 0.0f, 0.07f, -0.08f }, kPan[3] = { 0.0f, 0.6f, -0.6f };
+            for (int k = 0; k < 3; ++k)
+                play (men, voices, (float) parts[i] + kOff[k], 0.20f - 0.02f * (float) i, kPan[k] + 0.15f * (float) (i - 1), rise * (1.0f + 0.35f * (float) k), release->get(), true, parts[i], kOther[k]);
         }
     }
 
@@ -433,7 +456,7 @@ private:
             const int end = t.take.loopEnd > 0 ? t.take.loopEnd : t.take.length - 1;
             const bool wide = t.sound->channels > 1;
             t.drift += t.driftStep * (float) n; if (t.drift > 1) t.drift -= 1;
-            const bool pad = t.layer == strings || t.layer == horns;
+            const bool pad = t.layer == strings || t.layer == horns || t.layer == voices || t.layer == depths;
             const float g = now[t.layer] * t.gain * (pad ? 1.0f - breathe * (0.5f + 0.5f * std::sin (t.drift * juce::MathConstants<float>::twoPi)) : 1.0f);
             for (int i = 0; i < n; ++i)
             {
@@ -482,14 +505,16 @@ private:
         }
     }
 
-    /** A choir: six singers to a part, each a little off, through one mouth. */
+    /** The high voices, calculated: six singers to a part, each a little off, through
+        one mouth. With the recorded men below them they are only a veil on top. */
     template <typename Place> void sing (const World& w, int n, float shift, Place& place)
     {
         bool any = false; for (auto& s : singers) any = any || s.target > 0 || s.amp > 1.0e-4f;
         if (! any || now[voices] <= 0) return;
         const float up = 1000.0f / ((attack->get() * 1.2f + 60.0f) * (float) rate), away = onePole (release->get() * 0.3f, rate), slide = 1.0f - std::pow (1.0f - onePole (90, rate), (float) n);
         float a[kRun] {}, b[kRun] {};
-        for (int p = 0; p < kSingers; ++p)
+        const bool real = here && sounds[men].load (std::memory_order_acquire) != nullptr;
+        for (int p = real ? 2 : 0; p < kSingers; ++p)
         {
             auto& s = singers[(size_t) p];
             if (s.target <= 0 && s.amp < 1.0e-4f) continue;
@@ -501,7 +526,7 @@ private:
                 static constexpr float kOff[6] = { -0.13f, 0.09f, -0.05f, 0.14f, 0.03f, -0.09f };
                 steps[k] = juce::jmin (0.4f, noteHz (s.hz + kOff[k] + 0.13f * std::sin (s.wander[k] * juce::MathConstants<float>::twoPi)) * shift / (float) rate);
             }
-            const float part = p == 0 ? 0.9f : p == 3 ? 0.65f : 0.8f;
+            const float part = real ? 0.40f : p == 0 ? 0.9f : p == 3 ? 0.65f : 0.8f;
             for (int i = 0; i < n; ++i)
             {
                 if (s.target > 0) s.amp = juce::jmin (1.0f, s.amp + up); else s.amp -= away * s.amp;
@@ -536,7 +561,7 @@ private:
         {
             float x[4]; for (int k = 0; k < 4; ++k) x[k] = saw (advance (dronePhase[k], steps[k]), steps[k]);
             const float deep = std::sin (dronePhase[0] * juce::MathConstants<float>::twoPi);
-            const float g = now[depths] * presence;
+            const float g = now[depths] * presence * (here ? 0.45f : 1.0f);   // under the recorded basses: the lowest octave and a little air
             place (depths, i, g * (0.16f * deep + 0.15f * droneTone[0].process (x[0] + 0.5f * x[1] + 0.25f * x[2], body)), g * (0.16f * deep + 0.15f * droneTone[1].process (x[0] + 0.5f * x[3] + 0.25f * x[2], body)));
         }
     }
@@ -591,7 +616,7 @@ private:
     juce::ReferenceCountedArray<Recording> kept;
     std::array<std::atomic<Recording*>, numSounds> sounds {};
     juce::CriticalSection loading;
-    std::array<Tone, 48> tones;
+    std::array<Tone, 64> tones;
     std::array<Singer, kSingers> singers;
     Weather weather;
     Space near_, far_;

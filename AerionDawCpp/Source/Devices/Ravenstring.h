@@ -4,19 +4,22 @@
 
 namespace Devices
 {
-/** An electric guitar recorded straight from its pickup, played by one or two
-    guitarists, each through an amp of their own (the ones from Ironmaw). */
-class Ravenstring final : public Device
+/** Recorded guitars, played by one or two guitarists: an electric one straight from
+    its pickup, each player through an amp of their own (the ones from Ironmaw), and
+    two acoustic ones in front of a microphone. */
+class Ravenstring final : public Device, private juce::Timer
 {
 public:
-    static Info describeDevice()   { return { "guitar", "Ravenstring", "Guitar", "Guitar", "A recorded electric guitar with its amps, from clean to metal", true }; }
+    static Info describeDevice()   { return { "guitar", "Ravenstring", "Guitar", "Guitar", "Recorded electric and acoustic guitars, from fingerpicking to metal", true }; }
     static constexpr int kStrings[6] = { 40, 45, 50, 55, 59, 64 };   // E A D G B E
     static constexpr int kDirect = 5;   // no amp
+    enum Wood { electric, steel, nylon, numWoods };
 
     Ravenstring() : Device (describeDevice())
     {
         section ("Hands");
-        shape   = &choice ("play", "Play", { "Single Notes", "Octaves", "Power Chords", "Big Power Chords" }, 0);
+        wood    = &choice ("wood", "Guitar", { "Electric", "Steel Acoustic", "Nylon Acoustic" }, electric);
+        shape   = &choice ("play", "Play", { "Single Notes", "Octaves", "Power Chords", "Big Power Chords", "Minor Chords", "Major Chords" }, 0);
         mute    = &knob ("mute", "Palm Mute", 0, 100, 0, Unit::percent);
         touch   = &toggle ("soft", "Mute Soft Notes", false);
         pick    = &knob ("pick", "Pick", 0, 100, 50, Unit::percent);
@@ -55,12 +58,21 @@ public:
             { "Funeral Bell",        { { "play", 3 }, { "model", 2 }, { "drive", 10 }, { "bass", 7.5f }, { "treb", 4 }, { "pick", 35 }, { "strum", 22 }, { "r", 900 }, { "twin", 90 }, { "cab", 1 }, { "room", 25 } } },
             { "Raven's Cry",         { { "mono", 1 }, { "gl", 45 }, { "vib", 45 }, { "model", 3 }, { "drive", 6.5f }, { "mid", 7 }, { "treb", 5 }, { "bon", 1 }, { "r", 180 }, { "twin", 20 }, { "cab", 1 }, { "room", 40 } } },
             { "Twin Ravens",         { { "mono", 1 }, { "gl", 30 }, { "vib", 30 }, { "play", 1 }, { "model", 4 }, { "drive", 5.5f }, { "mid", 7 }, { "r", 150 }, { "twin", 80 }, { "cab", 1 }, { "room", 30 } } },
+            { "Campfire",            { { "wood", steel }, { "pick", 45 }, { "strum", 10 }, { "r", 350 }, { "room", 18 } } },
+            { "Fireside Strum",      { { "wood", steel }, { "play", 4 }, { "pick", 60 }, { "strum", 16 }, { "r", 260 }, { "mid", 4 }, { "treb", 6 }, { "twin", 50 }, { "room", 15 } } },
+            { "Two by the River",    { { "wood", steel }, { "pick", 50 }, { "strum", 9 }, { "r", 600 }, { "treb", 6.5f }, { "bass", 4 }, { "twin", 100 }, { "room", 25 } } },
+            { "Quiet before the Riff", { { "wood", steel }, { "pick", 25 }, { "r", 1400 }, { "treb", 4 }, { "twin", 35 }, { "room", 60 } } },
+            { "Muted Picking",       { { "wood", steel }, { "mute", 45 }, { "pick", 70 }, { "r", 60 }, { "treb", 6 }, { "room", 12 } } },
+            { "Nylon Lullaby",       { { "wood", nylon }, { "pick", 25 }, { "r", 700 }, { "strum", 14 }, { "room", 30 } } },
+            { "Old Chapel",          { { "wood", nylon }, { "pick", 35 }, { "r", 1500 }, { "bass", 4 }, { "room", 75 } } },
             { "Straight from the Pickup", { { "model", 5 }, { "room", 0 } } } };
+        startTimer (100);
     }
-    double getTailLengthSeconds() const override   { return 0.006 * release->get() + 0.3; }
+    ~Ravenstring() override   { stopTimer(); }
+    double getTailLengthSeconds() const override   { return 0.006 * release->get() + (wood->getIndex() != electric && room->get() > 0 ? 2.5 : 0.3); }
 
 private:
-    static constexpr int kTogether = 3;
+    static constexpr int kTogether = 6;
     struct Voice
     {
         /** One string under both guitarists' hands. */
@@ -75,6 +87,7 @@ private:
         };
         int note = 40; float velocity = 0; juce::uint32 order = 0; bool held = false;
         Envelope amp;
+        const Recording* sound = nullptr;
         String strings[kTogether];
         DelayLine wire[kTogether];   // when the recordings are not here
         float pitch = 40, t = 0, damp = 0, dull[2] {}, dull2[2] {}, off = 0;
@@ -83,7 +96,8 @@ private:
     void prepare() override
     {
         here = RecordingLibrary::installed();
-        if (sound == nullptr && here) sound = library->get ("guitar-picked");
+        if (here) load();
+        hall.prepare (rate, 1.9f, 1.0f);
         for (auto& v : voices.list) for (auto& w : v.wire) w.prepare ((int) (rate / 25.0));
         for (auto& a : rig) { a.setRateAndBufferSizeDetails (rate, kRun); a.prepareToPlay (rate, kRun); }
         late.prepare ((int) (0.03 * rate));
@@ -93,12 +107,31 @@ private:
     {
         voices.stop(); lastPitch = -1; turn = 0; source = {}; level = dbToGain (gain->get()); wide = twin->get() * 0.01f; late.clear();
         for (auto& a : rig) a.reset();
+        hall.clear(); wet = room->get() * 0.01f; for (auto& f : body) f.reset();
         for (auto& v : voices.list) for (int s = 0; s < kTogether; ++s) { v.strings[s].layer = nullptr; v.strings[s].on = false; v.wire[s].clear(); }
+    }
+
+    void timerCallback() override   { if (here) load(); }
+    void load()
+    {
+        static const char* const kNames[numWoods] = { "guitar-picked", "guitar-steel", "guitar-nylon" };
+        const auto k = (size_t) wood->getIndex();
+        const juce::ScopedLock sl (loading);
+        if (sounds[k].load() != nullptr) return;
+        kept.add (library->get (kNames[k]).get());
+        sounds[k].store (kept.getLast().get(), std::memory_order_release);
+    }
+    const Recording* ready()
+    {
+        if (! here) return nullptr;
+        if (isNonRealtime()) load();
+        const auto* s = sounds[(size_t) wood->getIndex()].load (std::memory_order_acquire);
+        if (s != nullptr && isNonRealtime()) RecordingLibrary::wait (*s);
+        return s != nullptr && s->ready.load (std::memory_order_acquire) && s->found ? s : nullptr;
     }
 
     void handleMidi (const juce::MidiMessage& m) override
     {
-        if (sound != nullptr && isNonRealtime()) RecordingLibrary::wait (*sound);
         if (m.isNoteOn() && mono->get())
             for (auto& v : voices.list) if (v.amp.active() && v.held) { v.held = false; v.amp.release(); }
         voices.handle (m, [this] (Voice& v, bool) { begin (v); });
@@ -106,7 +139,9 @@ private:
 
     void begin (Voice& v)
     {
-        static constexpr int kShapes[4][kTogether] = { { 0, -1, -1 }, { 0, 12, -1 }, { 0, 7, -1 }, { 0, 7, 12 } };
+        // The chords as they lie under a hand laid across all six strings.
+        static constexpr int kShapes[6][kTogether] = { { 0, -1, -1, -1, -1, -1 }, { 0, 12, -1, -1, -1, -1 }, { 0, 7, -1, -1, -1, -1 }, { 0, 7, 12, -1, -1, -1 }, { 0, 7, 12, 15, 19, 24 }, { 0, 7, 12, 16, 19, 24 } };
+        const auto* sound = ready(); v.sound = sound;
         const auto* intervals = kShapes[shape->getIndex()];
         v.pitch = slide->get() > 0.5f && lastPitch >= 0 ? lastPitch : (float) v.note;
         lastPitch = (float) v.note;
@@ -122,7 +157,7 @@ private:
             s.on = intervals[k] >= 0; if (! s.on) continue;
             s.interval = (float) intervals[k]; s.wait = strum->get() * 0.001f * (float) (rate * k); s.at[0] = s.at[1] = 0; s.last = 0; s.pluck = 0; s.layer = nullptr;
             const int note = v.note + intervals[k];
-            if (sound != nullptr && sound->ready.load (std::memory_order_acquire) && sound->found)
+            if (sound != nullptr)
             {
                 int nearest = 1000, strengths = 0;
                 for (auto& l : sound->layers) nearest = std::abs (l.note - note) < std::abs (nearest - note) ? l.note : nearest;
@@ -132,7 +167,7 @@ private:
                 // Two guitarists never play the same take: that difference is what sounds wide.
                 const int takes = (int) s.layer->takes.size(); ++turn;
                 for (int c = 0; c < 2; ++c) s.take[c] = s.layer->takes[(size_t) ((turn + c) % takes)];
-                s.loud = dbToGain (-s.layer->level) * (0.25f + 0.75f * hard);
+                s.loud = dbToGain (-s.layer->level) * (0.25f + 0.75f * hard) * (k < 3 ? 1.0f : 0.75f);
             }
             else if (! here)
             {
@@ -168,6 +203,7 @@ private:
         for (auto& v : voices.list)
         {
             if (! v.amp.active()) continue;
+            const auto* sound = v.sound;
             v.pitch += move * ((float) v.note - v.pitch);
             const float shake = (vibrato->get() * 0.01f * juce::jlimit (0.0f, 1.0f, (v.t - 0.18f) * 4.0f) + voices.modWheel) * 0.38f * std::sin (v.t * 35.0f);
             const float pitch = v.pitch + tune->get() + voices.bend + shake;
@@ -229,6 +265,12 @@ private:
         // Darker or brighter picking for the whole note.
         const auto tone = Svf::Coefficients::make (Svf::Type::highShelf, rate, 2600, 0.6, 8.0f * (pick->get() * 0.01f - 0.5f));
         for (int c = 0; c < players; ++c) for (int i = 0; i < n; ++i) x[c][i] = 0.40f * pickup[c].process (x[c][i], tone);
+        glide (wet, room->get() * 0.01f, n);
+        if (wood->getIndex() != electric)
+        {
+            playInRoom (x, l, r, n, players);
+            return;
+        }
 
         float out[2][2][kRun];
         for (int c = 0; c < players; ++c)
@@ -253,19 +295,47 @@ private:
         }
     }
 
-    juce::AudioParameterChoice *shape, *model, *cab;
+    /** The acoustic guitars: no amp. The tone controls shape the wood, and the room is one to sit in. */
+    void playInRoom (const float (&x)[2][kRun], float* l, float* r, int n, int players)
+    {
+        using T = Svf::Type;
+        const auto c1 = Svf::Coefficients::make (T::lowShelf, rate, 140, 0.7, 2.0 * (low->get() - 5)), c2 = Svf::Coefficients::make (T::bell, rate, 750, 0.7, 2.0 * (middle->get() - 5)),
+                   c3 = Svf::Coefficients::make (T::highShelf, rate, 3600, 0.7, 2.0 * (treble->get() - 5) + (wood->getIndex() == steel ? 5.0 : 1.5)),   // a microphone at the hole hears little of the strings' shine
+                   c4 = Svf::Coefficients::make (T::highPass, rate, 70, 0.7);
+        const float side = 0.85f * wide, loud = 6.0f * (1.0f - 0.22f * wide);
+        const float rise = 1 - std::exp (-1.0f / (0.0015f * (float) rate)), fall = 1 - std::exp (-1.0f / (0.14f * (float) rate));
+        for (int i = 0; i < n; ++i)
+        {
+            float y[2] {};
+            for (int c = 0; c < players; ++c) y[c] = body[4 * c + 3].process (body[4 * c + 2].process (body[4 * c + 1].process (body[4 * c].process (x[c][i], c1), c2), c3), c4);
+            if (players == 2) late.push (y[1]);
+            const float a = y[0], b = players == 2 ? late.read ((int) (0.009 * rate)) * juce::jmin (1.0f, wide * 4) : 0.0f;
+            float p = a + b * (1 - side), q = a * (1 - side) + b;
+            hall.process (0.45f * wet * (a + b), p, q);
+            // A finger on wood is far louder than the string that follows: held back a little, so the song hears both.
+            p *= loud; q *= loud;
+            const float now = juce::jmax (std::abs (p), std::abs (q)); held += (now - held) * (now > held ? rise : fall);
+            const float hold = held > 0.2f ? std::pow (held / 0.2f, -0.6f) : 1.0f;
+            l[i] += level * std::tanh (hold * p); r[i] += level * std::tanh (hold * q);
+        }
+    }
+
+    juce::AudioParameterChoice *wood, *shape, *model, *cab;
     juce::AudioParameterBool *touch, *mono, *boost, *gate;
     juce::AudioParameterFloat *mute, *pick, *strum, *vibrato, *slide, *release, *tune, *drive, *low, *middle, *treble, *twin, *room, *gain;
     juce::SharedResourcePointer<RecordingLibrary> library;
-    Recording::Ptr sound;
+    juce::ReferenceCountedArray<Recording> kept;
+    std::array<std::atomic<Recording*>, (size_t) numWoods> sounds {};
+    juce::CriticalSection loading;
     Voices<Voice, 8> voices;
     Amp rig[2];
-    Svf pickup[2];
+    Svf pickup[2], body[8];
+    Space hall;
     DelayLine late;
     juce::MidiBuffer nothing;
     Noise source;
     int turn = 0;
-    float lastPitch = -1, level = 1, wide = 0;
+    float lastPitch = -1, held = 0, level = 1, wide = 0, wet = 0;
     bool here = false;
 };
 }

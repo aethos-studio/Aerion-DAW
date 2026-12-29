@@ -59,7 +59,7 @@ Refract, the assistant, can also talk to an online AI service of your choice, wi
 
 **The plugins are our own code**, written for Aerion on top of JUCE. The one exception is the playing of amp captures in Ironmaw, which is NeuralAmpModelerCore, named above. No captures come with Aerion.
 
-**The recordings are not ours.** Musicians gave them to the public domain (CC0 1.0). Neither we nor you owe them a credit, but they deserve one. We selected, trimmed, tuned and levelled their recordings:
+**The recordings are not ours.** Musicians gave them to the public domain (CC0 1.0); the University of Iowa lets anyone use its violin "for any projects, without restrictions". Neither we nor you owe them a credit, but they deserve one. We selected, trimmed, tuned and levelled their recordings:
 
 | Library | By | Heard in |
 |---|---|---|
@@ -67,6 +67,12 @@ Refract, the assistant, can also talk to an online AI service of your choice, wi
 | [Unruly Drums](https://github.com/sfzinstruments/karoryfer.unruly-drums) | Karoryfer Samples | Thunderhide |
 | [Growlybass](https://github.com/sfzinstruments/karoryfer.growlybass) | Karoryfer Samples | Grimroot |
 | [Electric Guitar FSBS (direct)](https://github.com/freepats/electric-guitar-FSBS-direct) | FreePats | Ravenstring |
+| [Spanish Classical Guitar](https://github.com/freepats/spanish-classical-guitar) | FreePats | Ravenstring |
+| [Shinyguitar](https://github.com/sfzinstruments/karoryfer.shinyguitar) | Karoryfer Samples | Ravenstring |
+| [Pastabass](https://github.com/sfzinstruments/karoryfer.pastabass) | Karoryfer Samples | Grimroot |
+| [Bagpipe](https://github.com/freepats/bagpipe) | FreePats, played by Gilles Sadowski | Feywind |
+| [Legato Vocal Tutorial](https://github.com/sfzinstruments/legato_vocal_tutorial) | sfzinstruments | Veilwalker |
+| [Musical Instrument Samples: Violin](https://theremin.music.uiowa.edu/MISviolin2012.html) | University of Iowa, Lawrence Fritts | Feywind, Veilwalker |
 | [Cithara Barbarica](https://github.com/sfzinstruments/cithara-barbarica) | Karoryfer Samples | Feywind, Veilwalker |
 | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) | Versilian Studios | Feywind, Veilwalker |
 | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | Versilian Studios | Feywind, Veilwalker |

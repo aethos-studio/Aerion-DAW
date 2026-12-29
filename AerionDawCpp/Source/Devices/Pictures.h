@@ -1561,7 +1561,8 @@ private:
 
     void draw (juce::Graphics& g, juce::Rectangle<float> r) override
     {
-        Art::draw (g, neck.art, r);   // its frets and pegs are where fretX() and stringY() say
+        const bool acoustic = neck.count == 6 && index ("wood") != Ravenstring::electric;
+        Art::draw (g, acoustic ? "guitar-acoustic.jpg" : neck.art, r);   // its frets and pegs are where fretX() and stringY() say
         for (int s = 0; s < neck.count; ++s)
         {
             const auto k = (size_t) s;

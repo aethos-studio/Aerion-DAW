@@ -3,7 +3,7 @@
 
 // The recorded instruments of the Celtic and Soundscapes plugins, from public-domain (CC0) recordings:
 //   VCSL                  github.com/sgossner/VCSL          harp, strumstick, recorders, frame drum, bass drum, chimes, glasses, vibraphone
-//   VSCO 2 CE             github.com/sgossner/VSCO-2-CE     violin, flute, string sections, horns
+//   VSCO 2 CE             github.com/sgossner/VSCO-2-CE     flute, string sections, contrabass, horns
 //   Cithara Barbarica     github.com/sfzinstruments         zither
 namespace MakeSounds
 {
@@ -56,17 +56,23 @@ inline double alike (const float* a, const float* b, int n)
 inline std::pair<juce::Range<int>, double> loop (juce::AudioBuffer<float>& b, double hz)
 {
     const int n = b.getNumSamples(), fade = 11025, window = 2048;
-    const int start = juce::jmin (n / 3, 44100);
-    const int first = juce::jmax (start + fade + 22050, n - fade - 44100), last = n - window - 8;
+    const int last = n - window - 8;
     const float* d = b.getReadPointer (0);
     juce::ignoreUnused (hz);
-    double best = -2; int end = last;
-    for (const double least : { 0.6, -1.0 }) for (int at = first; at < last && (least > 0 || best < -1); ++at)
+    double best = -2; int start = juce::jmin (n / 3, 44100), end = last;
+    const int usual = start;
+    // Where a player's tone wavers, another place may come back better.
+    for (int tries = 0; tries < 24 && best < 0.9; ++tries)
     {
-        // Coarse first: most places are far off.
-        if (alike (d + start, d + at, 256) < least) continue;
-        const double level = std::abs (Devices::gainToDb (b.getRMSLevel (0, at, window)) - Devices::gainToDb (b.getRMSLevel (0, start, window)));
-        if (const double q = alike (d + start, d + at, window) - 0.03 * level; q > best) { best = q; end = at; }
+        const int from = tries == 0 ? usual : 22050 + (int) ((juce::int64) (n / 2 - 22050) * tries / 24);
+        const int first = juce::jmax (from + fade + 22050, n - fade - 44100);
+        for (const double least : { 0.6, -1.0 }) for (int at = first; at < last && (least > 0 || best < -1); ++at)
+        {
+            // Coarse first: most places are far off.
+            if (alike (d + from, d + at, 256) < least) continue;
+            const double level = std::abs (Devices::gainToDb (b.getRMSLevel (0, at, window)) - Devices::gainToDb (b.getRMSLevel (0, from, window)));
+            if (const double q = alike (d + from, d + at, window) - 0.03 * level; q > best) { best = q; start = from; end = at; }
+        }
     }
     // The last part before `end` turns into what comes before `start`.
     for (int c = 0; c < b.getNumChannels(); ++c)
@@ -93,13 +99,13 @@ inline std::vector<Folk> folkList()
         { "land-violins",       strings + "Violin Section/susVib", "*.wav", 12, 6, true, 1, { "_v2_" }, { { T::highPass, 150, 0.7, 0 } } },
         { "land-violas",        strings + "Viola Section/susvib", "*.wav", 12, 6, true, 1, { "_v2_" }, { { T::highPass, 100, 0.7, 0 } } },
         { "land-cellos",        strings + "Cello Section/susvib", "*.wav", 12, 6, true, 1, { "_v3_" }, { { T::highPass, 45, 0.7, 0 } } },
+        { "land-basses",        strings + "Solo Contrabass/SusVib", "*.wav", 12, 6, true, 1, { "_v3_" }, { { T::highPass, 28, 0.7, 0 } } },
         { "land-horns",         "VSCO-2-CE/Brass/F Horn/sus", "*.wav", 12, 5, true, 1, { "_v2_" }, { { T::highPass, 45, 0.7, 0 } } },
         { "land-chimes",        struck + "Hand Chimes", "*.wav", 12, 5, false, 1, {} },
         { "land-bowed",         struck + "Vibraphone/Bowed", "*.wav", 12, 8, false, 1, {} },
         { "land-glass",         "VCSL/Idiophones/Friction Idiophones/Wine Glasses/Sustains/Slow", "*.wav", 12, 8, false, 1, {}, { { T::highPass, 200, 0.7, 0 } } },
         { "land-drum",          "VCSL/Membranophones/Struck Membranophones/Bass Drum 2", "*hit*.wav", 0, 4, false, 2, { "_pp", "_mp", "_mf", "_f_", "_ff_" }, {}, { "bassdrum_hit" } },
         { "celtic-harp",        "VCSL/Chordophones/Composite Chordophones/Folk Harp", "*.wav", 12, 7, false, 1, { "_v2", "_v3" } },
-        { "celtic-fiddle",      "VSCO-2-CE/Strings/Solo Violin/Arco Vib", "*.wav", 0, 5, true, 1, { "_p", "_f" }, { { T::highPass, 150, 0.7, 0 }, { T::bell, 2600, 0.8, 2 } } },
         { "celtic-whistle",     wind + "Baroque Soprano Recorder/Sustain", "*.wav", 12, 5, true, 1, {}, { { T::highPass, 300, 0.7, 0 }, { T::bell, 3200, 0.8, 4 }, { T::highShelf, 6000, 0.7, 5 } } },
         { "celtic-low-whistle", wind + "Baroque Alto Recorder/Sustain", "*.wav", 12, 5, true, 1, {}, breath },
         { "celtic-flute",       "VSCO-2-CE/Woodwinds/Flute/susvib", "*.wav", 12, 5, true, 1, {}, breath },
@@ -196,7 +202,7 @@ inline int runFolk (const juce::File& sources, const juce::File& out, const juce
 {
     const auto file = out.getChildFile ("sounds.json");
     auto all = juce::JSON::parse (file); if (all.getDynamicObject() == nullptr) { std::cout << "no sounds in " << out.getFullPathName() << std::endl; return 1; }
-    if (! folk (sources, out, *all.getDynamicObject(), only)) return 1;
+    if (! folk (sources, out, *all.getDynamicObject(), only) || ! played (sources, out, *all.getDynamicObject(), only)) return 1;
     file.replaceWithText (juce::JSON::toString (all, true));
     return 0;
 }

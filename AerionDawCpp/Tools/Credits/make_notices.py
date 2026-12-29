@@ -57,9 +57,13 @@ parts = [
     ("Basic Pitch (model)", "", text(other / "basicpitch-notice.txt") + "\n\n" + text(other / "basicpitch.txt")),
     ("HTDemucs (model)", "Converted to the ONNX format by Aethos Studio.", text(other / "demucs.txt")),
     ("The recordings of the Aetheris Suite",
-     "Big Rusty Drums, Unruly Drums, Growlybass, Cithara Barbarica: Karoryfer Samples, https://github.com/sfzinstruments\n"
+     "Big Rusty Drums, Unruly Drums, Growlybass, Pastabass, Shinyguitar, Cithara Barbarica: Karoryfer Samples, https://github.com/sfzinstruments\n"
+     "Legato Vocal Tutorial: https://github.com/sfzinstruments/legato_vocal_tutorial\n"
+     "Electric Guitar FSBS (direct), Spanish Classical Guitar, Bagpipe (played by Gilles Sadowski): FreePats, https://github.com/freepats\n"
      "VSCO 2 Community Edition, Versilian Community Sample Library: Versilian Studios, https://github.com/sgossner\n"
-     "Public domain, CC0 1.0. Selected, trimmed, tuned and levelled by Aethos Studio.", text(other / "vcsl.txt")),
+     "Public domain, CC0 1.0. Selected, trimmed, tuned and levelled by Aethos Studio.\n"
+     "Musical Instrument Samples, violin: University of Iowa Electronic Music Studios, Lawrence Fritts, https://theremin.music.uiowa.edu\n"
+     'Not CC0: "may be downloaded and used for any projects, without restrictions". Treated in the same way.', text(other / "vcsl.txt")),
     ("Cinzel (font)", "", text(other / "cinzel.txt")),
     ("Figtree (font, manual)", "", text(other / "figtree.txt")),
     ("JetBrains Mono (font, manual)", "", text(other / "jetbrains.txt")),

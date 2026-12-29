@@ -871,7 +871,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
     return manual.isEmpty() || updateManual (juce::File::getCurrentWorkingDirectory().getChildFile (manual), dir) ? 0 : 1;
 }
 
-#include "MakeFolkSounds.h"
+#include "MakePlayedSounds.h"
 #include "SuiteDemo.h"
 #include "MemoryCheck.h"
 #include "LargeProjectCheck.h"
@@ -908,6 +908,8 @@ int main (int argc, char* argv[])
     if (auto folder = stringArg (args, "--demo-guitar"); folder.isNotEmpty())
         return SuiteDemo::runGuitar (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 
+    if (auto folder = stringArg (args, "--demo-folk"); folder.isNotEmpty())
+        return SuiteDemo::runFolkTunes (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     if (auto folder = stringArg (args, "--demo-worlds"); folder.isNotEmpty())
         return SuiteDemo::runWorlds (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     // --demo=<folder>: short pieces played by its instruments.

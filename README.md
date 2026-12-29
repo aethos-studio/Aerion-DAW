@@ -297,6 +297,6 @@ The most important ones:
 - **Steinberg ASIO SDK** and **VST 3 SDK** — GPLv3.
 - **ONNX Runtime** (Microsoft) — MIT. Runs the AI models **Basic Pitch** (Spotify, Apache 2.0) and **HTDemucs** (Meta, MIT).
 - **NeuralAmpModelerCore** (Steven Atkinson) — MIT. Plays amp captures.
-- **Recordings** by Karoryfer Samples and Versilian Studios — public domain (CC0). The drums, basses and Celtic instruments of the Aetheris Suite.
+- **Recordings** by Karoryfer Samples, Versilian Studios, FreePats, sfzinstruments and the University of Iowa — public domain (CC0) or free for any use. The drums, basses, guitars and Celtic instruments of the Aetheris Suite.
 
 **Trademarks:** ASIO is a trademark of Steinberg Media Technologies GmbH. JUCE is a trademark of Raw Material Software Limited. VST is a trademark of Steinberg Media Technologies GmbH. Aerion uses VST3 plugin hosting only.

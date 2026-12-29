@@ -2374,10 +2374,13 @@ SOFTWARE.
 25. The recordings of the Aetheris Suite
 ==============================================================================
 
-Big Rusty Drums, Unruly Drums, Growlybass, Cithara Barbarica: Karoryfer Samples, https://github.com/sfzinstruments
-Electric Guitar FSBS (direct): FreePats, https://github.com/freepats/electric-guitar-FSBS-direct
+Big Rusty Drums, Unruly Drums, Growlybass, Pastabass, Shinyguitar, Cithara Barbarica: Karoryfer Samples, https://github.com/sfzinstruments
+Legato Vocal Tutorial: https://github.com/sfzinstruments/legato_vocal_tutorial
+Electric Guitar FSBS (direct), Spanish Classical Guitar, Bagpipe (played by Gilles Sadowski): FreePats, https://github.com/freepats
 VSCO 2 Community Edition, Versilian Community Sample Library: Versilian Studios, https://github.com/sgossner
 Public domain, CC0 1.0. Selected, trimmed, tuned and levelled by Aethos Studio.
+Musical Instrument Samples, violin: University of Iowa Electronic Music Studios, Lawrence Fritts, https://theremin.music.uiowa.edu
+Not CC0: "may be downloaded and used for any projects, without restrictions". Treated in the same way.
 
 Creative Commons Legal Code
 

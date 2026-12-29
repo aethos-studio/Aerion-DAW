@@ -3,8 +3,8 @@
 
 namespace Devices
 {
-/** Folk instruments of the north: recorded strings, winds and a frame drum,
-    calculated pipes, a drone and a mist that follow the notes, and a big room. */
+/** Folk instruments of the north, all recorded: strings, winds, pipes with their
+    drones and a frame drum, a mist of string sections, and a big room. */
 class Celtic final : public Device, private juce::Timer
 {
 public:
@@ -77,6 +77,7 @@ private:
         Envelope amp;
         float phase[4] {};
         Svf left[2], right[2];
+        const Recording* sound[2] {}; Recording::Take take[2]; double at[2] {}; int base[2] {}, now = -1;   // the section at the note, and one below
     };
 
     void prepare() override
@@ -93,14 +94,21 @@ private:
         for (auto& f : tone) f.reset();
         for (auto& p : dronePhase) p = 0;
         for (auto& v : voices.list) { v.sound = nullptr; v.layer = nullptr; }
+        for (auto& p : pads.list) p.sound[0] = p.sound[1] = nullptr;
+        for (auto& p : dronePlace) p = 0;
     }
     void timerCallback() override   { if (here) loadKind(); }
 
     void loadKind()
     {
-        static const char* const kNames[numKinds] = { "celtic-harp", "celtic-fiddle", "celtic-whistle", "celtic-low-whistle", "celtic-flute", nullptr, "celtic-dulcimer", "celtic-zither", "celtic-drum" };
-        const auto k = (size_t) kind->getIndex();
-        if (kNames[k] == nullptr || sounds[k].load() != nullptr) return;
+        static const char* const kNames[numSounds] = { "celtic-harp", "celtic-fiddle", "celtic-whistle", "celtic-low-whistle", "celtic-flute", "celtic-pipes", "celtic-dulcimer", "celtic-zither", "celtic-drum", "celtic-drone", "land-violins", "land-violas", "land-cellos" };
+        fetch (kNames, (size_t) kind->getIndex());
+        if (drone->get() > 0) fetch (kNames, dronePipes);
+        if (mist->get() > 0) for (size_t k : { mistHigh, mistMiddle, mistLow }) fetch (kNames, k);
+    }
+    void fetch (const char* const* kNames, size_t k)
+    {
+        if (sounds[k].load() != nullptr) return;
         const juce::ScopedLock sl (loading);
         if (sounds[k].load() != nullptr) return;
         kept.add (library->get (kNames[k]).get());
@@ -114,7 +122,32 @@ private:
         if (m.isNoteOn() && isHeld (k) && single->get())
             for (auto& v : voices.list) if (v.amp.active() && v.held) { tied = true; v.held = false; v.amp.release(); }
         voices.handle (m, [&] (Voice& v, bool) { begin (v, k, tied); });
-        if (k != drum) pads.handle (m, [] (Pad& p, bool fresh) { if (fresh) { for (int i = 0; i < 4; ++i) p.phase[i] = 0.23f * (float) (i + 1); for (auto* f : { &p.left[0], &p.left[1], &p.right[0], &p.right[1] }) f->reset(); } });
+        if (k != drum) pads.handle (m, [this] (Pad& p, bool fresh) { if (fresh || p.now != p.note) gather (p); if (fresh) { for (int i = 0; i < 4; ++i) p.phase[i] = 0.23f * (float) (i + 1); for (auto* f : { &p.left[0], &p.left[1], &p.right[0], &p.right[1] }) f->reset(); } });
+    }
+
+    const Recording* ready (size_t k)
+    {
+        if (! here) return nullptr;
+        if (isNonRealtime()) loadKind();
+        const auto* s = sounds[k].load (std::memory_order_acquire);
+        if (s != nullptr && isNonRealtime()) RecordingLibrary::wait (*s);
+        return s != nullptr && s->ready.load (std::memory_order_acquire) && s->found ? s : nullptr;
+    }
+
+    /** The sections that play the mist behind a note: as an orchestra would share it out. */
+    void gather (Pad& p)
+    {
+        p.sound[0] = p.sound[1] = nullptr; p.now = p.note;
+        if (mist->get() <= 0) return;
+        for (int i = 0; i < 2; ++i)
+        {
+            const int note = p.note - (i == 1 && p.note >= 48 ? 12 : 0);
+            const auto* s = ready (note < 53 ? mistLow : note < 65 ? mistMiddle : mistHigh);
+            if (s == nullptr) continue;
+            const Recording::Layer* best = nullptr;
+            for (auto& l : s->layers) if (best == nullptr || std::abs (l.note - note) < std::abs (best->note - note)) best = &l;
+            p.take[i] = best->takes[(size_t) (turn % (int) best->takes.size())]; p.at[i] = 0; p.base[i] = best->note + (p.note - note); p.sound[i] = s;
+        }
     }
 
     void begin (Voice& v, int k, bool tied)
@@ -125,13 +158,11 @@ private:
         lastPitch = v.target;
         v.amp.value = 0;
         v.hiss.reset(); for (auto& f : v.formant) f.reset();
-        if (k == pipes) { v.loud = 0.8f + 0.2f * v.velocity; v.phase[0] = 0; v.phase[1] = 0.4f; return; }
+        if (k == pipes && ! here) { v.loud = 0.8f + 0.2f * v.velocity; v.phase[0] = 0; v.phase[1] = 0.4f; return; }
         if (! here) { v.loud = 0.25f + 0.75f * v.velocity; v.phase[0] = v.phase[1] = 0; return; }
 
-        if (isNonRealtime()) loadKind();
-        const auto* s = sounds[(size_t) k].load (std::memory_order_acquire);
-        if (s != nullptr && isNonRealtime()) RecordingLibrary::wait (*s);
-        if (s == nullptr || ! s->ready.load (std::memory_order_acquire) || ! s->found) { v.amp.stop(); v.held = false; return; }
+        const auto* s = ready ((size_t) k);
+        if (s == nullptr) { v.amp.stop(); v.held = false; return; }
 
         const int piece = k == drum ? drumPiece (v.note) : 0;
         const bool byHand = k == drum && piece % 3 == 2;   // a damped stroke, soft and a little higher
@@ -144,7 +175,8 @@ private:
         v.sound = s;
         v.take = v.layer->takes[(size_t) (++turn % (int) v.layer->takes.size())];
         if (k == drum) { v.base = 0; v.target = v.pitch = 3.0f * (float) (v.note / 12 - 4) + (byHand ? 2.5f : 0.0f); } else v.base = nearest;
-        const float strength = 0.2f + 0.8f * v.velocity * v.velocity;
+        // A bag blows as hard as it blows, however the key is struck.
+        const float strength = k == pipes ? 0.40f + 0.07f * v.velocity : (k == fiddle ? 1.18f : 1.0f) * (0.2f + 0.8f * v.velocity * v.velocity);
         // Long notes are all as loud as each other; plucked ones are as loud as they were played.
         v.loud = strength * (isHeld (k) ? 2.6f : dbToGain (juce::jmin (20.0f, -v.layer->level)) * (byHand ? 0.7f : k == drum ? 1.1f : k == dulcimer ? 1.4f : 0.9f));
         if (tied && v.take.loopEnd > 0) v.position = 0.07 * s->rate;   // no new breath or bow within a line
@@ -202,7 +234,7 @@ private:
             const float hz = noteHz (pitch), step = juce::jlimit (1.0e-5f, 0.45f, hz * dt);
             const auto whisper = Svf::Coefficients::make (T::bandPass, rate, juce::jlimit (200.0, rate * 0.4, (double) hz * 2.0), 1.6);
 
-            if (v.kind == pipes)
+            if (v.kind == pipes && ! here)
             {
                 const auto f1 = Svf::Coefficients::make (T::bandPass, rate, 850, 1.6), f2 = Svf::Coefficients::make (T::bandPass, rate, 1750, 2.4), f3 = Svf::Coefficients::make (T::bandPass, rate, 3300, 2.6),
                            soft = Svf::Coefficients::make (T::lowPass, rate, juce::jmin (rate * 0.4, 6500.0), 0.7);
@@ -285,6 +317,29 @@ private:
         const float low = 38.0f + (float) ((key->getIndex() + 10) % 12) + tune->get();   // from D2 up
         const float third = fifth->get() ? 1.0f : 0.0f;
         const float steps[3] = { noteHz (low) / (float) rate, noteHz (low + 12.04f) / (float) rate, noteHz (low + 7.02f) / (float) rate };
+        if (const auto* s = drone->get() > 0 || droning > 0 ? ready (dronePipes) : nullptr; s != nullptr && s->layers.size() > 1)
+        {
+            // The two pipes of a real set, tuned to the key; the higher one also plays the fifth.
+            const Recording::Take* t[3] = { &s->layers.front().takes.front(), &s->layers.back().takes.front(), &s->layers.back().takes.front() };
+            const float at[3] = { low - (float) s->layers.front().note, low + 12 - (float) s->layers.back().note, low + 7 - (float) s->layers.back().note };
+            double by[3]; for (int k = 0; k < 3; ++k) by[k] = s->rate / rate * std::pow (2.0, (at[k] - t[k]->cents * 0.01) / 12.0);
+            static constexpr float kLeft[3] = { 0.75f, 0.60f, 0.22f }, kRight[3] = { 0.75f, 0.30f, 0.50f };
+            for (int i = 0; i < n; ++i)
+            {
+                droning += follow * (goal - droning);
+                float y = 0, z = 0;
+                for (int k = 0; k < 3; ++k)
+                {
+                    if (dronePlace[k] >= t[k]->loopEnd) dronePlace[k] -= t[k]->loopEnd - t[k]->loopStart;
+                    const int p = (int) dronePlace[k]; const float x = s->at (*t[k], 0, p, (float) (dronePlace[k] - p)) * (k == 2 ? third : 1.0f);
+                    y += kLeft[k] * x; z += kRight[k] * x; dronePlace[k] += by[k];
+                }
+                y *= 0.9f * droning; z *= 0.9f * droning;
+                a[i] += y; b[i] += z; send[i] += 0.5f * (y + z);
+            }
+            return;
+        }
+        if (here) return;   // still loading
         const auto body = Svf::Coefficients::make (Svf::Type::lowPass, rate, 1400, 0.8), nose = Svf::Coefficients::make (Svf::Type::bandPass, rate, 620, 1.2);
         for (int i = 0; i < n; ++i)
         {
@@ -297,7 +352,7 @@ private:
         }
     }
 
-    /** A soft choir of strings that grows behind every note. */
+    /** Soft strings that grow behind every note. */
     void playMist (float* a, float* b, float* send, int n, const Envelope::Rates& grown)
     {
         static constexpr float kDetune[4] = { -0.09f, 0.07f, -0.03f, 0.11f };
@@ -309,6 +364,26 @@ private:
             const double open = juce::jlimit (300.0, 4200.0, 500.0 + 1.6 * noteHz (note)) * (0.6 + 0.4 * p.amp.value);
             const auto veil = Svf::Coefficients::make (Svf::Type::lowPass, rate, open, 0.7);
             const float g = 0.085f * mistiness * (0.5f + 0.5f * p.velocity);
+            if (p.sound[0] != nullptr || p.sound[1] != nullptr)
+            {
+                double by[2] {}; for (int k = 0; k < 2; ++k) if (p.sound[k] != nullptr) by[k] = p.sound[k]->rate / rate * std::pow (2.0, (note - p.base[k] - p.take[k].cents * 0.01) / 12.0);
+                for (int i = 0; i < n; ++i)
+                {
+                    float x = 0, w = 0;
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        if (p.sound[k] == nullptr) continue;
+                        if (p.at[k] >= p.take[k].loopEnd) p.at[k] -= juce::jmax (1, p.take[k].loopEnd - p.take[k].loopStart);
+                        const int at = (int) p.at[k]; const float f = (float) (p.at[k] - at), part = k == 0 ? 1.0f : 0.8f;
+                        x += part * p.sound[k]->at (p.take[k], 0, at, f); w += part * p.sound[k]->at (p.take[k], 1, at, f); p.at[k] += by[k];
+                    }
+                    const float e = 5.0f * g * p.amp.next (grown);
+                    const float y = e * p.left[0].process (x, veil), z = e * p.right[0].process (w, veil);
+                    a[i] += y; b[i] += z; send[i] += 0.8f * (y + z);
+                }
+                continue;
+            }
+            if (here) { for (int i = 0; i < n; ++i) p.amp.next (grown); continue; }   // still loading
             for (int i = 0; i < n; ++i)
             {
                 float x[4]; for (int k = 0; k < 4; ++k) x[k] = saw (advance (p.phase[k], steps[k]), steps[k]);
@@ -324,13 +399,15 @@ private:
     juce::AudioParameterBool *single, *fifth;
     juce::SharedResourcePointer<RecordingLibrary> library;
     juce::ReferenceCountedArray<Recording> kept;
-    std::array<std::atomic<Recording*>, (size_t) numKinds> sounds {};
+    static constexpr size_t dronePipes = numKinds, mistHigh = numKinds + 1, mistMiddle = numKinds + 2, mistLow = numKinds + 3, numSounds = numKinds + 4;
+    std::array<std::atomic<Recording*>, numSounds> sounds {};
     juce::CriticalSection loading;
     Voices<Voice, 16> voices;
     Voices<Pad, 6> pads;
     Space small, hall;
     Svf tone[4], droneTone[4];
     Noise source;
+    double dronePlace[3] {};
     float dronePhase[3] {}, droning = 0, lastPitch = -1, level = 1, wet = 0, away = 0, mistiness = 0;
     int turn = 0;
     bool here = false;

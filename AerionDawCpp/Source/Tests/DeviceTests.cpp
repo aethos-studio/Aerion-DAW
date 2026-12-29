@@ -755,12 +755,14 @@ public:
                     if (r[i] > best - 0.04 && r[i] >= r[i - 1] && r[i] >= r[i + 1]) return 48000.0 / (150.0 + (double) i);
                 return 0.0;
             };
+            for (int strings = 0; strings < (recorded ? 2 : 1); ++strings)
             for (int n : { 28, 33, 41, 50 })
             {
+                set (d, "strs", (float) strings);
                 Buffer b (2, 48000 * 3); b.clear();
                 run (d, b, note (n, 0.0, 1.0));
                 const double hz = 440.0 * std::pow (2.0, (n - 69) / 12.0);
-                expectWithinAbsoluteError (periodPitch (b), hz, hz * 0.015, (recorded ? "note " : "calculated note ") + juce::String (n));
+                expectWithinAbsoluteError (periodPitch (b), hz, hz * 0.015, (recorded ? strings ? "flatwound note " : "note " : "calculated note ") + juce::String (n));
                 expect (rms (b, 0.0, 0.5) > 0.02f && b.getMagnitude (0, 48000) <= 1.0f);
                 expect (rms (b, 2.5, 3.0) < 1.0e-4f, "ends");
             }
@@ -784,13 +786,14 @@ public:
                 }
                 return 48000.0 / at;
             };
+            for (int wood = 0; wood < (recorded ? 3 : 1); ++wood)
             for (int n : { 36, 40, 45, 52, 59, 64, 71, 80 })
             {
-                Ravenstring d; d.setNonRealtime (true); set (d, "model", (float) Ravenstring::kDirect); set (d, "room", 0);
+                Ravenstring d; d.setNonRealtime (true); set (d, "wood", (float) wood); set (d, "model", (float) Ravenstring::kDirect); set (d, "room", 0);
                 Buffer b (2, 48000 * 3); b.clear(); run (d, b, note (n, 0.0, 1.2));
                 const double hz = 440.0 * std::pow (2.0, (n - 69) / 12.0);
-                expectWithinAbsoluteError (close (b, hz), hz, hz * 0.012, how + "note " + juce::String (n));
-                expect (rms (b, 0.05, 0.5) > 0.01f && b.getMagnitude (0, 48000) <= 1.0f, how + "note " + juce::String (n) + " level " + juce::String (db (rms (b, 0.05, 0.5)), 1));
+                expectWithinAbsoluteError (close (b, hz), hz, hz * 0.012, how + d.findParameter ("wood")->getCurrentValueAsText() + " note " + juce::String (n));
+                expect (rms (b, 0.05, 0.5) > 0.01f && b.getMagnitude (0, 48000) <= 1.0f, how + d.findParameter ("wood")->getCurrentValueAsText() + " note " + juce::String (n) + " level " + juce::String (db (rms (b, 0.05, 0.5)), 1));
                 expect (rms (b, 2.6, 3.0) < 2.0e-4f, how + "ends");
             }
             auto play = [&] (std::initializer_list<std::pair<const char*, float>> values, float velocity = 0.9f)

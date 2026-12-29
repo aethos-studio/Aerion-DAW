@@ -157,7 +157,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: sounds
-          key: sounds-${{ hashFiles('AerionDawCpp/Source/Tests/MakeSounds.h', 'AerionDawCpp/Source/Tests/MakeFolkSounds.h', 'AerionDawCpp/Tools/Sounds/fetch_sources.sh') }}
+          key: sounds-${{ hashFiles('AerionDawCpp/Source/Tests/MakeSounds.h', 'AerionDawCpp/Source/Tests/MakeFolkSounds.h', 'AerionDawCpp/Source/Tests/MakePlayedSounds.h', 'AerionDawCpp/Tools/Sounds/fetch_sources.sh') }}
 
       - name: Set up MSVC (x64)
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
@@ -202,7 +202,7 @@ jobs:
           foreach ($f in 'sounds.json', 'LICENSE.txt') { if (-not (Test-Path "sounds\$f")) { Write-Error "sounds\$f is missing"; exit 1 } }
           $n = (Get-ChildItem sounds -Recurse -File).Count
           Write-Output "$n files"
-          if ($n -lt 62) { Write-Error "Only $n sound files were made"; exit 1 }
+          if ($n -lt 70) { Write-Error "Only $n sound files were made"; exit 1 }
 
       - name: Upload the sounds for the installer jobs
         uses: actions/upload-artifact@v7

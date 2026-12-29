@@ -1468,15 +1468,16 @@ private:
 
 //==============================================================================
 /** A recorded fingered bass guitar with an amp. */
-class Bass final : public Device
+class Bass final : public Device, private juce::Timer
 {
 public:
-    static Info describeDevice()   { return { "bass", "Grimroot", "Bass", "Bass", "A recorded fingered bass guitar, from clean to grinding", true }; }
+    static Info describeDevice()   { return { "bass", "Grimroot", "Bass", "Bass", "Recorded bass guitars, from soft flatwounds to a metal grind", true }; }
     static constexpr int kStrings[4] = { 28, 33, 38, 43 };   // E A D G
 
     Bass() : Device (describeDevice())
     {
         section ("Strings");
+        kind    = &choice ("strs", "Strings", { "Roundwound", "Flatwound" }, 0);
         mute    = &knob ("mute", "Palm Mute", 0, 100, 0, Unit::percent);
         finger  = &knob ("fing", "Finger", 0, 100, 40, Unit::percent);
         slide   = &knob ("gl", "Slide", 0, 400, 0, Unit::ms, 80);
@@ -1495,9 +1496,15 @@ public:
                     { "Metalcore Low (drop C)", { { "tune", -4 }, { "grit", 65 }, { "fing", 85 }, { "bass", 3 }, { "mid", -4 }, { "treb", 6 }, { "comp", 80 }, { "gain", -10 } } },
                     { "Punk Drive",    { { "grit", 50 }, { "fing", 90 }, { "mid", 4 }, { "treb", 4 }, { "comp", 60 }, { "gain", -7 } } },
                     { "Motown Mute",   { { "mute", 55 }, { "fing", 15 }, { "treb", -6 }, { "bass", 2 }, { "grit", 12 } } },
+                    { "Velvet",        { { "strs", 1 }, { "fing", 10 }, { "comp", 40 } } },
+                    { "Old Flats",     { { "strs", 1 }, { "fing", 30 }, { "mute", 25 }, { "mid", 2 }, { "grit", 8 }, { "comp", 45 } } },
+                    { "Under the Ballad", { { "strs", 1 }, { "fing", 0 }, { "bass", 2 }, { "treb", -4 }, { "r", 180 }, { "comp", 55 } } },
+                    { "Soft Slides",   { { "strs", 1 }, { "fing", 10 }, { "gl", 90 }, { "mid", 3 }, { "r", 140 } } },
                     { "Round and Deep", { { "fing", 5 }, { "treb", -10 }, { "bass", 4 }, { "grit", 0 }, { "comp", 50 } } },
                     { "Fretless Slide", { { "gl", 90 }, { "fing", 20 }, { "mid", 3 }, { "treb", -2 } } } };
+        startTimer (100);
     }
+    ~Bass() override   { stopTimer(); }
     double getTailLengthSeconds() const override   { return 0.006 * release->get() + 0.1; }
 
 private:
@@ -1505,6 +1512,7 @@ private:
     {
         int note = 40; float velocity = 0; juce::uint32 order = 0; bool held = false;
         Envelope amp;
+        const Recording* sound = nullptr;
         const Recording::Layer* layer = nullptr;
         Recording::Take take;
         double position = 0;
@@ -1517,7 +1525,7 @@ private:
     void prepare() override
     {
         here = RecordingLibrary::installed();
-        if (sound == nullptr && here) sound = library->get ("bass-fingered");
+        if (here) load();
         for (auto& v : voices.list) v.string.prepare ((int) (rate / 15.0));
     }
     void clear() override
@@ -1527,9 +1535,26 @@ private:
         for (auto& v : voices.list) { v.layer = nullptr; v.string.clear(); }
     }
 
+    void timerCallback() override   { if (here) load(); }
+    void load()
+    {
+        const auto k = (size_t) kind->getIndex();
+        const juce::ScopedLock sl (loading);
+        if (sounds[k].load() != nullptr) return;
+        kept.add (library->get (k == 0 ? "bass-fingered" : "bass-soft").get());
+        sounds[k].store (kept.getLast().get(), std::memory_order_release);
+    }
+    const Recording* ready()
+    {
+        if (! here) return nullptr;
+        if (isNonRealtime()) load();
+        const auto* s = sounds[(size_t) kind->getIndex()].load (std::memory_order_acquire);
+        if (s != nullptr && isNonRealtime()) RecordingLibrary::wait (*s);
+        return s != nullptr && s->ready.load (std::memory_order_acquire) && s->found ? s : nullptr;
+    }
+
     void handleMidi (const juce::MidiMessage& m) override
     {
-        if (sound != nullptr && isNonRealtime()) RecordingLibrary::wait (*sound);
         if (m.isNoteOn() && mono->get())
             for (auto& v : voices.list) if (v.amp.active() && v.held) { v.held = false; v.amp.release(); }
         voices.handle (m, [this] (Voice& v, bool) { begin (v); });
@@ -1541,7 +1566,8 @@ private:
         lastPitch = (float) v.note;
         v.t = 0; v.position = 0; v.layer = nullptr; v.pluck = 0; v.dull = 0; v.last = 0;
         v.amp.value = 0;
-        if (sound != nullptr && sound->ready.load (std::memory_order_acquire) && sound->found)
+        const auto* sound = ready(); v.sound = sound;
+        if (sound != nullptr)
         {
             // The recorded note nearest to this one, as hard as it is played.
             int nearest = 1000, strengths = 0;
@@ -1575,6 +1601,7 @@ private:
             if (! v.amp.active()) continue;
             v.pitch += move * ((float) v.note - v.pitch);
             const float pitch = v.pitch + tune->get() + voices.bend + voices.modWheel * 0.25f * std::sin (v.t * 34.0f);
+            const auto* sound = v.sound;
             const double step = v.layer != nullptr ? sound->rate / rate * std::pow (2.0, ((double) pitch - v.layer->note - v.take.cents * 0.01) / 12.0) : 0.0;
             const float period = (float) rate / noteHz (pitch);
             for (int i = 0; i < n; ++i)
@@ -1629,8 +1656,11 @@ private:
 
     juce::AudioParameterFloat *mute, *finger, *slide, *release, *tune, *grit, *low, *middle, *treble, *squash, *gain;
     juce::AudioParameterBool* mono;
+    juce::AudioParameterChoice* kind;
     juce::SharedResourcePointer<RecordingLibrary> library;
-    Recording::Ptr sound;
+    juce::ReferenceCountedArray<Recording> kept;
+    std::array<std::atomic<Recording*>, 2> sounds {};
+    juce::CriticalSection loading;
     Voices<Voice, 6> voices;
     Svf tone[5];
     Noise source;
