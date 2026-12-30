@@ -1,0 +1,17 @@
+diff --git a/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp b/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp
+index c5697cf..dc6300d 100644
+--- a/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp
++++ b/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp
+@@ -89,6 +89,12 @@ static void getDeviceNumChannels (snd_pcm_t* handle, unsigned int* minChans, uns
+ 
+         // some virtual devices (dmix for example) report 10000 channels , we have to clamp these values
+         *maxChans = jmin (*maxChans, 256u);
++
++        // PipeWire's own device offers 128, but up to version 1.6 at least it reads past its
++        // tables and crashes when more than 66 are mixed to or from a stereo device.
++        if (snd_pcm_type (handle) != SND_PCM_TYPE_HW)
++            *maxChans = jmin (*maxChans, 64u);
++
+         *minChans = jmin (*minChans, *maxChans);
+     }
+     else

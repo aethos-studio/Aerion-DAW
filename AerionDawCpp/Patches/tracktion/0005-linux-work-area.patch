@@ -1,0 +1,107 @@
+diff --git a/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp b/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
+index 821f309..b96405f 100644
+--- a/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
++++ b/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.cpp
+@@ -2580,6 +2580,59 @@ static Rectangle<int> getWorkArea (const XWindowSystemUtilities::GetXProperty& p
+     return {};
+ }
+ 
++// The parts of the screens that the desktop's own bars and docks leave free, one
++// rectangle per monitor where the window manager gives them (GNOME and others,
++// _GTK_WORKAREAS_Dn), otherwise the one rectangle around all of them (_NET_WORKAREA).
++static Array<Rectangle<int>> findWorkAreas (::Display* display)
++{
++    const auto root = X11Symbols::getInstance()->xRootWindow (display, X11Symbols::getInstance()->xDefaultScreen (display));
++
++    const auto readLongs = [&] (const char* name)
++    {
++        std::vector<long> values;
++        const auto atom = XWindowSystemUtilities::Atoms::getIfExists (display, name);
++
++        if (atom == None)
++            return values;
++
++        const XWindowSystemUtilities::GetXProperty prop (display, root, atom, 0, 1024, false, XA_CARDINAL);
++
++        if (prop.success && prop.actualType == XA_CARDINAL && prop.actualFormat == 32 && prop.data != nullptr)
++        {
++            values.resize ((size_t) prop.numItems);
++            memcpy (values.data(), prop.data, values.size() * sizeof (long));
++        }
++
++        return values;
++    };
++
++    XWindowSystemUtilities::ScopedXLock xLock;
++
++    const auto desktops = readLongs ("_NET_CURRENT_DESKTOP");
++    const auto desktop = desktops.empty() ? 0L : jmax (0L, desktops.front());
++
++    auto values = readLongs (("_GTK_WORKAREAS_D" + String (desktop)).toRawUTF8());
++
++    if (values.size() < 4)
++    {
++        // Four numbers for each virtual desktop.
++        values = readLongs ("_NET_WORKAREA");
++        const auto start = (size_t) desktop * 4;
++
++        if (values.size() >= start + 4)
++            values = std::vector<long> (values.begin() + (std::ptrdiff_t) start, values.begin() + (std::ptrdiff_t) start + 4);
++        else if (values.size() > 4)
++            values.resize (4);
++    }
++
++    Array<Rectangle<int>> areas;
++
++    for (size_t i = 0; i + 4 <= values.size(); i += 4)
++        areas.add ({ (int) values[i], (int) values[i + 1], (int) values[i + 2], (int) values[i + 3] });
++
++    return areas;
++}
++
+ Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
+ {
+     Array<Displays::Display> displays;
+@@ -2739,8 +2792,26 @@ Array<Displays::Display> XWindowSystem::findDisplays (float masterScale) const
+         }
+     }
+ 
++    const auto workAreas = findWorkAreas (display);
++
+     for (auto& d : displays)
+-        d.userArea = d.totalArea; // JUCE currently does not support requesting the user area on Linux
++    {
++        Rectangle<int> best;
++
++        for (const auto& area : workAreas)
++        {
++            const auto part = area.getIntersection (d.totalArea);
++
++            if (part.getWidth() * part.getHeight() > best.getWidth() * best.getHeight())
++                best = part;
++        }
++
++        // Bars and docks take a small part of a monitor: anything else is a wrong answer.
++        const auto believable = best.getWidth()  * 2 > d.totalArea.getWidth()
++                             && best.getHeight() * 2 > d.totalArea.getHeight();
++
++        d.userArea = believable ? best : d.totalArea;
++    }
+ 
+     return displays;
+ }
+diff --git a/modules/juce/modules/juce_gui_basics/native/juce_Windowing_linux.cpp b/modules/juce/modules/juce_gui_basics/native/juce_Windowing_linux.cpp
+index 67a4992..88c0659 100644
+--- a/modules/juce/modules/juce_gui_basics/native/juce_Windowing_linux.cpp
++++ b/modules/juce/modules/juce_gui_basics/native/juce_Windowing_linux.cpp
+@@ -228,6 +228,10 @@ public:
+             if (usingNativeTitleBar)
+                 XWindowSystem::getInstance()->setMaximised (windowH, shouldBeFullScreen);
+ 
++            // The desktop's bars and docks may have changed since the displays were last read.
++            if (shouldBeFullScreen && ! usingNativeTitleBar)
++                const_cast<Displays&> (Desktop::getInstance().getDisplays()).refresh();
++
+             if (shouldBeFullScreen)
+                 r = usingNativeTitleBar ? XWindowSystem::getInstance()->getWindowBounds (windowH, parentWindow)
+                                         : Desktop::getInstance().getDisplays().getDisplayForRect (bounds)->userArea;
