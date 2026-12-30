@@ -70,6 +70,7 @@ void MainComponent::registerActions()
     });
     actions.add ("transport.stop",   [this] { audioEngine.stop();   transport.repaint(); });
     actions.add ("transport.record", [this] { audioEngine.record(); transport.repaint(); });
+    actions.add ("transport.captureMidi", [this] { captureMidi(); });
     actions.add ("transport.goToStart", [this]
     {
         const bool wasPlaying = audioEngine.isPlaying();
@@ -152,6 +153,8 @@ void MainComponent::registerActions()
     actions.add ("chord.transposeUp",   [this] { timeline.chords.transpose (1); }, anyChord);
     actions.add ("chord.transposeDown", [this] { timeline.chords.transpose (-1); }, anyChord);
     actions.add ("clip.duplicate", [this] { duplicateSelectedClips(); }, anyClip);
+    actions.add ("clip.join",      [this] { joinClips (timeline.getSelectedClips()); },
+                 [this] { return audioEngine.canJoinClips (timeline.getSelectedClips()); });
     actions.add ("clip.selectAll", [this] { return timeline.selectAllClips(); });
     actions.add ("clip.split",     [this] { splitClipsAtPlayhead(); });
     actions.add ("clip.quantize",  [this] { quantizeSelection(); });

@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 #include "Behaviour.h"
 #include "PluginListCleanup.h"
+#include "PluginLists.h"
 #include "AutomationLanes.h"
 #include "ScannerProcesses.h"
 #include "ProcessExit.h"
@@ -5909,6 +5910,391 @@ juce::Array<te::Clip*> AudioEngineManager::duplicateClips (const juce::Array<te:
     return created;
 }
 
+//== Joining clips and capturing MIDI ==========================================
+te::MidiClip* AudioEngineManager::mergeMidi (const juce::Array<te::MidiClip*>& clips)
+{
+    if (clips.isEmpty() || clips.getFirst()->getClipTrack() == nullptr)
+        return nullptr;
+    if (clips.size() == 1)
+        return clips.getFirst();
+
+    auto* track = clips.getFirst()->getClipTrack();
+    auto first = clips;
+    te::TrackItem::sortByTime (first);
+    const auto colour = first.getFirst()->getColour();
+
+    std::set<te::EditItemID> before;
+    for (auto* c : track->getClips())
+        before.insert (c->itemID);
+    if (te::mergeMidiClips (clips, nullptr).failed())
+        return nullptr;
+    for (auto* c : track->getClips())
+        if (before.count (c->itemID) == 0)
+            if (auto* midi = dynamic_cast<te::MidiClip*> (c))
+            {
+                midi->setColour (colour);
+                return midi;
+            }
+    return nullptr;
+}
+
+struct AudioEngineManager::ClipJoin : public MixdownExportJob::Listener,
+                                      public std::enable_shared_from_this<AudioEngineManager::ClipJoin>
+{
+    struct Part { te::EditItemID id; juce::String looks; };
+    struct Group
+    {
+        te::EditItemID track;
+        bool audio = false;
+        std::vector<Part> parts;
+        te::TimeRange range;
+        juce::String name;
+        juce::Colour colour;
+        double sampleRate = 44100.0;
+        int channels = 2;
+        juce::File file;
+    };
+
+    explicit ClipJoin (AudioEngineManager& o) : owner (&o) {}
+    ~ClipJoin() override
+    {
+        if (job != nullptr)
+            job->removeListener (this);
+        job.reset();   // waits for it, so that it no longer writes the file
+        if (! used)
+            for (auto& g : groups)
+                if (g.file != juce::File())
+                    g.file.deleteFile();
+    }
+
+    /** Changes when an edit makes the clip sound different. */
+    static juce::String looksOf (te::Clip& c)
+    {
+        const auto p = c.getPosition();
+        juce::String s;
+        s << p.getStart().inSeconds() << "/" << p.getEnd().inSeconds() << "/" << p.getOffset().inSeconds()
+          << "/" << (c.isMuted() ? 1 : 0) << "/" << (c.getTrack() != nullptr ? c.getTrack()->itemID.toString() : juce::String());
+        if (auto* w = dynamic_cast<te::WaveAudioClip*> (&c))
+            s << "/" << w->getGainDB() << "/" << w->getPan() << "/" << w->getPitchChange() << "/" << w->getSpeedRatio() << "/" << (w->getIsReversed() ? 1 : 0)
+              << "/" << w->getFadeIn().inSeconds() << "/" << w->getFadeOut().inSeconds() << "/" << w->getSourceFileReference().getFile().getFullPathName();
+        return s;
+    }
+
+    void exportProgress (float) override {}
+    void exportFinished (const MixdownExportJob::Result& result) override
+    {
+        juce::MessageManager::callAsync ([weak = weak_from_this(), result]
+        {
+            auto self = weak.lock();
+            if (self == nullptr || self->owner == nullptr || self->owner->joining != self)
+                return;
+            self->job->removeListener (self.get());
+            self->job.reset();
+            if (! result.ok)
+                self->problem = "The clips could not be joined: " + result.error;
+            ++self->next;
+            if (result.ok) self->owner->renderNextJoin();
+            else           self->owner->finishJoin();
+        });
+    }
+
+    juce::WeakReference<AudioEngineManager> owner;
+    std::vector<Group> groups;
+    size_t next = 0;
+    std::unique_ptr<MixdownExportJob> job;
+    std::function<void (const juce::Array<te::Clip*>&, const juce::String&)> done;
+    juce::String problem;
+    bool used = false;
+};
+
+static std::vector<juce::Array<te::Clip*>> joinableGroups (AudioEngineManager& engine, const juce::Array<te::Clip*>& clips)
+{
+    std::vector<juce::Array<te::Clip*>> groups;
+    for (auto* c : clips)
+    {
+        const bool audio = dynamic_cast<te::WaveAudioClip*> (c) != nullptr;
+        if (c == nullptr || c->isMuted() || c->getClipTrack() == nullptr || (! audio && dynamic_cast<te::MidiClip*> (c) == nullptr)
+             || isClipOnFrozenOrFreezingTrack (engine, c))
+            continue;
+        auto it = std::find_if (groups.begin(), groups.end(), [&] (auto& g)
+        {
+            return g[0]->getClipTrack() == c->getClipTrack() && (dynamic_cast<te::WaveAudioClip*> (g[0]) != nullptr) == audio;
+        });
+        if (it == groups.end())   groups.push_back ({ c });
+        else                      it->addIfNotAlreadyThere (c);
+    }
+    std::erase_if (groups, [] (auto& g) { return g.size() < 2; });
+    for (auto& g : groups)
+        te::TrackItem::sortByTime (g);
+    return groups;
+}
+
+bool AudioEngineManager::canJoinClips (const juce::Array<te::Clip*>& clips)
+{
+    return edit != nullptr && joining == nullptr && ! joinableGroups (*this, clips).empty();
+}
+
+void AudioEngineManager::joinClips (const juce::Array<te::Clip*>& clips, const juce::File& folder,
+                                    std::function<void (const juce::Array<te::Clip*>&, const juce::String&)> done)
+{
+    if (! canJoinClips (clips))
+        return;
+
+    auto join = std::make_shared<ClipJoin> (*this);
+    join->done = std::move (done);
+    for (auto& found : joinableGroups (*this, clips))
+    {
+        ClipJoin::Group g;
+        auto* first = found.getFirst();
+        g.track = first->getClipTrack()->itemID;
+        g.audio = dynamic_cast<te::WaveAudioClip*> (first) != nullptr;
+        g.name = first->getName();
+        g.colour = first->getColour();
+        g.range = first->getPosition().time;
+        bool mono = true;
+        for (auto* c : found)
+        {
+            g.parts.push_back ({ c->itemID, ClipJoin::looksOf (*c) });
+            g.range = g.range.getUnionWith (c->getPosition().time);
+            if (auto* w = dynamic_cast<te::WaveAudioClip*> (c))
+            {
+                const te::AudioFile source (engine, w->getOriginalFile());
+                mono = mono && source.getNumChannels() == 1 && w->getPan() == 0.0f;
+                g.sampleRate = juce::jmax (g.sampleRate, source.getSampleRate());
+            }
+        }
+        g.channels = mono ? 1 : 2;
+        if (g.audio)
+        {
+            if (soundIsUpdating && soundIsUpdating())
+            {
+                join->done ({}, "Aerion is still making the sound of your last pitch edits. Try again in a moment, so that the joined clip has them.");
+                return;
+            }
+            if (! folder.createDirectory())
+            {
+                join->done ({}, "Aerion could not make the folder " + folder.getFullPathName() + ".");
+                return;
+            }
+            const auto name = juce::File::createLegalFileName (g.name).trim();
+            g.file = folder.getNonexistentChildFile ((name.isEmpty() ? juce::String ("Clip") : name) + " joined", ".wav", true);
+            for (auto& other : join->groups)
+                if (other.file == g.file)
+                    g.file = folder.getChildFile (g.file.getFileNameWithoutExtension() + " " + juce::Uuid().toString().substring (0, 6) + ".wav");
+        }
+        join->groups.push_back (std::move (g));
+    }
+
+    joining = std::move (join);
+    renderNextJoin();
+}
+
+void AudioEngineManager::renderNextJoin()
+{
+    auto& join = *joining;
+    while (join.next < join.groups.size() && ! join.groups[join.next].audio)
+        ++join.next;
+    if (join.next >= join.groups.size())
+        return finishJoin();
+
+    auto& g = join.groups[join.next];
+    auto* track = te::findTrackForID (*edit, g.track);
+    join.job = std::make_unique<MixdownExportJob> (engine, *edit, g.file, g.range, g.sampleRate, g.channels, 0,
+                                                   track != nullptr ? te::getAllTracks (*edit).indexOf (track) : -1);
+    if (track == nullptr || ! join.job->isValid())
+    {
+        join.problem = "The clips could not be joined: " + (track == nullptr ? juce::String ("the track is gone.") : join.job->getInitError());
+        join.job.reset();
+        return finishJoin();
+    }
+    juce::Array<te::EditItemID> ids;
+    for (auto& p : g.parts)
+        ids.add (p.id);
+    join.job->renderOnly (ids);
+    join.job->useFloatSamples();
+    join.job->addListener (&join);
+    join.job->start();
+}
+
+void AudioEngineManager::finishJoin()
+{
+    const auto join = std::exchange (joining, nullptr);
+
+    // Someone may have edited the clips meanwhile.
+    for (auto& g : join->groups)
+        for (auto& p : g.parts)
+            if (auto* c = te::findClipForID (*edit, p.id); join->problem.isEmpty() && (c == nullptr || ClipJoin::looksOf (*c) != p.looks))
+                join->problem = "The clips were changed while Aerion joined them, so they are left as they are. Join them again.";
+    for (auto& g : join->groups)
+        if (g.audio && join->problem.isEmpty() && ! te::AudioFile (engine, g.file).isValid())
+            join->problem = "Aerion could not write " + g.file.getFullPathName() + ".";
+
+    juce::Array<te::Clip*> made;
+    if (join->problem.isEmpty())
+    {
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Join Clips");
+        const Aerion::UndoStep::Hold oneStep;
+        for (auto& g : join->groups)
+        {
+            auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit, g.track));
+            juce::Array<te::Clip*> old;
+            juce::Array<te::MidiClip*> midi;
+            for (auto& p : g.parts)
+            {
+                old.add (te::findClipForID (*edit, p.id));
+                if (auto* m = dynamic_cast<te::MidiClip*> (old.getLast()))
+                    midi.add (m);
+            }
+            if (! g.audio)
+            {
+                if (auto* m = mergeMidi (midi))
+                    made.add (m);
+            }
+            else if (auto* w = track != nullptr ? insertAudioClipOnTrack (track, g.file, g.range.getStart().inSeconds()) : nullptr)
+            {
+                w->setName (g.name);
+                w->setColour (g.colour);
+                w->setLength (juce::jmin (w->getPosition().getLength(), g.range.getLength()), true);
+                w->setFadeIn ({});    // the file has the clips' own fades
+                w->setFadeOut ({});
+                for (auto* c : old)
+                    c->removeFromParent();
+                made.add (w);
+                join->used = true;
+            }
+        }
+        if (made.isEmpty())
+            join->problem = "The clips could not be joined.";
+        broadcastChange();
+    }
+
+    if (join->done)
+        join->done (made, join->problem);
+}
+
+juce::String AudioEngineManager::captureMidi (te::Track* preferred, juce::Array<te::Clip*>& captured)
+{
+    captured.clear();
+    if (edit == nullptr)
+        return {};
+    if (isRecording())
+        return "Aerion is recording, so your notes are being kept already.";
+
+    auto usable = [this] (te::Track* t)
+    {
+        auto* at = dynamic_cast<te::AudioTrack*> (t);
+        return at != nullptr && ! isTrackFrozen (at) && ! isTrackFreezing (at) ? at : nullptr;
+    };
+    te::AudioTrack* track = isTrackArmed (preferred) ? usable (preferred) : nullptr;
+    for (const bool midiOnly : { true, false })
+        for (auto* t : te::getAudioTracks (*edit))
+            if (track == nullptr && isTrackArmed (t) && (! midiOnly || (bool) t->state.getProperty (IDs::isMidiTrack, false)))
+                track = usable (t);
+    if (track == nullptr)
+        track = usable (preferred);
+    if (track == nullptr)
+        return "Select the track that the notes should go to. It must not be frozen.";
+
+    auto& transport = edit->getTransport();
+    transport.ensureContextAllocated();
+    const bool playing = isPlaying();
+    // Stopped: from the transport. Without an audio device the playback itself stays at 0.
+    const double playhead = playing ? getTransportPosition() : transport.getPosition().inSeconds();
+    const auto sincePlaying = juce::Time::getMillisecondCounter() - lastPlayingAt;
+    const bool justPlayed = lastPlayingAt != 0 && sincePlaying < 19000;   // Tracktion looks back 20 s
+
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Capture MIDI");
+    const Aerion::UndoStep::Hold oneStep;
+
+    juce::Array<te::MidiClip*> clips;
+    const int preferredInput = getTrackMidiInputDeviceIdx (track);
+    int index = -1;
+    for (auto* in : edit->getAllInputDevices())
+    {
+        if (! isMidiInputType (in->getInputDevice().getDeviceType()))
+            continue;
+        ++index;
+        if (preferredInput >= 0 && index != preferredInput)
+            continue;
+
+        // An input gives its notes to the tracks it feeds: for a moment, that is this one.
+        std::vector<std::pair<te::EditItemID, bool>> fed;
+        for (auto id : in->getTargets())
+            fed.push_back ({ id, in->isRecordingEnabled (id) });
+        const bool move = fed.size() != 1 || fed[0].first != track->itemID;
+        if (move && ! in->setTarget (track->itemID, true, nullptr))
+            continue;
+
+        te::InputDevice::setRetrospectiveLock (engine, { in }, true);
+        for (auto* c : in->applyRetrospectiveRecord (false))
+            if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                clips.add (m);
+        te::InputDevice::setRetrospectiveLock (engine, { in }, false);
+
+        if (move)
+        {
+            [[maybe_unused]] auto gone = in->removeTarget (track->itemID, nullptr);
+            for (auto& [id, enabled] : fed)
+            {
+                [[maybe_unused]] auto back = in->setTarget (id, false, nullptr);
+                in->setRecordingEnabled (id, enabled);
+            }
+        }
+    }
+
+    // Nothing but a pedal or a wheel is no take; the same notes through two inputs are one.
+    auto notesOf = [] (te::MidiClip& m)
+    {
+        juce::Array<std::pair<int, double>> notes;
+        for (auto* n : m.getSequence().getNotes())
+            notes.add ({ n->getNoteNumber(), n->getEditStartTime (m).inSeconds() });
+        return notes;
+    };
+    for (int i = clips.size(); --i >= 0;)
+    {
+        const auto mine = notesOf (*clips[i]);
+        bool drop = mine.isEmpty();
+        for (int k = 0; k < i && ! drop; ++k)
+        {
+            const auto other = notesOf (*clips[k]);
+            drop = other.size() == mine.size();
+            for (int n = 0; n < mine.size() && drop; ++n)
+                drop = mine[n].first == other[n].first && std::abs (mine[n].second - other[n].second) < 0.03;
+        }
+        if (drop)
+            clips.removeAndReturn (i)->removeFromParent();
+    }
+    if (clips.isEmpty())
+        return "No notes were played in the last 30 seconds.";
+
+    auto* clip = mergeMidi (clips);
+    if (clip == nullptr)
+        return "The notes could not be turned into a clip.";
+
+    double first = 1.0e10, last = 0.0;
+    for (auto* n : clip->getSequence().getNotes())
+    {
+        first = juce::jmin (first, n->getEditStartTime (*clip).inSeconds());
+        last  = juce::jmax (last,  n->getEditEndTime (*clip).inSeconds());
+    }
+    auto at = [] (double seconds) { return te::TimePosition::fromSeconds (seconds); };
+    if (! playing && (! justPlayed || first >= lastPlayingPosition))
+    {
+        clip->setStart (at (first), true, false);
+        clip->setStart (at (playhead), false, true);
+        last += playhead - first;
+    }
+    // To the end of the beat in which the last note ends.
+    auto& tempo = edit->tempoSequence;
+    const auto end = tempo.toTime (te::BeatPosition::fromBeats (std::ceil (tempo.toBeats (at (last)).inBeats() - 1.0e-3)));
+    clip->setEnd (juce::jmax (end, clip->getPosition().getStart() + te::TimeDuration::fromSeconds (0.05)), true);
+
+    lastPlayingAt = 0;
+    captured.add (clip);
+    broadcastChange();
+    return {};
+}
+
 void AudioEngineManager::forgetThumbnail (const te::Clip& clip)   { thumbnails.erase (clip.itemID.getRawID()); }
 
 te::SmartThumbnail& AudioEngineManager::getThumbnailForClip (te::WaveAudioClip& clip, juce::Component& comp)
@@ -6223,6 +6609,7 @@ void AudioEngineManager::cancelActiveFreezeJobs()
     activeFreezeListeners.clear();
     activeFreezeJobs.clear();
     freezingTracks.clear();
+    joining.reset();
 }
 
 bool AudioEngineManager::hasCrashRecovery() const
@@ -6821,12 +7208,19 @@ tracktion::Plugin::Ptr AudioEngineManager::addPluginToTrack (te::Track* track, c
         fixPluginOrder (track);   // the EQ and sends, if this is an instrument
         p->setEnabled (true);
         p->setProcessingEnabled (true);
+        rememberRecentPlugin (desc);
         // Every view showing this track (Inspector, Mixer, Timeline) refreshes,
         // not just the one the plugin was dropped on.
         broadcastChange();
         return p;
     }
     return {};
+}
+
+void AudioEngineManager::rememberRecentPlugin (const juce::PluginDescription& desc)
+{
+    if (auto* settings = getUserSettings())
+        PluginLists::addRecent (*settings, desc);
 }
 
 bool AudioEngineManager::isInsertDevice (te::Plugin* plugin)
@@ -6904,6 +7298,11 @@ void AudioEngineManager::timerCallback()
         if (playing && ! wasPlayingForAutomation)
             startWriteModePasses();
         wasPlayingForAutomation = playing;
+        if (playing)
+        {
+            lastPlayingAt = juce::Time::getMillisecondCounter();
+            lastPlayingPosition = getTransportPosition();
+        }
     }
 
     if (!punchEnabled || !isRecording()) return;

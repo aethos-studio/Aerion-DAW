@@ -28,6 +28,7 @@ public:
         float wind, sea, rain, fire, thunder;
         float vowel;                              // 0 "oo" ... 1 "ah"
         float dark;                               // how much the strings are veiled
+        float calm = 0;                           // dB quieter with every octave below the middle
     };
     static constexpr int kWorlds = 8;
     static const std::array<World, kWorlds>& worlds()
@@ -39,7 +40,7 @@ public:
             { "Stone Circle",  { 0.6f, 1.0f, 0.3f, 1.2f, 0.4f, 0.6f, 0.9f, 0.8f, 0.6f }, lowWhistle, bowed, { 0, -1, -1, 2, -1, -1, 3, -1, 0, -1, -1, 2, -1, -1, 5, -1 }, "O.....o.....o...O.....o...f.f.f.", 0.7f, 0, 0, 0.25f, 0, 0.35f, 0.7f },
             { "Winter Loch",   { 0.8f, 0.9f, 0.0f, 0.7f, 0.5f, 0.7f, 1.2f, 0.0f, 0.7f }, fiddle, glass, { 4, -1, 6, -1, 7, -1, 6, -1, 5, -1, 7, -1, 8, -1, 7, -1 }, "o...............................", 1.0f, 0, 0, 0, 0, 0.1f, 0.5f },
             { "Great Hall",    { 1.0f, 0.5f, 0.9f, 0.8f, 1.0f, 0.9f, 0.3f, 0.6f, 0.6f }, fiddle, chimes, { 0, 2, 4, 2, 3, 2, 4, 2, 0, 2, 5, 2, 4, 2, 3, 2 }, "O...f.f.o...f...O...f.f.o.f.f.f.", 0, 0, 0, 1.0f, 0, 0.8f, 0.25f },
-            { "Storm Ridge",   { 1.1f, 0.9f, 1.2f, 1.2f, 0.3f, 0.5f, 0.3f, 1.2f, 0.9f }, fiddle, bowed, { 0, -1, 0, -1, 2, -1, 0, -1, 3, -1, 2, -1, 0, -1, 2, -1 }, "O..o..O.O..o..o.O..o..O.O.o.O.O.", 0.8f, 0, 0.8f, 0, 1.0f, 1.0f, 0.1f },
+            { "Storm Ridge",   { 1.1f, 0.9f, 1.2f, 1.2f, 0.3f, 0.5f, 0.3f, 1.2f, 0.9f }, fiddle, bowed, { 0, -1, 0, -1, 2, -1, 0, -1, 3, -1, 2, -1, 0, -1, 2, -1 }, "O..o..O.O..o..o.O..o..O.O.o.O.O.", 0.8f, 0, 0.8f, 0, 1.0f, 1.0f, 0.1f, 1.3f },
             { "Otherworld",    { 0.8f, 1.2f, 0.3f, 1.0f, 0.6f, 0.6f, 1.3f, 0.0f, 0.4f }, flute, glass, { 7, 5, 3, 5, 6, 4, 2, 4, 8, 6, 5, 3, 7, 5, 4, 2 }, "O...............................", 0.7f, 0.3f, 0, 0, 0, 0.3f, 0.55f },
         } };
         return w;
@@ -112,11 +113,11 @@ public:
         bool operator== (const Chord& o) const   { return root == o.root && kind == o.kind && count == o.count && lowest == o.lowest && zone == o.zone && tilt == o.tilt && std::equal (in, in + 12, o.in); }
     };
     /** The middle two octaves (C3 to B4) are 0. Each octave below or above is one
-        more, up to 3: C-1 is -3, C2 -1, C5 1, C7 3. */
-    static constexpr int kZones = 3;
+        more, up to 4 down and 3 up: C-1 is -4, C0 -3, C2 -1, C5 1, C7 3. */
+    static constexpr int kZones = 3, kLow = 4;
     static int zoneOf (double middle)
     {
-        return middle < 48 ? juce::jmax (-kZones, (int) std::floor ((middle - 48) / 12)) : middle >= 72 ? juce::jmin (kZones, 1 + (int) std::floor ((middle - 72) / 12)) : 0;
+        return middle < 48 ? juce::jmax (-kLow, (int) std::floor ((middle - 48) / 12)) : middle >= 72 ? juce::jmin (kZones, 1 + (int) std::floor ((middle - 72) / 12)) : 0;
     }
     /** Finds the root of what is held. `one`: what a single key stands for. */
     static Chord chordOf (const bool (&held)[128], int one)
@@ -178,11 +179,12 @@ private:
     /** How much of each layer belongs to a zone: the depths are basses, men and drums, the heights violins, voices and bells. */
     static float shareOf (int layer, int zone) noexcept
     {
-        static constexpr float k[numLayers][2 * kZones + 1] = {
-            { 1.0f, 1.0f, 1.0f, 1, 1.0f, 1.0f, 1.0f },     { 1.1f, 1.1f, 1.0f, 1, 1.0f, 1.1f, 1.2f },     { 1.1f, 1.15f, 1.1f, 1, 0.7f, 0, 0 },
-            { 1.6f, 1.45f, 1.2f, 1, 0.55f, 0.2f, 0 },      { 0.6f, 0.75f, 0.9f, 1, 1.0f, 1.0f, 1.0f },    { 0.6f, 0.7f, 0.9f, 1, 1.0f, 1.0f, 0.9f },
-            { 0.35f, 0.5f, 0.8f, 1, 1.2f, 1.35f, 1.5f },   { 1.1f, 1.1f, 1.05f, 1, 0.75f, 0.5f, 0.35f }, { 1, 1, 1, 1, 1, 1, 1 } };
-        return k[layer][zone + kZones];
+        // C-1 is the ground itself: one deep note, men in unison, a great bell; no harp, hardly a melody.
+        static constexpr float k[numLayers][kLow + 1 + kZones] = {
+            { 0.8f, 1.0f, 1.0f, 1.0f, 1, 1.0f, 1.0f, 1.0f },     { 1.5f, 1.1f, 1.1f, 1.0f, 1, 1.0f, 1.1f, 1.2f },     { 0.9f, 1.1f, 1.15f, 1.1f, 1, 0.7f, 0, 0 },
+            { 1.6f, 1.6f, 1.45f, 1.2f, 1, 0.55f, 0.2f, 0 },      { 0, 0.6f, 0.75f, 0.9f, 1, 1.0f, 1.0f, 1.0f },       { 0.3f, 0.6f, 0.7f, 0.9f, 1, 1.0f, 1.0f, 0.9f },
+            { 0.9f, 0.35f, 0.5f, 0.8f, 1, 1.2f, 1.35f, 1.5f },   { 1.1f, 1.1f, 1.1f, 1.05f, 1, 0.75f, 0.5f, 0.35f }, { 1, 1, 1, 1, 1, 1, 1, 1 } };
+        return k[layer][zone + kLow];
     }
     /** The same, sliding between the two middle octaves: nothing comes in or drops out within one progression. */
     float share (int layer) const noexcept
@@ -325,7 +327,7 @@ private:
         }
         else if (z < 0)   // cellos and basses, wide apart: close chords growl down here
         {
-            add (low); add (low + 12);
+            add (low); if (z > -kLow) add (low + 12);
             if (z >= -2) add (rung (chord, low + 14, 0));
             if (z == -1) { add (rung (chord, 52, 0)); add (rung (chord, 52, 1)); }
         }
@@ -386,8 +388,8 @@ private:
     void singMen (float rise, float fall)
     {
         // Lower and closer together below, up to where men can sing above; none far up.
-        static constexpr int kFrom[2 * kZones + 1][3] = { { 36, 36, 43 }, { 36, 40, 43 }, { 36, 41, 47 }, { 41, 47, 53 }, { 46, 50, 55 }, {}, {} };
-        int parts[3]; for (int i = 0; i < 3; ++i) parts[i] = zone >= 2 ? -1 : rung (chord, kFrom[zone + kZones][i], 0);
+        static constexpr int kFrom[kLow + 1 + kZones][3] = { { 36, 36, 36 }, { 36, 36, 43 }, { 36, 40, 43 }, { 36, 41, 47 }, { 41, 47, 53 }, { 46, 50, 55 }, {}, {} };
+        int parts[3]; for (int i = 0; i < 3; ++i) parts[i] = zone >= 2 ? -1 : rung (chord, kFrom[zone + kLow][i], 0);
         for (auto& t : tones) if (t.sound != nullptr && t.layer == voices && ! t.letGo && std::find (parts, parts + 3, t.key) == parts + 3) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
         for (int i = 0; i < 3; ++i)
         {
@@ -412,7 +414,9 @@ private:
             if (const int k = w.harpSteps[(size_t) ((in32 / 2 + 6 * (z + kZones + 1) + 8) % 16)]; k >= 0 && busy > 0 && (in32 % 8 == 0 || chance (step, 1) < 0.25f + 1.1f * busy))
                 play (harpSound, harp, (float) rung (chord, z == 0 ? 50 + juce::roundToInt (6 * tilt) : z < 0 ? juce::jmax (36, 50 + 7 * z) : 50 + 12 * juce::jmin (2, z), k + (chance (step / 32, 2) > 0.7f ? 1 : 0)), (in32 % 8 == 0 ? 0.62f : 0.45f) + 0.2f * chance (step, 6) + 0.15f * force, 0.5f * (chance (step, 7) - 0.5f) - 0.25f, 2, 1400);
 
-        if (amount (bells) > 0 && in32 % 4 == 2 && chance (step, 8) < 0.10f + 0.35f * busy)
+        if (amount (bells) > 0 && z == -kLow && in32 == 2 && busy > 0)   // a great bell, once every two bars
+            play (w.bell, bells, (float) rung (chord, w.bell == chimes ? 55 : 48, 0), 0.8f, 0.1f, w.bell == chimes ? 2.0f : 500.0f, 5000);
+        else if (amount (bells) > 0 && z > -kLow && in32 % 4 == 2 && chance (step, 8) < 0.10f + 0.35f * busy)
             play (w.bell, bells, (float) rung (chord, (w.bell == chimes ? 79 : 72) + (z < 0 ? juce::jmax (-14, 7 * z) : 4 * z) + juce::roundToInt (3 * tilt), (int) (4 * chance (step, 9))), 0.35f + 0.3f * chance (step, 10), 1.5f * (chance (step, 11) - 0.5f), w.bell == chimes ? 2.0f : 500.0f, 3000);
 
         if (amount (drums) > 0)
@@ -501,7 +505,7 @@ private:
         {
             const float world_ = i == drums ? juce::jmax (0.45f * (level[i]->get() > 100.5f ? 1.0f : 0.0f), w.level[(size_t) i]) : w.level[(size_t) i];
             const float bell = i != bells ? 1.0f : w.bell == chimes ? 1.3f : w.bell == bowed ? 0.36f : 0.2f;
-            amount[i] = bell * kMix[i] * world_ * level[i]->get() * 0.01f * share (i);
+            amount[i] = bell * kMix[i] * world_ * level[i]->get() * 0.01f * share (i) * (zone < 0 ? juce::Decibels::decibelsToGain (w.calm * (float) zone) : 1.0f);
         }
         amount[strings] *= 0.55f + 0.6f * force; amount[voices] *= 0.4f + 0.8f * force; amount[horns] *= juce::jmax (0.0f, 1.5f * force - 0.15f);
         for (int i = 0; i < numLayers; ++i) glide (now[i], amount[i], n);

@@ -9,6 +9,7 @@
 #include "BenchBaseline.h"
 #include "AssistantCheck.h"
 #include "BrowserCheck.h"
+#include "ClipCheck.h"
 #include "ThemeCheck.h"
 #include "CustomiseCheck.h"
 #include "PitchCheck.h"
@@ -1263,6 +1264,7 @@ int main (int argc, char* argv[])
         std::cout << "[verify the assistant]" << std::endl;
         startupFailures += runAssistantChecks (audioEngine, nullptr);
         startupFailures += runBrowserChecks (audioEngine, nullptr);
+        startupFailures += runClipChecks (audioEngine);
         startupFailures += runThemeChecks();
         startupFailures += runCustomiseChecks();
         startupFailures += runUpdaterChecks();
@@ -3040,6 +3042,22 @@ int main (int argc, char* argv[])
                 for (auto* p : AudioEngineManager::getInsertDevices (t))
                     if (p->itemID == id) { audioEngine.removePlugin (p); break; }
 
+            {
+                // The limiter looks ahead, so it has a delay to show; an EQ has none.
+                double seconds = 0;
+                for (auto& info : Devices::all())
+                    if (juce::String (info.id) == "limiter")
+                        if (auto p = audioEngine.addPluginToTrack (t, Devices::describe (info)))
+                        {
+                            p->baseClassInitialise ({ tracktion::TimePosition(), 48000.0, 512 });   // known once it is ready to play
+                            seconds = p->getLatencySeconds();
+                            p->baseClassDeinitialise();
+                            audioEngine.removePlugin (p.get());
+                        }
+                check ("insert bar: shows a plugin's delay", InsertRack::delayText (seconds).endsWith (" ms") && InsertRack::delayText (0).isEmpty()
+                         && InsertRack::delayText (0.0053) == "5.3 ms" && InsertRack::delayText (0.0427) == "43 ms", "limiter: " + InsertRack::delayText (seconds));
+            }
+
             PluginOverviewWindow window (audioEngine);
             check ("move plugins: also in the Plugin Overview", juce::DragAndDropContainer::findParentDragContainerFor (&window.getRack()) != nullptr, juce::String());
         }
@@ -3050,7 +3068,7 @@ int main (int argc, char* argv[])
             probe.setSize (64, 64);
             probe.addToDesktop (0);
 
-            if (auto* peer = probe.getPeer())
+            if (auto* peer = probe.getPeer(); peer != nullptr && peer->getAvailableRenderingEngines().size() > 1)   // Linux has one
             {
                 for (auto choice : { GraphicsEngine::Choice::software, GraphicsEngine::Choice::hardware })
                 {

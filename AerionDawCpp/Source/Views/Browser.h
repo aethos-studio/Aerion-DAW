@@ -5,6 +5,7 @@
 
 #include "BrowserList.h"
 #include "BrowserFolders.h"
+#include "../PluginLists.h"
 #include "../Devices/Device.h"
 #include "../Devices/Riffs.h"
 #include "../Devices/UserPresets.h"
@@ -344,7 +345,7 @@ private:
 
     bool startsOpen (const juce::String& key) const
     {
-        return (key.startsWith ("own:") && ! key.containsChar ('/')) || key.startsWith ("group:") || key.startsWith ("beats:") || (key.startsWith ("place:") && ! key.containsChar ('/')) || key == "drives";
+        return (key.startsWith ("own:") && ! key.containsChar ('/')) || (key.startsWith ("group:") && ! key.contains ("|plugin:")) || key.startsWith ("beats:") || (key.startsWith ("place:") && ! key.containsChar ('/')) || key == "drives";
     }
     bool isOpen (const juce::String& key) const   { return startsOpen (key) != (toggled.count (key) > 0); }
 
@@ -383,7 +384,16 @@ private:
             s << d.createIdentifierString() << "\n";
         for (auto& i : Devices::all())
             s << i.id << ownPresetsOf (i.id).joinIntoString ("\n");
+        if (auto* settings = audioEngine.getUserSettings())
+            s << settings->getValue (PluginLists::favouritesKey) << "|" << settings->getValue (PluginLists::recentKey);
         return s.hashCode64();
+    }
+
+    /** `itself`: found by its own name, not by that of one of its presets. */
+    struct Entry { juce::PluginDescription plugin; bool itself; };
+    static bool fitsPreset (const juce::PluginDescription& d, const juce::String& preset, const juce::String& search)
+    {
+        return matches (d.name + " " + d.descriptiveName + " " + preset, search);
     }
 
     void addPluginRows (std::vector<Row>& rows, const juce::String& search)
@@ -395,13 +405,11 @@ private:
             known.removeIf ([] (const auto& d) { return ! Devices::isDevice (d); });
         const auto found = filterPlugins (known, search);
 
-        struct Entry { juce::PluginDescription plugin; bool itself; };
         std::map<Group, std::vector<Entry>> groups;
         for (auto& d : found)
             groups[groupOf (d)].push_back ({ d, true });
 
         // A preset's name finds the plugin it belongs to.
-        auto fits = [&] (const juce::PluginDescription& d, const juce::String& preset) { return matches (d.name + " " + d.descriptiveName + " " + preset, search); };
         if (search.isNotEmpty())
             for (auto& d : known)
                 if (const auto id = deviceIdOf (d); id.isNotEmpty())
@@ -409,9 +417,40 @@ private:
                     {
                         auto names = presetsOf (id);
                         names.addArray (ownPresetsOf (id));
-                        if (std::any_of (names.begin(), names.end(), [&] (auto& n) { return fits (d, n); }))
+                        if (std::any_of (names.begin(), names.end(), [&] (auto& n) { return fitsPreset (d, n, search); }))
                             groups[groupOf (d)].push_back ({ d, false });
                     }
+
+        // The user's favourites and the last ones added, above the groups. A search shows each plugin once.
+        if (auto* settings = audioEngine.getUserSettings(); settings != nullptr && search.isEmpty())
+            for (const bool favourites : { true, false })
+            {
+                std::vector<Entry> entries;
+                for (auto& id : PluginLists::load (*settings, favourites ? PluginLists::favouritesKey : PluginLists::recentKey))
+                    for (auto& d : known)
+                        if (PluginLists::idOf (d) == id)
+                        {
+                            entries.push_back ({ d, true });
+                            break;
+                        }
+                if (entries.empty())
+                    continue;
+                if (favourites)
+                    std::stable_sort (entries.begin(), entries.end(), [] (auto& a, auto& b) { return a.plugin.name.compareNatural (b.plugin.name) < 0; });
+
+                Row section;
+                section.kind = Row::Kind::section;
+                section.key = favourites ? "group:favourites" : "group:recent";
+                section.name = favourites ? "Favourites" : "Recently Used";
+                section.detail = juce::String ((int) entries.size());
+                section.colour = Theme::active;
+                section.opens = true;
+                section.open = isOpen (section.key);
+                rows.push_back (section);
+                if (section.open)
+                    for (auto& e : entries)
+                        addPluginRow (rows, e, groupOf (e.plugin), colourOf (groupOf (e.plugin)), entries, search, section.key + "|");
+            }
 
         for (auto& [group, entries] : groups)
         {
@@ -435,62 +474,70 @@ private:
             if (! section.open)
                 continue;
 
-            static const char* groupSigns[] = { "instruments", "tone", "dynamics", "space", "tools", "other" };
-            for (auto& [d, itself] : entries)
-            {
-                const auto id = deviceIdOf (d);
-                Row r;
-                r.key = "plugin:" + d.createIdentifierString();
-                r.name = d.name;
-                r.colour = colour;
-                r.plugin = d;
-                if (id.isNotEmpty())
-                {
-                    r.sign = id;
-                    r.detail = shortTextFor (id);
-                    for (auto& i : Devices::all())
-                        if (id == i.id)
-                        {
-                            r.tooltip = i.fullName() + ": " + i.summary;
-                            if (i.hasOwnName()) r.detail = i.kind;
-                        }
-                    r.opens = true;
-                    r.open = ! itself || isOpen (r.key);
-                }
-                else
-                {
-                    r.sign = groupSigns[(int) group];
-                    r.detail = d.manufacturerName;
-                    for (auto& other : entries)   // the same plugin in two formats
-                        if (other.plugin.name == d.name && other.plugin.pluginFormatName != d.pluginFormatName)
-                            r.detail = d.pluginFormatName;
-                    r.tooltip = d.name + (d.manufacturerName.isNotEmpty() ? " by " + d.manufacturerName : juce::String()) + " (" + d.pluginFormatName + ")";
-                }
-                rows.push_back (r);
-
-                if (! r.open || id.isEmpty())
-                    continue;
-                auto addPresets = [&] (const juce::StringArray& names, const char* mark)
-                {
-                    for (auto& name : names)
-                        if (itself || fits (d, name))
-                        {
-                            Row p;
-                            p.kind = Row::Kind::child;
-                            p.depth = 1;
-                            p.key = r.key + mark + name;
-                            p.name = name;
-                            p.detail = juce::String (mark) == "|own|" ? "Mine" : "";
-                            p.colour = colour;
-                            p.plugin = d;
-                            p.preset = name;
-                            rows.push_back (p);
-                        }
-                };
-                addPresets (ownPresetsOf (id), "|own|");
-                addPresets (presetsOf (id), "|");
-            }
+            for (auto& e : entries)
+                addPluginRow (rows, e, group, colour, entries, search, {});
         }
+    }
+
+    /** A plugin and, when it is open, its presets. `place` keeps the keys of the
+        same plugin in two sections apart. */
+    void addPluginRow (std::vector<Row>& rows, const Entry& entry, BrowserUI::Group group, juce::Colour colour,
+                       const std::vector<Entry>& entries, const juce::String& search, const juce::String& place)
+    {
+        using namespace BrowserUI;
+        static const char* groupSigns[] = { "instruments", "tone", "dynamics", "space", "tools", "other" };
+        const auto& [d, itself] = entry;
+        const auto id = deviceIdOf (d);
+        Row r;
+        r.key = place + PluginLists::idOf (d);
+        r.name = d.name;
+        r.colour = colour;
+        r.plugin = d;
+        if (id.isNotEmpty())
+        {
+            r.sign = id;
+            r.detail = shortTextFor (id);
+            for (auto& i : Devices::all())
+                if (id == i.id)
+                {
+                    r.tooltip = i.fullName() + ": " + i.summary;
+                    if (i.hasOwnName()) r.detail = i.kind;
+                }
+            r.opens = true;
+            r.open = ! itself || isOpen (r.key);
+        }
+        else
+        {
+            r.sign = groupSigns[(int) group];
+            r.detail = d.manufacturerName;
+            for (auto& other : entries)   // the same plugin in two formats
+                if (other.plugin.name == d.name && other.plugin.pluginFormatName != d.pluginFormatName)
+                    r.detail = d.pluginFormatName;
+            r.tooltip = d.name + (d.manufacturerName.isNotEmpty() ? " by " + d.manufacturerName : juce::String()) + " (" + d.pluginFormatName + ")";
+        }
+        rows.push_back (r);
+
+        if (! r.open || id.isEmpty())
+            return;
+        auto addPresets = [&] (const juce::StringArray& names, const char* mark)
+        {
+            for (auto& name : names)
+                if (itself || fitsPreset (d, name, search))
+                {
+                    Row p;
+                    p.kind = Row::Kind::child;
+                    p.depth = 1;
+                    p.key = r.key + mark + name;
+                    p.name = name;
+                    p.detail = juce::String (mark) == "|own|" ? "Mine" : "";
+                    p.colour = colour;
+                    p.plugin = d;
+                    p.preset = name;
+                    rows.push_back (p);
+                }
+        };
+        addPresets (ownPresetsOf (id), "|own|");
+        addPresets (presetsOf (id), "|");
     }
 
     //==========================================================================
@@ -752,6 +799,16 @@ private:
         if (r.plugin)
         {
             m.addItem ("Add to Selected Track", [safe, r] { if (safe != nullptr) safe->activate (r); });
+            if (auto* settings = audioEngine.getUserSettings())
+            {
+                const bool is = PluginLists::isFavourite (*settings, *r.plugin);
+                m.addItem (is ? "Remove from Favourites" : "Add to Favourites", [safe, d = *r.plugin, is]
+                {
+                    if (safe == nullptr) return;
+                    PluginLists::setFavourite (*safe->audioEngine.getUserSettings(), d, ! is);
+                    safe->rebuild();
+                });
+            }
             if (! Devices::isDevice (*r.plugin))
             {
                 m.addSeparator();
@@ -774,6 +831,13 @@ private:
             if (r.opens)
                 m.addItem ("Add This Folder to Files", [safe, f = r.file] { if (safe != nullptr) safe->addOwnFolder (f); });
         }
+        if (r.key == "group:recent")
+            m.addItem ("Clear This List", [safe]
+            {
+                if (safe == nullptr) return;
+                PluginLists::clearRecent (*safe->audioEngine.getUserSettings());
+                safe->rebuild();
+            });
         if (isOwn (r.key) && r.kind == Row::Kind::section)
         {
             m.addItem ("Look Again", [safe, r] { if (safe != nullptr) { safe->forgetFolder (r.key); safe->rebuild(); } });

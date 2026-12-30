@@ -367,6 +367,21 @@ public:
     juce::Array<tracktion::Clip*> pasteClips (tracktion::Track* startTrack, double startTimeSecs);
     juce::Array<tracktion::Clip*> duplicateClips (const juce::Array<tracktion::Clip*>& clips);
 
+    /** Turns the notes played in the last 30 seconds into a clip, although nothing
+        was recording. They go to the armed track, else to `preferred`. Played along
+        with the song, the clip lies where the notes were played; otherwise it starts
+        at the playhead. Returns why there is no clip, or nothing. */
+    juce::String captureMidi (tracktion::Track* preferred, juce::Array<tracktion::Clip*>& captured);
+
+    /** Two or more clips of one kind on one track, none of them muted. */
+    bool canJoinClips (const juce::Array<tracktion::Clip*>& clips);
+    /** Joins the MIDI clips of each track into one clip, and its audio clips into one
+        new file in `folder`, as they sound before the track's plugins. One undo step,
+        made when the files are ready. `done` gets the new clips, or what went wrong. */
+    void joinClips (const juce::Array<tracktion::Clip*>& clips, const juce::File& folder,
+                    std::function<void (const juce::Array<tracktion::Clip*>&, const juce::String&)> done);
+    bool isJoiningClips() const noexcept   { return joining != nullptr; }
+
     // Bounce / Freeze
     void freezeTrack (tracktion::AudioTrack* track);
     void unfreezeTrack (tracktion::AudioTrack* track);
@@ -980,6 +995,14 @@ private:
 
     std::vector<CopiedClipEntry> clipClipboard;
 
+    juce::uint32 lastPlayingAt = 0;         // timerCallback, for captureMidi: when and where the song last played
+    double lastPlayingPosition = 0;
+    struct ClipJoin;
+    std::shared_ptr<ClipJoin> joining;
+    void renderNextJoin();
+    void finishJoin();
+    tracktion::MidiClip* mergeMidi (const juce::Array<tracktion::MidiClip*>& clips);
+    void rememberRecentPlugin (const juce::PluginDescription& desc);
     bool wasPlayingForAutomation = false;   // timerCallback: start Write passes when play starts
     juce::ReferenceCountedArray<tracktion::AutomatableParameter> paramsInGesture;
 

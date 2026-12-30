@@ -729,7 +729,7 @@ private:
     {
         tracktion::Plugin* plugin = nullptr;
         SlotKind kind = SlotKind::knobs;
-        juce::Rectangle<int> bounds, powerBtn, nameArea, presetArea, prevBtn, nextBtn, popOutBtn, menuBtn, actionBtn;
+        juce::Rectangle<int> bounds, powerBtn, nameArea, presetArea, prevBtn, nextBtn, popOutBtn, menuBtn, actionBtn, delayArea;
         juce::Array<KnobHit> knobs;
     };
 
@@ -1310,6 +1310,15 @@ private:
         g.drawText (trackName, header, juce::Justification::centredLeft, true);
     }
 
+public:
+    /** "5.3 ms", or nothing for a plugin that adds no delay. */
+    static juce::String delayText (double seconds)
+    {
+        const double ms = 1000.0 * seconds;
+        return ms < 0.05 ? juce::String() : (ms < 9.95 ? juce::String (ms, 1) : juce::String (juce::roundToInt (ms))) + " ms";
+    }
+private:
+
     /** A slot's shadow, face, track-colour stripe and border. */
     void paintSlotFace (juce::Graphics& g, juce::Rectangle<int> r, tracktion::Plugin& plugin)
     {
@@ -1384,6 +1393,17 @@ private:
             const int pillW = label == "BRING BACK" ? 74 : 58;
             hit.popOutBtn = head.removeFromRight (pillW).withSizeKeepingCentre (pillW, 16);
             drawPill (g, hit.popOutBtn, label, open, Theme::active);
+        }
+
+        // How much later the sound leaves the plugin. Aerion makes up for it on the other tracks.
+        if (const auto delay = delayText (plugin.getLatencySeconds()); delay.isNotEmpty() && head.getWidth() > 130)
+        {
+            head.removeFromRight (6);
+            const auto font = Theme::uiSize (9.0f);
+            hit.delayArea = head.removeFromRight (juce::roundToInt (juce::GlyphArrangement::getStringWidth (font, delay)) + 2);
+            g.setFont (font);
+            g.setColour (Theme::textMuted);
+            g.drawText (delay, hit.delayArea, juce::Justification::centredRight, false);
         }
 
         const bool canStep = audioEngine.getPluginNumPrograms (&plugin) > 1;

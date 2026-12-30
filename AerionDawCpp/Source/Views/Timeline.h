@@ -86,6 +86,7 @@ public:
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
     // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
+    std::function<void (const juce::Array<tracktion::Clip*>&)> onJoinClips;
     /** One of TargetCommands::isPitchCommand, on a clip. */
     std::function<void (tracktion::WaveAudioClip&, const juce::String& id)> onPitchCommand;
     // False when Local AI was not chosen in the installer: its items leave the
@@ -5379,6 +5380,8 @@ public:
         m.addItem (31, "Copy"      + km.menuHint ("clip.copy"),      true);
         m.addItem (32, "Paste"     + km.menuHint ("clip.paste"),     editable && audioEngine.hasCopiedClips());
         m.addItem (33, "Duplicate" + km.menuHint ("clip.duplicate"), editable);
+        if (getCommandClips (clip.itemID).size() > 1)
+            TargetCommands::addItem (m, km, "clip.join", "Join Clips", audioEngine.canJoinClips (getCommandClips (clip.itemID)));
         m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
         m.addSeparator();
         m.addSubMenu ("Clip Gain (" + juce::String (gainDb, 1) + " dB)", gainMenu, editable);
@@ -5525,6 +5528,12 @@ public:
             return true;
         }
 
+        if (id == "clip.join")
+        {
+            if (onJoinClips) onJoinClips (getCommandClips (clipId));
+            return true;
+        }
+
         auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipId));
         if (wave == nullptr || isClipTrackFrozenOrFreezing (audioEngine, wave) || ! TargetCommands::canRun (id, *wave))
             return false;
@@ -5568,6 +5577,8 @@ public:
         m.addItem (31, "Copy"      + km.menuHint ("clip.copy"),      true);
         m.addItem (32, "Paste"     + km.menuHint ("clip.paste"),     editable && audioEngine.hasCopiedClips());
         m.addItem (33, "Duplicate" + km.menuHint ("clip.duplicate"), editable);
+        if (getCommandClips (clip.itemID).size() > 1)
+            TargetCommands::addItem (m, km, "clip.join", "Join Clips", audioEngine.canJoinClips (getCommandClips (clip.itemID)));
         m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
 
         m.addSeparator();

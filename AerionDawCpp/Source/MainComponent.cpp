@@ -617,6 +617,7 @@ MainComponent::MainComponent()
         mixer.centreTrack (track);   // not for a click in the Mixer: the strip would leave the mouse
     };
 
+    timeline.onJoinClips = [this] (const juce::Array<tracktion::Clip*>& clips) { joinClips (clips); };
     timeline.onClipSelected = [this] (tracktion::Clip* clip)
     {
         inspector.setSelectedClip (clip);
@@ -2027,6 +2028,42 @@ void MainComponent::pasteClipsAtPlayhead()
         mixer.repaint();
         syncMenuBarState();
     }
+}
+
+void MainComponent::joinClips (const juce::Array<tracktion::Clip*>& clips)
+{
+    static const juce::String hint = "JOINING CLIPS";
+    const auto folder = currentProjectFile.existsAsFile() ? AudioEngineManager::getMediaFolderFor (currentProjectFile)
+                                                          : audioEngine.getUnsavedMediaFolder();
+    audioEngine.joinClips (clips, folder, [safe = juce::Component::SafePointer<MainComponent> (this)]
+                                          (const juce::Array<tracktion::Clip*>& made, const juce::String& problem)
+    {
+        if (safe == nullptr)
+            return;
+        if (safe->toolbar.getHint() == hint)
+            safe->toolbar.setHint ({}, {}, nullptr);
+        if (problem.isNotEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Join Clips", problem);
+        if (made.isEmpty())
+            return;
+        safe->timeline.setSelectedClips (made);
+        safe->timeline.repaint();
+        safe->syncMenuBarState();
+    });
+    if (audioEngine.isJoiningClips())
+        toolbar.setHint (hint, "Aerion is writing the joined clip to a new file. Your clips stay as they are until it is ready.", [] {});
+}
+
+void MainComponent::captureMidi()
+{
+    juce::Array<tracktion::Clip*> captured;
+    if (const auto problem = audioEngine.captureMidi (getActionTrack(), captured); problem.isNotEmpty())
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Capture MIDI", problem);
+    if (captured.isEmpty())
+        return;
+    timeline.setSelectedClips (captured);
+    timeline.repaint();
+    syncMenuBarState();
 }
 
 void MainComponent::duplicateSelectedClips()

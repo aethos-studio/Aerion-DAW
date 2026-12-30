@@ -15,6 +15,12 @@ inline int runBrowserChecks (AudioEngineManager& engine, std::function<void (juc
     auto shot = [&] (juce::Component& c, const juce::String& name) { if (snapshot) snapshot (c, name); };
     using Rows = std::vector<BrowserUI::Row>;
 
+    // Without the user's own favourites and recent plugins, which come back at the end.
+    auto* lists = engine.getUserSettings();
+    const auto keptFavourites = lists->getValue (PluginLists::favouritesKey), keptRecent = lists->getValue (PluginLists::recentKey);
+    lists->setValue (PluginLists::favouritesKey, "");
+    lists->setValue (PluginLists::recentKey, "");
+
     Browser browser (engine);
     browser.setBounds (0, 0, 270, 420);
 
@@ -53,6 +59,39 @@ inline int runBrowserChecks (AudioEngineManager& engine, std::function<void (juc
                  && kind ("X", "Fx|Mastering") == G::tools && kind ("X", "Fx", true) == G::instruments
                  && kind ("Tape Delay", "Fx") == G::space && kind ("Sequencer", "Fx") == G::other, "7 plugins");
     }
+
+    // Favourites and Recently Used stand above the groups, and a search shows a plugin once.
+    {
+        std::vector<juce::PluginDescription> some;
+        for (auto& r : Rows (browser.getRows()))
+            if (r.plugin && some.size() < 3) some.push_back (*r.plugin);
+        if (some.size() == 3)
+        {
+            PluginLists::setFavourite (*lists, some[2], true);
+            for (int i : { 0, 1, 0 }) PluginLists::addRecent (*lists, some[(size_t) i]);
+            browser.setSearchText ("x"); browser.setSearchText ({});
+            const Rows rows (browser.getRows());
+            check ("Browser: favourites, then the last ones used",
+                   rows.size() == before + 5 && rows[0].key == "group:favourites" && rows[1].name == some[2].name && rows[2].key == "group:recent"
+                     && rows[3].name == some[0].name && rows[4].name == some[1].name, juce::String (rows.size()) + " rows");
+            juce::StringArray keys;
+            for (auto& r : rows) keys.add (r.key);
+            keys.removeDuplicates (false);
+            check ("Browser: every row has a key of its own", keys.size() == (int) rows.size(), juce::String (keys.size()) + " keys");
+            shot (browser, "browser_favourites");
+            browser.setSearchText (some[2].name);
+            int shown = 0;
+            for (auto& r : browser.getRows()) shown += r.plugin && r.preset.isEmpty() && r.plugin->createIdentifierString() == some[2].createIdentifierString() ? 1 : 0;
+            check ("Browser: a search lists a favourite once", shown == 1, juce::String (shown));
+            browser.setSearchText ({});
+            PluginLists::setFavourite (*lists, some[2], false);
+            for (int i = 0; i < 12; ++i) { auto d = some[0]; d.name << i; PluginLists::addRecent (*lists, d); }
+            check ("Browser: the recent list stays short", PluginLists::load (*lists, PluginLists::recentKey).size() == PluginLists::maxRecent && ! PluginLists::isFavourite (*lists, some[2]), "");
+        }
+        else check ("Browser: three plugins to try", false, juce::String ((int) some.size()));
+    }
+    lists->setValue (PluginLists::favouritesKey, keptFavourites);
+    lists->setValue (PluginLists::recentKey, keptRecent);
 
     browser.showTab (Browser::Tab::beats);
     int styles = 0;

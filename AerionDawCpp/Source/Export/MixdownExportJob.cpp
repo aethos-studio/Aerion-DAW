@@ -168,6 +168,26 @@ MixdownExportJob::MixdownExportJob (te::Engine& e,
     juce::Logger::writeToLog ("MixdownExportJob: ctor complete, ready to render");
 }
 
+void MixdownExportJob::renderOnly (const juce::Array<te::EditItemID>& clips)
+{
+    if (renderEditCopy == nullptr)
+        return;
+
+    for (auto* t : te::getAllTracks (*renderEditCopy))
+    {
+        for (int i = t->pluginList.size(); --i >= 0;)
+            t->pluginList[i]->removeFromParent();
+        t->setMute (false);
+        t->setSolo (false);
+        t->setSoloIsolate (false);
+        if (auto* at = dynamic_cast<te::AudioTrack*> (t))
+            at->getOutput().setOutputToDefaultDevice (false);
+    }
+    for (auto id : clips)
+        if (auto* c = te::findClipForID (*renderEditCopy, id))
+            cachedParams.allowedClips.add (c);
+}
+
 MixdownExportJob::~MixdownExportJob()
 {
     // Cancel and join the render thread before destroying renderEditCopy.

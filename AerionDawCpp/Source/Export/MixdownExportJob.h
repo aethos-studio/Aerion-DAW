@@ -34,6 +34,9 @@ public:
     void start();
     /** 32-bit float samples in a WAV file, which keep levels above 0 dB. Before start(). */
     void useFloatSamples()   { cachedParams.bitDepth = 32; }
+    /** Only these clips, as they sound before the track's plugins, fader, mute and
+        output. Needs the Edit copy. Before start(). */
+    void renderOnly (const juce::Array<tracktion::EditItemID>& clips);
     void cancel();
     void waitForCancel();
     bool isRunning() const;

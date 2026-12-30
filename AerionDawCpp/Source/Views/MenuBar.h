@@ -472,6 +472,7 @@ private:
         addAction (m, "clip.copy",      "Copy");
         addAction (m, "clip.paste",     "Paste");
         addAction (m, "clip.duplicate", "Duplicate");
+        addAction (m, "clip.join",      "Join Clips");
         addAction (m, "clip.selectAll", "Select All Clips");
         m.addSeparator();
         juce::PopupMenu macros;
@@ -609,6 +610,7 @@ private:
         addAction (m, "transport.playStop", "Play / Pause");
         addAction (m, "transport.stop",     "Stop");
         addAction (m, "transport.record",   "Record");
+        addAction (m, "transport.captureMidi", "Capture MIDI");
         m.addSeparator();
         addAction (m, "transport.goToStart", "Go to Start");
         addAction (m, "transport.goToEnd",   "Go to End");

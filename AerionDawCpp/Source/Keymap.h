@@ -77,6 +77,7 @@ struct AerionActionCatalog
 
         add ("transport.playStop",     "Transport",  "Play / Stop",          "spacebar");
         add ("transport.record",       "Transport",  "Record",               "command + R");
+        add ("transport.captureMidi",  "Transport",  "Capture MIDI",         "shift + R");
         add ("transport.goToStart",    "Transport",  "Go to Start",          "home");
         add ("transport.goToEnd",      "Transport",  "Go to End",            "end");
         add ("transport.previousMarker", "Transport", "Go to Previous Marker", "shift + B");
@@ -105,6 +106,7 @@ struct AerionActionCatalog
         add ("clip.duplicate",         "Clip",       "Duplicate Clip",       "command + D");
         add ("clip.selectAll",         "Clip",       "Select All Clips",     "command + A");
         add ("clip.split",             "Clip",       "Split Clip at Playhead", "command + E");
+        add ("clip.join",              "Clip",       "Join Clips",           "command + J");
         add ("clip.nudgeLeft",         "Clip",       "Nudge Clip Left",      "cursor left");
         add ("clip.nudgeRight",        "Clip",       "Nudge Clip Right",     "cursor right");
         add ("clip.trimLeft",          "Clip",       "Trim Clip Shorter",    "alt + cursor left");

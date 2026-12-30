@@ -160,6 +160,8 @@ private:
     void cutSelectedClips();
     void pasteClipsAtPlayhead();
     void duplicateSelectedClips();
+    void joinClips (const juce::Array<tracktion::Clip*>& clips);
+    void captureMidi();
     void syncMenuBarState();
 
     /** Gives every action of the catalogue its code (MainComponentActions.cpp). */

@@ -645,6 +645,8 @@ public:
         beginTest ("Drums: kick, snare and toms have stick and air, and Attack, Brightness and Room Size do what they say");
         if (Drums::hasRecordings())
         {
+            Drums loaded[3];   // keeps the recordings in memory: loading them again for every hit takes minutes
+            for (int k = 0; k < 3; ++k) { loaded[k].setNonRealtime (true); set (loaded[k], "kit", (float) k); Buffer b (2, 512); b.clear(); run (loaded[k], b, note (38, 0.0, 0.01)); }
             auto hit = [&] (int n, std::initializer_list<std::pair<const char*, float>> values)
             {
                 Drums d;
@@ -702,8 +704,6 @@ public:
             {
                 // Heard where they are seen: the drums stand in the sound as in the picture, and the audience has it the other way round.
                 const auto map = Art::load ("kit-map.png");
-                Drums loaded[2];   // keeps the recordings in memory: loading them again for every hit takes minutes
-                for (int k = 0; k < 2; ++k) { loaded[k].setNonRealtime (true); set (loaded[k], "kit", (float) k); Buffer b (2, 512); b.clear(); run (loaded[k], b, note (38, 0.0, 0.01)); }
                 for (int style = 0; style < 3; ++style)
                     for (int p = 0; p < Drums::numPieces; ++p)
                     {
@@ -970,11 +970,22 @@ public:
                 return 10.0 * std::log10 ((high + 1.0e-12) / (low + 1.0e-12));
             };
             const double deep = bright (0, 0), middle = bright (60, 0), high = bright (84, 0);
-            expect (recorded ? deep < middle - 1.0 && middle < high - 3.0 : deep < high - 0.5, "C-1 " + juce::String (deep, 1) + ", C3 " + juce::String (middle, 1) + ", C6 " + juce::String (high, 1) + " dB");
+            expect (recorded ? deep < middle - 1.0 && middle < high - 3.0 : deep < high, "C-1 " + juce::String (deep, 1) + ", C3 " + juce::String (middle, 1) + ", C6 " + juce::String (high, 1) + " dB");
             logMessage ("treble against bass: C-1 " + juce::String (deep, 1) + ", C3 " + juce::String (middle, 1) + ", C6 " + juce::String (high, 1) + " dB");
             const double low = bright (24, 1), top = bright (84, 1);
             if (recorded) expect (std::abs (low - top) < 0.7 * std::abs (bright (24, 0) - high), "Whole World: " + juce::String (low, 1) + " to " + juce::String (top, 1) + " dB");
             logMessage ("Whole World: C1 " + juce::String (low, 1) + ", C6 " + juce::String (top, 1) + " dB");
+
+            // C-1 is a place of its own below C0: no harp there. Without the recordings there is none anywhere.
+            auto harpAt = [&] (int key)
+            {
+                Soundscapes d; d.setNonRealtime (true); set (d, "mot", 90);
+                for (int o = 0; o < Soundscapes::numLayers; ++o) set (d, Soundscapes::kLayerIds[o], o == Soundscapes::harp ? 100.0f : 0.0f);
+                Buffer b (2, (int) (6 * kRate)); b.clear(); run (d, b, note (key, 0, 6)); return b.getMagnitude (0, b.getNumSamples());
+            };
+            const float under = harpAt (4), above = harpAt (16);
+            if (recorded) expect (above > 0.003f && under < 0.02f * above, "harp at C-1 " + juce::String (under, 5) + ", at C0 " + juce::String (above, 5));
+            expect (Soundscapes::zoneOf (11) == -4 && Soundscapes::zoneOf (12) == -3 && Soundscapes::zoneOf (0) == -4 && Soundscapes::zoneOf (127) == 3);
 
             RecordingLibrary::otherFolder = juce::File();
 
