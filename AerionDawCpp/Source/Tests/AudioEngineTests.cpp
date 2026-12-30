@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "HostedAudio.h"
 #include "../AudioEngine.h"
 #include "../PluginListCleanup.h"
 #include "../Audio/ClipGainEnvelope.h"
@@ -1282,7 +1283,8 @@ public:
 
             transport.stop (false, true);
             transport.freePlaybackContext();
-            edit.engine.getDeviceManager().removeHostedAudioDeviceInterface();
+            removeHostedAudio (edit.engine.getDeviceManager());
+            expect (! engine.hasAudioDevice(), "a removed test device must not stay open");
             engine.deleteTrack (track);
         }
 
@@ -1579,7 +1581,7 @@ public:
 
             transport.stop (false, true);
             transport.freePlaybackContext();
-            dm.removeHostedAudioDeviceInterface();
+            removeHostedAudio (dm);
 
             // Save and reload preserves Follow Tempo and pitch shift.
             const auto tempProj = juce::File::getSpecialLocation (juce::File::tempDirectory)
@@ -1693,7 +1695,7 @@ public:
             }
 
             edit.getTransport().freePlaybackContext();
-            dm.removeHostedAudioDeviceInterface();
+            removeHostedAudio (dm);
 
             // Undo / Redo of clearing the envelope.
             um->beginNewTransaction ("Clear Clip Gain Points");

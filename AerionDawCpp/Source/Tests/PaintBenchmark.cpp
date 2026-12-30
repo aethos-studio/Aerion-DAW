@@ -13,6 +13,7 @@
 #include "CustomiseCheck.h"
 #include "PitchCheck.h"
 #include "MessagePump.h"
+#include "UpdaterCheck.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
 
@@ -1264,6 +1265,7 @@ int main (int argc, char* argv[])
         startupFailures += runBrowserChecks (audioEngine, nullptr);
         startupFailures += runThemeChecks();
         startupFailures += runCustomiseChecks();
+        startupFailures += runUpdaterChecks();
         startupFailures += runPitchChecks (audioEngine, nullptr);
         startupFailures += runMacroChecks (nullptr);
 

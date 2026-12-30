@@ -3,6 +3,7 @@
 // through Tracktion's hosted audio interface, so no sound card is needed.
 
 #include <JuceHeader.h>
+#include "HostedAudio.h"
 #include "../Audio/MasterTap.h"
 
 namespace
@@ -202,7 +203,7 @@ public:
 
             edit.reset();
             engine.getDeviceManager().deviceManager.closeAudioDevice();
-            engine.getDeviceManager().removeHostedAudioDeviceInterface();
+            removeHostedAudio (engine.getDeviceManager());
         }
         Aerion::removeMasterTapHook();
         tone.deleteFile();

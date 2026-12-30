@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "HostedAudio.h"
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
 #include "MessagePump.h"
@@ -352,8 +353,7 @@ int runAudioBenchmark (const juce::StringArray& args)
         edit->getTransport().stop (false, true);
         edit->getTransport().freePlaybackContext();
         edit.reset();
-        engine.getDeviceManager().deviceManager.closeAudioDevice();
-        engine.getDeviceManager().removeHostedAudioDeviceInterface();
+        removeHostedAudio (engine.getDeviceManager());
         source.deleteFile();
         return failures > 0 ? 2 : 0;
     }
@@ -398,8 +398,7 @@ int runAudioBenchmark (const juce::StringArray& args)
         transport.stop (false, true);
         transport.freePlaybackContext();
         edit.reset();
-        engine.getDeviceManager().deviceManager.closeAudioDevice();
-        engine.getDeviceManager().removeHostedAudioDeviceInterface();
+        removeHostedAudio (engine.getDeviceManager());
         source.deleteFile();
         return stalls > 0 ? 2 : 0;
     }
@@ -541,7 +540,7 @@ int runAudioBenchmark (const juce::StringArray& args)
 
     edit.reset();
     engine.getDeviceManager().deviceManager.closeAudioDevice();
-    engine.getDeviceManager().removeHostedAudioDeviceInterface();
+    removeHostedAudio (engine.getDeviceManager());
     source.deleteFile();
     return failures > 0 ? 2 : 0;
 }

@@ -6,10 +6,12 @@
 //
 // A copy that can update itself without an installer window (see
 // Updates::installsQuietly) downloads a newer release in the background after
-// the quiet check, then shows a notice in the toolbar. The update installs
-// whenever Aerion closes; Restart Now in the update window closes Aerion and
-// opens it again on the new version. The next start reports what happened:
-// "Updated to ..." in the toolbar, or a message if the update did not install.
+// the quiet check, with a notice in the toolbar, and then opens the update
+// window by itself, once, as soon as that does not get in the way (see
+// mayInterrupt). The update installs whenever Aerion closes; Restart Now in the
+// window closes Aerion and opens it again on the new version. The next start
+// reports what happened: "Updated to ..." in the toolbar, or a message if the
+// update did not install. While Aerion stays open it checks again every few hours.
 //
 // Checks and downloads run on their own threads; a timer on the message thread
 // picks up the answers.
@@ -21,6 +23,10 @@ class Updater : private juce::Timer
 public:
     /** The user wants Aerion closed now so the update can install. */
     std::function<void()> onInstallRequested;
+
+    /** Whether a window may open by itself now: not while playing or recording,
+        or while the user is in another program. */
+    std::function<bool()> mayInterrupt;
 
     /** The toolbar notice changed (see getNotice). */
     std::function<void()> onNoticeChanged;
@@ -86,8 +92,9 @@ public:
         if (download != nullptr)
         {
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Check for Updates",
-                "Aerion is downloading version " + download->release.version.toString()
-                    + " in the background. It shows \"Update ready\" in the toolbar when it can be installed.");
+                "Aerion is downloading version " + download->release.version.toString() + " in the background ("
+                    + juce::String (juce::roundToInt (100.0 * juce::jlimit (0.0, 1.0, download->thread.progress.load())))
+                    + "% so far). A window opens when it is ready to install.");
             return;
         }
 
@@ -96,7 +103,7 @@ public:
     }
 
     //==============================================================================
-    /** The toolbar notice: "UPDATE READY", "UPDATED TO 0.5.5", or empty. */
+    /** The toolbar notice: "DOWNLOADING UPDATE", "UPDATE READY", "UPDATED TO 0.5.5", or empty. */
     juce::String getNotice() const         { return notice; }
     juce::String getNoticeTooltip() const  { return noticeTooltip; }
 
@@ -106,12 +113,37 @@ public:
         if (readyRelease.has_value())
             return showReadyUpdate();
 
+        if (download != nullptr)
+            return checkNow();   // says how far it is
+
         if (updatedPageUrl.startsWithIgnoreCase ("https://"))
             juce::URL (updatedPageUrl).launchInDefaultBrowser();
         setNotice ({}, {});
     }
 
+    /** A download in the background ended, with an error or a checked file. */
+    void backgroundDownloadEnded (const Updates::Release& release, Updates::InstallMethod method,
+                                  const juce::File& file, const juce::String& error)
+    {
+        if (error.isNotEmpty())
+        {
+            // The window offers it instead, so the user knows and can try again.
+            juce::Logger::writeToLog ("Updates: background download failed: " + error);
+            setNotice ({}, {});
+            openWhenIdle (release, method, {});
+            return;
+        }
+
+        juce::Logger::writeToLog ("Updates: downloaded and checked " + file.getFullPathName());
+        makePending (release, method, file, false);
+        openWhenIdle (release, method, file);
+    }
+
+    bool isWindowOpen() const   { return dialog != nullptr; }
+
 private:
+    static constexpr juce::uint32 recheckMs = 4 * 60 * 60 * 1000;
+
     class CheckThread : public juce::Thread
     {
     public:
@@ -155,7 +187,14 @@ private:
     void timerCallback() override
     {
         if (startupCheckDueMs != 0 && juce::Time::getMillisecondCounter() >= startupCheckDueMs)
-            startCheck();
+        {
+            startupCheckDueMs = 0;
+            if (isAutoCheckEnabled() && ! readyRelease.has_value() && dialog == nullptr && download == nullptr)
+                startCheck();
+        }
+
+        if (waitingWindow != nullptr && canOpenNow())
+            std::exchange (waitingWindow, nullptr)();
 
         if (failureReportDueMs != 0 && juce::Time::getMillisecondCounter() >= failureReportDueMs)
         {
@@ -166,7 +205,7 @@ private:
         if (noticeHideAtMs != 0 && juce::Time::getMillisecondCounter() >= noticeHideAtMs)
         {
             noticeHideAtMs = 0;
-            if (! readyRelease.has_value())
+            if (! readyRelease.has_value() && download == nullptr)
                 setNotice ({}, {});
         }
 
@@ -181,9 +220,39 @@ private:
             handleResult (result, std::exchange (reportResult, false));
         }
 
-        if (checker == nullptr && download == nullptr && startupCheckDueMs == 0
+        // Nothing going on: look now and then whether the next check is due.
+        if (checker == nullptr && download == nullptr && waitingWindow == nullptr
              && noticeHideAtMs == 0 && failureReportDueMs == 0)
-            stopTimer();
+        {
+            if (startupCheckDueMs == 0)
+                startupCheckDueMs = juce::Time::getMillisecondCounter() + recheckMs;
+            const auto left = (juce::int64) startupCheckDueMs - (juce::int64) juce::Time::getMillisecondCounter();
+            startTimer ((int) juce::jlimit ((juce::int64) 250, (juce::int64) 60000, left));
+        }
+    }
+
+    bool canOpenNow() const
+    {
+        return dialog == nullptr
+            && juce::Component::getCurrentlyModalComponent() == nullptr   // also an open menu
+            && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()
+            && (mayInterrupt == nullptr || mayInterrupt());
+    }
+
+    /** Opens the update window by itself, once per version and session. */
+    void openWhenIdle (const Updates::Release& release, Updates::InstallMethod method, const juce::File& file)
+    {
+        const auto version = release.version.toString();
+        if (std::exchange (openedByItself, version) == version)
+            return;
+
+        waitingWindow = [this, release, method, file]
+        {
+            // Skipped or installed by hand while it waited.
+            if (file == juce::File() || readyRelease.has_value())
+                openDialog (release, method, file);
+        };
+        startTimer (250);
     }
 
     void handleResult (const Updates::CheckResult& result, bool report)
@@ -225,29 +294,27 @@ private:
         {
             juce::Logger::writeToLog ("Updates: downloading " + version + " in the background");
             download = std::make_unique<BackgroundDownload> (release, method);
+            setNotice ("DOWNLOADING UPDATE",
+                       "Aerion DAW " + version + " is being downloaded. A window opens when it is ready to install.");
             startTimer (250);
             return;
         }
 
-        openDialog (release, method, {});
+        if (report)
+            openDialog (release, method, {});
+        else
+            openWhenIdle (release, method, {});
     }
 
     void finishBackgroundDownload()
     {
         const auto finished = std::move (download);
-        if (finished->thread.error.isNotEmpty())
-        {
-            // Quietly: the next start tries again.
-            juce::Logger::writeToLog ("Updates: background download failed: " + finished->thread.error);
-            return;
-        }
-
-        juce::Logger::writeToLog ("Updates: downloaded and checked " + finished->thread.target.getFullPathName());
-        makePending (finished->release, finished->method, finished->thread.target, false);
+        backgroundDownloadEnded (finished->release, finished->method, finished->thread.target, finished->thread.error);
     }
 
     void openDialog (const Updates::Release& release, Updates::InstallMethod method, const juce::File& downloaded)
     {
+        waitingWindow = nullptr;   // the user got here first
         dialog = UpdateDialog::launch (release, method, downloaded,
             [this] (const Updates::Release& skipped)
             {
@@ -338,6 +405,8 @@ private:
     juce::Component::SafePointer<UpdateDialog> dialog;
     std::optional<Updates::Release> readyRelease;
     Updates::LastUpdate lastUpdate;
+    std::function<void()> waitingWindow;   // opens the update window once nothing is in its way
+    juce::String openedByItself;           // the version it opened for
     juce::String notice, noticeTooltip, updatedPageUrl;
     juce::uint32 startupCheckDueMs = 0, noticeHideAtMs = 0, failureReportDueMs = 0;
     bool reportResult = false;

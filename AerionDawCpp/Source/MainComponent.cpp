@@ -358,6 +358,10 @@ MainComponent::MainComponent()
         syncMenuBarState();
     };
     updater.onInstallRequested       = [this] { requestQuit(); };
+    updater.mayInterrupt             = [this]
+    {
+        return juce::Process::isForegroundProcess() && ! audioEngine.isPlaying() && ! audioEngine.isRecording();
+    };
     updater.onNoticeChanged          = [this]
     {
         toolbar.setUpdateNotice (updater.getNotice(), updater.getNoticeTooltip());
