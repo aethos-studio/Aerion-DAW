@@ -166,7 +166,6 @@ juce_add_gui_app(AerionDaw
     COMPANY_NAME "Aethos Studio Ltd."
     BUNDLE_ID "com.aethos.aeriondaw"
     MICROPHONE_PERMISSION_ENABLED TRUE
-    NEEDS_CURL TRUE   # Linux: updates and the Refract chat
     MICROPHONE_PERMISSION_TEXT "Aerion DAW records audio from your audio interface and microphone."
     ICON_BIG "Resources/aerion_logo.svg"
     ICON_SMALL "Resources/aerion_logo.svg"
@@ -324,6 +323,8 @@ endif()
 # Linux: Aerion shows no web pages, and WebKit would be a large thing to depend on.
 if (NOT WIN32 AND NOT APPLE)
     add_compile_definitions(JUCE_WEB_BROWSER=0)
+    # libcurl is loaded when it is needed: one built on Ubuntu does not match Fedora's when linked.
+    add_compile_definitions(JUCE_LOAD_CURL_SYMBOLS_LAZILY=1)
 endif()
 
 # The rendered pictures of the Aetheris Suite (Tools/SuiteArt makes them).
@@ -669,7 +670,7 @@ option(AERION_BUILD_TESTS "Build the AerionTests smoke-test console app" OFF)
 if (AERION_BUILD_TESTS)
     enable_testing()
 
-    juce_add_console_app(AerionTests PRODUCT_NAME "AerionTests" NEEDS_CURL TRUE)
+    juce_add_console_app(AerionTests PRODUCT_NAME "AerionTests")
     juce_generate_juce_header(AerionTests)
 
     target_sources(AerionTests PRIVATE
@@ -810,7 +811,7 @@ target_link_libraries(AerionTests PRIVATE
     # dependent, so this is a tool you run and read, not a pass/fail gate.
     #
     #   .\build\AerionBench_artefacts\Release\AerionBench.exe --tracks=32 --clips=20
-    juce_add_console_app(AerionBench PRODUCT_NAME "AerionBench" NEEDS_CURL TRUE)
+    juce_add_console_app(AerionBench PRODUCT_NAME "AerionBench")
     juce_generate_juce_header(AerionBench)
 
     target_sources(AerionBench PRIVATE
