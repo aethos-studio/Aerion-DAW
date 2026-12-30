@@ -11,6 +11,7 @@ namespace
             k kick  s snare  r rimshot  i side stick  l clap
             h closed hat  o open hat  p foot hat
             c crash  d ride  b ride bell  n china   1 2 3 toms, high to low
+            5 6 7 war drums, low to high  8 war rim  9 thunder
             X hard  x normal  m softer  g ghost note
 
         Bass and synth: steps with spaces between them, in semitones above the
@@ -39,6 +40,13 @@ namespace
         { "Punk", "Floor Tom Stomp",     168, "3 X.x.X.x.X.x.X.x.; k X...X...X...X...; s ....X.......X..x" },
         { "Punk", "Half-Time Singalong", 172, "c X/_; o x...x...x...x...; k X.....x...x.....; s ........X......." },
 
+        { "War Drums", "March to the Gates",   84, "9 X/_/_/_; 5 ....x...X...x.m./x...x...X...x.m.; 8 ..m...m...m...mm" },
+        { "War Drums", "Shield Wall",          96, "5 X.....X...X...../X.....X...X.x.x.; 6 ............x.x./_; 8 ....x.......x...; 9 X/_/_/_" },
+        { "War Drums", "Rolling Thunder",      72, "9 X......./_; 5 ......x.X......./x.....x.X.......; 6 ..........x.x.../..........x.m.x.; 7 _/..............x." },
+        { "War Drums", "Riders in the Valley", 120, "5 X..x..X..x../X..x..X.....; 6 ............/.........x..; 7 ............/..........xx; 8 .m..m..m..m." },
+        { "War Drums", "Siege",                 64, "9 X......./_; 5 ....X...x.X...../X...x...X.......; 6 _/..........x.x...; 7 _/............x.xX" },
+        { "War Drums", "Before the Storm",      60, "5 m.......g......./m.......g...m...; 8 _/............g.g." },
+        { "War Drums", "War Kit",               92, "9 X/_/_/_; 5 ......X...x...../......X...x.X...; 6 _/............x.x.; k X.....x...x.....; s ........X......." },
         { "Metal", "Gallop",             140, "h X...X...X...X...; k X.xxX.xxX.xxX.xx; s ....X.......X..." },
         { "Metal", "Double Kick Drive",  150, "c X/_/_/_; d X...X...X...X...; k xxxxxxxxxxxxxxxx; s ....X.......X..." },
         { "Metal", "Heavy Verse",        128, "o X...x...X...x...; k X..x..x.X.x.....; s ....X.......X..." },
@@ -136,6 +144,7 @@ namespace
     {
         { "Rock",        "s xXxX....; 1 ....xX..; 3 ......XX; k X...X..." },
         { "Punk",        "s XxXxXxXx; k X...X..." },
+        { "War Drums",   "7 Xx......; 6 ..Xx....; 5 ....XxX.; 9 .......X" },
         { "Metal",       "s XX......; 1 ..XX....; 2 ....XX..; 3 ......XX; k xxxxxxxx" },
         { "Metalcore",   "s X..X..X.; 3 .xx.xx.x; k .xx.xx.x; c X......." },
         { "Blast Beats", "s XxXxXxXx........; 1 ........XxXx....; 3 ............XxXx; k xxxxxxxx" },
@@ -289,6 +298,7 @@ namespace
             case 'h': return 42; case 'o': return 46; case 'p': return 44; case 'c': return 49; case 'd': return 51;
             case 'b': return 53; case 'n': return 52; case '1': return 50; case '2': return 47; case '3': return 45;
             case '0': return 60; case '4': return 41; case 'w': return 61; case 'e': return 57; case 't': return 55; case 'q': return 62; case 'z': return 58;   // the larger kit
+            case '5': return 24; case '6': return 26; case '7': return 28; case '8': return 29; case '9': return 31;   // the war drums
             default:  jassertfalse; return 36;
         }
     }
@@ -474,7 +484,7 @@ juce::String presetFor (const juce::String& instrument, const juce::String& styl
 {
     static const std::tuple<const char*, const char*, const char*> table[] =
     {
-        { "drums", "Rock", "Arena Rock" }, { "drums", "Punk", "Dry Garage" }, { "drums", "Metal", "Metal" }, { "drums", "Metalcore", "Metalcore" }, { "drums", "Blast Beats", "Blast Beats" }, { "drums", "Doom", "Sludge / Doom" },
+        { "drums", "Rock", "Arena Rock" }, { "drums", "Punk", "Dry Garage" }, { "drums", "Metal", "Metal" }, { "drums", "War Drums", "War Thunder" }, { "drums", "Metalcore", "Metalcore" }, { "drums", "Blast Beats", "Blast Beats" }, { "drums", "Doom", "Sludge / Doom" },
         { "drums", "Big Kit", "Iron Fist" }, { "drums", "Funk", "Dry Garage" }, { "drums", "Blues & Jazz", "Jazz Club" }, { "drums", "Hip-Hop", "Dry Garage" }, { "drums", "Trap", "Long 808" }, { "drums", "House", "Tight House" }, { "drums", "Techno", "Electronic" },
         { "bass", "Rock", "Classic Rock" }, { "bass", "Punk", "Punk Drive" }, { "bass", "Metal", "Metal Grind" }, { "bass", "Metalcore", "Metal Grind" }, { "bass", "Doom", "Metal Grind" }, { "bass", "Soul", "Motown Mute" }, { "bass", "Hip-Hop", "Round and Deep" }, { "bass", "Trap", "Round and Deep" }, { "bass", "Latin & Reggae", "Round and Deep" },
         { "guitar", "Rock", "Edge of Breaking" }, { "guitar", "Punk", "Punk Fist" }, { "guitar", "Metal", "Thrash Engine" }, { "guitar", "Metalcore", "Black Feather" }, { "guitar", "Doom", "Funeral Bell" }, { "guitar", "Clean", "Glass Morning" }, { "guitar", "Funk", "Edge of Breaking" }, { "guitar", "Blues", "Edge of Breaking" },
@@ -494,7 +504,7 @@ juce::StringArray mistakes()
         for (auto lane : juce::StringArray::fromTokens (lanes, ";", {}))
         {
             lane = lane.trim();
-            if (! juce::String ("ksrilhopcdbn12304wetqz").containsChar (lane[0]) || lane[1] != ' ') bad.add (name + ": " + lane);
+            if (! juce::String ("ksrilhopcdbn12304wetqz56789").containsChar (lane[0]) || lane[1] != ' ') bad.add (name + ": " + lane);
             for (auto s : juce::StringArray::fromTokens (lane.substring (2), "/", {}))
             {
                 s = s.trim(); const double grid = s.length() / beats;

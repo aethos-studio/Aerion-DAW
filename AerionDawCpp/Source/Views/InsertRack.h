@@ -75,6 +75,7 @@ public:
     {
         setTitle (ownWindow ? "Plugin overview" : "Insert bar");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
+        setWantsKeyboardFocus (true);   // or a click gives it to the first button, and Space presses that
         setOpaque (true);
 
         clip.addAndMakeVisible (row);
@@ -397,7 +398,16 @@ public:
 
             if (e.mods.isPopupMenu() || hit.menuBtn.contains (pos))
             {
-                showInsertContextMenu (audioEngine, track, plugin, e.getScreenPosition(), [this] { layoutView(); });
+                showInsertContextMenu (audioEngine, track, plugin, e.getScreenPosition(),
+                                       [this, id = plugin->itemID, was = track != nullptr ? getPlugins (track).indexOf (plugin) : -1]
+                                       {
+                                           const auto now = getTrack() != nullptr ? getPlugins (getTrack()) : juce::Array<tracktion::Plugin*>();
+                                           if (auto* p = now[was]; now.size() > was && p != nullptr && p->itemID != id)
+                                               for (auto* other : now)
+                                                   if (other->itemID == id)
+                                                       markLanded (id);
+                                           layoutView();
+                                       }, true);
                 return;
             }
 
@@ -411,7 +421,6 @@ public:
 
             if (hit.prevBtn.contains (pos))   { stepPreset (*plugin, -1); return; }
             if (hit.nextBtn.contains (pos))   { stepPreset (*plugin, 1); return; }
-            if (hit.presetArea.contains (pos)) { showPresetMenu (*plugin, row.localAreaToGlobal (hit.presetArea)); return; }
 
             if (hit.popOutBtn.contains (pos))
             {
@@ -451,13 +460,12 @@ public:
                 return;
             }
 
-            // The rest of the header: drag it to move the plugin in the chain.
-            if (hit.bounds.withHeight (kSlotHeaderH).contains (pos))
-            {
-                reorder.plugin = plugin;
-                reorder.header = hit.bounds.withHeight (kSlotHeaderH);
-                reorder.openOnClick = hit.kind == SlotKind::knobs && hit.nameArea.contains (pos);
-            }
+            // Anywhere else: drag it to move the plugin in the chain. A click on
+            // a name or a preset does its work on release, once it is no drag.
+            reorder.plugin = plugin;
+            reorder.openOnClick = hit.kind == SlotKind::knobs && hit.nameArea.contains (pos);
+            if (hit.presetArea.contains (pos))
+                reorder.presetArea = hit.presetArea;
             return;
         }
     }
@@ -465,8 +473,15 @@ public:
     void rowMouseDrag (const juce::MouseEvent& e)
     {
         if (reorder.plugin != nullptr && ! reorder.started && e.getDistanceFromDragStart() > 5
-             && isLivePlugin (getTrack(), reorder.plugin) && ! frozen (getTrack()))
+             && isLivePlugin (getTrack(), reorder.plugin))
         {
+            if (frozen (getTrack()))
+            {
+                reorder = {};
+                showFrozenTrackInsertAlert();
+                return;
+            }
+
             if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
             {
                 reorder.started = true;
@@ -491,17 +506,50 @@ public:
         if (drag.param != nullptr && isLivePlugin (getTrack(), drag.plugin))
             drag.param->parameterChangeGestureEnd();
 
-        if (reorder.plugin != nullptr && ! reorder.started && reorder.openOnClick && isLivePlugin (getTrack(), reorder.plugin))
-            reorder.plugin->showWindowExplicitly();
-
+        const auto pressed = reorder;
         drag = {};
         reorder = {};
+
+        if (pressed.plugin != nullptr && ! pressed.started && isLivePlugin (getTrack(), pressed.plugin))
+        {
+            if (pressed.openOnClick)
+                pressed.plugin->showWindowExplicitly();
+            else if (! pressed.presetArea.isEmpty())
+                showPresetMenu (*pressed.plugin, row.localAreaToGlobal (pressed.presetArea));
+        }
         repaintAll();
     }
 
     //==========================================================================
+    /** A hand where a plugin can be picked up. */
+    void rowMouseMove (const juce::MouseEvent& e)
+    {
+        row.setMouseCursor (canPickUpAt (e.getPosition()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+
+    /** True where a drag moves a plugin: its whole slot, apart from the controls. */
+    bool canPickUpAt (juce::Point<int> pos) const
+    {
+        auto* track = getTrack();
+        if (track == nullptr || frozen (track))
+            return false;
+
+        for (auto& hit : hits)
+            if (hit.bounds.contains (pos))
+            {
+                for (auto& r : { hit.powerBtn, hit.menuBtn, hit.prevBtn, hit.nextBtn, hit.popOutBtn, hit.actionBtn })
+                    if (r.contains (pos))
+                        return false;
+                for (auto& knob : hit.knobs)
+                    if (knob.bounds.contains (pos))
+                        return false;
+                return true;
+            }
+        return false;
+    }
+
     // Drops: a plugin from the Browser goes in where it is dropped; a plugin
-    // dragged by its header moves there.
+    // dragged within the bar moves there.
     bool isInterestedInDrop (const juce::String& description) const
     {
         auto* track = getTrack();
@@ -527,10 +575,21 @@ public:
             row.repaint();
         }
 
-        // Near an edge the row scrolls, so any place in a long chain is reachable.
-        const int viewX = x - scrollX;
-        if (viewX < 40)                       setScrollX (scrollX - 12);
-        else if (viewX > clip.getWidth() - 40) setScrollX (scrollX + 12);
+        dragViewX = x - scrollX;
+    }
+
+    /** Near an edge the row scrolls for as long as a dragged plugin is held
+        there, so any place in a long chain is reachable. */
+    void scrollWhileDragging()
+    {
+        if (dropIndex < 0)
+            return;
+
+        const int before = scrollX;
+        if (dragViewX < 40)                        setScrollX (scrollX - 24);
+        else if (dragViewX > clip.getWidth() - 40) setScrollX (scrollX + 24);
+        if (scrollX != before)
+            dragOver (dragViewX + scrollX);
     }
 
     void dragEnded()
@@ -695,6 +754,7 @@ private:
         void mouseDown (const juce::MouseEvent& e) override     { rack.rowMouseDown (e); }
         void mouseDrag (const juce::MouseEvent& e) override     { rack.rowMouseDrag (e); }
         void mouseUp (const juce::MouseEvent& e) override       { rack.rowMouseUp (e); }
+        void mouseMove (const juce::MouseEvent& e) override     { rack.rowMouseMove (e); }
         void mouseDoubleClick (const juce::MouseEvent& e) override { rack.rowMouseDoubleClick (e); }
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
@@ -755,6 +815,7 @@ private:
     juce::Rectangle<int> addSlotBounds, overviewBtn;
     int scrollX = 0;    // how far the row is scrolled
     int dropIndex = -1; // where a dragged plugin would land, or -1
+    int dragViewX = 0;  // where it is held over the visible part
     tracktion::EditItemID landedID;      // the plugin last dropped, glowing for a moment
     juce::uint32 landedAt = 0;
     static constexpr juce::uint32 kLandedGlowMs = 700;
@@ -762,7 +823,7 @@ private:
     struct Reorder
     {
         tracktion::Plugin* plugin = nullptr;
-        juce::Rectangle<int> header;
+        juce::Rectangle<int> presetArea;   // pressed on it: a click opens the preset list
         bool openOnClick = false;   // a knob card's name: a click opens its window
         bool started = false;
     };
@@ -1287,8 +1348,16 @@ private:
         const bool bypassed = ! plugin.isEnabled();
         const bool faulted = audioEngine.hasPluginFaulted (&plugin);
 
-        // Header: power, number and name, preset with previous and next, pop out, menu.
+        // Header: grip, power, number and name, preset with previous and next, pop out, menu.
         auto head = s.bounds.withHeight (kSlotHeaderH).reduced (8, 0).withTrimmedTop (2);
+        if (! frozen (getTrack()))
+        {
+            const auto grip = head.removeFromLeft (10).toFloat();
+            g.setColour (Theme::textMuted.withAlpha (0.8f));
+            for (int column = 0; column < 2; ++column)
+                for (int dot = -1; dot <= 1; ++dot)
+                    g.fillEllipse (juce::Rectangle<float> (2.0f, 2.0f).withCentre ({ grip.getX() + 1.0f + 4.0f * (float) column, grip.getCentreY() + 4.0f * (float) dot }));
+        }
         hit.powerBtn = head.removeFromLeft (16).withSizeKeepingCentre (14, 14);
         paintPower (g, hit.powerBtn, bypassed);
         head.removeFromLeft (6);
@@ -1723,6 +1792,8 @@ private:
 
     void timerCallback() override
     {
+        scrollWhileDragging();
+
         auto* track = getTrack();
         const auto plugins = track != nullptr ? getPlugins (track) : juce::Array<tracktion::Plugin*>();
 
@@ -1885,7 +1956,8 @@ private:
 //==============================================================================
 /** The plugin overview on its own: the chosen track's inserts in a window
     the user sizes; resizable plugins follow the window's size. */
-class PluginOverviewWindow : public Aerion::PanelWindow
+class PluginOverviewWindow : public Aerion::PanelWindow,
+                             public juce::DragAndDropContainer   // or its plugins cannot be dragged
 {
 public:
     explicit PluginOverviewWindow (AudioEngineManager& ae)

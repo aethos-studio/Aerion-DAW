@@ -629,6 +629,10 @@ jobs:
           # installers there.
           if gh release view "$TAG_NAME" --repo "$repo" > /dev/null 2>&1; then
             gh release upload "$TAG_NAME" "${files[@]}" --clobber --repo "$repo" || explain_failure update
+            # A draft has no tag yet: publishing makes one, on the commit these installers are from.
+            if [ "$(gh release view "$TAG_NAME" --repo "$repo" --json isDraft --jq .isDraft)" = "true" ]; then
+              gh release edit "$TAG_NAME" --target "${{ github.sha }}" --draft --repo "$repo" || explain_failure update
+            fi
             exit 0
           fi
 

@@ -472,6 +472,7 @@ private:
         addAction (m, "clip.copy",      "Copy");
         addAction (m, "clip.paste",     "Paste");
         addAction (m, "clip.duplicate", "Duplicate");
+        addAction (m, "clip.selectAll", "Select All Clips");
         m.addSeparator();
         juce::PopupMenu macros;
         for (auto& macro : AerionActionCatalog::macros())

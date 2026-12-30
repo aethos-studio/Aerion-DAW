@@ -26,7 +26,7 @@ public:
                     "file.new", "file.open", "file.save", "edit.undo", "edit.redo", "edit.snap", "transport.playStop", 
                     "transport.record", "transport.goToStart", "transport.goToEnd", "transport.loop", 
                     "transport.metronome", "transport.follow", "tool.select", "tool.razor", "tool.comp", "tool.draw", 
-                    "tool.erase", "tool.mute", "edit.ripple", "clip.copy", "clip.cut", "clip.paste", "clip.duplicate", 
+                    "tool.erase", "tool.mute", "edit.ripple", "clip.copy", "clip.cut", "clip.paste", "clip.duplicate", "clip.selectAll",
                     "clip.split", "clip.nudgeLeft", "clip.nudgeRight", "clip.trimLeft", "clip.trimRight", 
                     "clip.delete", "clip.quantize", "clip.detectTempo", "clip.detectKey", "clip.detectChords", 
                     "clip.convertToMidi", "clip.separateStems", "audio.crossfade", "view.zoomIn", "view.zoomOut", 

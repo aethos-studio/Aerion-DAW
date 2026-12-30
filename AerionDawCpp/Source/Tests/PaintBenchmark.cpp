@@ -1,5 +1,6 @@
 #include <JuceHeader.h>
 #include "../Devices/Device.h"
+#include "../Devices/Celtic.h"
 #include "../Devices/Help.h"
 #include "../UIComponents.h"
 #include "../Views/ConvertToMidiDialog.h"
@@ -830,6 +831,22 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
                 if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
                     writeSnapshot (*editor, 1.0f, dir.getChildFile (kit == 1 ? "drums-metal.png" : "drums-electronic.png"));
             }
+        if (juce::String (info.id) == "celtic")   // every instrument, with a note sounding
+        {
+            auto* p = d->findParameter ("kind"); const float was = p->getValue();
+            for (int kind = 1; kind < Devices::Celtic::numKinds; ++kind)
+            {
+                p->setValueNotifyingHost (p->convertTo0to1 ((float) kind));
+                if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
+                {
+                    const int note = kind == Devices::Celtic::drum ? 48 : kind == Devices::Celtic::whistle ? 79 : 67;
+                    juce::MidiBuffer on, off; on.addEvent (juce::MidiMessage::noteOn (1, note, 0.8f), 0); d->processBlock (b, on);
+                    writeSnapshot (*editor, 1.0f, dir.getChildFile (("celtic-" + p->getCurrentValueAsText() + ".png").toLowerCase().replaceCharacter (' ', '-')));
+                    off.addEvent (juce::MidiMessage::noteOff (1, note), 0); d->processBlock (b, off);
+                }
+            }
+            p->setValueNotifyingHost (was);
+        }
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
         {
             std::vector<juce::Component*> parts { editor.get() };
@@ -912,6 +929,8 @@ int main (int argc, char* argv[])
 
     if (auto folder = stringArg (args, "--demo-folk"); folder.isNotEmpty())
         return SuiteDemo::runFolkTunes (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
+    if (auto folder = stringArg (args, "--demo-war"); folder.isNotEmpty())
+        return SuiteDemo::runWar (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     if (auto folder = stringArg (args, "--demo-worlds"); folder.isNotEmpty())
         return SuiteDemo::runWorlds (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     // --demo=<folder>: short pieces played by its instruments.
@@ -1420,6 +1439,7 @@ int main (int argc, char* argv[])
             toolbarBar.setSize (width, 40);
             check ("toolbar controls labelled", allLabelled (toolbarBar.getAccessibleControls()),
                    juce::String (toolbarBar.getAccessibleControls().size()) + " controls");
+            check ("a click on the insert bar keeps Space for playback", InsertRack (audioEngine).getWantsKeyboardFocus(), "takes focus itself");
             check ("a click on the toolbar keeps Space for playback", toolbarBar.getWantsKeyboardFocus(), "takes focus itself");
 
             if (auto tracks = audioEngine.getAudioTracks(); ! tracks.isEmpty())
@@ -2609,6 +2629,88 @@ int main (int argc, char* argv[])
                       << (ok ? "ok (select 2, promote, clear)" : "FAILED") << std::endl;
             failures += ok ? 0 : 1;
 
+            // A box around clips selects them; dragging one takes the others along; one Undo puts all back.
+            {
+                auto check = [&] (const char* name, bool passed, const juce::String& detail)
+                {
+                    std::cout << "  " << juce::String (name).paddedRight (' ', 32) << (passed ? "ok" : "FAILED") << (detail.isEmpty() ? "" : " (" + detail + ")") << std::endl;
+                    failures += passed ? 0 : 1;
+                };
+                auto& tree = projectData.getProjectTree();
+                const bool oldSnap = tree.getProperty (IDs::snapEnabled), oldRipple = timeline.rippleEdit;
+                tree.setProperty (IDs::snapEnabled, false, nullptr);
+                timeline.rippleEdit = false;
+                timeline.scrollTo (0.0, 0);
+                timeline.activeTool = EditTool::select;
+                audioEngine.getUndoManager().beginNewTransaction();
+
+                auto tracks = audioEngine.getAudioTracks();
+                auto starts = [&] { std::vector<double> s; for (int t = 0; t < 2; ++t) for (auto* c : tracks[t]->getClips()) s.push_back (c->getPosition().getStart().inSeconds()); return s; };
+                const auto original = starts();
+                const auto rows = timeline.getVisibleRows();
+                auto rowOf = [&] (int t) { for (auto& r : rows) if (r.track == tracks[t]) return r; return rows[0]; };
+                auto middle = [&] (tracktion::Clip* c, int t) { const auto p = c->getPosition(); return juce::Point<float> (timeline.timeToX (p.getStart().inSeconds() + p.getLength().inSeconds() * 0.5), (float) (timeline.rulerH() + rowOf (t).y + timeline.getLaneHeight (tracks[t]) * 0.6f)); };
+
+                // Move the pair to where there is empty space before them.
+                for (auto* c : { c0, c1 }) c->setStart (tracktion::TimePosition::fromSeconds (2.0), false, true);
+                for (int t = 0; t < 2; ++t) for (auto* c : tracks[t]->getClips()) if (c != c0 && c != c1) c->setStart (c->getPosition().getStart() + tracktion::TimeDuration::fromSeconds (500.0), false, true);
+                const juce::Point<float> from (timeline.timeToX (0.5), (float) (timeline.rulerH() + rowOf (0).y + 6)),
+                                         to (timeline.timeToX (2.3), (float) (timeline.rulerH() + rowOf (1).y + 20));
+                timeline.clearSelectedClip();
+                dragMouse (timeline, from, to);
+                const bool boxed = timeline.getSelectedClips().size() == 2 && timeline.isClipSelected (c0) && timeline.isClipSelected (c1);
+                check ("a box selects the clips in it", boxed, juce::String (timeline.getSelectedClips().size()) + " of 2");
+
+                const auto placed = starts();
+                audioEngine.getUndoManager().beginNewTransaction();
+                const auto grab = middle (c1, 1);
+                dragMouse (timeline, grab, grab.translated ((float) (timeline.timeToX (1.0) - timeline.timeToX (0.0)), 0));
+                const double a = c0->getPosition().getStart().inSeconds(), b = c1->getPosition().getStart().inSeconds();
+                check ("dragging one selected clip moves all", std::abs (a - 3.0) < 0.05 && std::abs (b - 3.0) < 0.05, juce::String (a, 2) + " s, " + juce::String (b, 2) + " s");
+                audioEngine.undo();
+                check ("one Undo puts them all back", starts() == placed, "");
+
+                timeline.setSelectedClips ({ c0, c1 });
+                const auto early = middle (c0, 0);
+                dragMouse (timeline, early, early.translated (-(float) (timeline.timeToX (5.0) - timeline.timeToX (0.0)), 0));
+                check ("a group stops at the start", c0->getPosition().getStart().inSeconds() < 1.0e-6 && c1->getPosition().getStart().inSeconds() < 1.0e-6, "");
+                audioEngine.undo();
+
+                // Down one track, if there is a third one.
+                if (tracks.size() > 2)
+                {
+                    const auto id0 = c0->itemID, id1 = c1->itemID;
+                    timeline.setSelectedClips ({ c0, c1 });
+                    const auto p = middle (c0, 0);
+                    dragMouse (timeline, p, { p.x, middle (c0, 1).y });
+                    auto* n0 = tracktion::findClipForID (audioEngine.getEdit(), id0); auto* n1 = tracktion::findClipForID (audioEngine.getEdit(), id1);
+                    check ("a group moves to other tracks", n0 != nullptr && n1 != nullptr && n0->getTrack() == tracks[1] && n1->getTrack() == tracks[2]
+                                                             && timeline.getSelectedClips().size() == 2, juce::String (timeline.getSelectedClips().size()) + " still selected");
+                    audioEngine.undo();
+                    c0 = tracktion::findClipForID (audioEngine.getEdit(), id0); c1 = tracktion::findClipForID (audioEngine.getEdit(), id1);
+                    check ("and back with one Undo", c0->getTrack() == tracks[0] && c1->getTrack() == tracks[1], "");
+                }
+
+                timeline.setSelectedClips ({ c0, c1 });
+                const auto click = middle (c1, 1);
+                {
+                    const auto now = juce::Time::getCurrentTime();
+                    auto event = [&] (juce::ModifierKeys mods) { return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), click, mods, juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                                                          juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &timeline, &timeline, now, click, now, 1, false); };
+                    timeline.mouseDown (event (juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier))); timeline.mouseUp (event ({}));
+                    check ("a click in a group selects that clip", timeline.getSelectedClips().size() == 1 && timeline.selectedClip == c1, "");
+                }
+                timeline.selectAllClips();
+                int all = 0; for (auto* t : tracks) all += t->getClips().size();
+                check ("Select All Clips", timeline.getSelectedClips().size() == all, juce::String (all) + " clips");
+
+                int i = 0;
+                for (int t = 0; t < 2; ++t) for (auto* c : tracks[t]->getClips()) c->setStart (tracktion::TimePosition::fromSeconds (original[(size_t) i++]), false, true);
+                timeline.clearSelectedClip();
+                timeline.rippleEdit = oldRipple;
+                tree.setProperty (IDs::snapEnabled, oldSnap, nullptr);
+            }
+
             // Clip gain envelope + warp markers: Inspector accessibility proxies and Timeline partial repaint.
             if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (c0))
             {
@@ -2758,6 +2860,73 @@ int main (int argc, char* argv[])
                 check ("insert bar: a plugin removed meanwhile", rack.getAccessibleControls().find (prefix + "power") == nullptr, juce::String());
             }
             rack.setTrack (nullptr);
+        }
+
+        // Moving plugins within the insert bar: picked up anywhere that is no control, dropped anywhere in the chain.
+        if (auto tracks = audioEngine.getAudioTracks(); ! tracks.isEmpty())
+        {
+            auto check = [&] (const juce::String& name, bool ok, const juce::String& detail)
+            {
+                std::cout << "  " << name.paddedRight (' ', 32) << (ok ? "ok" : "FAILED") << " (" << detail << ")" << std::endl;
+                failures += ok ? 0 : 1;
+            };
+
+            auto* t = tracks.getLast();
+            std::vector<tracktion::EditItemID> ids;
+            for (auto& info : Devices::all())
+                if (const juce::String id (info.id); id == "eq" || id == "comp" || id == "reverb" || id == "delay")
+                    if (auto p = audioEngine.addPluginToTrack (t, Devices::describe (info)))
+                        ids.push_back (p->itemID);
+
+            {
+                InsertRack rack (audioEngine);
+                const int rackH = InsertRack::kPreferredH + 20;
+                rack.setBounds (0, 0, 700, rackH);
+                rack.setTrack (t);
+                auto paint = [&] { juce::Image img (juce::Image::ARGB, 700, rackH, true); juce::Graphics g (img); rack.paintEntireComponent (g, false); };
+                paint();
+                rack.syncAccessibleControlsNow();
+                const auto first = AudioEngineManager::getInsertDevices (t);
+                const int count = first.size();
+                check ("move plugins: two or more in the bar", ids.size() >= 2 && count >= 2, juce::String (count) + " plugins");
+
+                if (count >= 2)
+                {
+                    const auto prefix = "rack:" + juce::String (first[0]->itemID.getRawID()) + ":";
+                    const auto& rc = rack.getAccessibleControls();
+                    auto* preset = rc.find (prefix + "preset");
+                    auto* power = rc.find (prefix + "power");
+                    check ("move plugins: the preset name is a handle", preset != nullptr && rack.canPickUpAt (preset->getBounds().getCentre()), juce::String());
+                    check ("move plugins: the power button is not", power != nullptr && ! rack.canPickUpAt (power->getBounds().getCentre()), juce::String());
+
+                    auto order = [&] { juce::Array<juce::uint64> o; for (auto* p : AudioEngineManager::getInsertDevices (t)) o.add (p->itemID.getRawID()); return o; };
+                    auto drop = [&] (int from, int x) { rack.dropped ("INSERT:" + juce::String (order()[from]), x); paint(); };
+
+                    auto want = order();
+                    want.move (0, count - 1);
+                    drop (0, 100000);
+                    check ("move plugins: first to last", order() == want, juce::String());
+                    want.move (count - 1, 0);
+                    drop (count - 1, 0);
+                    check ("move plugins: last to first", order() == want, juce::String());
+                    drop (0, 0);
+                    check ("move plugins: dropped where it was", order() == want, juce::String());
+
+                    // Held still at the right edge: the row goes on scrolling to the end.
+                    rack.dragOver (rack.getScrollX() + 690);
+                    int before = -1;
+                    for (int i = 0; i < 1000 && rack.getScrollX() != before; ++i) { before = rack.getScrollX(); rack.scrollWhileDragging(); }
+                    rack.dragEnded();
+                    check ("move plugins: scrolls while held at an edge", count < 4 || rack.getScrollX() > 24, juce::String (rack.getScrollX()) + " px");
+                }
+                rack.setTrack (nullptr);
+            }
+            for (auto id : ids)
+                for (auto* p : AudioEngineManager::getInsertDevices (t))
+                    if (p->itemID == id) { audioEngine.removePlugin (p); break; }
+
+            PluginOverviewWindow window (audioEngine);
+            check ("move plugins: also in the Plugin Overview", juce::DragAndDropContainer::findParentDragContainerFor (&window.getRack()) != nullptr, juce::String());
         }
 
         // A hidden window must follow the graphics engine choice both ways.

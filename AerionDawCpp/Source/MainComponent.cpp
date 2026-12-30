@@ -1867,7 +1867,7 @@ void MainComponent::toggleRippleEdit()
     toolbar.setRippleEdit (timeline.rippleEdit);
 }
 
-/** Moves the selected clip by a grid step, or its end when `trim` is set. */
+/** Moves the selected clips by a grid step, or the end of one when `trim` is set. */
 void MainComponent::nudgeOrTrimClip (bool trim, double direction)
 {
     auto* clip = timeline.selectedClip;
@@ -1889,8 +1889,7 @@ void MainComponent::nudgeOrTrimClip (bool trim, double direction)
     }
     else
     {
-        clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, start + delta))), false, true);
-        timeline.rippleAfterMove (*clip, clip->getTrack(), before);
+        timeline.nudgeSelectedClips (delta);
     }
     timeline.repaint();
 }

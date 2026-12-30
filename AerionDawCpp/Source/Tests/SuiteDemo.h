@@ -1,6 +1,7 @@
 #pragma once
 #include "../Devices/Device.h"
 #include "../Devices/Soundscapes.h"
+#include "../Devices/Riffs.h"
 #include <iostream>
 
 // AerionBench --demo=<folder>: short pieces played by the Aetheris Suite's
@@ -205,6 +206,29 @@ inline int runWorlds (const juce::File& dir)
             std::vector<std::pair<const char*, float>> values { { "world", (float) w }, { "int", 60.0f } };
             for (int o = 0; o < Devices::Soundscapes::numLayers; ++o) if (o != k) values.push_back ({ Devices::Soundscapes::kLayerIds[o], 0.0f });
             render (dir.getChildFile ("layers"), juce::String (w) + "-" + Devices::Soundscapes::kLayerIds[k], "soundscape", "Init", 84, 32, chords, values);
+        }
+    return 0;
+}
+
+/** The war drums' own patterns, a fill with more and more Tom Layers, and one chord of Soundscapes in every octave. */
+inline int runWar (const juce::File& dir)
+{
+    for (auto& r : Devices::Riffs::all())
+        if (r.instrument == "drums" && r.style == "War Drums")
+        {
+            std::vector<Note> notes; for (auto& n : r.notes) notes.push_back ({ n.beat, n.note, n.velocity, n.length });
+            for (auto* preset : { "War Thunder", "Siege Engines", "Thunder Behind the Hills" })
+                if (juce::String (preset) == "War Thunder" || r.name == "Siege") render (dir, "drums-" + r.name + (r.name == "Siege" ? " - " + juce::String (preset) : juce::String()), "drums", preset, r.bpm, r.beats(), notes);
+        }
+    std::vector<Note> fill; int i = 0;
+    for (int n : { 50, 50, 47, 47, 45, 45, 41, 41 }) fill.push_back ({ 0.5 * i++, n, 0.95f });
+    fill.push_back ({ 4, 36, 1.0f }); fill.push_back ({ 4, 49, 1.0f });
+    for (float layers : { 0.0f, 50.0f, 100.0f }) render (dir, "toms-layers-" + juce::String ((int) layers), "drums", "Init", 100, 8, fill, { { "wlay", layers } });
+    for (int world : { 0, 3, 6 })
+        for (int octave = 0; octave < 8; ++octave)
+        {
+            std::vector<Note> chord; for (int k : { 0, 7, 15 }) chord.push_back ({ 0, 12 * octave + k, 0.8f, 15.5 });
+            render (dir, "veilwalker-" + juce::String (Devices::Soundscapes::worlds()[(size_t) world].name) + " C" + juce::String (octave - 1), "soundscape", "Init", 84, 16, chord, { { "world", (float) world }, { "int", 60.0f } });
         }
     return 0;
 }

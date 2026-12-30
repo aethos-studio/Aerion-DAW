@@ -2048,7 +2048,7 @@ int AudioEngineManager::quantizeMidiClips (const juce::Array<te::Clip*>& clips, 
     return count;
 }
 
-void AudioEngineManager::rippleShift (te::ClipTrack& track, te::TimePosition from, double beats, const te::Clip* except)
+void AudioEngineManager::rippleShift (te::ClipTrack& track, te::TimePosition from, double beats, const juce::Array<te::Clip*>& except)
 {
     if (edit == nullptr || std::abs (beats) < 1.0e-6)
         return;
@@ -2059,7 +2059,7 @@ void AudioEngineManager::rippleShift (te::ClipTrack& track, te::TimePosition fro
     for (auto* c : track.getClips())
     {
         const auto pos = c->getPosition();
-        if (c == except || pos.getStart().inSeconds() < from.inSeconds() - 0.001)
+        if (except.contains (c) || pos.getStart().inSeconds() < from.inSeconds() - 0.001)
             continue;
         span = later.isEmpty() ? pos.time : span.getUnionWith (pos.time);
         later.add (c);

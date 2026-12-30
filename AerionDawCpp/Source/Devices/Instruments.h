@@ -722,15 +722,19 @@ public:
 
     enum Piece { kick, snare, clap, closedHat, openHat, lowTom, highTom, crash, ride, china,
                  midTom, rideBell, sideStick, footHat, rimshot,
-                 kick2, sideSnare, floorTom, smallTom, looseHat, crash2, stack, sizzleRide, sizzleCrash, rideEdge, numPieces };   // the order is saved in projects
+                 kick2, sideSnare, floorTom, smallTom, looseHat, crash2, stack, sizzleRide, sizzleCrash, rideEdge,
+                 warLow, warMid, warHigh, warRim, thunder, numPieces };   // the order is saved in projects
     enum Kit { rock, metal, electronic };
     static constexpr const char* kNames[numPieces] = { "Kick", "Snare", "Clap", "Closed Hat", "Open Hat", "Low Tom", "High Tom", "Crash", "Ride", "China",
                                                         "Mid Tom", "Ride Bell", "Side Stick", "Foot Hat", "Rimshot",
-                                                        "Kick 2", "Side Snare", "Floor Tom", "Small Tom", "Loose Hat", "Crash 2", "Stack", "Sizzle Ride", "Sizzle Crash", "Ride Edge" };
-    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52, 47, 53, 37, 44, 40, 35, 63, 41, 60, 61, 57, 55, 59, 58, 62 };
+                                                        "Kick 2", "Side Snare", "Floor Tom", "Small Tom", "Loose Hat", "Crash 2", "Stack", "Sizzle Ride", "Sizzle Crash", "Ride Edge",
+                                                        "War Low", "War Mid", "War High", "War Rim", "Thunder" };
+    static constexpr int kNotes[numPieces] = { 36, 38, 39, 42, 46, 45, 50, 49, 51, 52, 47, 53, 37, 44, 40, 35, 63, 41, 60, 61, 57, 55, 59, 58, 62, 24, 26, 28, 29, 31 };
     static bool isMetal (int p)   { return p == closedHat || p == openHat || p == footHat || p == crash || p == ride || p == rideBell || p == china
                                              || p == looseHat || p == crash2 || p == stack || p == sizzleRide || p == sizzleCrash || p == rideEdge; }
     static bool isKick (int p)    { return p == kick || p == kick2; }
+    /** Many drums struck as one, by several drummers. */
+    static bool isWar (int p)     { return p >= warLow && p <= thunder; }
     static bool isTom (int p)     { return p == lowTom || p == midTom || p == highTom || p == floorTom || p == smallTom; }
     /** The piece it is calculated like, and is at the same stand as. */
     static int kinOf (int p)
@@ -738,9 +742,10 @@ public:
         switch (p)
         {
             case kick2: return kick;
-            case sideSnare: case sideStick: case rimshot: return snare;
+            case sideSnare: case sideStick: case rimshot: case warRim: return snare;
             case floorTom: return lowTom;
             case smallTom: case midTom: return highTom;
+            case warLow: case warMid: case warHigh: case thunder: return lowTom;
             case looseHat: return openHat;
             case footHat: return closedHat;
             case crash2: case sizzleCrash: return crash;
@@ -769,6 +774,10 @@ public:
         cymbalBite = &knob ("cbite", "Cymbal Bite", 0, 100, 0, Unit::percent);
         dynamics   = &knob ("dyn", "Dynamics", 0, 200, 100, Unit::percent);
         hardness   = &knob ("hard", "Hit Hardness", 0, 100, 0, Unit::percent);
+        section ("War Drums");
+        warToms    = &knob ("wlay", "Tom Layers", 0, 100, 0, Unit::percent);
+        warDepth   = &knob ("wdep", "War Depth", 0, 100, 50, Unit::percent);
+        warPlayers = &knob ("wply", "Drummers", 0, 100, 50, Unit::percent);
         for (int i = 0; i < numPieces; ++i)
         {
             const juce::String id ("d" + juce::String (i)), name (kNames[i]);
@@ -804,7 +813,11 @@ public:
                     { "Whisper to War", { { "dyn", 170 }, { "sbite", 50 }, { "cbite", 40 }, { "attack", 75 }, { "punch", 15 }, { "room", 35 }, { "size", 45 }, { "drive", 3 }, { "gain", -3 } } },
                     { "No Mercy",       { { "kit", 1 }, { "dyn", 15 }, { "hard", 100 }, { "sbite", 60 }, { "cbite", 45 }, { "attack", 95 }, { "punch", 70 }, { "d0d", 60 }, { "d1d", 80 }, { "d1t", 1 }, { "bright", 2 }, { "room", 15 }, { "size", 20 }, { "drive", 7 }, { "gain", -2 } } },
                     { "Giant Snare",    { { "ms", 4 }, { "sbite", 55 }, { "hard", 60 }, { "attack", 70 }, { "mk", 2 }, { "punch", 60 }, { "room", 45 }, { "size", 60 }, { "drive", 5 }, { "gain", -3 } } },
-                    { "Arena Hybrid",   { { "kit", 2 }, { "ms", 3 }, { "mt", 1 }, { "mc", 1 }, { "sbite", 45 }, { "cbite", 25 }, { "room", 30 }, { "size", 60 }, { "attack", 55 }, { "drive", 5 }, { "gain", -3 } } } };
+                    { "Arena Hybrid",   { { "kit", 2 }, { "ms", 3 }, { "mt", 1 }, { "mc", 1 }, { "sbite", 45 }, { "cbite", 25 }, { "room", 30 }, { "size", 60 }, { "attack", 55 }, { "drive", 5 }, { "gain", -3 } } },
+                    // Layered toms: the war drums under every tom, and on pads of their own.
+                    { "War Thunder",    { { "wlay", 100 }, { "wdep", 65 }, { "wply", 70 }, { "hard", 60 }, { "attack", 60 }, { "punch", 50 }, { "d5d", 160 }, { "d6d", 150 }, { "d10d", 150 }, { "d17d", 160 }, { "room", 60 }, { "size", 90 }, { "drive", 4 }, { "gain", -3 } } },
+                    { "Siege Engines",  { { "kit", 1 }, { "mt", 1 }, { "wlay", 85 }, { "wdep", 85 }, { "wply", 35 }, { "hard", 100 }, { "attack", 85 }, { "punch", 80 }, { "room", 40 }, { "size", 60 }, { "drive", 8 }, { "gain", -4 } } },
+                    { "Thunder Behind the Hills", { { "wlay", 100 }, { "wdep", 75 }, { "wply", 100 }, { "close", -10 }, { "over", -3 }, { "attack", 15 }, { "bright", -5 }, { "room", 90 }, { "size", 100 }, { "drive", 0 }, { "gain", 0 } } } };
     }
     double getTailLengthSeconds() const override   { return 5.0; }
 
@@ -812,6 +825,11 @@ public:
     {
         switch (note)
         {
+            case 24: return warLow;
+            case 26: return warMid;
+            case 28: return warHigh;
+            case 29: return warRim;
+            case 31: return thunder;
             case 36: return kick;
             case 35: return kick2;
             case 63: return sideSnare;
@@ -885,6 +903,8 @@ private:
         float close = 0, over = 0, choke = 1, t = 0;
         bool choked = false;
         juce::uint32 order = 0;
+        int wait = 0, mic = -1;               // a drummer who is a little late; -1: the microphone of the piece
+        float place = 0, pitch = 1, send = 1; bool floor = false;  // of a layer: to the side of its piece, how it is tuned, how much of the room
         Svf shape[4], left[2], right[2], tick, bite[6];
         float fast = 0, slow = 0;   // how loud it is now, and was a moment ago: apart at each strike
     };
@@ -955,7 +975,7 @@ private:
         return juce::jlimit (-46.0f, 6.0f, kFirm + (db - kFirm) * dynamics->get() * 0.01f);
     }
 
-    static int microphoneFor (int p)   { return isKick (p) ? 0 : isTom (p) ? 2 : isMetal (p) ? 3 : 1; }
+    static int microphoneFor (int p)   { return isKick (p) ? 0 : isTom (p) || (isWar (p) && p != warRim) ? 2 : isMetal (p) ? 3 : 1; }
 
     void prepare() override   { skinsGuard.prepare (rate, 0.8f, 70.0f); cymbalsGuard.prepare (rate, 0.6f, 120.0f); setLatencySamples (PeakGuard::windowFor (rate)); hasRecordingsHere = hasRecordings(); space.prepare (rate, 0.45f, 0.55f); hall.prepare (rate, 1.5f, 1.35f); designMicrophones(); if (hasRecordingsHere) loadKit(); if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) startTimer (150); }
     void timerCallback() override   { if (hasRecordingsHere) loadKit(); }
@@ -965,7 +985,7 @@ private:
         "rock-kick", "rock-snare", "rock-hat", "rock-hat-open", "rock-tom-low", "rock-tom-high", "rock-crash", "rock-ride", "rock-china", "rock-tom-mid", "rock-bell", "rock-stick", "rock-hat-foot", "rock-rim",
         "metal-kick", "metal-snare", "metal-hat", "metal-hat-open", "metal-tom-low", "metal-tom-high", "metal-crash", "metal-ride", "metal-tom-mid", "metal-bell", "metal-stick", "metal-hat-foot", "metal-snare-2",
         "rock-kick-open", "metal-kick-loose", "metal-snare-14", "metal-snare-14-rim", "metal-snare-22", "metal-snare-22-edge", "rock-tom-floor", "metal-tom-floor", "rock-tom-small", "metal-tom-small",
-        "rock-hat-loose", "metal-hat-loose", "metal-ride-edge", "rock-ride-sizzle", "rock-crash-sizzle", "rock-stack" };
+        "rock-hat-loose", "metal-hat-loose", "metal-ride-edge", "rock-ride-sizzle", "rock-crash-sizzle", "rock-stack", "land-drum" };
     static constexpr int kNumSounds = (int) std::size (kSounds);
     static constexpr int soundNamed (std::string_view name)   { for (int i = 0; i < kNumSounds; ++i) if (name == kSounds[i]) return i; return -1; }
 
@@ -1018,19 +1038,49 @@ private:
         #undef AERION_SOUND
     }
 
+    /** One drum of a layered hit. */
+    struct Layer { int sound; float semitones, db, lateMs, place; int mic; bool deep; };
+    /** What a war drum is made of, the first one on the beat. A tom's layers are these
+        too: a low tom's are War Low's, and so on. */
+    static const std::array<Layer, 7>& layersOf (int p)
+    {
+        static constexpr int none = -1;
+        static constexpr int floorA = soundNamed ("rock-tom-floor"), floorB = soundNamed ("metal-tom-floor"), lowA = soundNamed ("rock-tom-low"), lowB = soundNamed ("metal-tom-low"),
+                             midA = soundNamed ("rock-tom-mid"), midB = soundNamed ("metal-tom-mid"), boom = soundNamed ("land-drum"), open = soundNamed ("rock-kick-open"),
+                             stickA = soundNamed ("rock-stick"), stickB = soundNamed ("metal-stick"), rim = soundNamed ("rock-rim"), edge = soundNamed ("metal-snare-22-edge");
+        static_assert (floorA >= 0 && floorB >= 0 && lowA >= 0 && lowB >= 0 && midA >= 0 && midB >= 0 && boom >= 0 && open >= 0 && stickA >= 0 && stickB >= 0 && rim >= 0 && edge >= 0);
+        static const std::array<Layer, 7> low  { { { floorA, -4, 0, 0, 0, 2, false },   { boom, -2, -1, 0, 0, 0, true },     { lowA, -7, -3, 9, -0.55f, 2, false },  { floorB, -5, -3, 14, 0.55f, 2, false }, { open, -3, -5, 3, 0, 0, true },     { lowB, -5, -6, 21, -0.8f, 2, false },  { floorA, -7, -6, 28, 0.8f, 2, false } } },
+                                          mid  { { { lowA, -2, 0, 0, 0, 2, false },     { boom, 2, -3, 0, 0, 0, true },      { floorA, 1, -3, 8, 0.55f, 2, false },  { lowB, -3, -3, 13, -0.55f, 2, false },  { open, 1, -8, 3, 0, 0, true },      { midA, -5, -6, 20, 0.8f, 2, false },   { floorB, 0, -6, 27, -0.8f, 2, false } } },
+                                          high { { { midA, -1, 0, 0, 0, 2, false },     { boom, 6, -7, 0, 0, 0, true },      { lowA, 3, -3, 8, -0.55f, 2, false },   { midB, -2, -3, 12, 0.55f, 2, false },   { lowB, 2, -6, 19, -0.8f, 2, false },  { floorA, 6, -6, 25, 0.8f, 2, false },  { none, 0, 0, 0, 0, 2, false } } },
+                                          rims { { { stickA, -3, 0, 0, 0, 1, false },   { stickB, -5, -2, 7, -0.6f, 1, false }, { edge, -2, -8, 3, 0.3f, 1, false },  { stickA, -6, -3, 13, 0.6f, 1, false },  { rim, -7, -9, 5, -0.2f, 1, false },   { stickB, -1, -6, 21, 0.85f, 1, false }, { stickA, -1, -7, 27, -0.85f, 1, false } } },
+                                          all  { { { floorA, -7, 0, 0, 0, 2, false },   { boom, -6, 1, 0, 0, 0, true },      { floorB, -9, -1, 8, 0.6f, 2, false },  { lowA, -9, -1, 13, -0.6f, 2, false },   { boom, -9, -2, 17, 0.35f, 0, true },  { open, -5, -3, 2, 0, 0, true },        { lowB, -4, -4, 24, -0.85f, 2, false } } };
+        switch (p)
+        {
+            case warMid: case midTom:                 return mid;
+            case warHigh: case highTom: case smallTom: return high;
+            case warRim:                              return rims;
+            case thunder:                             return all;
+            default:                                  return low;
+        }
+    }
+
     /** Not on the audio thread, except when a song is exported. */
     void loadKit()
     {
         const int style = kit->getIndex();
         for (int p = 0; p < numPieces; ++p)
         {
-            const int s = soundFor (style, p);
-            if (s < 0 || sounds[(size_t) s].load() != nullptr) continue;
-            const juce::ScopedLock sl (loading);
-            if (sounds[(size_t) s].load() != nullptr) continue;
-            held.add (library->get (kSounds[s]).get());
-            sounds[(size_t) s].store (held.getLast().get(), std::memory_order_release);
+            if (isWar (p)) for (auto& l : layersOf (p)) loadSound (l.sound);
+            else loadSound (soundFor (style, p));
         }
+    }
+    void loadSound (int s)
+    {
+        if (s < 0 || sounds[(size_t) s].load() != nullptr) return;
+        const juce::ScopedLock sl (loading);
+        if (sounds[(size_t) s].load() != nullptr) return;
+        held.add (library->get (kSounds[s]).get());
+        sounds[(size_t) s].store (held.getLast().get(), std::memory_order_release);
     }
 
     /** Null: this piece is calculated, or its recording is not asked for yet. */
@@ -1040,6 +1090,69 @@ private:
         const Recording* r = sounds[(size_t) s].load (std::memory_order_acquire);
         if (r != nullptr && isNonRealtime()) RecordingLibrary::wait (*r);
         return r;
+    }
+
+    Ring& freeRing()
+    {
+        Ring* pick = nullptr;
+        for (auto& v : rings) if (v.sound == nullptr) { pick = &v; break; }
+        if (pick == nullptr) for (auto& v : rings) if (pick == nullptr || v.order < pick->order) pick = &v;
+        *pick = {}; pick->order = ++count;
+        return *pick;
+    }
+
+    /** The drums of a layered hit, each by its own drummer. `amount` below 1 is for the layers under a tom.
+        What piece `p` still had ringing from before number `before` ends. */
+    void startLayers (int p, float velocity, float amount, juce::uint32 before)
+    {
+        for (auto& v : rings) if (v.sound != nullptr && v.piece == p && v.order <= before) v.choked = true;
+        const float db = strengthOf (velocity), depth = warDepth->get() * 0.01f, players = warPlayers->get() * 0.01f;
+        const auto& layers = layersOf (p);
+        const int most = 3 + juce::roundToInt (4.0f * players);
+        for (int i = isWar (p) ? 0 : 1; i < most; ++i)
+        {
+            const auto& l = layers[(size_t) i];
+            if (l.sound < 0 || (l.deep && depth <= 0.005f)) continue;
+            const auto* sound = recorded (l.sound);
+            const float early = source.next(), off = source.next();   // always both: the next drummer does not depend on this one
+            if (sound == nullptr || ! sound->ready.load (std::memory_order_acquire) || ! sound->found) continue;
+            const auto* layer = sound->layerFor (0, db + 0.24f * hardness->get());
+            auto& v = freeRing();
+            v.sound = sound; v.take = layer->takes[(size_t) ((count + (juce::uint32) i) % layer->takes.size())]; v.piece = p; v.mic = l.mic;
+            v.wait = (int) (0.001 * rate * l.lateMs * (0.3f + 1.4f * players) * (1.0f + 0.25f * early));
+            v.pitch = std::pow (2.0f, (l.semitones + (i > 0 ? 0.12f * off : 0.0f)) / 12.0f);
+            v.place = l.place * (0.35f + 0.65f * players); v.send = 1.8f;
+            v.floor = sound->name.endsWith ("tom-floor");
+            v.close = v.over = dbToGain (db - layer->level + l.db + (l.deep ? 14.0f * (depth - 0.5f) - (isWar (p) ? 10.0f : 7.0f) : isWar (p) ? 2.5f : -1.0f)) * amount;
+        }
+    }
+    /** What is felt more than heard: a falling tone below the lowest drum. */
+    struct Thump { float t = 0, phase = 0, gain = 0, hz = 40, tau = 0.4f, fade = 1; bool on = false, ending = false; };
+    void startThump (int p, float velocity, float amount)
+    {
+        const float depth = warDepth->get() * 0.01f;
+        if (p == warRim || depth <= 0.005f) return;
+        Thump* pick = &thumps[0];
+        for (auto& t : thumps) { t.ending = true; if (! t.on) pick = &t; else if (pick->on && t.t > pick->t) pick = &t; }
+        *pick = {}; pick->on = true;
+        const float deepest = p == thunder ? 34.0f : p == warLow ? 41.0f : p == warMid ? 52.0f : p == warHigh ? 63.0f : p == lowTom || p == floorTom ? 46.0f : p == midTom ? 56.0f : 66.0f;
+        pick->hz = deepest * std::pow (2.0f, tune[p]->get() / 12.0f);
+        pick->tau = (p == thunder ? 0.55f : 0.34f) * (0.6f + 0.8f * depth) * decay[p]->get() * 0.01f;
+        pick->gain = 0.27f * depth * amount * dbToGain (strengthOf (velocity) + level[p]->get());
+    }
+    void playThumps (float* a, float* b, int n) noexcept
+    {
+        const float dt = 1.0f / (float) rate, away_ = onePole (18.0f, rate);
+        for (auto& t : thumps)
+            for (int i = 0; i < n && t.on; ++i)
+            {
+                t.phase += t.hz * (1.0f + 1.1f * std::exp (-t.t * 34.0f)) * dt; t.phase -= std::floor (t.phase);
+                if (t.ending) t.fade -= away_ * t.fade;
+                const float env = std::exp (-t.t / t.tau) * juce::jmin (1.0f, t.t * 500.0f) * t.fade, knock = 0.40f * std::exp (-t.t * 12), twice = 2 * t.phase - (t.phase >= 0.5f ? 1.0f : 0.0f),
+                            x = t.gain * env * (sine (t.phase) + knock * sine (twice));   // the octave is what a small speaker lets through
+                a[i] += x; b[i] += x; t.t += dt;
+                if (t.t > 0.01f && env < 3.0e-5f) t.on = false;
+            }
     }
 
     bool startRecorded (int p, float velocity)
@@ -1057,13 +1170,10 @@ private:
         const int takes = (int) layer->takes.size();
         turn = (turn + 1 + (takes > 2 && source.next() > 0.3f ? 1 : 0)) % takes;   // never the same one twice running
 
-        Ring* pick = nullptr;
         int ringing = 0;
         for (auto& v : rings) if (v.sound != nullptr && v.piece == p) { if (! isMetal (p)) v.choked = true; else if (++ringing > 3) v.choked = true; }
-        for (auto& v : rings) if (v.sound == nullptr) { pick = &v; break; }
-        if (pick == nullptr) for (auto& v : rings) if (pick == nullptr || v.order < pick->order) pick = &v;
-        *pick = {};
-        pick->sound = sound; pick->take = layer->takes[(size_t) turn]; pick->piece = p; pick->order = ++count;
+        Ring* const pick = &freeRing();
+        pick->sound = sound; pick->take = layer->takes[(size_t) turn]; pick->piece = p;
         pick->close = pick->over = dbToGain (db - layer->level);
         if (p == closedHat && cymbalModel->getIndex() > 0)   // the metal kit's hats are mixed much louder: swapped, they fit in
             if (const bool loud = sound->name.startsWithChar ('m'); loud != (kit->getIndex() == metal))
@@ -1074,12 +1184,12 @@ private:
     void playRecorded (float* skinsLeft, float* skinsRight, float* cymbalsLeft, float* cymbalsRight, float* send, int n) noexcept
     {
         // Balance of the microphones, kit by kit, and where each drum stands.
-        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.34f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f, 0.80f, 0.72f, 0.64f, 0.60f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f },
-                                                        { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f, 0.88f, 0.78f, 0.70f, 0.66f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f } };
-        static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f, 0.35f, 0.60f, 0.62f, 0.45f, 0.62f, 1.10f, 1.00f, 0.75f, 1.10f, 0.85f },
-                                                        { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f, 0.16f, 0.55f, 0.40f, 0.30f, 0.62f, 1.05f, 1.00f, 0.70f, 1.05f, 0.75f } };
-        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.05f, 0.45f, -0.5f, -0.65f, -0.22f, -0.5f, 0.05f, 0.4f, 0.05f, 0, 0.6f, -0.62f, 0.28f, 0.4f, -0.35f, 0.55f, -0.12f, 0.15f, -0.5f };
-        static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f, 0.6f, 0.4f, 1.3f, 0.7f, 0.8f, 2.4f, 0.6f, 2.4f, 2.6f, 2.4f };   // seconds
+        static constexpr float kClose[2][numPieces] = { { 0.80f, 0.75f, 0, 0.12f, 0.34f, 0.62f, 0.62f, 0.16f, 0.22f, 0.18f, 0.62f, 0.22f, 0.42f, 0.14f, 0.78f, 0.80f, 0.72f, 0.64f, 0.60f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f, 0.66f, 0.66f, 0.66f, 0.50f, 0.70f },
+                                                        { 0.92f, 0.82f, 0, 0.10f, 0.12f, 0.68f, 0.68f, 0.16f, 0.22f, 0.18f, 0.68f, 0.22f, 0.42f, 0.12f, 0.75f, 0.88f, 0.78f, 0.70f, 0.66f, 0.14f, 0.16f, 0.24f, 0.22f, 0.16f, 0.18f, 0.66f, 0.66f, 0.66f, 0.50f, 0.70f } };
+        static constexpr float kOver[2][numPieces]  = { { 0.35f, 0.72f, 0, 0.42f, 0.60f, 0.62f, 0.52f, 1.15f, 0.70f, 1.15f, 0.52f, 0.70f, 0.72f, 0.45f, 0.60f, 0.35f, 0.60f, 0.62f, 0.45f, 0.62f, 1.10f, 1.00f, 0.75f, 1.10f, 0.85f, 0.60f, 0.60f, 0.55f, 0.70f, 0.60f },
+                                                        { 0.14f, 0.58f, 0, 0.32f, 0.95f, 0.40f, 0.32f, 1.05f, 0.42f, 1.10f, 0.32f, 0.38f, 0.72f, 0.35f, 0.48f, 0.16f, 0.55f, 0.40f, 0.30f, 0.62f, 1.05f, 1.00f, 0.70f, 1.05f, 0.75f, 0.60f, 0.60f, 0.55f, 0.70f, 0.60f } };
+        static constexpr float kPlace[numPieces] = { 0, 0.05f, 0, 0.4f, 0.4f, -0.45f, 0.05f, 0.45f, -0.5f, -0.65f, -0.22f, -0.5f, 0.05f, 0.4f, 0.05f, 0, 0.6f, -0.62f, 0.28f, 0.4f, -0.35f, 0.55f, -0.12f, 0.15f, -0.5f, -0.2f, 0, 0.2f, 0.1f, 0 };
+        static constexpr float kRing[numPieces] = { 0.45f, 0.4f, 1, 0.2f, 1.0f, 1.1f, 0.9f, 2.6f, 2.6f, 1.6f, 1.0f, 2.2f, 0.2f, 0.2f, 0.4f, 0.6f, 0.4f, 1.3f, 0.7f, 0.8f, 2.4f, 0.6f, 2.4f, 2.6f, 2.4f, 1.5f, 1.3f, 1.1f, 0.3f, 1.8f };   // seconds
         // How much stick each microphone gets from Attack: the strike itself, and a click on top.
         static constexpr float kSnap[4] = { 1.5f, 1.3f, 1.4f, 0.3f }, kTick[2][4] = { { 1.6f, 0.7f, 1.5f, 0 }, { 2.8f, 0.9f, 2.0f, 0 } };
         const float nearby = dbToGain (closeMics->get()), above = dbToGain (overheads->get()), hit = attack->get() * 0.01f;
@@ -1090,24 +1200,28 @@ private:
         {
             if (v.sound == nullptr) continue;
             const int p = v.piece, style = v.sound->name.startsWithChar ('m') ? 1 : 0;
-            const double step = v.sound->rate / rate * std::pow (2.0, tune[p]->get() / 12.0);
+            const double step = v.sound->rate / rate * std::pow (2.0, tune[p]->get() / 12.0) * v.pitch;
             const float loud = dbToGain (level[p]->get());
             float* const a = isMetal (p) ? cymbalsLeft : skinsLeft; float* const b = isMetal (p) ? cymbalsRight : skinsRight;
             const float c = v.close * loud * nearby * kClose[style][p], o = v.over * loud * above * kOver[style][p];
             const bool other = p == crash2 || p == stack;   // recorded on the side where another cymbal stands
-            const float cl = c * std::sqrt (1.0f - kPlace[p]), cr = c * std::sqrt (1.0f + kPlace[p]);
+            const float stands = juce::jlimit (-0.95f, 0.95f, kPlace[p] + v.place);
+            const float cl = c * std::sqrt (1.0f - stands), cr = c * std::sqrt (1.0f + stands);
+            const float ol = o * std::sqrt (1.0f - v.place), oright = o * std::sqrt (1.0f + v.place);
+            const int above1 = v.sound->channels > 2 ? (other ? 2 : 1) : 0, above2 = v.sound->channels > 2 ? (other ? 1 : 2) : v.sound->channels - 1;   // two channels: no microphone of its own
             // Shorter fades sooner. Longer lifts the end up, within reason.
             const float bend = (1.0f - 100.0f / juce::jmax (10.0f, decay[p]->get())) * 4.6f / kRing[p];
             // The two heads of the recorded floor tom ring slightly apart, so that it swells up again and again: damped, unless it is made longer.
-            const float damping = p == floorTom ? 9.0f * juce::jlimit (0.0f, 1.0f, 1.0f - (decay[p]->get() - 100.0f) / 150.0f) : 0.0f;
-            const int mic = microphoneFor (p);
+            const float damping = p == floorTom || v.floor ? (isWar (p) ? 4.0f : 9.0f) * juce::jlimit (0.0f, 1.0f, 1.0f - (decay[p]->get() - 100.0f) / 150.0f) : 0.0f;
+            const int mic = v.mic >= 0 ? v.mic : microphoneFor (p);
             const auto& tone = closeTone[style][mic];
             const auto& tickBand = tickTone[style][mic];
             const auto& air = overTone[style];
             const float snap = hit * kSnap[mic], click = hit * kTick[style][mic];
             const auto* bites = teethFor (p);
             const float clang = bites != nullptr && isMetal (p) ? 1.6f * bite[1] : 0.0f;
-            for (int i = 0; i < n; ++i)
+            const int first = juce::jmin (n, v.wait); v.wait -= first;
+            for (int i = first; i < n; ++i)
             {
                 const int at = (int) v.position;
                 if (at >= v.take.length - 1) { v.sound = nullptr; break; }
@@ -1127,16 +1241,16 @@ private:
                 x *= 1.0f + snap * onset;
                 if (click > 0) x += click * strike * v.tick.process (grit.next(), tickBand);
                 x *= g;
-                float y = v.sound->at (v.take, other ? 2 : 1, at, f), z = v.sound->at (v.take, other ? 1 : 2, at, f);
+                float y = v.sound->at (v.take, above1, at, f), z = v.sound->at (v.take, above2, at, f);
                 for (int k = 0; k < 2; ++k) { y = v.left[k].process (y, air[k]); z = v.right[k].process (z, air[k]); }
                 if (bites != nullptr)
                 {
                     const float more = (1.0f + clang * onset) / v.over;
                     y = more * chew (y * v.over, *bites, v.bite[2], v.bite[3]); z = more * chew (z * v.over, *bites, v.bite[4], v.bite[5]);
                 }
-                y *= g * o; z *= g * o;
+                y *= g * ol; z *= g * oright;
                 a[i] += x * cl + y; b[i] += x * cr + z;
-                send[i] += 0.7f * (y + z) + 0.30f * x * c;
+                send[i] += v.send * (0.7f * (y + z) + 0.30f * x * c);
                 v.position += step; v.t += dt;
             }
             if (v.sound != nullptr && (v.choke < 1.0e-3f || (bend < 0 && v.t * bend < -9.0f))) v.sound = nullptr;
@@ -1147,6 +1261,7 @@ private:
     {
         for (auto& h : hits) h = {};
         for (auto& v : rings) v = {};
+        for (auto& t : thumps) t = {};
         turns.fill (0); count = 0; squeeze = 0;
         space.clear(); hall.clear(); roomCrush = 0;
         for (auto* f : { &roomLeft, &roomRight, &skyLeft, &skyRight, &skyLeftCymbals, &skyRightCymbals }) *f = {};
@@ -1159,7 +1274,7 @@ private:
 
     void handleMidi (const juce::MidiMessage& m) override
     {
-        if (m.isAllSoundOff()) { for (auto& h : hits) h.choked = true; for (auto& v : rings) v.choked = true; return; }
+        if (m.isAllSoundOff()) { for (auto& h : hits) h.choked = true; for (auto& v : rings) v.choked = true; for (auto& t : thumps) t.ending = true; return; }
         if (! m.isNoteOn()) return;   // drums ring out
         const int p = pieceFor (m.getNoteNumber());
         if (p < 0) return;
@@ -1170,22 +1285,30 @@ private:
                 hits[(size_t) open].choked = true;
                 for (auto& v : rings) if (v.piece == open) v.choked = true;
             }
-        if (slots[(size_t) p].playing == nullptr && startRecorded (p, m.getFloatVelocity())) return;
-        auto& h = hits[(size_t) p];
-        h = {};
-        h.on = true; h.velocity = std::pow (10.0f, strengthOf (m.getFloatVelocity()) / 40.0f);
+        const bool own = slots[(size_t) p].playing != nullptr;
+        const float velocity = m.getFloatVelocity(), layered = isWar (p) ? (own ? 0.0f : 1.0f) : isTom (p) ? warToms->get() * 0.01f : 0.0f;
+        const auto before = count;
+        if (own || ! (isWar (p) ? hasRecordingsHere : startRecorded (p, velocity)))
+        {
+            auto& h = hits[(size_t) p];
+            h = {};
+            h.on = true; h.velocity = std::pow (10.0f, strengthOf (velocity) / 40.0f);
+        }
+        if (layered <= 0) return;
+        if (hasRecordingsHere) startLayers (p, velocity, layered, before);
+        startThump (p, velocity, layered);
     }
 
     static float sine (float x) noexcept   { return std::sin (x * juce::MathConstants<float>::twoPi); }
 
     void process (float* l, float* r, const float*, const float*, int n) override
     {
-        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.05f, 0.45f, -0.5f, -0.65f, -0.2f, -0.5f, 0, 0.35f, 0, 0, 0.55f, -0.6f, 0.25f, 0.35f, -0.35f, 0.55f, -0.12f, 0.15f, -0.5f };
-        static constexpr float kTrim[numPieces] = { 1, 1, 1, 0.5f, 0.5f, 1, 1, 0.4f, 0.4f, 0.4f, 1, 0.4f, 0.6f, 0.4f, 1, 1, 1, 1, 1, 0.5f, 0.4f, 0.45f, 0.4f, 0.4f, 0.4f };
+        static constexpr float kPan[numPieces] = { 0, 0, 0.1f, 0.35f, 0.35f, -0.45f, 0.05f, 0.45f, -0.5f, -0.65f, -0.2f, -0.5f, 0, 0.35f, 0, 0, 0.55f, -0.6f, 0.25f, 0.35f, -0.35f, 0.55f, -0.12f, 0.15f, -0.5f, -0.2f, 0, 0.2f, 0.1f, 0 };
+        static constexpr float kTrim[numPieces] = { 1, 1, 1, 0.5f, 0.5f, 1, 1, 0.4f, 0.4f, 0.4f, 1, 0.4f, 0.6f, 0.4f, 1, 1, 1, 1, 1, 0.5f, 0.4f, 0.45f, 0.4f, 0.4f, 0.4f, 1, 1, 1, 0.8f, 1 };
         // Seconds to -40 dB for each kit at 100 % length.
-        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f, 0.65f, 2.4f, 0.10f, 0.06f, 0.30f, 0.45f, 0.26f, 0.95f, 0.45f, 0.30f, 2.2f, 0.45f, 2.6f, 2.6f, 2.4f },
-                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f, 0.56f, 2.1f, 0.10f, 0.05f, 0.26f, 0.26f, 0.24f, 0.80f, 0.40f, 0.26f, 1.9f, 0.40f, 2.2f, 2.2f, 2.0f },
-                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f, 0.30f, 1.0f, 0.06f, 0.04f, 0.19f, 0.60f, 0.12f, 0.45f, 0.20f, 0.16f, 1.1f, 0.25f, 0.9f, 1.8f, 0.8f } };
+        static constexpr float kLength[3][numPieces] = { { 0.34f, 0.30f, 0.20f, 0.07f, 0.55f, 0.75f, 0.55f, 2.6f, 2.8f, 1.7f, 0.65f, 2.4f, 0.10f, 0.06f, 0.30f, 0.45f, 0.26f, 0.95f, 0.45f, 0.30f, 2.2f, 0.45f, 2.6f, 2.6f, 2.4f, 1.3f, 1.0f, 0.8f, 0.10f, 1.6f },
+                                                         { 0.20f, 0.26f, 0.20f, 0.05f, 0.45f, 0.65f, 0.48f, 2.2f, 2.4f, 1.3f, 0.56f, 2.1f, 0.10f, 0.05f, 0.26f, 0.26f, 0.24f, 0.80f, 0.40f, 0.26f, 1.9f, 0.40f, 2.2f, 2.2f, 2.0f, 1.1f, 0.9f, 0.7f, 0.10f, 1.4f },
+                                                         { 0.38f, 0.19f, 0.18f, 0.045f, 0.32f, 0.34f, 0.26f, 1.4f, 1.1f, 0.9f, 0.30f, 1.0f, 0.06f, 0.04f, 0.19f, 0.60f, 0.12f, 0.45f, 0.20f, 0.16f, 1.1f, 0.25f, 0.9f, 1.8f, 0.8f, 0.9f, 0.7f, 0.5f, 0.06f, 1.2f } };
         glide (push, dbToGain (drive->get()), n);
         glide (out, dbToGain (gain->get()), n);
         glide (wet, room->get() * 0.01f, n);
@@ -1209,7 +1332,7 @@ private:
 
             const float ratio = std::pow (2.0f, tune[p]->get() / 12.0f), length = decay[p]->get() * 0.01f;
             const float loud = dbToGain (level[p]->get()) * kTrim[p] * h.velocity * h.velocity;
-            static constexpr float kPitch[numPieces] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.82f, 1.3f, 1.9f, 1, 1.12f, 0.86f, 1.18f, 0.78f, 1.22f, 1, 1.14f, 1.35f, 0.92f, 0.88f, 0.94f };
+            static constexpr float kPitch[numPieces] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.82f, 1.3f, 1.9f, 1, 1.12f, 0.86f, 1.18f, 0.78f, 1.22f, 1, 1.14f, 1.35f, 0.92f, 0.88f, 0.94f, 0.62f, 0.80f, 1.0f, 1.6f, 0.52f };
             const int like = kinOf (p);
             const float pitch = ratio * kPitch[p];
             const float gl = loud * std::sqrt (0.5f * (1.0f - kPan[p])) * 1.414f, gr = loud * std::sqrt (0.5f * (1.0f + kPan[p])) * 1.414f;
@@ -1258,6 +1381,7 @@ private:
         }
 
         playRecorded (a, b, c, d, send, n);
+        playThumps (a, b, n);
 
         // The room: a small one and a hall, blended, through microphones that are squeezed hard so that it breathes.
         const float close = std::cos (away * juce::MathConstants<float>::halfPi), wide = std::sin (away * juce::MathConstants<float>::halfPi);
@@ -1445,7 +1569,7 @@ private:
     juce::AudioParameterChoice *kickModel, *snareModel, *tomModel, *cymbalModel, *view;
     std::array<Hit, numPieces> hits;
     std::array<SampleSlot, numPieces> slots;
-    juce::AudioParameterFloat *closeMics, *overheads, *punch, *attack, *bright, *roomSize, *snareBite, *cymbalBite, *dynamics, *hardness;
+    juce::AudioParameterFloat *closeMics, *overheads, *punch, *attack, *bright, *roomSize, *snareBite, *cymbalBite, *dynamics, *hardness, *warToms, *warDepth, *warPlayers;
     Space space, hall;
     std::array<Svf::Coefficients, 4> closeTone[2][4];
     Svf::Coefficients tickTone[2][4], overTone[2][2], skyTone, roomTone;
@@ -1458,7 +1582,8 @@ private:
     juce::CriticalSection loading;
     juce::ReferenceCountedArray<Recording> held;   // until the plugin goes: the audio thread may be playing them
     std::array<std::atomic<Recording*>, (size_t) kNumSounds> sounds {};
-    std::array<Ring, 40> rings;
+    std::array<Ring, 72> rings;
+    std::array<Thump, 4> thumps;
     std::array<int, numPieces> turns {};
     juce::uint32 count = 0;
     bool hasRecordingsHere = false;

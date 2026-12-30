@@ -6,6 +6,7 @@
 #include "../Devices/Instruments.h"
 #include "../Devices/Celtic.h"
 #include "../Devices/Soundscapes.h"
+#include "../Devices/FolkPicture.h"
 #include "../Devices/Ambience.h"
 #include "../Devices/Voidtide.h"
 #include "../Devices/Ravenstring.h"
@@ -567,6 +568,27 @@ public:
             }
         }
 
+        beginTest ("Drums: war drums are layered, and Tom Layers puts them under the toms");
+        {
+            auto play = [&] (int piece, std::initializer_list<std::pair<const char*, float>> values)
+            {
+                Drums d; d.setNonRealtime (true); set (d, "room", 0); for (auto& [id, v] : values) set (d, id, v);
+                Buffer b (2, 48000 * 2); b.clear(); run (d, b, note (Drums::kNotes[piece], 0, 0.01)); return b;
+            };
+            auto apart = [] (const Buffer& a, const Buffer& b) { float most = 0; for (int i = 0; i < a.getNumSamples(); ++i) most = juce::jmax (most, std::abs (a.getSample (0, i) - b.getSample (0, i))); return most; };
+            for (int p : { Drums::lowTom, Drums::midTom, Drums::highTom, Drums::floorTom, Drums::smallTom })
+            {
+                const auto plain = play (p, {}), layered = play (p, { { "wlay", 100 } });
+                expect (rms (layered, 0, 1) > 1.25f * rms (plain, 0, 1), juce::String (Drums::kNames[p]) + " layered: " + juce::String (db (rms (layered, 0, 1) / rms (plain, 0, 1)), 1) + " dB more");
+                expect (apart (plain, play (p, { { "wdep", 100 }, { "wply", 100 } })) < 1.0e-6f, "off by default, whatever the other two say");
+            }
+            expect (apart (play (Drums::snare, {}), play (Drums::snare, { { "wlay", 100 } })) < 1.0e-6f, "only toms");
+            const auto deep = play (Drums::warLow, { { "wdep", 100 } }), shallow = play (Drums::warLow, { { "wdep", 0 } });
+            expect (rms (deep, 0, 1) > 1.2f * rms (shallow, 0, 1), "War Depth adds low end");
+            expect (apart (play (Drums::warLow, {}), play (Drums::warLow, {})) < 1.0e-6f, "the same twice");
+            if (Drums::hasRecordings()) expect (apart (play (Drums::warLow, { { "wply", 0 } }), play (Drums::warLow, { { "wply", 100 } })) > 0.02f, "Drummers");
+        }
+
         beginTest ("Drums: repeated hits are different takes, harder is louder, and an export repeats exactly");
         if (Drums::hasRecordings())
         {
@@ -925,6 +947,38 @@ public:
                 expect (db (rms (b, 3.05, 3.3)) > db (rms (b, 2.5, 3.0)) - 5.0f, "joined chords");
             }
             RecordingLibrary::otherFolder = juce::File();
+        }
+
+        beginTest ("Soundscapes: the octave you play in changes the scene, unless Range says otherwise");
+        {
+            // How much of the sound is above about 1 kHz.
+            auto bright = [&] (int note0, float range)
+            {
+                Soundscapes d; d.setNonRealtime (true); set (d, "range", range); set (d, "int", 60); set (d, "nat", 0);
+                juce::MidiBuffer m; for (int n : { 0, 7, 15 }) m.addEvent (juce::MidiMessage::noteOn (1, juce::jlimit (0, 127, note0 + n), 0.8f), 0);
+                Buffer b (2, (int) (8 * kRate)); b.clear(); run (d, b, m);
+                double low = 0, high = 0; float z = 0; const float a = 1.0f - std::exp (-6.2832f * 1000.0f / (float) kRate);
+                for (int i = (int) (2 * kRate); i < b.getNumSamples(); ++i) { const float x = b.getSample (0, i); z += a * (x - z); low += z * z; high += (x - z) * (x - z); }
+                expect (low + high > 1.0e-3, "it sounds from note " + juce::String (note0));
+                return 10.0 * std::log10 ((high + 1.0e-12) / (low + 1.0e-12));
+            };
+            const double deep = bright (0, 0), middle = bright (60, 0), high = bright (84, 0);
+            expect (deep < middle - 1.0 && middle < high - 3.0, "C-1 " + juce::String (deep, 1) + ", C3 " + juce::String (middle, 1) + ", C6 " + juce::String (high, 1) + " dB");
+            logMessage ("treble against bass: C-1 " + juce::String (deep, 1) + ", C3 " + juce::String (middle, 1) + ", C6 " + juce::String (high, 1) + " dB");
+            const double low = bright (24, 1), top = bright (84, 1);
+            expect (std::abs (low - top) < 0.7 * std::abs (bright (24, 0) - high), "Whole World: " + juce::String (low, 1) + " to " + juce::String (top, 1) + " dB");
+            logMessage ("Whole World: C1 " + juce::String (low, 1) + ", C6 " + juce::String (top, 1) + " dB");
+
+            // A song from 0.7.0 has no Range and keeps its sound; a new one has it.
+            Soundscapes d; auto xml = d.getSettings();
+            auto range = [&] { return d.findParameter ("range")->getValue(); };
+            expect (range() < 0.5f, "a new one follows the keys");
+            juce::MemoryBlock state;
+            juce::AudioProcessor::copyXmlToBinary (*xml, state); d.setStateInformation (state.getData(), (int) state.getSize());
+            expect (range() < 0.5f, "and still does when it is opened again");
+            xml->removeAttribute ("p_range"); state.reset();
+            juce::AudioProcessor::copyXmlToBinary (*xml, state); d.setStateInformation (state.getData(), (int) state.getSize());
+            expect (range() > 0.5f, "an older song");
         }
 
         beginTest ("Celtic: ornaments, drone and mist, and one note at a time");
@@ -1322,6 +1376,26 @@ public:
             for (auto* f : { "kit-rock.jpg", "kit-metal.jpg", "amp.jpg", "bass.jpg", "knob.png", "mic.png" }) expect (Devices::Art::load (f).isValid(), f);
         }
 
+        beginTest ("the instruments of Feywind are pictured, and play the notes they show");
+        {
+            using namespace FolkShapes;
+            for (int k = Celtic::fiddle; k < Celtic::numKinds; ++k) expect (Devices::Art::load (FolkPicture::artFor (k)).isValid(), FolkPicture::artFor (k));
+            auto at = [] (int kind, float x, float y, bool octave = false) { return FolkPicture::noteAt (kind, { x, y }, 2, octave); };
+            for (int s = 0; s < 4; ++s) expectEquals (at (Celtic::fiddle, 600, Fiddle::stringY (s, 600)), Fiddle::kOpen[s], "an open string");
+            expectEquals (at (Celtic::fiddle, Fiddle::stopX (7), Fiddle::stringY (2, Fiddle::stopX (7))), 76, "a fifth up the A string");
+            expectEquals (at (Celtic::dulcimer, Dulcimer::fretX (7) - 5, Dulcimer::stringY (0)), 62, "the octave fret");
+            for (auto* w : { &kTin, &kLow })
+            {
+                const int kind = w == &kTin ? Celtic::whistle : Celtic::lowWhistle;
+                expectEquals (at (kind, w->hole[5], w->mid), w->lowest, "all holes shut"); expectEquals (at (kind, w->hole[2], w->mid), w->lowest + 5, "three shut: G");
+                expectEquals (at (kind, w->hole[5], w->mid, true), w->lowest + 12, "an octave up"); expectEquals (at (kind, w->window + 60, w->mid), w->lowest + 11, "none shut");
+            }
+            expectEquals (at (Celtic::flute, Flute::cup[2], Flute::mid), 67, "G on the flute"); expectEquals (at (Celtic::flute, Flute::cup[7], Flute::mid), 60, "its lowest note");
+            expectEquals (at (Celtic::pipes, Pipes::topX + (Pipes::endX - Pipes::topX) * Pipes::along[6], Pipes::topY + (Pipes::endY - Pipes::topY) * Pipes::along[6]), 67, "low G on the pipes");
+            expectEquals (at (Celtic::zither, 420, Zither::stringY (0)), FolkPicture::zitherNote (0, 2)); expect (at (Celtic::zither, 420, 20) < 0, "beside it");
+            for (int k = 0; k < 2; ++k) for (auto [r, piece] : { std::pair { 0.9f, 0 }, { 0.45f, 1 }, { 0.1f, 2 } }) expectEquals (Celtic::drumPiece (at (Celtic::drum, kDrums[k].x + r * kDrums[k].radius, kDrums[k].y)), 3 * k + piece, "the drum");
+        }
+
         beginTest ("a plugin on a track does not get in the way of undo and redo");
         {
             AudioEngineManager engine;
@@ -1380,7 +1454,7 @@ public:
             d->enableAllBuses(); d->setRateAndBufferSizeDetails (kRate, 512); d->prepareToPlay (kRate, 512);
             std::unique_ptr<juce::AudioProcessorEditor> e (d->createEditorIfNeeded());
             juce::Component* harp = nullptr;
-            std::function<void (juce::Component&)> find = [&] (juce::Component& c) { if (c.getTitle() == "Harp strings") harp = &c; for (auto* k : c.getChildren()) find (*k); };
+            std::function<void (juce::Component&)> find = [&] (juce::Component& c) { if (c.getTitle() == "Instrument to play") harp = &c; for (auto* k : c.getChildren()) find (*k); };
             find (*e);
             expect (harp != nullptr);
             if (harp != nullptr)

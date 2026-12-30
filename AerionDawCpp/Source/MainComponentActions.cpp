@@ -132,6 +132,7 @@ void MainComponent::registerActions()
     actions.add ("chord.transposeUp",   [this] { timeline.chords.transpose (1); }, anyChord);
     actions.add ("chord.transposeDown", [this] { timeline.chords.transpose (-1); }, anyChord);
     actions.add ("clip.duplicate", [this] { duplicateSelectedClips(); }, anyClip);
+    actions.add ("clip.selectAll", [this] { return timeline.selectAllClips(); });
     actions.add ("clip.split",     [this] { splitClipsAtPlayhead(); });
     actions.add ("clip.quantize",  [this] { quantizeSelection(); });
 

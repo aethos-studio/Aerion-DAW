@@ -7,6 +7,7 @@
 #include "Voidtide.h"
 #include "Ravenstring.h"
 #include "Hardware.h"
+#include "FolkPicture.h"
 
 // The pictures in the windows of Aerion's own plugins: what the sound is doing,
 // drawn so that it can be dragged. Everything here is also a knob, so nothing
@@ -1240,7 +1241,8 @@ public:
 private:
     static constexpr int kOrder[Drums::numPieces] = { Drums::kick, Drums::snare, Drums::rimshot, Drums::sideStick, Drums::closedHat, Drums::openHat, Drums::footHat, Drums::highTom, Drums::midTom, Drums::lowTom,
                                                       Drums::crash, Drums::ride, Drums::rideBell, Drums::china, Drums::clap,
-                                                      Drums::kick2, Drums::sideSnare, Drums::smallTom, Drums::floorTom, Drums::looseHat, Drums::crash2, Drums::sizzleCrash, Drums::sizzleRide, Drums::rideEdge, Drums::stack };
+                                                      Drums::kick2, Drums::sideSnare, Drums::smallTom, Drums::floorTom, Drums::looseHat, Drums::crash2, Drums::sizzleCrash, Drums::sizzleRide, Drums::rideEdge, Drums::stack,
+                                                      Drums::warLow, Drums::warMid, Drums::warHigh, Drums::warRim, Drums::thunder };
     static constexpr int kChipRows = 2, kPerRow = (Drums::numPieces + kChipRows - 1) / kChipRows;
     static constexpr float kChips = 66.0f;
     bool electronic() const   { return index ("kit") == Drums::electronic; }
@@ -1334,8 +1336,8 @@ private:
     {
         int place = 0; while (kOrder[place] != piece) ++place;
         const auto r = getLocalBounds().toFloat().reduced (14).withTrimmedTop (18);
-        const float w = (r.getWidth() - 40) / 5, h = (r.getHeight() - 40) / 5;
-        return { r.getX() + (float) (place % 5) * (w + 10), r.getY() + (float) (place / 5) * (h + 10), w, h };
+        const float w = (r.getWidth() - 50) / 6, h = (r.getHeight() - 40) / 5;
+        return { r.getX() + (float) (place % 6) * (w + 10), r.getY() + (float) (place / 6) * (h + 10), w, h };
     }
     int pieceAt (juce::Point<float> at) const
     {
@@ -1358,7 +1360,7 @@ private:
     int count (int piece) const
     {
         int n = 0;
-        for (int k = 35; k <= 63; ++k) if (Drums::pieceFor (k) == piece) n += drums.noteHits[(size_t) k].load (std::memory_order_relaxed);
+        for (int k = 24; k <= 63; ++k) if (Drums::pieceFor (k) == piece) n += drums.noteHits[(size_t) k].load (std::memory_order_relaxed);
         return n;
     }
     void menu (int i)
@@ -1389,6 +1391,20 @@ private:
     bool isMoving() override   { return moving || std::exchange (wasMoving, moving); }
 
     float lit (int p) const    { return glow[(size_t) p]; }
+    /** A war drum has no picture of its own: it lights up the big drums of the kit. */
+    float struck (int p) const
+    {
+        const float all = lit (Drums::thunder);
+        switch (p)
+        {
+            case Drums::floorTom: return juce::jmax (lit (p), all, lit (Drums::warLow));
+            case Drums::lowTom:   return juce::jmax (lit (p), all, juce::jmax (lit (Drums::warLow), lit (Drums::warMid)));
+            case Drums::midTom:   return juce::jmax (lit (p), all, juce::jmax (lit (Drums::warMid), lit (Drums::warHigh)));
+            case Drums::highTom: case Drums::smallTom: return juce::jmax (lit (p), lit (Drums::warHigh));
+            case Drums::snare:    return juce::jmax (lit (p), lit (Drums::rimshot), juce::jmax (lit (Drums::sideStick), lit (Drums::warRim)));
+            default:              return p == Drums::kick || p == Drums::kick2 ? juce::jmax (lit (p), all) : lit (p);
+        }
+    }
     float swing (int p, float most) const
     {
         const float t = (float) since[(size_t) p] / 30.0f;
@@ -1445,7 +1461,7 @@ private:
             auto at = [&] (juce::Rectangle<int> a) { return a.toFloat() * k + whole.getPosition(); };
             const auto hot = tint.interpolatedWith (juce::Colours::white, 0.45f);
             for (int p : { Drums::floorTom, Drums::lowTom, Drums::midTom, Drums::highTom, Drums::smallTom, Drums::sideSnare, Drums::snare, Drums::kick2, Drums::kick })
-                if (const float l = p == Drums::snare ? juce::jmax (lit (p), lit (Drums::rimshot), lit (Drums::sideStick)) : lit (p); l > 0.02f)
+                if (const float l = struck (p); l > 0.02f)
                 { const auto& s = glowOf (p); g.setColour (hot.withAlpha (juce::jmin (1.0f, l))); g.drawImage (s.image, at (s.area), juce::RectanglePlacement::stretchToFit, true); }
 
             const float pixels = Art::pixelScale (g), size = whole.getWidth() * pixels / kArtW;
@@ -1462,7 +1478,7 @@ private:
                 if (l > 0.02f) { g.setColour (hot.withAlpha (0.55f * l)); g.drawImage (s.image, r, juce::RectanglePlacement::stretchToFit, true); }
             }
             for (int p : { over, selected })
-                if (p >= 0 && p != Drums::clap && (p == selected || group (p) != group (selected)))
+                if (p >= 0 && p != Drums::clap && ! Drums::isWar (p) && (p == selected || group (p) != group (selected)))
                 { const auto& s = outlineOf (group (p)); g.setColour (tint.withAlpha (p == selected ? 0.95f : 0.55f)); g.drawImage (s.image, at (s.area), juce::RectanglePlacement::stretchToFit, true); }
             g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.55f), 0, juce::Colours::transparentBlack, 34)); g.fillRect (0, 0, getWidth(), 34);   // for the hint
         }
@@ -1597,17 +1613,25 @@ private:
 };
 
 //==============================================================================
-/** The harp by the water. Its strings sound the instrument that is chosen, in
-    the scale of the drone's key, and shake with every note that arrives. */
+/** The instrument that is chosen, to be played with the mouse. The harp stands by
+    the water, its strings in the scale of the drone's key; the others are in
+    FolkPicture.h. Notes that arrive shake strings and cover holes. */
 class HarpPicture final : public Picture
 {
 public:
-    HarpPicture (Device& d, juce::Colour t) : Picture (d, t, true)   { setTitle ("Harp strings"); hits = counts(); }
+    HarpPicture (Device& d, juce::Colour t) : Picture (d, t, true)   { setTitle ("Instrument to play"); hits = counts(); }
     ~HarpPicture() override   { play (-1, 0); }
-    void mouseMove (const juce::MouseEvent& e) override   { setMouseCursor (stringAt (e.position, 5) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
-    void mouseDown (const juce::MouseEvent& e) override   { last = e.position; play (stringAt (e.position, 6), strength (e)); }
+    void mouseMove (const juce::MouseEvent& e) override   { setMouseCursor ((harp() ? stringAt (e.position, 5) : folkNote (e)) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+    void mouseDown (const juce::MouseEvent& e) override   { last = e.position; if (harp()) play (stringAt (e.position, 6), strength (e)); else sound (folkNote (e), strengthAt (e)); }
     void mouseDrag (const juce::MouseEvent& e) override
-    {   // every string the mouse has crossed since
+    {
+        if (! harp())
+        {
+            const auto from = std::exchange (last, e.position); const int steps = juce::jlimit (1, 24, (int) (from.getDistanceFrom (last) / 3));
+            for (int i = 1; i <= steps; ++i) if (const int n = folkNote (e.withNewPosition (from + (last - from) * ((float) i / (float) steps))); n >= 0 && n != down && kind() != Celtic::drum) sound (n, strengthAt (e));
+            return;
+        }
+        // every string the mouse has crossed since
         const auto from = std::exchange (last, e.position); const bool right = last.x >= from.x;
         for (int k = 0; k < kStrings; ++k)
         {
@@ -1619,6 +1643,14 @@ public:
     }
     void mouseUp (const juce::MouseEvent&) override       { play (-1, 0); }
 private:
+    int kind() const    { return index ("kind"); }
+    bool harp() const   { return kind() == Celtic::harp; }
+    int folkNote (const juce::MouseEvent& e) const
+    {
+        return FolkPicture::noteAt (kind(), { e.position.x * FolkShapes::kW / (float) getWidth(), e.position.y * FolkShapes::kH / (float) getHeight() }, index ("key"), e.mods.isShiftDown());
+    }
+    float strengthAt (const juce::MouseEvent& e) const   { return kind() == Celtic::drum ? 0.9f : juce::jlimit (0.5f, 1.0f, 0.6f + 0.4f * e.position.x / (float) getWidth()); }
+
     static constexpr int kStrings = 22;
     static float strength (const juce::MouseEvent& e)   { return e.mods.isShiftDown() ? 1.0f : 0.75f; }
     /** Where a point of the harp is, in the harp's own measure (Tools/SuiteArt/Lands.h, "fey-harp"). */
@@ -1645,10 +1677,11 @@ private:
         static constexpr int kMajor[] { 0, 2, 4, 5, 7, 9, 11 };
         const int step = kStrings - 1 - s; return 48 + index ("key") + 12 * (step / 7) + kMajor[step % 7];
     }
-    void play (int s, float velocity)
+    void play (int s, float velocity)   { sound (s >= 0 ? noteOf (s) : -1, velocity); }
+    void sound (int note, float velocity)
     {
         if (down >= 0) device.audition (down, 0);
-        down = s >= 0 ? noteOf (s) : -1;
+        down = note;
         if (down >= 0) device.audition (down, velocity);
     }
     std::array<int, 128> counts() const   { std::array<int, 128> a; for (size_t i = 0; i < 128; ++i) a[i] = device.noteHits[i].load (std::memory_order_relaxed); return a; }
@@ -1657,6 +1690,10 @@ private:
     {
         clock += 1.0f / 30; const auto now = counts();
         for (auto& s : shake) s *= 0.90f;
+        for (size_t n = 0; n < 128; ++n)
+            if (now[n] != hits[n]) glow[n] = 1;
+            else { const bool on = Celtic::isHeld (kind()) && device.noteDown[n].load (std::memory_order_relaxed); glow[n] = on ? juce::jmax (0.8f, glow[n] * 0.98f) : glow[n] * (Celtic::isHeld (kind()) ? 0.70f : 0.90f); }
+        if (! harp()) { hits = now; return; }
         for (int n = 0; n < 128; ++n) if (now[(size_t) n] != hits[(size_t) n])
         {
             int best = 0; for (int s = 1; s < kStrings; ++s) if (std::abs (noteOf (s) - n) < std::abs (noteOf (best) - n)) best = s;
@@ -1672,6 +1709,16 @@ private:
     }
     void draw (juce::Graphics& g, juce::Rectangle<float> r) override
     {
+        if (! harp())
+        {
+            Art::draw (g, FolkPicture::artFor (kind()), r);
+            juce::Graphics::ScopedSaveState s (g); g.addTransform (juce::AffineTransform::scale (r.getWidth() / FolkShapes::kW, r.getHeight() / FolkShapes::kH));
+            const bool wind = Celtic::isHeld (kind()) && kind() != Celtic::fiddle; int loudest = 0;   // one fingering at a time
+            for (int n = 1; n < 128; ++n) if (glow[(size_t) n] > glow[(size_t) loudest]) loudest = n;
+            for (int n = 0; n < 128; ++n) if (glow[(size_t) n] > 0.03f && (! wind || n == loudest)) FolkPicture::light (g, kind(), n, glow[(size_t) n], clock * 60 + (float) n, index ("key"), tint);
+            g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.6f), 0, juce::Colours::transparentBlack, 34)); g.fillRect (0.0f, 0.0f, FolkShapes::kW, 34.0f);   // for the hint
+        }
+        if (! harp()) { hint (g, RecordingLibrary::installed() ? FolkPicture::hintFor (kind()) : "The recorded instruments are not installed: you hear a calculated version."); return; }
         const float high = r.getWidth() * 561.0f / 1564.0f;
         Art::draw (g, "land-fey-harp.jpg", { r.getX(), r.getCentreY() - high * 0.5f, r.getWidth(), high });
         const float mist = 0.01f * get ("mist");
@@ -1700,6 +1747,7 @@ private:
     struct Mote { juce::Point<float> p, go; float life = 0, size = 1; };
     std::array<Mote, 60> motes {};
     std::array<float, kStrings> shake {};
+    std::array<float, 128> glow {};
     std::array<int, 128> hits {};
     juce::Point<float> last;
     float clock = 0; int down = -1; size_t next = 0;

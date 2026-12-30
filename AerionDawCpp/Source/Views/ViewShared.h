@@ -413,7 +413,7 @@ inline int insertDropPreviewYFromIndex (const juce::Array<InsertRowHitAreas>& hi
 
 inline void showInsertContextMenu (AudioEngineManager& audioEngine, tracktion::Track* track,
                                    tracktion::Plugin* plugin, juce::Point<int> screenPos,
-                                   std::function<void()> onChanged)
+                                   std::function<void()> onChanged, bool sideBySide = false)
 {
     if (plugin == nullptr || track == nullptr)
         return;
@@ -437,8 +437,10 @@ inline void showInsertContextMenu (AudioEngineManager& audioEngine, tracktion::T
         m.addSubMenu ("Sidechain Source", sc);
     }
     m.addSeparator();
-    m.addItem (4, "Move Up", plugin != nullptr);
-    m.addItem (5, "Move Down", plugin != nullptr);
+    const auto chain = AudioEngineManager::getInsertDevices (track);
+    const int place = chain.indexOf (plugin);
+    m.addItem (4, sideBySide ? "Move Left" : "Move Up", place > 0);
+    m.addItem (5, sideBySide ? "Move Right" : "Move Down", place >= 0 && place < chain.size() - 1);
     m.addSeparator();
     m.addItem (3, "Remove Plugin");
 

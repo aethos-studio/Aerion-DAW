@@ -349,8 +349,8 @@ public:
 
     /** Ripple edit, on one track: moves the clips that start at or after `from`
         by `beats`, with the automation over them (when automation follows
-        clips). Markers, tempo and other tracks stay. */
-    void rippleShift (tracktion::ClipTrack&, tracktion::TimePosition from, double beats, const tracktion::Clip* except = nullptr);
+        clips), but not those in `except`. Markers, tempo and other tracks stay. */
+    void rippleShift (tracktion::ClipTrack&, tracktion::TimePosition from, double beats, const juce::Array<tracktion::Clip*>& except = {});
     /** Deletes clips and closes the gaps they leave, track by track. A gap that
         another clip still plays in stays open. The caller begins the undo step. */
     void rippleDelete (const juce::Array<tracktion::Clip*>& clips);

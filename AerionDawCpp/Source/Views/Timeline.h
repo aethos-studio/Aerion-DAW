@@ -309,18 +309,155 @@ public:
         its track along. Off in every new session, as it moves clips out of view. */
     bool rippleEdit = false;
 
-    /** After a clip on `track` went from `before` to where it is now: moves the
-        later clips on that track the same way. Part of the edit's undo step. */
-    void rippleAfterMove (tracktion::Clip& clip, tracktion::Track* track, tracktion::TimeRange before)
+    /** The selected clips on their way to another place: all move by the same
+        number of beats and rows. Those on frozen tracks stay behind. */
+    struct MovingClip { tracktion::Clip::Ptr clip; tracktion::TimeRange from; tracktion::Track::Ptr track; };
+    std::vector<MovingClip> movingClips;   // the first is the one under the mouse
+    bool clipsMoved = false;
+
+    void beginMovingClips()
     {
-        auto* from = dynamic_cast<tracktion::ClipTrack*> (track);
-        if (! rippleEdit || from == nullptr)
+        movingClips.clear();
+        clipsMoved = false;
+        for (auto* c : getSelectedClips())
+            if (! isClipTrackFrozenOrFreezing (audioEngine, c))
+                movingClips.push_back ({ c, c->getPosition().time, c->getTrack() });
+    }
+
+    /** Puts the clips `beats` from where they began; none goes before the start of the song. */
+    void shiftMovingClips (double beats)
+    {
+        if (movingClips.empty())
             return;
-        // Dropped on another track, it leaves a gap to close.
-        if (clip.getTrack() != track)
-            audioEngine.rippleShift (*from, before.getEnd(), beatsBetween (before.getEnd(), before.getStart()));
-        else
-            audioEngine.rippleShift (*from, before.getEnd(), beatsBetween (before.getStart(), clip.getPosition().getStart()), &clip);
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        for (auto& m : movingClips)
+            beats = juce::jmax (beats, -ts.toBeats (m.from.getStart()).inBeats());
+        if (! clipsMoved && std::abs (beats) > 1.0e-9)
+        {
+            clipsMoved = true;
+            Aerion::UndoStep::begin (audioEngine.getUndoManager(), movingClips.size() > 1 ? "Move Clips" : "Move Clip");
+        }
+        for (auto& m : movingClips)
+            m.clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, ts.toBeats (m.from.getStart()).inBeats() + beats))), false, true);
+    }
+
+    /** The end of a move: `rows` tracks up or down (fewer when there are none left,
+        and none at all onto a frozen track), then automation, Ripple Edit and crossfades. */
+    void finishMovingClips (int rows)
+    {
+        auto moving = std::exchange (movingClips, {});
+        if (moving.empty())
+            return;
+
+        juce::Array<tracktion::AudioTrack*> lanes;
+        for (auto& row : getVisibleRows())
+            if (auto* t = dynamic_cast<tracktion::AudioTrack*> (row.track))
+                lanes.add (t);
+        auto laneOf = [&] (const MovingClip& m) { return lanes.indexOf (dynamic_cast<tracktion::AudioTrack*> (m.track.get())); };
+        for (auto& m : moving)
+            if (const int lane = laneOf (m); lane >= 0)
+                rows = juce::jlimit (-lane, lanes.size() - 1 - lane, rows);
+        for (auto& m : moving)
+            if (const int lane = laneOf (m); lane >= 0 && rows != 0)
+                if (auto* to = lanes[lane + rows]; audioEngine.isTrackFrozen (to) || audioEngine.isTrackFreezing (to))
+                    rows = 0;
+        if (rows == 0 && ! clipsMoved)
+            return;
+
+        juce::Array<tracktion::Clip*> selection;
+        for (auto* c : getSelectedClips())
+            selection.add (c);
+        juce::ReferenceCountedArray<tracktion::Clip> keep;   // a clip leaves its track on the way to another
+        for (auto* c : selection)
+            keep.add (c);
+        if (rows != 0)
+        {
+            if (! clipsMoved)
+                Aerion::UndoStep::begin (audioEngine.getUndoManager(), moving.size() > 1 ? "Move Clips" : "Move Clip");
+            for (auto& m : moving)
+                if (const int lane = laneOf (m); lane >= 0)
+                    m.clip->moveTo (*lanes[lane + rows]);
+            setSelectedClips (selection);
+        }
+
+        // Those furthest along the move go first, so none lands on what has yet to move.
+        const bool later = moving.front().clip->getPosition().getStart() > moving.front().from.getStart();
+        std::stable_sort (moving.begin(), moving.end(), [&] (auto& a, auto& b)
+        {
+            if (rows != 0 && laneOf (a) != laneOf (b))
+                return rows > 0 ? laneOf (a) > laneOf (b) : laneOf (a) < laneOf (b);
+            return later ? a.from.getStart() > b.from.getStart() : a.from.getStart() < b.from.getStart();
+        });
+
+        // The automation under the clips goes where they went. Rippling to the
+        // right, the later clips make room for it first.
+        const bool roomFirst = later && rows == 0;
+        if (roomFirst)
+            rippleAfterMoving (moving);
+        if (audioEngine.isAutomationFollowingClips())
+            for (auto& m : moving)
+                if (auto* to = m.clip->getTrack(); to != nullptr && m.track != nullptr)
+                    audioEngine.moveClipAutomation (*m.track, m.from, *to, m.clip->getPosition().getStart() - m.from.getStart());
+        if (! roomFirst)
+            rippleAfterMoving (moving);
+
+        if ((bool) projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true))
+        {
+            juce::Array<tracktion::Track*> tracks;
+            for (auto& m : moving)
+                tracks.addIfNotAlreadyThere (m.clip->getTrack());
+            for (auto* t : tracks)
+                if (t != nullptr)
+                    applyAutoCrossfadesForTrack (*t);
+        }
+    }
+
+    /** Ripple Edit after a move: the clips after the last one that moved go along
+        with it; where clips left for another track, their gaps close. */
+    void rippleAfterMoving (const std::vector<MovingClip>& moving)
+    {
+        if (! rippleEdit)
+            return;
+        juce::Array<tracktion::Clip*> except;
+        std::map<tracktion::ClipTrack*, std::vector<const MovingClip*>> byTrack;
+        for (auto& m : moving)
+        {
+            except.add (m.clip.get());
+            if (auto* t = dynamic_cast<tracktion::ClipTrack*> (m.track.get()))
+                byTrack[t].push_back (&m);
+        }
+        for (auto& [track, clips] : byTrack)
+        {
+            std::sort (clips.begin(), clips.end(), [] (auto* a, auto* b) { return a->from.getEnd() > b->from.getEnd(); });
+            if (clips.front()->clip->getTrack() == track)
+                audioEngine.rippleShift (*track, clips.front()->from.getEnd(),
+                                         beatsBetween (clips.front()->from.getStart(), clips.front()->clip->getPosition().getStart()), except);
+            else
+                for (auto* m : clips)
+                    audioEngine.rippleShift (*track, m->from.getEnd(), beatsBetween (m->from.getEnd(), m->from.getStart()), except);
+        }
+    }
+
+    /** Moves every selected clip in time, as the arrow keys do. */
+    void nudgeSelectedClips (double beats)
+    {
+        beginMovingClips();
+        shiftMovingClips (beats);
+        finishMovingClips (0);
+        repaint();
+    }
+
+    bool selectAllClips()
+    {
+        juce::Array<tracktion::Clip*> all;
+        if (selectedClip != nullptr)
+            all.add (selectedClip);   // stays the one the Inspector shows
+        for (auto* t : tracktion::getAudioTracks (audioEngine.getEdit()))
+            for (auto* c : t->getClips())
+                all.addIfNotAlreadyThere (c);
+        setSelectedClips (all);
+        repaint();
+        return ! all.isEmpty();
     }
 
     /** The same after a trim. Trimming the start keeps the clip where it began. */
@@ -334,7 +471,7 @@ public:
             audioEngine.rippleShift (*track, juce::jmin (now.getStart(), before.getStart()),
                                      beatsBetween (now.getStart(), before.getStart()));
         else
-            audioEngine.rippleShift (*track, before.getEnd(), beatsBetween (before.getEnd(), now.getEnd()), &clip);
+            audioEngine.rippleShift (*track, before.getEnd(), beatsBetween (before.getEnd(), now.getEnd()), { &clip });
     }
 
     double beatsBetween (tracktion::TimePosition a, tracktion::TimePosition b) const
@@ -610,8 +747,64 @@ public:
         rulerValueEditor.selectAll();
     }
 
-    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge, chordLane, keyChange };
+    enum class DragMode : int { none, move, trimLeft, trimRight, fadeLeft, fadeRight, clipGainPoint, warpMarker, loopStart, loopEnd, loopMove, marker, tempoNode, timeSigNode, chordEdge, chordLane, keyChange, marquee };
     DragMode dragMode = DragMode::none;
+
+    // The box drawn over clips to select them. It starts at a time and a height
+    // in the track list, so it stays put when the view scrolls under it.
+    double marqueeTime = 0.0;
+    int marqueeY = 0;
+    juce::Rectangle<int> marqueeBox;                    // on screen; empty until the mouse has moved
+    juce::Array<tracktion::Clip*> marqueeBase;          // what Shift or Ctrl adds to
+    tracktion::EditItemID clickedInGroup;               // a click without a drag selects just this one
+
+    void dragMarquee (juce::Point<int> to)
+    {
+        const juce::Rectangle<int> area (kHeaderWidth, laneTop(), getWidth() - kHeaderWidth - kVScrollW, laneBottom() - laneTop());
+        const juce::Point<int> from (juce::roundToInt (timeToX (marqueeTime)), laneTop() + marqueeY - scrollY);
+        if (marqueeBox.isEmpty() && from.getDistanceFrom (to) < 4)
+            return;
+        const auto before = marqueeBox;
+        const auto whole = juce::Rectangle<int>::leftTopRightBottom (juce::jmin (from.x, to.x), juce::jmin (from.y, to.y),
+                                                                    juce::jmax (from.x, to.x) + 1, juce::jmax (from.y, to.y) + 1);
+        marqueeBox = whole.getIntersection (area);
+
+        juce::Array<tracktion::Clip*> found (marqueeBase);
+        for (auto& row : getVisibleRows())
+            if (auto* t = dynamic_cast<tracktion::ClipTrack*> (row.track))
+                for (auto* c : t->getClips())
+                {
+                    const auto pos = c->getPosition();
+                    if (clipBodyArea (laneTop() + row.y - scrollY, getLaneHeight (row.track), timeToX (pos.getStart().inSeconds()),
+                                      (float) (pos.getLength().inSeconds() * pxPerSec)).intersects (whole.toFloat()))
+                        found.addIfNotAlreadyThere (c);
+                }
+
+        // The clip the Inspector shows stays the same for as long as it is in the box.
+        if (const int shown = found.indexOf (selectedClip); shown > 0)
+            found.move (shown, 0);
+        const auto now = getSelectedClips();
+        bool same = now.size() == found.size();
+        for (auto* c : found)
+            same = same && now.contains (c);
+        if (! same)
+        {
+            setSelectedClips (found);
+            repaint();
+        }
+        else
+            repaint (before.getUnion (marqueeBox).expanded (2));
+    }
+
+    void paintMarquee (juce::Graphics& g) const
+    {
+        if (dragMode != DragMode::marquee || marqueeBox.isEmpty())
+            return;
+        g.setColour (Theme::active.withAlpha (0.12f));
+        g.fillRect (marqueeBox);
+        g.setColour (Theme::active.withAlpha (0.75f));
+        g.drawRect (marqueeBox.toFloat(), 1.0f);
+    }
     DragMode hoverDragMode = DragMode::none;
     double loopGrabOffset = 0.0;    // from the loop range's start to the mouse, in seconds
     bool paintedLooping = false;
@@ -642,7 +835,6 @@ public:
     double dragOffset = 0;
     double dragStartVal = 0;
     tracktion::TimeRange clipMoveStartRange;          // a clip move's start: automation follows it
-    tracktion::Track::Ptr clipMoveStartTrack;
     int selectedTempoIndex = -1;
     int selectedTimeSigIndex = -1;
     int editingTempoIndex = -1;
@@ -2315,6 +2507,7 @@ public:
 
     void paintOverChildren (juce::Graphics& g) override
     {
+        paintMarquee (g);
         headerProxies.paintFocusRing (g);
     }
 
@@ -4892,8 +5085,25 @@ public:
             return;
         }
 
+        clickedInGroup = {};
+        if (clicked == nullptr && activeTool == EditTool::select && ! e.mods.isPopupMenu())
+        {
+            // Empty space: draw a box over clips. Shift or Ctrl / Cmd adds to the selection.
+            const bool add = e.mods.isShiftDown() || e.mods.isCommandDown();
+            if (! add)
+                setSelectedClip (nullptr, false);
+            marqueeBase = add ? getSelectedClips() : juce::Array<tracktion::Clip*>();
+            marqueeBox  = {};
+            marqueeTime = xToTime ((float) e.x);
+            marqueeY    = e.y - laneTop() + scrollY;
+            dragMode    = DragMode::marquee;
+            repaint();
+            return;
+        }
+
         if (clicked != nullptr && isClipSelected (clicked) && ! extraSelectedClipIDs.empty())
         {
+            clickedInGroup = clicked->itemID;
             if (clicked != selectedClip)
             {
                 if (selectedClip != nullptr)
@@ -4925,7 +5135,9 @@ public:
 
             // Where the clip was, so its automation can follow the move (mouseUp).
             clipMoveStartRange = selectedClip->getPosition().time;
-            clipMoveStartTrack = selectedClip->getTrack();
+            movingClips.clear();
+            if (dragMode == DragMode::move)
+                beginMovingClips();
             repaint();
         }
         else
@@ -4997,7 +5209,6 @@ public:
             {
                 setSelectedClip (clip.get(), false);
                 clipMoveStartRange = range;
-                clipMoveStartTrack = track;
                 drawingClip = true;
                 drawLastX = p.x;
                 dragMode = DragMode::trimRight;
@@ -5857,6 +6068,12 @@ public:
             return;
         }
 
+        if (dragMode == DragMode::marquee)
+        {
+            dragMarquee (e.getPosition());
+            return;
+        }
+
         if (selectedClip && dragMode != DragMode::none) {
             if (isClipTrackFrozenOrFreezing (audioEngine, selectedClip))
             {
@@ -5870,8 +6087,15 @@ public:
             // so repaint those instead of the whole Timeline on every mouse move.
             // The final full repaint happens in mouseUp.
             const bool partialRepaint = isClipEditDrag (dragMode);
-            const auto oldClipArea    = partialRepaint ? getClipPaintBounds (*selectedClip)
-                                                       : juce::Rectangle<int>();
+            auto clipArea = [&]
+            {
+                auto area = getClipPaintBounds (*selectedClip);
+                if (dragMode == DragMode::move && movingClips.size() > 1)
+                    for (auto& m : movingClips)
+                        area = area.getUnion (getClipPaintBounds (*m.clip));
+                return area;
+            };
+            const auto oldClipArea    = partialRepaint ? clipArea() : juce::Rectangle<int>();
             const auto oldTooltipArea = currentTooltip.isValid ? currentTooltip.bounds
                                                                : juce::Rectangle<int>();
 
@@ -5885,7 +6109,7 @@ public:
                     double snappedBeats = std::floor (beats.inBeats() / snapInterval + 0.5) * snapInterval;
                     newStart = ts.toTime (tracktion::BeatPosition::fromBeats (snappedBeats)).inSeconds();
                 }
-                selectedClip->setStart(tracktion::TimePosition::fromSeconds(juce::jmax(0.0, newStart)), false, true);
+                shiftMovingClips (beatsBetween (clipMoveStartRange.getStart(), tracktion::TimePosition::fromSeconds (newStart)));
             }
             else if (dragMode == DragMode::fadeLeft)
             {
@@ -5966,7 +6190,7 @@ public:
             // edit above; fall back to a full repaint rather than guess.
             if (partialRepaint && selectedClip != nullptr)
             {
-                repaint (oldClipArea.getUnion (getClipPaintBounds (*selectedClip)));
+                repaint (oldClipArea.getUnion (clipArea()));
 
                 if (! oldTooltipArea.isEmpty())
                     repaint (oldTooltipArea);
@@ -6109,38 +6333,43 @@ public:
             return;
         }
 
-        if (selectedClip && dragMode == DragMode::move)
+        if (dragMode == DragMode::marquee)
         {
-            if (e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom())
+            const bool wasClick = marqueeBox.isEmpty();
+            marqueeBox = {};
+            marqueeBase.clear();
+            dragMode = DragMode::none;
+            if (wasClick && Aerion::Behaviour::is ("click.empty", "playhead"))
+                audioEngine.setTransportPosition (snappedTimeAt ((float) e.x));
+            repaint();
+            return;
+        }
+
+        const auto inGroup = std::exchange (clickedInGroup, {});
+        if (inGroup.isValid() && ! clipsMoved && ! e.mouseWasDraggedSinceMouseDown())
+        {
+            setSelectedClip (tracktion::findClipForID (audioEngine.getEdit(), inGroup), false);
+        }
+        else if (dragMode == DragMode::move)
+        {
+            // Dropped on another track: up or down by as many as the clip under the mouse.
+            int rows = 0;
+            if (! movingClips.empty() && e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom())
             {
                 const int targetY = e.y - rulerH() + scrollY;
-                auto rows = getVisibleRows();
-                for (auto& row : rows)
-                {
-                    if (targetY >= row.y && targetY < row.y + row.height)
+                int index = 0, from = -1, to = -1;
+                for (auto& row : getVisibleRows())
+                    if (dynamic_cast<tracktion::AudioTrack*> (row.track) != nullptr)
                     {
-                        if (auto* newTrack = dynamic_cast<tracktion::AudioTrack*>(row.track))
-                        {
-                            if (newTrack != selectedClip->getTrack())
-                                selectedClip->moveTo(*newTrack);
-                        }
-                        break;
+                        if (row.track == movingClips.front().track.get()) from = index;
+                        if (targetY >= row.y && targetY < row.y + row.height) to = index;
+                        ++index;
                     }
-                }
+                if (from >= 0 && to >= 0)
+                    rows = to - from;
             }
-
-            // The automation under the clip goes where the clip went. Rippling
-            // to the right, the later clips make room for it first.
-            auto* endTrack = selectedClip->getTrack();
-            const bool later = endTrack == clipMoveStartTrack.get()
-                                && selectedClip->getPosition().getStart() > clipMoveStartRange.getStart();
-            if (later)
-                rippleAfterMove (*selectedClip, clipMoveStartTrack.get(), clipMoveStartRange);
-            if (clipMoveStartTrack != nullptr && endTrack != nullptr && audioEngine.isAutomationFollowingClips())
-                audioEngine.moveClipAutomation (*clipMoveStartTrack, clipMoveStartRange, *endTrack,
-                                                selectedClip->getPosition().getStart() - clipMoveStartRange.getStart());
-            if (! later)
-                rippleAfterMove (*selectedClip, clipMoveStartTrack.get(), clipMoveStartRange);
+            finishMovingClips (rows);
+            repaint();
         }
         else if (selectedClip && drawingClip)
         {
@@ -6151,14 +6380,13 @@ public:
             rippleAfterTrim (*selectedClip, clipMoveStartRange);
         }
         drawingClip = false;
-        clipMoveStartTrack = nullptr;
 
         // Auto-crossfade any overlaps created by move/trim operations.
         // Keep this simple and conservative: only wave clips on their current track.
         if ((bool) projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true))
         {
             if (selectedClip != nullptr
-                && (dragMode == DragMode::move || dragMode == DragMode::trimLeft || dragMode == DragMode::trimRight))
+                && (dragMode == DragMode::trimLeft || dragMode == DragMode::trimRight))
             {
                 if (auto* t = selectedClip->getTrack())
                     applyAutoCrossfadesForTrack (*t);
@@ -6178,6 +6406,8 @@ public:
             repaint();
         }
 
+        movingClips.clear();
+        clipsMoved = false;
         dragMode = DragMode::none;
     }
 
@@ -6486,6 +6716,10 @@ public:
         if (isClipEditDrag (dragMode) && selectedClipState.isValid()
             && (v == selectedClipState || v.isAChildOf (selectedClipState)))
             return;
+        if (dragMode == DragMode::move)
+            for (auto& m : movingClips)
+                if (v == m.clip->state)
+                    return;
 
         if (i == IDs::snapEnabled)
             snapEnabled = v.getProperty (i);

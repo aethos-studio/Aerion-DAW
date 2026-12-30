@@ -50,6 +50,7 @@ public:
         juce::StringArray names; for (auto& w : worlds()) names.add (w.name);
         section ("Scene");
         world     = &choice ("world", "World", names, 0);
+        range     = &choice ("range", "Range", { "Follows the Keys", "Whole World" }, 0);
         finger    = &choice ("one", "One Key Plays", { "Open Chord", "Minor Chord", "Major Chord", "Only That Note" }, 0);
         pace      = &choice ("pace", "Pace", { "Slow", "Normal", "Fast" }, 1);
         lead      = &choice ("lead", "Melody Played By", { "World's Own", "Whistle", "Low Whistle", "Fiddle", "Flute" }, 0);
@@ -104,16 +105,27 @@ public:
     {
         int count = 0, root = 0;           // held keys; pitch class of the root
         int lowest = 48;
+        int zone = 0;                      // how far below or above the middle it is held: see zoneOf
+        float tilt = 0;                    // within the middle: -1 around C3, 1 around C4
         bool in[12] {};                    // pitch classes that belong to it
         int kind = 0;                      // 0 open, 1 minor, 2 major
-        bool operator== (const Chord& o) const   { return root == o.root && kind == o.kind && count == o.count && lowest == o.lowest && std::equal (in, in + 12, o.in); }
+        bool operator== (const Chord& o) const   { return root == o.root && kind == o.kind && count == o.count && lowest == o.lowest && zone == o.zone && tilt == o.tilt && std::equal (in, in + 12, o.in); }
     };
+    /** The middle two octaves (C3 to B4) are 0. Each octave below or above is one
+        more, up to 3: C-1 is -3, C2 -1, C5 1, C7 3. */
+    static constexpr int kZones = 3;
+    static int zoneOf (double middle)
+    {
+        return middle < 48 ? juce::jmax (-kZones, (int) std::floor ((middle - 48) / 12)) : middle >= 72 ? juce::jmin (kZones, 1 + (int) std::floor ((middle - 72) / 12)) : 0;
+    }
     /** Finds the root of what is held. `one`: what a single key stands for. */
     static Chord chordOf (const bool (&held)[128], int one)
     {
-        Chord c; c.lowest = 128;
-        for (int n = 0; n < 128; ++n) if (held[n]) { ++c.count; c.in[n % 12] = true; c.lowest = juce::jmin (c.lowest, n); }
+        Chord c; c.lowest = 128; int sum = 0;
+        for (int n = 0; n < 128; ++n) if (held[n]) { ++c.count; sum += n; c.in[n % 12] = true; c.lowest = juce::jmin (c.lowest, n); }
         if (c.count == 0) { c.lowest = 48; return c; }
+        c.zone = zoneOf ((double) sum / c.count);
+        c.tilt = c.zone == 0 ? juce::jlimit (-1.0f, 1.0f, ((float) sum / (float) c.count - 58.0f) / 6.0f) : 0.0f;
         const int classes = (int) std::count (c.in, c.in + 12, true), bass = c.lowest % 12;
         if (classes == 1)
         {
@@ -160,6 +172,25 @@ private:
     struct Singer { float hz = 0, goal = 0, amp = 0, target = 0; std::array<float, 6> phase {}, wander {}; };
     struct Weather { Svf band[2], low[2], hiss[2]; float slow[4] {}, aim[4] {}; int left[4] {}; float swell = 0, crackle[2] {}, drop[2] {}, rumble = 0, rumbleFall = 0; Svf crack[2], drip[2], deep[2]; };
 
+    /** Songs from before Range was there keep the sound they were made with. */
+    void loadExtra (const juce::XmlElement& xml) override   { if (! xml.hasAttribute ("p_range")) *range = 1; }
+
+    /** How much of each layer belongs to a zone: the depths are basses, men and drums, the heights violins, voices and bells. */
+    static float shareOf (int layer, int zone) noexcept
+    {
+        static constexpr float k[numLayers][2 * kZones + 1] = {
+            { 1.0f, 1.0f, 1.0f, 1, 1.0f, 1.0f, 1.0f },     { 1.1f, 1.1f, 1.0f, 1, 1.0f, 1.1f, 1.2f },     { 1.1f, 1.15f, 1.1f, 1, 0.7f, 0, 0 },
+            { 1.6f, 1.45f, 1.2f, 1, 0.55f, 0.2f, 0 },      { 0.6f, 0.75f, 0.9f, 1, 1.0f, 1.0f, 1.0f },    { 0.6f, 0.7f, 0.9f, 1, 1.0f, 1.0f, 0.9f },
+            { 0.35f, 0.5f, 0.8f, 1, 1.2f, 1.35f, 1.5f },   { 1.1f, 1.1f, 1.05f, 1, 0.75f, 0.5f, 0.35f }, { 1, 1, 1, 1, 1, 1, 1 } };
+        return k[layer][zone + kZones];
+    }
+    /** The same, sliding between the two middle octaves: nothing comes in or drops out within one progression. */
+    float share (int layer) const noexcept
+    {
+        static constexpr float kLean[numLayers] = { 0, 0, -0.5f, -0.9f, 0.4f, 0.3f, 0.7f, -0.6f, 0 };
+        return shareOf (layer, zone) * std::exp2 (kLean[layer] * tilt);
+    }
+
     void prepare() override
     {
         here = RecordingLibrary::installed();
@@ -173,7 +204,7 @@ private:
         for (auto& p : down) p = false;
         for (auto& s : singers) s = {};
         for (auto& f : formant) f.reset(); for (auto& f : tone) f.reset(); for (auto& f : droneTone) f.reset();
-        near_.clear(); far_.clear(); weather = {}; source = {}; chord = {}; settle = -1; presence = 0; pedal = false; wheel = 0; bend = 0;
+        near_.clear(); far_.clear(); weather = {}; source = {}; chord = {}; zone = 0; tilt = 0; nextChord(); settle = -1; presence = 0; pedal = false; wheel = 0; bend = 0;
         lastStep = -1; freeBeat = 0; for (auto& p : dronePhase) p = 0;
         output = dbToGain (gain->get()); afar = distance->get() * 0.01f; force = intensity->get() * 0.01f; for (auto& a : meter) a = 0;
     }
@@ -189,13 +220,22 @@ private:
         {
             // The leads and bells only when a world asks for them.
             if ((s == chimes || s == bowed || s == glass) && s != w.bell) continue;
-            if ((s == fiddle || s == whistle || s == lowWhistle || s == flute) && s != leadFor (w)) continue;
+            if ((s == fiddle || s == whistle || s == lowWhistle || s == flute) && s != leadFor (w, 0) && s != leadFor (w, -kZones) && s != leadFor (w, kZones)) continue;
             if (sounds[(size_t) s].load() == nullptr) { kept.add (library->get (kNames[s]).get()); sounds[(size_t) s].store (kept.getLast().get(), std::memory_order_release); }
             waiting = waiting || ! sounds[(size_t) s].load()->ready.load();
         }
         loadingNow = waiting;
     }
-    int leadFor (const World& w) const   { static constexpr int k[] = { 0, whistle, lowWhistle, fiddle, flute }; const int i = lead->getIndex(); return i == 0 ? w.lead : k[i]; }
+    bool follows() const   { return range->getIndex() == 0; }
+    /** The world's own melody changes hands far down and far up, if Range follows the keys. */
+    int leadFor (const World& w, int z) const
+    {
+        static constexpr int k[] = { 0, whistle, lowWhistle, fiddle, flute };
+        const int i = lead->getIndex();
+        if (i != 0) return k[i];
+        return ! follows() ? w.lead : z <= -2 ? (int) fiddle : z >= 2 ? (int) whistle : w.lead;
+    }
+    void nextChord()   { heldRange = range->getIndex(); }
     const Recording* ready (int s)
     {
         if (! here) return nullptr;
@@ -259,6 +299,9 @@ private:
     {
         const auto before = chord;
         chord = chordOf (held, finger->getIndex());
+        nextChord();
+        if (chord.count > 0) { zone = follows() ? chord.zone : 0; tilt = follows() ? chord.tilt : 0.0f; }
+        const int z = zone;
         if (chord.count == 0)
         {
             for (auto& t : tones) if (t.sound != nullptr && t.take.loopEnd > 0) t.letGo = true;
@@ -271,11 +314,27 @@ private:
         std::array<int, 14> wanted {}; int n = 0;
         auto add = [&] (int note) { for (int i = 0; i < n; ++i) if (wanted[(size_t) i] == note) return; if (n < (int) wanted.size() && note >= 28 && note <= 100) wanted[(size_t) n++] = note; };
         // The keys as played, what a single key stands for, the root below and the fifth and octave above.
-        for (int i = 0; i < 128; ++i) if (held[i] && n < 7) add (i);
-        const int base = 36 + (chord.root + 0) % 12;
-        add (base); add (base + 12);
-        if (std::count (std::begin (held), std::end (held), true) < 3) { const int from = juce::jlimit (52, 64, chord.lowest); for (int k = 0; k < 3; ++k) add (rung (chord, from, k)); }
-        add (rung (chord, 72, 0)); add (rung (chord, 72, 1));
+        // Keys beyond the strings sound in the nearest octave they have.
+        for (int i = 0; i < 128; ++i) if (held[i] && n < 7) { int note = i; if (follows()) { while (note < 28) note += 12; while (note > 100) note -= 12; } add (note); }
+        const int base = 36 + (chord.root + 0) % 12, low = 28 + (chord.root + 8) % 12;
+        if (z == 0)
+        {
+            add (base); add (base + 12);
+            if (std::count (std::begin (held), std::end (held), true) < 3) { const int from = juce::jlimit (52, 64, chord.lowest); for (int k = 0; k < 3; ++k) add (rung (chord, from, k)); }
+            add (rung (chord, 72, 0)); add (rung (chord, 72, 1));
+        }
+        else if (z < 0)   // cellos and basses, wide apart: close chords growl down here
+        {
+            add (low); add (low + 12);
+            if (z >= -2) add (rung (chord, low + 14, 0));
+            if (z == -1) { add (rung (chord, 52, 0)); add (rung (chord, 52, 1)); }
+        }
+        else              // violins and violas, higher and higher, and nothing below
+        {
+            static constexpr int kFrom[kZones] = { 60, 67, 76 };
+            for (int k = 0; k < 4; ++k) add (rung (chord, kFrom[z - 1], k));
+            add (rung (chord, z == 1 ? 79 : z == 2 ? 84 : 91, 0));
+        }
         for (auto& t : tones)
             if (t.sound != nullptr && t.layer == strings && ! t.letGo && std::find (wanted.begin(), wanted.begin() + n, t.key) == wanted.begin() + n) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
         for (int i = 0; i < n; ++i)
@@ -283,7 +342,7 @@ private:
             const int note = wanted[(size_t) i];
             bool there = false; for (auto& t : tones) there = there || (t.sound != nullptr && t.layer == strings && ! t.letGo && t.key == note);
             if (there) continue;
-            const int s = note < 53 ? cellos : note < 65 ? violas : violins;
+            const int s = note < 36 ? basses : note < 53 ? cellos : note < 65 ? violas : violins;
             // As an orchestra sits: violins on the left, cellos on the right.
             play (s, strings, (float) note, note >= 72 ? 0.55f : 0.8f, s == violins ? -0.45f : s == violas ? 0.1f : 0.4f, rise * (0.8f + 0.5f * chance (count, 5)), release->get(), true, note);
         }
@@ -294,9 +353,11 @@ private:
                 bool fits = false; for (int k = 0; k < 5; ++k) fits = fits || (chord.root + scaleNote (chord, k)) % 12 == t.key % 12;
                 if (! fits) t.letGo = true;
             }
-        // Horns: root, fifth and octave.
-        for (auto& t : tones) if (t.sound != nullptr && t.layer == horns && ! t.letGo && ! chord.in[((t.key % 12) + 12) % 12]) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
-        for (int note : { base + 12, base + (chord.in[(chord.root + 7) % 12] ? 19 : 24) })
+        // Horns: root, fifth and octave. None far up.
+        const int fifth = chord.in[(chord.root + 7) % 12] ? 7 : 12, horn = z < 0 ? base : base + 12;
+        const int blow[2] = { horn, z > 0 ? horn + fifth - 12 : horn + fifth };
+        for (auto& t : tones) if (t.sound != nullptr && t.layer == horns && ! t.letGo && (z >= 2 || ! chord.in[((t.key % 12) + 12) % 12] || (follows() && t.key != blow[0] && t.key != blow[1]))) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
+        if (z < 2) for (int note : blow)
         {
             bool there = false; for (auto& t : tones) there = there || (t.sound != nullptr && t.layer == horns && ! t.letGo && t.key == note);
             if (! there) play (hornSound, horns, (float) note, 0.8f, 0.25f, rise * 1.3f, release->get(), true, note);
@@ -309,26 +370,29 @@ private:
             if (! there) { play (basses, depths, (float) ground, 0.52f, -0.2f, rise, release->get(), false, ground); play (basses, depths, (float) ground + 12, 0.32f, -0.1f, rise * 1.2f, release->get(), false, ground); }
         }
         singMen (rise, fall);
-        // Voices: four parts close to where they were.
+        // Voices: four parts close to where they were. Far down the men sing alone, far up the high voices do.
+        const int lift = z == -1 ? -7 : z == 1 ? 5 : z >= 2 ? 12 + 5 * (z - 2) : juce::roundToInt (3 * tilt);
         for (int i = 0; i < kSingers; ++i)
         {
-            const int from = 50 + 6 * i;
+            const int from = 50 + 6 * i + lift;
             const auto note = (float) rung (chord, from, 0);
             auto& s = singers[(size_t) i];
             s.goal = note; if (s.amp < 0.01f) { s.hz = note; for (size_t k = 0; k < 6; ++k) s.phase[k] = chance (i, (int) k + 20); }
-            s.target = 1;
+            s.target = z <= -2 && here ? 0.0f : 1.0f;
         }
     }
 
     /** Recorded men: three to a part, each from another recording and a hair off. */
     void singMen (float rise, float fall)
     {
-        int parts[3]; for (int i = 0; i < 3; ++i) parts[i] = rung (chord, 41 + 6 * i, 0);
+        // Lower and closer together below, up to where men can sing above; none far up.
+        static constexpr int kFrom[2 * kZones + 1][3] = { { 36, 36, 43 }, { 36, 40, 43 }, { 36, 41, 47 }, { 41, 47, 53 }, { 46, 50, 55 }, {}, {} };
+        int parts[3]; for (int i = 0; i < 3; ++i) parts[i] = zone >= 2 ? -1 : rung (chord, kFrom[zone + kZones][i], 0);
         for (auto& t : tones) if (t.sound != nullptr && t.layer == voices && ! t.letGo && std::find (parts, parts + 3, t.key) == parts + 3) { t.letGo = true; t.fall = onePole (fall * 0.25f, rate); }
         for (int i = 0; i < 3; ++i)
         {
             bool there = i > 0 && parts[i] == parts[i - 1]; for (auto& t : tones) there = there || (t.sound != nullptr && t.layer == voices && ! t.letGo && t.key == parts[i]);
-            if (there) continue;
+            if (there || parts[i] < 0) continue;
             static constexpr int kOther[3] = { 0, 2, -2 }; static constexpr float kOff[3] = { 0.0f, 0.07f, -0.08f }, kPan[3] = { 0.0f, 0.6f, -0.6f };
             for (int k = 0; k < 3; ++k)
                 play (men, voices, (float) parts[i] + kOff[k], 0.20f - 0.02f * (float) i, kPan[k] + 0.15f * (float) (i - 1), rise * (1.0f + 0.35f * (float) k), release->get(), true, parts[i], kOther[k]);
@@ -341,22 +405,26 @@ private:
         if (chord.count == 0) return;
         const float busy = motion->get() * 0.01f;
         const int in32 = (int) (((step % 32) + 32) % 32);
-        const auto amount = [&] (Layer l) { return w.level[l] * level[l]->get() * 0.01f; };
+        const auto amount = [&] (Layer l) { return w.level[l] * level[l]->get() * 0.01f * share (l); };
+        const int z = zone;
 
         if (amount (harp) > 0 && in32 % 2 == 0)
-            if (const int k = w.harpSteps[(size_t) (in32 / 2)]; k >= 0 && busy > 0 && (in32 % 8 == 0 || chance (step, 1) < 0.25f + 1.1f * busy))
-                play (harpSound, harp, (float) rung (chord, 50, k + (chance (step / 32, 2) > 0.7f ? 1 : 0)), (in32 % 8 == 0 ? 0.62f : 0.45f) + 0.2f * chance (step, 6) + 0.15f * force, 0.5f * (chance (step, 7) - 0.5f) - 0.25f, 2, 1400);
+            if (const int k = w.harpSteps[(size_t) ((in32 / 2 + 6 * (z + kZones + 1) + 8) % 16)]; k >= 0 && busy > 0 && (in32 % 8 == 0 || chance (step, 1) < 0.25f + 1.1f * busy))
+                play (harpSound, harp, (float) rung (chord, z == 0 ? 50 + juce::roundToInt (6 * tilt) : z < 0 ? juce::jmax (36, 50 + 7 * z) : 50 + 12 * juce::jmin (2, z), k + (chance (step / 32, 2) > 0.7f ? 1 : 0)), (in32 % 8 == 0 ? 0.62f : 0.45f) + 0.2f * chance (step, 6) + 0.15f * force, 0.5f * (chance (step, 7) - 0.5f) - 0.25f, 2, 1400);
 
         if (amount (bells) > 0 && in32 % 4 == 2 && chance (step, 8) < 0.10f + 0.35f * busy)
-            play (w.bell, bells, (float) rung (chord, w.bell == chimes ? 79 : 72, (int) (4 * chance (step, 9))), 0.35f + 0.3f * chance (step, 10), 1.5f * (chance (step, 11) - 0.5f), w.bell == chimes ? 2.0f : 500.0f, 3000);
+            play (w.bell, bells, (float) rung (chord, (w.bell == chimes ? 79 : 72) + (z < 0 ? juce::jmax (-14, 7 * z) : 4 * z) + juce::roundToInt (3 * tilt), (int) (4 * chance (step, 9))), 0.35f + 0.3f * chance (step, 10), 1.5f * (chance (step, 11) - 0.5f), w.bell == chimes ? 2.0f : 500.0f, 3000);
 
         if (amount (drums) > 0)
         {
             const char c = w.drums[in32];
             // A drum with nothing to say in its world still marks the bars when it is turned up.
             const float hard = 0.45f + 0.55f * force;
-            if (c == 'O') play (bigDrum, drums, -2.0f, hard, 0, 1, 2000);
-            if (c == 'o' && busy > 0.2f) play (bigDrum, drums, 0.0f, 0.55f * hard, 0.15f, 1, 2000);
+            const float pitch = z < 0 ? 1.5f * (float) z : 3.0f * (float) z;
+            if (c == 'O') play (bigDrum, drums, -2.0f + pitch, hard, 0, 1, 2000);
+            if (c == 'o' && busy > 0.2f) play (bigDrum, drums, pitch, 0.55f * hard, 0.15f, 1, 2000);
+            // Down there more than one drummer stands ready.
+            if (z < 0 && c == 'O') { play (bigDrum, drums, -5.0f + pitch, 0.75f * hard, -0.5f, 9, 2000); play (frameDrum, drums, -7.0f, 0.7f * hard, 0.5f, 5, 1500); }
             if (c == 'f' && busy > 0.35f) play (frameDrum, drums, -3.0f, 0.6f * hard, chance (step, 12) - 0.5f, 1, 1500);
         }
 
@@ -371,17 +439,17 @@ private:
                 { { 7, 6 }, { 8, 2 }, { 9, 8 }, { 7, 4 }, { 6, 4 }, { 5, 8 } },    { { 5, 16 }, { 8, 8 }, { 7, 8 } },
                 { { 9, 4 }, { 10, 4 }, { 9, 4 }, { 7, 4 }, { 5, 16 } },            { { 6, 8 }, { 5, 8 }, { 3, 4 }, { 5, 12 } } };
             const auto bar2 = step >= 0 ? step / 32 : (step - 31) / 32;
-            const bool sings = busy > 0.02f && (bar2 % 2 != 0 ? busy > 0.25f || chance (bar2, 13) < 0.5f : chance (bar2, 13) < 0.8f * (busy - 0.3f));
+            const bool sings = busy > 0.02f && (bar2 % 2 != 0 ? busy > 0.25f || chance (bar2, 13 + 40 * z) < 0.5f : chance (bar2, 13 + 40 * z) < 0.8f * (busy - 0.3f));
             if (sings)
             {
-                const auto& phrase = kPhrases[juce::jmin (9, (int) (10 * chance (bar2, 14)))];
+                const auto& phrase = kPhrases[juce::jmin (9, (int) (10 * chance (bar2, 14 + 40 * z)))];   // each range has tunes of its own
                 int at = 0;
                 for (auto& b : phrase)
                 {
                     if (b.sixteenths == 0) break;
                     if (at == in32)
                     {
-                        const int who = leadFor (w), low = who == whistle ? 72 : who == lowWhistle || who == flute ? 62 : 57;
+                        const int who = leadFor (w, z), low = (who == whistle ? 72 : who == lowWhistle || who == flute ? 62 : 57) + (z >= 1 && who != whistle ? 12 : z == -1 && who == whistle ? -5 : 0);
                         int root = chord.root; while (root < low - 5) root += 12;
                         const double seconds = b.sixteenths / (4.0 * juce::jmax (0.2, beatsPerSecond));
                         for (auto& t : tones) if (t.sound != nullptr && t.layer == melody) t.letGo = true;
@@ -412,6 +480,7 @@ private:
         glide (output, dbToGain (gain->get()), n);
         glide (afar, distance->get() * 0.01f, n);
         glide (force, juce::jmin (1.0f, intensity->get() * 0.01f + 0.6f * wheel), n);
+        if (heldRange != range->getIndex() && settle < 0) { settle = -1; setChord(); }   // Range was turned while a chord is held
         if (settle >= 0 && (settle -= n) < 0) { settle = -1; if (const auto next = chordOf (held, finger->getIndex()); ! (next == chord)) setChord(); }
         presence += (1.0f - std::exp (-(float) n / ((chord.count > 0 ? 0.25f : 0.35f) * 0.001f * (chord.count > 0 ? attack->get() + 800.0f : release->get() + 1500.0f) * (float) rate))) * ((chord.count > 0 ? 1.0f : 0.0f) - presence);
 
@@ -432,7 +501,7 @@ private:
         {
             const float world_ = i == drums ? juce::jmax (0.45f * (level[i]->get() > 100.5f ? 1.0f : 0.0f), w.level[(size_t) i]) : w.level[(size_t) i];
             const float bell = i != bells ? 1.0f : w.bell == chimes ? 1.3f : w.bell == bowed ? 0.36f : 0.2f;
-            amount[i] = bell * kMix[i] * world_ * level[i]->get() * 0.01f;
+            amount[i] = bell * kMix[i] * world_ * level[i]->get() * 0.01f * share (i);
         }
         amount[strings] *= 0.55f + 0.6f * force; amount[voices] *= 0.4f + 0.8f * force; amount[horns] *= juce::jmax (0.0f, 1.5f * force - 0.15f);
         for (int i = 0; i < numLayers; ++i) glide (now[i], amount[i], n);
@@ -513,8 +582,8 @@ private:
         if (! any || now[voices] <= 0) return;
         const float up = 1000.0f / ((attack->get() * 1.2f + 60.0f) * (float) rate), away = onePole (release->get() * 0.3f, rate), slide = 1.0f - std::pow (1.0f - onePole (90, rate), (float) n);
         float a[kRun] {}, b[kRun] {};
-        const bool real = here && sounds[men].load (std::memory_order_acquire) != nullptr;
-        for (int p = real ? 2 : 0; p < kSingers; ++p)
+        const bool real = here && sounds[men].load (std::memory_order_acquire) != nullptr, alone = zone >= 2;
+        for (int p = real && ! alone && singers[0].amp < 1.0e-4f ? 2 : 0; p < kSingers; ++p)
         {
             auto& s = singers[(size_t) p];
             if (s.target <= 0 && s.amp < 1.0e-4f) continue;
@@ -526,7 +595,8 @@ private:
                 static constexpr float kOff[6] = { -0.13f, 0.09f, -0.05f, 0.14f, 0.03f, -0.09f };
                 steps[k] = juce::jmin (0.4f, noteHz (s.hz + kOff[k] + 0.13f * std::sin (s.wander[k] * juce::MathConstants<float>::twoPi)) * shift / (float) rate);
             }
-            const float part = real ? 0.40f : p == 0 ? 0.9f : p == 3 ? 0.65f : 0.8f;
+            if (real && ! alone && p < 2) s.target = 0;   // they make way for the men again
+            const float part = real ? (alone ? 0.55f : 0.40f) : p == 0 ? 0.9f : p == 3 ? 0.65f : 0.8f;
             for (int i = 0; i < n; ++i)
             {
                 if (s.target > 0) s.amp = juce::jmin (1.0f, s.amp + up); else s.amp -= away * s.amp;
@@ -610,7 +680,7 @@ private:
     }
 
     static constexpr int kSingers = 4;
-    juce::AudioParameterChoice *world, *finger, *pace, *lead;
+    juce::AudioParameterChoice *world, *range, *finger, *pace, *lead;
     juce::AudioParameterFloat *intensity, *motion, *attack, *release, *level[numLayers], *distance, *warmth, *bright, *tune, *gain;
     juce::SharedResourcePointer<RecordingLibrary> library;
     juce::ReferenceCountedArray<Recording> kept;
@@ -627,6 +697,7 @@ private:
     float plainPhase[5] {}, plainNote[5] { 48, 52, 55, 60, 64 }, dronePhase[4] {}, droneNote = 36, droneRoot = 36, droneSway = 0, now[numLayers] {}, meter[numLayers] {};
     float presence = 0, wheel = 0, bend = 0, output = 1, afar = 0, force = 0;
     int settle = -1, turn = 0, melodyLeft = 0;
+    float tilt = 0; int zone = 0, heldRange = 0;   // of the chord that sounds; stays while it fades
     juce::uint32 count = 0;
     juce::int64 lastStep = -1;
     double freeBeat = 0;
