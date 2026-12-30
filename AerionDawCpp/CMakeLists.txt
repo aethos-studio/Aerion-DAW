@@ -421,7 +421,6 @@ target_sources(AerionDaw PRIVATE
     Source/ProcessExit.h
     Source/ProcessExit.cpp
     Source/Keymap.h
-    Source/LogoComponent.h
     Source/GoogleDriveClient.h
     Source/GoogleDriveClient.cpp
     Source/AI/Job.h

@@ -31,7 +31,7 @@ def font(name, px):
 
 
 def icon(width):
-    # The app icon's 256 px image: it has real transparency (Branding/Aerion_Ico.png
+    # The app icon's 256 px image: it has real transparency (the large artwork Aerion_Ico.png
     # has a checkerboard painted in).
     im = Image.open(RES / "Aerion_Ico.ico")
     im.size = max(im.info["sizes"])
