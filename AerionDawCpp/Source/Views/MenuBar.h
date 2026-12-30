@@ -542,6 +542,9 @@ private:
         addAction (m, "track.arm",  "Arm",  hasSelectedTrack);
         addAction (m, "track.mute", "Mute", hasSelectedTrack);
         addAction (m, "track.solo", "Solo", hasSelectedTrack);
+        m.addSeparator();
+        addAction (m, "track.clearSolos", "Clear All Solos");
+        addAction (m, "track.clearMutes", "Clear All Mutes");
         return m;
     }
 
@@ -609,10 +612,13 @@ private:
         m.addSeparator();
         addAction (m, "transport.goToStart", "Go to Start");
         addAction (m, "transport.goToEnd",   "Go to End");
+        addAction (m, "transport.previousMarker", "Go to Previous Marker");
+        addAction (m, "transport.nextMarker",     "Go to Next Marker");
         addAction (m, "transport.follow",    "Follow Playback");
         m.addSeparator();
         addAction (m, "transport.loop",  "Loop");
         addAction (m, "transport.punch", "Punch In/Out");
+        addAction (m, "transport.tapTempo", "Tap Tempo");
         m.addSubMenu ("Count-In", countInMenu());
         return m;
     }

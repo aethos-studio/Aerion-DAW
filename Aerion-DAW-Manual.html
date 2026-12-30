@@ -604,7 +604,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>Each track's header, on the left of the timeline, shows its name, colour and these buttons:</p>
   <ul>
     <li><span class="btnface m">M</span> <strong>Mute</strong> silences the track (<kbd>M</kbd>).</li>
-    <li><span class="btnface s">S</span> <strong>Solo</strong> plays only soloed tracks (<kbd>S</kbd>).</li>
+    <li><span class="btnface s">S</span> <strong>Solo</strong> plays only soloed tracks (<kbd>S</kbd>). <span class="menu">Track › Clear All Solos</span> and <span class="menu">Clear All Mutes</span> put every track back at once.</li>
     <li><span class="btnface r">R</span> <strong>Record arm</strong> makes the track record when you press Record (<kbd>R</kbd>).</li>
     <li><span class="btnface a">A</span> <strong>Automation</strong> shows or hides the track's automation lanes.</li>
     <li><span class="ui">Read</span> (and Touch, Latch, Write) is the track's <strong>automation mode</strong>; see <a href="#automation">Automation</a>. Hidden when the tracks are zoomed down to a single line.</li>
@@ -675,7 +675,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>Click</strong> the bar numbers to move the playhead there.</li>
     <li><strong><kbd>Alt</kbd>-drag</strong> on the bar numbers to draw a loop range. Its bar runs along the top of the bar numbers: drag either end to change it, or the middle to move it. <strong>Double-click</strong> the bar to turn Loop on (blue) or off (grey); <kbd>L</kbd> and the transport's loop button do the same.</li>
-    <li><strong><kbd>Shift</kbd>-click</strong> on the ruler to add a marker. Drag a marker to move it; right-click it to delete it.</li>
+    <li><strong><kbd>Shift</kbd>-click</strong> on the ruler to add a marker. Drag a marker to move it; right-click it to delete it. <kbd>Shift</kbd> <kbd>N</kbd> and <kbd>Shift</kbd> <kbd>B</kbd> jump to the next and the previous marker.</li>
   </ul>
   <p>With snap on, the playhead, loop range and markers all land on the grid.</p>
 
@@ -731,6 +731,8 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>Click a clip to select it. Hold <kbd>Ctrl</kbd> (<kbd>Cmd</kbd> on macOS) and click other clips to select several at once, across one or more tracks.</p>
   <p>To select many clips at once, press the mouse on empty space between the clips and drag a box over them. It works across tracks. Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while you drag to add to what is already selected. <kbd>Ctrl</kbd> <kbd>A</kbd> selects every clip in the project, and a click on empty space clears the selection.</p>
   <p>Drag any of the selected clips to move all of them, along the song or onto other tracks. They keep their distance from each other, and one Undo puts them all back. The arrow keys move them together too. Clips on frozen tracks stay where they are. A click on one of the selected clips, without dragging, selects only that one.</p>
+  <p>Hold <kbd>Alt</kbd> (<kbd>Option</kbd> on macOS) when you start dragging to <strong>copy</strong> instead: the copies go where you drop them, with their automation when <span class="menu">Audio › Automation Follows Clips</span> is on, and the clips stay where they were.</p>
+  <p>The commands in a clip's right-click menu apply to every selected clip: mute, reverse, normalise, gain, pitch, speed and the switches for warping and following the tempo. A switch goes the same way on all of them, and each command is one undo step. The CLIP section of the Inspector, Edit Pitch and the commands under Analyse work on one clip.</p>
 
   <h3>Copy, cut, paste and duplicate</h3>
   <ul>
@@ -846,7 +848,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Drag</strong> a flag to another bar.</li>
   </ul>
   <p>Each change is one undo step. A key change never alters the sound of your clips. If there are chords in that part of the song and the key moves to another root, Aerion offers to transpose them.</p>
-  <p>For a single tempo or time signature for the whole song, type it into the transport bar instead.</p>
+  <p>For a single tempo or time signature for the whole song, type it into the transport bar instead. Or tap it: press <kbd>T</kbd> on the beat, at least three times. Every tap after that makes it more exact, and one Undo brings the old tempo back.</p>
 </section>
 
 <!-- 10 -->
@@ -985,7 +987,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Click</strong> a device's name to open its window.</li>
     <li><strong>BYP</strong> bypasses it (the sound passes through unchanged); click again to turn it back on.</li>
     <li><strong>Drag</strong> the dotted handle to change its place in the chain.</li>
-    <li><strong>Right-click</strong> for <span class="ui">Open Editor</span>, <span class="ui">Bypass</span>, <span class="ui">Sidechain Source</span> (see below), <span class="ui">Move Up</span>, <span class="ui">Move Down</span> and <span class="ui">Remove Plugin</span>.</li>
+    <li><strong>Right-click</strong> for <span class="ui">Open Editor</span>, <span class="ui">Bypass</span>, <span class="ui">Sidechain Source</span> (see below), <span class="ui">Move Up</span>, <span class="ui">Move Down</span>, <span class="ui">Copy to Track</span> (a copy with the same settings) and <span class="ui">Remove Plugin</span>.</li>
   </ul>
   <p>A plugin's settings, including any preset you chose in its own window, are saved with your project.</p>
   <p>While you work in a plugin's window, the transport keys still reach Aerion: <kbd>Space</kbd>, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, the F-keys, and shortcuts with <kbd>Ctrl</kbd> or <kbd>Alt</kbd> (on Windows). Letters, digits, arrow keys and <kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>V</kbd> / <kbd>X</kbd> / <kbd>A</kbd> still go to the plugin, so you can type values and names. Because <kbd>Space</kbd> plays and stops, you can't type a space into a plugin's text field, such as a preset name.</p>
@@ -1838,7 +1840,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Each plugin's header:</strong> the power button (bypass), its number and name, the preset (click for the list, or step with the arrows), <span class="ui">POP OUT</span> to move it to its own window (<span class="ui">BRING BACK</span> returns it), and a menu with the same options as an insert slot.</li>
     <li><strong>Aerion's built-in plugins</strong> show eight knobs instead of a window. Drag a knob up or down (hold <kbd>Shift</kbd> for fine steps), use the mouse wheel, or double-click to reset it. Right-click a knob to choose which parameter it shows, put it back or MIDI-learn it; your choices are saved with the project.</li>
   </ul>
-  <p><strong>Drag and drop.</strong> Drag a plugin from the Browser into the bar: a line shows where it goes in the chain. To move a plugin within the chain, drag it by the dots at the left of its header, or by any other part of its slot that is not a control: it lands at the line. Hold it at the edge of the bar to scroll a long chain. <span class="ui">Move Left</span> and <span class="ui">Move Right</span> in its menu do the same. You can also drop a plugin from the Browser anywhere on a track in the arrangement, its header or its clips, or on a Mixer strip; with the insert bar open, it then opens in the bar.</p>
+  <p><strong>Drag and drop.</strong> Drag a plugin from the Browser into the bar: a line shows where it goes in the chain. To move a plugin within the chain, drag it by the dots at the left of its header, or by any other part of its slot that is not a control: it lands at the line. Hold it at the edge of the bar to scroll a long chain. <span class="ui">Move Left</span> and <span class="ui">Move Right</span> in its menu do the same, and <span class="ui">Copy to Track</span> puts a copy with the same settings on another track, on the master or once more on this one. Its automation is not copied. Undo takes back a move or a copy. You can also drop a plugin from the Browser anywhere on a track in the arrangement, its header or its clips, or on a Mixer strip; with the insert bar open, it then opens in the bar.</p>
   <p><strong>Plugin Overview</strong> is the insert bar detached into a window of its own, which you size as you like; plugins follow its size. Click <span class="ui">DETACH</span> on the insert bar, or open it from the <span class="ui">CHANNEL</span> panel on the transport bar, by double-clicking an empty part of a track's header, or with <span class="menu">View › Plugin Overview</span>. <span class="ui">DOCK</span> in the window, or closing it, puts the bar back where it was.</p>
 
   <h3>The strip's right-click menu</h3>
@@ -2271,6 +2273,8 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <tr><td><kbd>Space</kbd></td><td class="wrap">Play / Stop</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>R</kbd></td><td class="wrap">Record</td></tr>
     <tr><td><kbd>Home</kbd> / <kbd>End</kbd></td><td class="wrap">Go to Start / End</td></tr>
+    <tr><td><kbd>Shift</kbd> <kbd>B</kbd> / <kbd>N</kbd></td><td class="wrap">Go to Previous / Next Marker</td></tr>
+    <tr><td><kbd>T</kbd></td><td class="wrap">Tap Tempo</td></tr>
     <tr><td><kbd>L</kbd></td><td class="wrap">Loop on / off</td></tr>
     <tr><td><kbd>C</kbd></td><td class="wrap">Metronome on / off</td></tr>
     <tr><td><kbd>F</kbd></td><td class="wrap">Follow Playback on / off</td></tr>
@@ -2302,7 +2306,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <tr><td><kbd>Delete</kbd></td><td class="wrap">Delete Clip / Track</td></tr>
     <tr><td><kbd>X</kbd></td><td class="wrap">Force Crossfade</td></tr>
   </tbody></table></div>
-  <p>Ripple Edit, Quantize MIDI Clips and Show / Hide All Automation have no key by default; you can give them one in <span class="menu">Help › Keyboard Shortcuts…</span>.</p>
+  <p>Ripple Edit, Clear All Solos, Clear All Mutes, Quantize MIDI Clips and Show / Hide All Automation have no key by default; you can give them one in <span class="menu">Help › Keyboard Shortcuts…</span>.</p>
 
   <h4>Piano Roll</h4>
   <div class="table-wrap"><table><tbody>
@@ -2325,6 +2329,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <tr><td>Double-click empty space on a MIDI track</td><td class="wrap">Create a MIDI clip</td></tr>
     <tr><td>Double-click a MIDI clip</td><td class="wrap">Open it in the Piano Roll</td></tr>
     <tr><td><kbd>Ctrl</kbd> + click clips</td><td class="wrap">Add or remove clips in a multi-clip selection</td></tr>
+    <tr><td><kbd>Alt</kbd> + drag a clip</td><td class="wrap">Copy it, with the other selected clips</td></tr>
     <tr><td>Drag over empty space</td><td class="wrap">Select the clips in the box (<kbd>Shift</kbd> or <kbd>Ctrl</kbd>: add them)</td></tr>
     <tr><td>Double-click an audio clip (Gain Envelope / Warp on)</td><td class="wrap">Add a clip gain point (or reset one to 0 dB) / add a warp marker</td></tr>
     <tr><td>Right-click a clip gain point or warp marker</td><td class="wrap">Delete it</td></tr>
@@ -2340,7 +2345,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <h2>Known limitations</h2>
   <p class="intro">What version 0.7.1 doesn't do yet.</p>
   <ul>
-    <li><strong>The guitar amps, the electronic drum kit and the choir are calculated, not recorded.</strong> For a finished record you may prefer to put your own drum samples on the pads of <a href="#plugin-drums">Thunderhide</a>, or your own cabinet recording in <a href="#plugin-amp">Ironmaw</a>.</li>
+    <li><strong>The guitar amps, the electronic drum kit and the high voices of the choir are calculated, not recorded.</strong> For a finished record you may prefer to put your own drum samples on the pads of <a href="#plugin-drums">Thunderhide</a>, or your own cabinet recording in <a href="#plugin-amp">Ironmaw</a>.</li>
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
     <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>

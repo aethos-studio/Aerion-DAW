@@ -609,6 +609,8 @@ public:
 
         if (description.startsWith ("PLUGIN:"))
         {
+            Aerion::UndoStep::begin (audioEngine.getUndoManager(), "Add Plugin");
+            const Aerion::UndoStep::Hold oneStep;   // adding it and moving it into place
             if (auto desc = audioEngine.findDevice (description))
                 if (auto p = audioEngine.addPluginToTrack (track, *desc))
                 {

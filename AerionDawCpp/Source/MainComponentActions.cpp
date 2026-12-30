@@ -80,6 +80,26 @@ void MainComponent::registerActions()
         timeline.repaint();
         transport.repaint();
     });
+    for (const bool forwards : { false, true })
+        actions.add (forwards ? "transport.nextMarker" : "transport.previousMarker", [this, forwards]
+        {
+            // While playing, "previous" just after a marker means the one before it.
+            const double now = audioEngine.getTransportPosition();
+            const double at = audioEngine.findMarker (! forwards && audioEngine.isPlaying() ? now - 0.7 : now, forwards);
+            if (at < 0.0)
+                return false;
+            audioEngine.setTransportPosition (at);
+            timeline.repaint();
+            transport.repaint();
+            return true;
+        });
+    actions.add ("transport.tapTempo", [this]
+    {
+        const double bpm = audioEngine.tapTempo (juce::Time::getMillisecondCounterHiRes());
+        showHintFor ("TAP TEMPO", bpm > 0.0 ? juce::String (bpm, 1) + " BPM" : juce::String ("Keep tapping on the beat"));
+        timeline.repaint();
+        transport.repaint();
+    });
     actions.add ("transport.goToEnd", [this]
     {
         audioEngine.setTransportPosition (audioEngine.getEdit().getLength().inSeconds());
@@ -171,8 +191,12 @@ void MainComponent::registerActions()
                      [this, anyClip] { return timeline.localAIInstalled && anyClip(); });
 
     // The same commands as the clip's context menu, on the selected audio clip.
+    actions.add ("clip.mute", [this] { auto* clip = timeline.selectedClip; return clip != nullptr && timeline.runClipCommand ("clip.mute", clip->itemID); },
+                 [this] { return timeline.canMuteSelectedClips(); },
+                 [this] { return timeline.selectedClip != nullptr && timeline.selectedClip->isMuted(); });
     for (auto& id : TargetCommands::clipIds())
-        actions.add (id, [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && timeline.runClipCommand (id, clip->itemID); },
+        if (id != "clip.mute")   // that one is for MIDI clips as well
+          actions.add (id, [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && timeline.runClipCommand (id, clip->itemID); },
                      [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && TargetCommands::canRun (id, *clip); },
                      [this, id] { auto* clip = timeline.getCommandClip(); return clip != nullptr && TargetCommands::isOn (id, *clip); });
 
@@ -290,6 +314,8 @@ void MainComponent::registerActions()
         repaintTracks();
         return true;
     }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && audioEngine.isTrackArmed (t); });
+    actions.add ("track.clearSolos", [this, repaintTracks] { audioEngine.clearAllSolos(); repaintTracks(); }, [this] { return audioEngine.isAnyTrackSoloed(); });
+    actions.add ("track.clearMutes", [this, repaintTracks] { audioEngine.clearAllMutes(); repaintTracks(); }, [this] { return audioEngine.isAnyTrackMuted(); });
     actions.add ("track.addAudio",  [this, repaintTracks] { audioEngine.addAudioTrack(); repaintTracks(); });
     actions.add ("track.addMidi",   [this, repaintTracks] { audioEngine.addMidiTrack();  repaintTracks(); });
     actions.add ("track.addFolder", [this, repaintTracks] { audioEngine.addFolderTrack(); audioEngine.syncFolderRouting(); repaintTracks(); });

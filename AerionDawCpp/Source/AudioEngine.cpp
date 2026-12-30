@@ -725,7 +725,9 @@ void AudioEngineManager::releaseEditResources()
 // Moves a plugin already in `list` to just before `next`, or behind the last
 // plugin. (PluginList::insertPlugin works out the place before it takes the
 // plugin out, so there a plugin moved down lands one place too far.)
-static void movePluginBefore (te::PluginList& list, te::Plugin& plugin, te::Plugin* next)
+// With an undo manager the move is part of the current step. Adding and removing
+// plugins always is, so a move that is not would leave Undo looking in the wrong place.
+static void movePluginBefore (te::PluginList& list, te::Plugin& plugin, te::Plugin* next, juce::UndoManager* um)
 {
     if (&plugin == next)
         return;
@@ -733,7 +735,7 @@ static void movePluginBefore (te::PluginList& list, te::Plugin& plugin, te::Plug
     const te::Plugin::Ptr keepAlive (&plugin);
     auto parent = list.state;
     auto state  = plugin.state;
-    parent.removeChild (state, nullptr);
+    parent.removeChild (state, um);
 
     int index = -1;
     if (next != nullptr)
@@ -742,7 +744,7 @@ static void movePluginBefore (te::PluginList& list, te::Plugin& plugin, te::Plug
         for (int i = 0; i < parent.getNumChildren(); ++i)
             if (parent.getChild (i).hasType (te::IDs::PLUGIN))
                 index = i + 1;
-    parent.addChild (state, index, nullptr);
+    parent.addChild (state, index, um);
 }
 
 // The track's fader or meter, whichever comes first: insert devices go before it.
@@ -774,6 +776,7 @@ bool AudioEngineManager::fixPluginOrder (te::Track* track)
             return false;
 
     auto& list = track->pluginList;
+    auto* um = &edit->getUndoManager();
     bool moved = false;
 
     if (auto* fader = firstFaderPlugin (*track))
@@ -783,7 +786,7 @@ bool AudioEngineManager::fixPluginOrder (te::Track* track)
             if (isInsertDevice (list[i]) || list[i]->isSynth())
                 late.add (list[i]);
         for (auto* p : late)
-            movePluginBefore (list, *p, fader);
+            movePluginBefore (list, *p, fader, um);
         moved = ! late.isEmpty();
     }
 
@@ -796,7 +799,7 @@ bool AudioEngineManager::fixPluginOrder (te::Track* track)
                 early.add (p);
     auto* next = list[afterInstruments];
     for (auto* p : early)
-        movePluginBefore (list, *p, next);
+        movePluginBefore (list, *p, next, um);
 
     return moved || ! early.isEmpty();
 }
@@ -2705,6 +2708,7 @@ void AudioEngineManager::removePlugin (te::Plugin* plugin)
 
     if (plugin != nullptr)
     {
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Remove Plugin");
         plugin->deleteFromParent();
         broadcastChange();
     }
@@ -2787,12 +2791,52 @@ void AudioEngineManager::moveInsertDevice (te::Track* track, te::Plugin* plugin,
     externals.remove (currentExternalIndex);
     externals.insert (newExternalIndex, plugin);
 
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Move Plugin");
+
     // Last in the list still means before the fader.
     const int following = newExternalIndex + 1;
     movePluginBefore (track->pluginList, *plugin, following < externals.size() ? externals[following]
-                                                                               : firstFaderPlugin (*track));
+                                                                               : firstFaderPlugin (*track),
+                      &edit->getUndoManager());
     fixPluginOrder (track);
     broadcastChange();
+}
+
+bool AudioEngineManager::canCopyPluginTo (te::Plugin& plugin, te::Track& track)
+{
+    if (! isInsertDevice (&plugin))
+        return false;
+    if (auto* at = dynamic_cast<te::AudioTrack*> (&track))
+        return ! isTrackFrozen (at) && ! isTrackFreezing (at);
+    return ! plugin.isSynth() && (track.isMasterTrack() || track.isFolderTrack());   // nothing plays an instrument there
+}
+
+te::Plugin::Ptr AudioEngineManager::copyPluginTo (te::Plugin& plugin, te::Track& track)
+{
+    if (edit == nullptr || ! canCopyPluginTo (plugin, track))
+        return {};
+
+    edit->flushPluginStateIfNeeded (plugin);
+    auto xml = plugin.state.createXml();
+    if (xml == nullptr)
+        return {};
+    te::EditItemID::remapIDs (*xml, *edit);
+    auto state = juce::ValueTree::fromXml (*xml);
+
+    // The settings come along; what belongs to the place in the song does not.
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild (i).hasType (te::IDs::AUTOMATIONCURVE))
+            state.removeChild (i, nullptr);
+    if (te::EditItemID::fromProperty (state, te::IDs::sidechainSourceID) == track.itemID)
+        state.removeProperty (te::IDs::sidechainSourceID, nullptr);
+
+    Aerion::UndoStep::begin (edit->getUndoManager(), "Copy Plugin");
+    auto* fader = firstFaderPlugin (track);
+    auto copy = track.pluginList.insertPlugin (state, fader != nullptr ? track.pluginList.indexOf (fader) : track.pluginList.size());
+    if (copy != nullptr)
+        fixPluginOrder (&track);
+    broadcastChange();
+    return copy;
 }
 
 // A parameter with an automation curve follows that curve on every audio block,
@@ -3695,6 +3739,66 @@ juce::String AudioEngineManager::getTimeSigAtPosition (double seconds)
 
 /** Two places in the song closer than this are the same one. */
 static constexpr double kSameBeat = 1.0e-4;
+
+bool AudioEngineManager::isAnyTrackSoloed() const
+{
+    if (edit != nullptr)
+        for (auto* t : te::getAllTracks (*edit))
+            if (t->isSolo (false)) return true;
+    return false;
+}
+
+bool AudioEngineManager::isAnyTrackMuted() const
+{
+    if (edit != nullptr)
+        for (auto* t : te::getAllTracks (*edit))
+            if (t->isMuted (false)) return true;
+    return false;
+}
+
+void AudioEngineManager::clearAllSolos()
+{
+    if (edit == nullptr) return;
+    for (auto* t : te::getAllTracks (*edit))
+        if (t->isSolo (false)) t->setSolo (false);
+    broadcastChange();
+}
+
+void AudioEngineManager::clearAllMutes()
+{
+    if (edit == nullptr) return;
+    for (auto* t : te::getAllTracks (*edit))
+        if (t->isMuted (false)) t->setMute (false);
+    broadcastChange();
+}
+
+double AudioEngineManager::findMarker (double from, bool forwards) const
+{
+    double found = -1.0;
+    if (edit != nullptr)
+        if (auto* mt = edit->getMarkerTrack())
+            for (auto* c : mt->getClips())
+                if (dynamic_cast<te::MarkerClip*> (c) != nullptr && ! (bool) c->state.getProperty (IDs::chordMarker, false))
+                {
+                    const double at = c->getPosition().getStart().inSeconds();
+                    if (forwards ? at > from + 0.001 && (found < 0.0 || at < found)
+                                 : at < from - 0.001 && at > found)
+                        found = at;
+                }
+    return found;
+}
+
+double AudioEngineManager::tapTempo (double ms)
+{
+    const double bpm = tapper.tap (ms);
+    if (bpm > 0.0 && edit != nullptr)
+    {
+        if (tapper.count() == TapTempo::kNeeded)   // the taps after it refine the same step
+            Aerion::UndoStep::begin (edit->getUndoManager(), "Tap Tempo");
+        setTempo (bpm);
+    }
+    return bpm;
+}
 
 void AudioEngineManager::setTempo (double bpm)
 {
@@ -5688,6 +5792,26 @@ juce::Array<te::Clip*> AudioEngineManager::pasteClips (te::Track* startTrack, do
     return pasted;
 }
 
+juce::Array<te::Clip*> AudioEngineManager::copyClipsInPlace (const juce::Array<te::Clip*>& clips)
+{
+    juce::Array<te::Clip*> copies;
+    for (auto* c : clips)
+    {
+        c->flushStateToValueTree();
+        copies.add (te::duplicateClip (*c).get());
+    }
+    return copies;
+}
+
+void AudioEngineManager::copyClipAutomation (te::Track& from, te::TimeRange range, te::Track& to, te::TimeDuration offset)
+{
+    te::TrackAutomationSection section;
+    section.position = range;
+    section.src = &from;
+    section.dst = &to;
+    te::moveAutomation ({ section }, offset, true);
+}
+
 juce::Array<te::Clip*> AudioEngineManager::duplicateClips (const juce::Array<te::Clip*>& clips)
 {
     juce::Array<te::Clip*> created;
@@ -6679,6 +6803,7 @@ tracktion::Plugin::Ptr AudioEngineManager::addPluginToTrack (te::Track* track, c
     auto p = edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, desc);
     if (p != nullptr)
     {
+        Aerion::UndoStep::begin (edit->getUndoManager(), "Add Plugin");
         auto* fader = firstFaderPlugin (*track);
         track->pluginList.insertPlugin (p, fader != nullptr ? track->pluginList.indexOf (fader) : track->pluginList.size(), nullptr);
         if (track->pluginList.indexOf (p.get()) < 0)

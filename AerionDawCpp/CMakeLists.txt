@@ -378,6 +378,7 @@ target_sources(AerionDaw PRIVATE
     Source/Audio/OutputAnalysers.cpp
     Source/Audio/OutputTap.h
     Source/Audio/MasterTap.h
+    Source/Audio/TapTempo.h
     Source/Audio/Timecode.h
     Source/PluginFaultGuard.h
     Source/UserManual.h

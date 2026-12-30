@@ -13,6 +13,7 @@
 #include "Audio/LoudnessMeter.h"
 #include "Audio/OutputAnalysers.h"
 #include "Audio/Timecode.h"
+#include "Audio/TapTempo.h"
 
 namespace Aerion { class OutputTap; }
 
@@ -454,6 +455,27 @@ public:
     /** Feeds `source` into the plugin's sidechain input; nullptr disconnects it. */
     void setPluginSidechainSource (tracktion::Plugin& plugin, tracktion::AudioTrack* source);
     void moveInsertDevice (tracktion::Track* track, tracktion::Plugin* plugin, int newInsertIndex);
+    /** Puts a copy of an insert device, with its settings but without its
+        automation, last in `track`'s chain. Null when it cannot go there. */
+    tracktion::Plugin::Ptr copyPluginTo (tracktion::Plugin& plugin, tracktion::Track& track);
+    bool canCopyPluginTo (tracktion::Plugin& plugin, tracktion::Track& track);
+
+    bool isAnyTrackSoloed() const;
+    bool isAnyTrackMuted() const;
+    void clearAllSolos();
+    void clearAllMutes();
+
+    /** The nearest of the user's markers after or before `from` in seconds, or -1. Chords are not markers here. */
+    double findMarker (double from, bool forwards) const;
+
+    /** One tap of Tap Tempo at `ms`. From the third on it sets the tempo, and returns it. */
+    double tapTempo (double ms);
+
+    /** A copy of each clip on top of it, in the same order; null where one failed.
+        Part of the current undo step. For Alt-drag, which then moves the copies. */
+    juce::Array<tracktion::Clip*> copyClipsInPlace (const juce::Array<tracktion::Clip*>& clips);
+    /** As moveClipAutomation, but what is under `range` stays there too. */
+    void copyClipAutomation (tracktion::Track& from, tracktion::TimeRange range, tracktion::Track& to, tracktion::TimeDuration offset);
     tracktion::Plugin* getPluginFor (juce::ValueTree& v);
     
     // Plugin Presets (Phase 6)
@@ -1045,6 +1067,7 @@ public:
     std::shared_ptr<void> activeWindowUse;
 
 private:
+    TapTempo tapper;
 
     std::atomic<bool> closing { false };
     bool audioDevicesConnected = false;

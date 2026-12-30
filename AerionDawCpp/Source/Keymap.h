@@ -79,6 +79,9 @@ struct AerionActionCatalog
         add ("transport.record",       "Transport",  "Record",               "command + R");
         add ("transport.goToStart",    "Transport",  "Go to Start",          "home");
         add ("transport.goToEnd",      "Transport",  "Go to End",            "end");
+        add ("transport.previousMarker", "Transport", "Go to Previous Marker", "shift + B");
+        add ("transport.nextMarker",   "Transport",  "Go to Next Marker",    "shift + N");
+        add ("transport.tapTempo",     "Transport",  "Tap Tempo",            "T");
         add ("transport.loop",         "Transport",  "Loop On / Off",        "L");
         add ("transport.metronome",    "Transport",  "Metronome On / Off",   "C");
         add ("transport.follow",       "Transport",  "Follow Playback",      "F");
@@ -176,6 +179,8 @@ struct AerionActionCatalog
         add ("track.mute",             "Track",      "Toggle Mute",          "M");
         add ("track.solo",             "Track",      "Toggle Solo",          "S");
         add ("track.arm",              "Track",      "Toggle Record Arm",    "R");
+        add ("track.clearSolos",       "Track",      "Clear All Solos",      "");
+        add ("track.clearMutes",       "Track",      "Clear All Mutes",      "");
         add ("track.addAudio",         "Track",      "Add Audio Track",      "");
         add ("track.addMidi",          "Track",      "Add MIDI Track",       "");
         add ("track.addFolder",        "Track",      "Add Folder Track",     "");
@@ -218,6 +223,7 @@ struct AerionActionCatalog
 
         // Mouse gestures — shown for reference, not rebindable.
         add ("gesture.loopRange", "Timeline", "Create Loop Range", "Alt+Click Ruler",         false, "Option+Click Ruler");
+        add ("gesture.copyClips", "Timeline", "Copy Clips",        "Alt+Drag Clip",           false, "Option+Drag Clip");
         add ("gesture.addMarker", "Timeline", "Add Marker",        "Shift+Click Ruler",       false);
         add ("gesture.addTempo",  "Timeline", "Add Tempo Node",    "Double-click Tempo Lane", false);
         add ("gesture.delTempo",  "Timeline", "Delete Tempo Node", "Right-click Tempo Node",  false);

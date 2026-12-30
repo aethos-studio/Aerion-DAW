@@ -419,7 +419,19 @@ inline void showInsertContextMenu (AudioEngineManager& audioEngine, tracktion::T
         return;
 
     constexpr int kSidechainNone = 50, kSidechainBase = 100;
+    constexpr int kCopyBase = 1000000;
     const auto sidechainSources = audioEngine.getSidechainSourceCandidates (*plugin);
+
+    // This track first, then the others as they are in the song, and the master.
+    juce::Array<tracktion::Track*> copyTargets { track };
+    for (auto* t : tracktion::getAllTracks (plugin->edit))
+        if (dynamic_cast<tracktion::AudioTrack*> (t) != nullptr || t->isFolderTrack())
+            copyTargets.addIfNotAlreadyThere (t);
+    if (auto* master = plugin->edit.getMasterTrack())
+        copyTargets.addIfNotAlreadyThere (master);
+    juce::Array<tracktion::EditItemID> copyIDs;
+    for (auto* t : copyTargets)
+        copyIDs.add (t->itemID);
 
     juce::PopupMenu m;
     m.addItem (1, "Open Editor");
@@ -441,14 +453,37 @@ inline void showInsertContextMenu (AudioEngineManager& audioEngine, tracktion::T
     const int place = chain.indexOf (plugin);
     m.addItem (4, sideBySide ? "Move Left" : "Move Up", place > 0);
     m.addItem (5, sideBySide ? "Move Right" : "Move Down", place >= 0 && place < chain.size() - 1);
+    {
+        juce::PopupMenu copies;
+        for (int i = 0; i < copyTargets.size(); ++i)
+        {
+            auto* t = copyTargets[i];
+            copies.addItem (kCopyBase + i, t == track ? juce::String ("This Track") : t->isMasterTrack() ? juce::String ("Master") : t->getName(),
+                            audioEngine.canCopyPluginTo (*plugin, *t));
+        }
+        m.addSubMenu ("Copy to Track", copies, ! copyTargets.isEmpty());
+    }
     m.addSeparator();
     m.addItem (3, "Remove Plugin");
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea ({ screenPos.x, screenPos.y, 1, 1 }),
-                     [&audioEngine, track, plugin, onChanged, sidechainSources] (int chosen)
+                     [&audioEngine, track, plugin, onChanged, sidechainSources, copyIDs] (int chosen)
                      {
                          if (chosen <= 0 || plugin == nullptr)
                              return;
+
+                         if (chosen >= kCopyBase)
+                         {
+                             auto& ed = plugin->edit;
+                             const auto id = copyIDs[chosen - kCopyBase];
+                             auto* master = ed.getMasterTrack();
+                             auto* to = master != nullptr && master->itemID == id ? static_cast<tracktion::Track*> (master) : tracktion::findTrackForID (ed, id);
+                             if (to != nullptr)
+                                 audioEngine.copyPluginTo (*plugin, *to);
+                             if (onChanged)
+                                 onChanged();
+                             return;
+                         }
 
                          if (chosen == kSidechainNone || chosen >= kSidechainBase)
                          {

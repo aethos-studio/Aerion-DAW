@@ -4,17 +4,31 @@
 
 **Aerion DAW** is a native digital audio workstation built in **C++20** with **JUCE 8** and the **Tracktion Engine v3.2**. It targets serious home and project-studio production on **Windows 11** first, with **macOS** builds supported through CI and release packaging.
 
-**Current version:** v0.5.6 Alpha · **Latest milestone:** M7 — Local AI & Audio Analysis · **[User Manual](Aerion-DAW-Manual.html)**
+**Current version:** v0.7.1 Alpha · **Latest milestone:** M8 — Pro Composition & Audio Editing · **[User Manual](Aerion-DAW-Manual.html)**
 
 [![Build & Smoke Tests](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml/badge.svg)](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml)
 
 ---
 
+## About
+
+Aerion is a free, open-source DAW for writing, recording, mixing and finishing whole songs. It comes with the instruments and effects to do it: 22 plugins of its own, the **Aetheris Suite**, from war drums and Celtic instruments to guitar amps and long ambient reverbs. It also hosts your own VST3 plugins, and Audio Units on a Mac.
+
+Three things guide it:
+
+- **Everything in reach.** A Command Palette for every command, panels you can put where you want them, and keymaps for people who come from another DAW.
+- **Your work stays yours.** Projects are single files on your own computer, edits never change your recordings, and there is no account to make.
+- **AI only when you ask.** It is optional, off until you turn it on, and your audio never leaves your computer.
+
+Aerion is made by Aethos Studio and licensed under the GNU GPL v3. It is an **alpha**: you can finish a song with it today, but it is young, so keep backups and [tell us what breaks](https://github.com/aethos-studio/Aerion-DAW/issues).
+
+---
+
 ## What Aerion is today
 
-Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–6 — editing, mixing, recording, project workflow, polish & stability, and complete core — are complete since **v0.5.5 Alpha**, and Milestone 7 comes with **v0.5.6 Alpha**. Aerion works with your own instrument and effect plugins; it doesn't ship built-in ones.
+Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–8 are complete: editing, mixing, recording, project workflow, polish and stability, the complete core, local audio analysis and, since **v0.7.0 Alpha**, composition tools, a pitch editor, a workspace you can rearrange and the Aetheris Suite. **v0.7.1** refines them.
 
-Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, audio-to-MIDI and stem separation. **Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
+**Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
 ---
 
@@ -25,10 +39,11 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 - Multi-track **audio**, **MIDI**, and **folder** tracks with free reordering and submix folders
 - **Position-aware drag-and-drop**: ghost previews, grid snap, consecutive multi-file import
 - Clip trim, split, move, nudge, multi-clip **copy / cut / paste / duplicate** across tracks, fades, comps, loop regions, and markers
+- Select clips with a **box**, move or **Alt-drag to copy** them together, and mute, reverse, normalise, tune or change the gain of all of them at once
 - Non-destructive **clip gain**, **real-time clip gain envelope**, **normalise**, **reverse**, **Follow Tempo** time-stretching, per-clip **pitch** (±48 st) & **speed** (0.25×–4.0×), and **warp markers** with detected transient snap ticks
 - **Follow Playback** (on by default) in the timeline and piano roll
 - **Piano roll** with note editing, velocity lane, MIDI CC / pitch-bend lanes, quantize, and snap
-- **Tempo map** and **time signature** changes on the timeline ruler
+- **Tempo map** and **time signature** changes on the timeline ruler, and **tap tempo**
 - **MIDI file import** (`.mid`): drag in or import, one track per part
 - **Automation** of volume, pan, sends and any plugin parameter, in several lanes per track, drawn or recorded (Read / Touch / Latch / Write), following clips when they are moved, copied, cut, pasted or duplicated
 
@@ -39,8 +54,8 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 
 ### Aetheris Suite
 22 instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
-- **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps, steel-string and nylon-string acoustic guitars) and **Feywind** (Celtic instruments), played from public-domain recordings
-- **Veilwalker**: hold a chord and hear a cinematic landscape; **Nightspire** (synth) and **Shardkeeper** (sampler)
+- **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps, steel-string and nylon-string acoustic guitars) and **Feywind** (Celtic instruments), played from recordings that are in the public domain or free for any use. Thunderhide has layered **war drums** for the biggest moments
+- **Veilwalker**: hold a chord and hear a cinematic landscape, deep in the low octaves and light in the high ones; **Nightspire** (synth) and **Shardkeeper** (sampler)
 - **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
 - **Everdeep** (very long, swelling reverb), **Voidtide** (echoes that dissolve into clouds), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
 - **Beats & Riffs**: ready-made MIDI patterns by style, to drag onto a track
@@ -81,7 +96,7 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 - Real-time level meters, faders, pan, mute, and solo
 - **Detachable mixer** window and per-track inspector
 - Phase invert, mono sum, HPF/LPF quick filters
-- Serial **insert** chain with bypass and drag-to-reorder, on tracks, folders and the master
+- Serial **insert** chain with bypass and drag-to-reorder, on tracks, folders and the master; copy a plugin with its settings to another track
 - **Sidechain** input for plugins that have one, fed from any audio track
 - **Sends** to buses and mix **snapshots**
 - **MIDI learn** with user-level default mappings, plus **Mackie Control Universal (MCU + up to 3 XT extenders)** control surface support
@@ -125,9 +140,19 @@ Milestone 7 adds **Refract audio analysis**: tempo, key and chord detection, aud
 
 **Milestone 6 — Complete Core (v0.5.5).** Quiet background updates (`UPDATE READY` / `Restart Now`), sidechain routing, project and track templates, MIDI learn with default mappings, Mackie Control Universal (+ XT extenders) surface support, BS.1770-4 loudness / phase correlation / spectrum meters, full parameter automation (Read / Touch / Latch / Write, multi-lane, thinning, automation following clips across move / copy / cut / paste / duplicate), Timeline multi-clip copy / cut / paste / duplicate with DAW shortcut presets, SoundTouch time-stretching (Follow Tempo, per-clip speed and ±48 st pitch), real-time per-clip gain envelopes, audio warp markers with detected transient snap ticks, an insert rack under the Mixer with eight assignable knobs per plugin, and a transport bar with two switchable time displays, recording time left, song key and a master meter and fader.
 
+**Milestone 7 — Local AI & Audio Analysis (v0.5.6).** Tempo, key and chord detection, audio-to-MIDI and stem separation on your own computer, and the optional Refract chat.
+
+**Milestone 8 — Pro Composition & Audio Editing (v0.7.0).** A Chord Track, keys and scales along the song, a scale-aware Piano Roll, a Pitch Editor, a workspace that can be rearranged, a Command Palette with macros, and the Aetheris Suite, inside Aerion and as VST3 plugins.
+
 ---
 
 ## Recent progress (December 2026)
+
+**v0.7.1 Alpha** refines v0.7.0: war drums in Thunderhide, a Veilwalker that follows the octave you play in, a picture of every instrument in Feywind, clips selected with a box and edited, moved or copied together, plugins that are easy to move in the insert bar and can be copied to other tracks, tap tempo, and keys to jump between markers. Undo now also covers moving a plugin.
+
+**v0.7.0 Alpha** ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.7.0)) completes **Milestone 8**: the Aetheris Suite, the Chord Track, scales, the Pitch Editor, workspaces, the Command Palette and macros.
+
+**v0.5.6 Alpha** ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.6)) completes **Milestone 7**: Refract's audio analysis.
 
 **v0.5.5 Alpha** ([release notes](https://github.com/aethos-studio/Aerion-DAW/releases/tag/v0.5.5)) completes **Milestone 6 (Complete Core)** in full (Milestone 7 follows in v0.5.6). On top of the automation, metering, MIDI learn, sidechain and template work from the 0.5 alpha series, it adds quiet background updates without installer windows, Timeline multi-clip selection with copy / cut / paste / duplicate, Mackie Control Universal + XT extender support, SoundTouch Follow Tempo / speed / pitch time-stretching, a real-time per-clip gain envelope, audio warp markers with transient snap ticks, an insert rack that shows the selected track's plugins with assignable knobs under the Mixer, and a fuller transport bar (main and second time displays, recording time left, key, master level).
 
@@ -226,7 +251,7 @@ For release packaging, see the workflows in [`.github/workflows`](.github/workfl
 
 Both GitHub Actions workflows are **manual only** (`workflow_dispatch`):
 
-- **build-test** — Debug build + smoke tests on Windows and macOS
+- **build-test** — Debug build + smoke tests on Windows and macOS, and a check of the suite's VST3 plugins
 - **release-package** — Windows NSIS installer and macOS DMG published to a GitHub Release, signed and notarized when the signing secrets are set (the secrets are listed at the top of [`package-release.yml`](.github/workflows/package-release.yml))
 
 Run them from the [Actions tab](https://github.com/aethos-studio/Aerion-DAW/actions).

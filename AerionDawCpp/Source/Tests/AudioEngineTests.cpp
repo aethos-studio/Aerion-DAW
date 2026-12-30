@@ -2130,6 +2130,44 @@ public:
             engine.moveInsertDevice (track, a.get(), 1);
             expectEquals (order (track), juce::String ("Synth eq A B fader meter"), "one place down, not two");
 
+            // Undo knows about moves, so it finds what was added and removed before them.
+            engine.getUndoManager().clearUndoHistory();
+            engine.removePlugin (b.get());
+            expectEquals (order (track), juce::String ("Synth eq A fader meter"));
+            engine.moveInsertDevice (track, a.get(), 0);
+            expectEquals (order (track), juce::String ("A Synth eq fader meter"));
+            engine.undo();
+            expectEquals (order (track), juce::String ("Synth eq A fader meter"), "the move is a step of its own");
+            engine.undo();
+            expectEquals (order (track), juce::String ("Synth eq A B fader meter"), "the plugin comes back where it was");
+            engine.redo();
+            engine.redo();
+            expectEquals (order (track), juce::String ("A Synth eq fader meter"), "both again");
+            engine.undo();
+            engine.undo();
+            auto c = engine.addPluginToTrack (track, describe ("C", false));
+            engine.moveInsertDevice (track, c.get(), 0);
+            engine.undo();
+            engine.undo();
+            expectEquals (order (track), juce::String ("Synth eq A B fader meter"), "Undo takes out the plugin that was added, not its neighbour");
+            c = nullptr;
+
+            // A copy on another track, and on the same one.
+            auto* other = engine.addMidiTrack();
+            const auto before = order (other);
+            auto copy = engine.copyPluginTo (*a, *other);
+            expect (copy != nullptr && copy->itemID != a->itemID, "a plugin of its own");
+            expect (order (other).startsWith ("A ") && order (other).endsWith (before), order (other));
+            expectEquals (order (track), juce::String ("Synth eq A B fader meter"), "the first one stays");
+            engine.undo();
+            expectEquals (order (other), before);
+            expect (engine.canCopyPluginTo (*a, *engine.getMasterTrack()));
+            expect (! engine.canCopyPluginTo (*synth, *engine.getMasterTrack()), "no instrument on the master");
+            copy = engine.copyPluginTo (*a, *track);
+            expectEquals (order (track), juce::String ("Synth eq A B A fader meter"));
+            engine.undo();
+            copy = nullptr;
+
             // As older versions left it: everything the user added after the meter.
             for (auto* p : { synth.get(), a.get(), b.get() })
                 track->pluginList.insertPlugin (tracktion::Plugin::Ptr (p), -1, nullptr);
@@ -2142,8 +2180,44 @@ public:
             engine.loadProject (file);
             file.deleteFile();
             const auto tracks = engine.getAudioTracks();
-            expectEquals (order (tracks.getLast()), juce::String ("Synth eq A B fader meter"), "put right on loading");
-            expect (! engine.fixPluginOrder (tracks.getLast()), "nothing left to move");
+            expectEquals (order (tracks[tracks.size() - 2]), juce::String ("Synth eq A B fader meter"), "put right on loading");
+            expect (! engine.fixPluginOrder (tracks[tracks.size() - 2]), "nothing left to move");
+        }
+
+        beginTest ("Clear all solos and mutes, jump between markers, tap a tempo");
+        {
+            AudioEngineManager engine;
+            auto* one = engine.addAudioTrack(); auto* two = engine.addMidiTrack();
+            expect (! engine.isAnyTrackSoloed() && ! engine.isAnyTrackMuted());
+            engine.toggleTrackSolo (one); engine.toggleTrackSolo (two); engine.toggleTrackMute (two);
+            expect (engine.isAnyTrackSoloed() && engine.isAnyTrackMuted());
+            engine.clearAllSolos();
+            expect (! engine.isAnyTrackSoloed() && ! one->isSolo (false) && two->isMuted (false), "mutes stay");
+            engine.clearAllMutes();
+            expect (! engine.isAnyTrackMuted());
+
+            auto& ed = engine.getEdit();
+            ed.ensureMarkerTrack();
+            auto marker = [&] (double at) { ed.getMarkerManager().createMarker (-1, tracktion::TimePosition::fromSeconds (at), tracktion::TimeDuration::fromSeconds (0.1), nullptr); };
+            marker (8.0); marker (2.0); marker (4.0);
+            engine.addChord (3.0, 3.5, "Am");
+            expectWithinAbsoluteError (engine.findMarker (0.0, true), 2.0, 0.001);
+            expectWithinAbsoluteError (engine.findMarker (2.0, true), 4.0, 0.001, "past the chord");
+            expectWithinAbsoluteError (engine.findMarker (8.0, false), 4.0, 0.001);
+            expect (engine.findMarker (8.0, true) < 0.0 && engine.findMarker (2.0, false) < 0.0, "none beyond the ends");
+
+            TapTempo taps;
+            expect (taps.tap (1000.0) <= 0.0 && taps.tap (1500.0) <= 0.0, "two taps change nothing");
+            expectWithinAbsoluteError (taps.tap (2000.0), 120.0, 0.05);
+            taps.tap (2510.0);
+            expectWithinAbsoluteError (taps.tap (3000.0), 120.0, 0.05, "small slips even out");
+            expect (taps.tap (9000.0) <= 0.0, "a pause starts afresh");
+            const double old = engine.getTempoAtPosition (0.0);
+            engine.getUndoManager().clearUndoHistory();
+            for (int i = 0; i < 6; ++i) engine.tapTempo (100000.0 + 600.0 * i);
+            expectWithinAbsoluteError (engine.getTempoAtPosition (0.0), 100.0, 0.05);
+            engine.undo();
+            expectWithinAbsoluteError (engine.getTempoAtPosition (0.0), old, 0.001, "one step");
         }
 
         beginTest ("The fader changes what an instrument track plays, also in older projects");

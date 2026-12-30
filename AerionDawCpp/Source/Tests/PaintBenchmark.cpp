@@ -272,7 +272,7 @@ namespace
 
     /** Sends a left-button press at `from`, a drag to `to` and a release, as
         the mouse would, straight to `c`'s handlers. */
-    void dragMouse (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+    void dragMouse (juce::Component& c, juce::Point<float> from, juce::Point<float> to, int extraMods = 0)
     {
         auto source = juce::Desktop::getInstance().getMainMouseSource();
         const auto now = juce::Time::getCurrentTime();
@@ -283,7 +283,7 @@ namespace
                                      juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
                                      &c, &c, now, from, now, 1, dragged);
         };
-        const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+        const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier | extraMods);
         c.mouseDown (event (from, left, false));
         c.mouseDrag (event (to, left, true));
         c.mouseUp   (event (to, {}, true));
@@ -2676,6 +2676,61 @@ int main (int argc, char* argv[])
                 check ("a group stops at the start", c0->getPosition().getStart().inSeconds() < 1.0e-6 && c1->getPosition().getStart().inSeconds() < 1.0e-6, "");
                 audioEngine.undo();
 
+                // Alt-drag: copies go, the clips stay; one Undo takes the copies away.
+                {
+                    auto count = [&] { return tracks[0]->getClips().size() + tracks[1]->getClips().size(); };
+                    timeline.setSelectedClips ({ c0, c1 });
+                    const int clipsBefore = count();
+                    const auto start0 = c0->getPosition().getStart(), start1 = c1->getPosition().getStart();
+                    const auto at = middle (c0, 0);
+                    const auto second = (float) (timeline.timeToX (1.0) - timeline.timeToX (0.0));
+                    dragMouse (timeline, at, at.translated (second, 0), juce::ModifierKeys::altModifier);
+                    const auto picked = timeline.getSelectedClips();
+                    check ("Alt-drag copies the clips", count() == clipsBefore + 2 && c0->getPosition().getStart() == start0 && c1->getPosition().getStart() == start1
+                                                         && picked.size() == 2 && ! picked.contains (c0) && ! picked.contains (c1)
+                                                         && std::abs ((picked[0]->getPosition().getStart() - start0).inSeconds() - 1.0) < 0.05,
+                           juce::String (count() - clipsBefore) + " more");
+                    timeline.clearSelectedClip();
+                    audioEngine.undo();
+                    check ("one Undo takes the copies away", count() == clipsBefore && starts() == placed, "");
+
+                    timeline.setSelectedClips ({ c0, c1 });
+                    dragMouse (timeline, at, at.translated (0.2f, 0), juce::ModifierKeys::altModifier);
+                    dragMouse (timeline, at, at, juce::ModifierKeys::altModifier);
+                    check ("Alt-click copies nothing on top", count() <= clipsBefore + 2, juce::String (count() - clipsBefore) + " more");
+                    timeline.clearSelectedClip();
+                    while (count() > clipsBefore && audioEngine.getUndoManager().canUndo()) audioEngine.undo();
+                }
+
+                // A command on one selected clip is for all of them, and one step.
+                {
+                    timeline.setSelectedClips ({ c0, c1 });
+                    c1->setMuted (true);
+                    audioEngine.getUndoManager().beginNewTransaction();
+                    timeline.runClipCommand ("clip.mute", c0->itemID);
+                    const bool bothMuted = c0->isMuted() && c1->isMuted();
+                    timeline.runClipCommand ("clip.mute", c0->itemID);
+                    check ("mute goes the same way on all", bothMuted && ! c0->isMuted() && ! c1->isMuted(), "");
+
+                    auto* w0 = dynamic_cast<tracktion::WaveAudioClip*> (c0); auto* w1 = dynamic_cast<tracktion::WaveAudioClip*> (c1);
+                    if (w0 != nullptr && w1 != nullptr)
+                    {
+                        const float g0 = w0->getGainDB(), g1 = w1->getGainDB();
+                        timeline.changeAudioClips (c0->itemID, "Clip Gain", [] (auto& w) { w.setGainDB (w.getGainDB() - 3.0f); });
+                        const bool lower = std::abs (w0->getGainDB() - g0 + 3.0f) < 0.01f && std::abs (w1->getGainDB() - g1 + 3.0f) < 0.01f;
+                        timeline.runClipCommand ("clip.reverse", c0->itemID);
+                        const bool reversed = w0->getIsReversed() && w1->getIsReversed();
+                        audioEngine.undo();
+                        const bool stepped = ! w0->getIsReversed() && ! w1->getIsReversed() && std::abs (w0->getGainDB() - g0 + 3.0f) < 0.01f;
+                        audioEngine.undo();
+                        check ("gain and reverse change all, one step each", lower && reversed && stepped && std::abs (w1->getGainDB() - g1) < 0.01f, "");
+                    }
+                    timeline.setSelectedClips ({ c1 });
+                    timeline.runClipCommand ("clip.mute", c0->itemID);
+                    check ("a clip outside the selection is on its own", c0->isMuted() && ! c1->isMuted(), "");
+                    timeline.runClipCommand ("clip.mute", c0->itemID);
+                }
+
                 // Down one track, if there is a third one.
                 if (tracks.size() > 2)
                 {
@@ -2911,6 +2966,31 @@ int main (int argc, char* argv[])
                     check ("move plugins: last to first", order() == want, juce::String());
                     drop (0, 0);
                     check ("move plugins: dropped where it was", order() == want, juce::String());
+
+                    // A copy on another track sounds the same.
+                    {
+                        auto* from = dynamic_cast<tracktion::ExternalPlugin*> (AudioEngineManager::getInsertDevices (t)[0]);
+                        auto* target = tracks.getFirst() != t ? tracks.getFirst() : t;
+                        int index = -1;   // a knob, not a switch
+                        float was = 0;
+                        for (int i = 0; from != nullptr && index < 0 && i < from->getNumAutomatableParameters(); ++i)
+                        {
+                            auto q = from->getAutomatableParameter (i);
+                            was = q->getCurrentNormalisedValue();
+                            const float wanted = was > 0.5f ? 0.23f : 0.77f;
+                            q->setNormalisedParameter (wanted, juce::sendNotification);
+                            if (std::abs (q->getCurrentNormalisedValue() - wanted) < 0.02f) index = i;
+                            else                                                         q->setNormalisedParameter (was, juce::sendNotification);
+                        }
+                        if (index >= 0)
+                        {
+                            auto p = from->getAutomatableParameter (index);
+                            auto copy = audioEngine.copyPluginTo (*from, *target);
+                            const float got = copy != nullptr ? copy->getAutomatableParameter (index)->getCurrentNormalisedValue() : -1.0f;
+                            check ("copy a plugin with its settings", std::abs (got - p->getCurrentNormalisedValue()) < 0.02f && std::abs (got - was) > 0.1f, p->getParameterName() + " " + juce::String (was, 2) + ", set to " + juce::String (p->getCurrentNormalisedValue(), 2) + ", copy " + juce::String (got, 2));
+                            if (copy != nullptr) audioEngine.removePlugin (copy.get());
+                        }
+                    }
 
                     // Held still at the right edge: the row goes on scrolling to the end.
                     rack.dragOver (rack.getScrollX() + 690);

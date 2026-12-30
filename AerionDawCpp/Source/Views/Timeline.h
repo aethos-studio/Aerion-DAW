@@ -314,14 +314,42 @@ public:
     struct MovingClip { tracktion::Clip::Ptr clip; tracktion::TimeRange from; tracktion::Track::Ptr track; };
     std::vector<MovingClip> movingClips;   // the first is the one under the mouse
     bool clipsMoved = false;
+    bool copyOnMove = false;               // Alt was held: copies move, the clips stay
+    std::vector<tracktion::Clip::Ptr> copiedFrom;   // the clips that stayed, once there are copies
 
     void beginMovingClips()
     {
         movingClips.clear();
-        clipsMoved = false;
+        copiedFrom.clear();
+        clipsMoved = copyOnMove = false;
         for (auto* c : getSelectedClips())
             if (! isClipTrackFrozenOrFreezing (audioEngine, c))
                 movingClips.push_back ({ c, c->getPosition().time, c->getTrack() });
+    }
+
+    /** The first real movement: one undo step, and with Alt the copies that go instead of the clips. */
+    void startMovingClips()
+    {
+        const bool several = movingClips.size() > 1;
+        Aerion::UndoStep::begin (audioEngine.getUndoManager(), juce::String (copyOnMove ? "Copy Clip" : "Move Clip") + (several ? "s" : ""));
+        if (! copyOnMove)
+            return;
+
+        juce::Array<tracktion::Clip*> originals, selection;
+        for (auto& m : movingClips)
+            originals.add (m.clip.get());
+        const auto copies = audioEngine.copyClipsInPlace (originals);
+        std::vector<MovingClip> moving;
+        for (size_t i = 0; i < movingClips.size(); ++i)
+            if (auto* copy = copies[(int) i])
+            {
+                copiedFrom.push_back (movingClips[i].clip);
+                moving.push_back ({ copy, movingClips[i].from, movingClips[i].track });
+                selection.add (copy);
+            }
+        movingClips = std::move (moving);
+        setSelectedClips (selection);
+        setMouseCursor (juce::MouseCursor::CopyingCursor);
     }
 
     /** Puts the clips `beats` from where they began; none goes before the start of the song. */
@@ -335,7 +363,7 @@ public:
         if (! clipsMoved && std::abs (beats) > 1.0e-9)
         {
             clipsMoved = true;
-            Aerion::UndoStep::begin (audioEngine.getUndoManager(), movingClips.size() > 1 ? "Move Clips" : "Move Clip");
+            startMovingClips();
         }
         for (auto& m : movingClips)
             m.clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, ts.toBeats (m.from.getStart()).inBeats() + beats))), false, true);
@@ -345,9 +373,11 @@ public:
         and none at all onto a frozen track), then automation, Ripple Edit and crossfades. */
     void finishMovingClips (int rows)
     {
-        auto moving = std::exchange (movingClips, {});
-        if (moving.empty())
+        const juce::ScopedValueSetter<bool> copying (copyOnMove, copyOnMove, false);
+        const auto stayed = std::exchange (copiedFrom, {});
+        if (movingClips.empty())
             return;
+        auto moving = movingClips;
 
         juce::Array<tracktion::AudioTrack*> lanes;
         for (auto& row : getVisibleRows())
@@ -362,7 +392,32 @@ public:
                 if (auto* to = lanes[lane + rows]; audioEngine.isTrackFrozen (to) || audioEngine.isTrackFreezing (to))
                     rows = 0;
         if (rows == 0 && ! clipsMoved)
+        {
+            movingClips.clear();
             return;
+        }
+
+        if (! clipsMoved)
+        {
+            startMovingClips();   // straight up or down
+            moving = movingClips;
+        }
+        movingClips.clear();
+        if (moving.empty())
+            return;
+
+        // Brought back to where they came from: no copies on top of the clips.
+        if (copyOnMove && rows == 0 && std::abs (beatsBetween (moving.front().from.getStart(), moving.front().clip->getPosition().getStart())) < 1.0e-6)
+        {
+            clearSelectedClip();
+            for (auto& m : moving)
+                m.clip->removeFromParent();
+            juce::Array<tracktion::Clip*> back;
+            for (auto& c : stayed)
+                back.add (c.get());
+            setSelectedClips (back);
+            return;
+        }
 
         juce::Array<tracktion::Clip*> selection;
         for (auto* c : getSelectedClips())
@@ -372,8 +427,6 @@ public:
             keep.add (c);
         if (rows != 0)
         {
-            if (! clipsMoved)
-                Aerion::UndoStep::begin (audioEngine.getUndoManager(), moving.size() > 1 ? "Move Clips" : "Move Clip");
             for (auto& m : moving)
                 if (const int lane = laneOf (m); lane >= 0)
                     m.clip->moveTo (*lanes[lane + rows]);
@@ -391,14 +444,18 @@ public:
 
         // The automation under the clips goes where they went. Rippling to the
         // right, the later clips make room for it first.
-        const bool roomFirst = later && rows == 0;
+        const bool roomFirst = later && rows == 0 && ! copyOnMove;
         if (roomFirst)
             rippleAfterMoving (moving);
         if (audioEngine.isAutomationFollowingClips())
             for (auto& m : moving)
                 if (auto* to = m.clip->getTrack(); to != nullptr && m.track != nullptr)
-                    audioEngine.moveClipAutomation (*m.track, m.from, *to, m.clip->getPosition().getStart() - m.from.getStart());
-        if (! roomFirst)
+                {
+                    const auto offset = m.clip->getPosition().getStart() - m.from.getStart();
+                    if (copyOnMove) audioEngine.copyClipAutomation (*m.track, m.from, *to, offset);
+                    else            audioEngine.moveClipAutomation (*m.track, m.from, *to, offset);
+                }
+        if (! roomFirst && ! copyOnMove)   // a copy leaves no gap
             rippleAfterMoving (moving);
 
         if ((bool) projectData.getProjectTree().getProperty (IDs::autoCrossfadeEnabled, true))
@@ -5137,7 +5194,10 @@ public:
             clipMoveStartRange = selectedClip->getPosition().time;
             movingClips.clear();
             if (dragMode == DragMode::move)
+            {
                 beginMovingClips();
+                copyOnMove = e.mods.isAltDown();
+            }
             repaint();
         }
         else
@@ -5257,6 +5317,13 @@ public:
         repaint();
     }
 
+    /** A clip's name, or how many clips the menu's commands apply to. */
+    juce::String menuTitle (tracktion::Clip& clip) const
+    {
+        const int n = getCommandClips (clip.itemID).size();
+        return n > 1 ? juce::String (n) + " clips" : clip.getName();
+    }
+
     void showAudioClipContextMenu (tracktion::WaveAudioClip& clip, juce::Point<int> screenPos)
     {
         auto& km = audioEngine.getKeymap();
@@ -5299,7 +5366,7 @@ public:
         TargetCommands::addItem (speedMenu, km, "clip.setSpeed", "Set Speed...", speedEditable);
 
         juce::PopupMenu m;
-        m.addSectionHeader (clip.getName());
+        m.addSectionHeader (menuTitle (clip));
         m.addItem (30, "Cut"       + km.menuHint ("clip.cut"),       editable);
         m.addItem (31, "Copy"      + km.menuHint ("clip.copy"),      true);
         m.addItem (32, "Paste"     + km.menuHint ("clip.paste"),     editable && audioEngine.hasCopiedClips());
@@ -5370,24 +5437,16 @@ public:
                     return;
                 }
 
-                if (result == 10)      wave->setGainDB (wave->getGainDB() + 3.0f);
-                else if (result == 11) wave->setGainDB (wave->getGainDB() + 1.0f);
-                else if (result == 12) wave->setGainDB (wave->getGainDB() - 1.0f);
-                else if (result == 13) wave->setGainDB (wave->getGainDB() - 3.0f);
-                else if (result == 15) wave->setGainDB (0.0f);
-                else if (result == 40) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 12.0f);
-                else if (result == 41) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 7.0f);
-                else if (result == 42) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() + 1.0f);
-                else if (result == 43) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 1.0f);
-                else if (result == 44) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 7.0f);
-                else if (result == 45) safe->audioEngine.setClipPitchSemitones (*wave, wave->getPitchChange() - 12.0f);
-                else if (result == 47) safe->audioEngine.setClipPitchSemitones (*wave, 0.0f);
-                else if (result == 50) safe->audioEngine.setClipSpeedRatio (*wave, 0.5);
-                else if (result == 51) safe->audioEngine.setClipSpeedRatio (*wave, 0.75);
-                else if (result == 52) safe->audioEngine.setClipSpeedRatio (*wave, 1.0);
-                else if (result == 53) safe->audioEngine.setClipSpeedRatio (*wave, 1.25);
-                else if (result == 54) safe->audioEngine.setClipSpeedRatio (*wave, 1.5);
-                else if (result == 55) safe->audioEngine.setClipSpeedRatio (*wave, 2.0);
+                const std::map<int, float> gains   { { 10, 3.0f }, { 11, 1.0f }, { 12, -1.0f }, { 13, -3.0f } };
+                const std::map<int, float> pitches { { 40, 12.0f }, { 41, 7.0f }, { 42, 1.0f }, { 43, -1.0f }, { 44, -7.0f }, { 45, -12.0f } };
+                const std::map<int, double> speeds { { 50, 0.5 }, { 51, 0.75 }, { 52, 1.0 }, { 53, 1.25 }, { 54, 1.5 }, { 55, 2.0 } };
+                auto& engine = safe->audioEngine;
+                if (auto g = gains.find (result); g != gains.end() || result == 15)
+                    safe->changeAudioClips (id, "Clip Gain", [&] (auto& w) { w.setGainDB (result == 15 ? 0.0f : w.getGainDB() + g->second); });
+                else if (auto p = pitches.find (result); p != pitches.end() || result == 47)
+                    safe->changeAudioClips (id, "Clip Pitch", [&] (auto& w) { engine.setClipPitchSemitones (w, result == 47 ? 0.0f : w.getPitchChange() + p->second); });
+                else if (auto v = speeds.find (result); v != speeds.end())
+                    safe->changeAudioClips (id, "Clip Speed", [&] (auto& w) { if (! w.getAutoTempo()) engine.setClipSpeedRatio (w, v->second); });
 
                 safe->requestTimelineRefresh (false);
             });
@@ -5398,14 +5457,66 @@ public:
         on, or null when none is selected or its track is frozen. */
     tracktion::WaveAudioClip* getCommandClip() const
     {
-        auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (selectedClip);
-        return wave != nullptr && ! isClipTrackFrozenOrFreezing (audioEngine, wave) ? wave : nullptr;
+        for (auto* c : getSelectedClips())   // the one clicked last comes first
+            if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (c); wave != nullptr && ! isClipTrackFrozenOrFreezing (audioEngine, wave))
+                return wave;
+        return nullptr;
     }
 
-    /** Runs one of TargetCommands::clipIds() on an audio clip. False when the
-        clip is gone, its track is frozen or the command does not apply to it. */
+    bool canMuteSelectedClips() const
+    {
+        for (auto* c : getSelectedClips())
+            if (! isClipTrackFrozenOrFreezing (audioEngine, c))
+                return true;
+        return false;
+    }
+
+    /** What a command on `clipId` applies to: every selected clip when it is one
+        of them, otherwise that clip alone. Not those on frozen tracks. */
+    juce::Array<tracktion::Clip*> getCommandClips (tracktion::EditItemID clipId) const
+    {
+        juce::Array<tracktion::Clip*> clips;
+        auto* clip = tracktion::findClipForID (audioEngine.getEdit(), clipId);
+        if (clip == nullptr)
+            return clips;
+        clips.add (clip);
+        if (isClipSelected (clip))
+            for (auto* c : getSelectedClips())
+                clips.addIfNotAlreadyThere (c);
+        clips.removeIf ([this] (auto* c) { return isClipTrackFrozenOrFreezing (audioEngine, c); });
+        return clips;
+    }
+
+    /** Changes every audio clip a command on `clipId` applies to, as one undo step. */
+    void changeAudioClips (tracktion::EditItemID clipId, const juce::String& step, const std::function<void (tracktion::WaveAudioClip&)>& change)
+    {
+        Aerion::UndoStep::begin (audioEngine.getUndoManager(), step);
+        const Aerion::UndoStep::Hold oneStep;
+        for (auto* c : getCommandClips (clipId))
+            if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (c))
+                change (*wave);
+        requestTimelineRefresh (false);
+    }
+
+    /** Runs one of TargetCommands::clipIds() on a clip, and on the others
+        selected with it. False when the clip is gone, its track is frozen or
+        the command does not apply to it. */
     bool runClipCommand (const juce::String& id, tracktion::EditItemID clipId)
     {
+        if (id == "clip.mute")
+        {
+            const auto clips = getCommandClips (clipId);
+            if (clips.isEmpty())
+                return false;
+            const bool mute = ! clips.getFirst()->isMuted();   // all go the way of the one chosen
+            Aerion::UndoStep::begin (audioEngine.getUndoManager(), mute ? "Mute Clips" : "Unmute Clips");
+            for (auto* c : clips)
+                if (c->isMuted() != mute)
+                    c->setMuted (mute);
+            requestTimelineRefresh (false);
+            return true;
+        }
+
         auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipId));
         if (wave == nullptr || isClipTrackFrozenOrFreezing (audioEngine, wave) || ! TargetCommands::canRun (id, *wave))
             return false;
@@ -5414,7 +5525,24 @@ public:
         else if (id == "clip.setPitch")   askForClipPitch (clipId);
         else if (id == "clip.setSpeed")   askForClipSpeed (clipId);
         else if (TargetCommands::isPitchCommand (id))   { if (onPitchCommand) onPitchCommand (*wave, id); }
-        else                              TargetCommands::run (id, *wave, audioEngine);
+        else if (id == "clip.normalise")
+        {
+            int failed = 0, all = 0;
+            changeAudioClips (clipId, "Normalise", [&] (auto& w) { ++all; failed += audioEngine.normaliseClip (w) ? 0 : 1; });
+            if (failed > 0)
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Normalise",
+                                                        all == 1 ? juce::String ("This clip is silent, or its audio file can't be read.")
+                                                                 : juce::String (failed) + " of " + juce::String (all) + " clips are silent, or their audio files can't be read.");
+        }
+        else
+        {
+            const bool was = TargetCommands::isOn (id, *wave);   // a switch goes the same way on all of them
+            changeAudioClips (clipId, "Change Clips", [&] (auto& w)
+            {
+                if (TargetCommands::canRun (id, w) && TargetCommands::isOn (id, w) == was)
+                    TargetCommands::run (id, w, audioEngine);
+            });
+        }
 
         requestTimelineRefresh (false);
         return true;
@@ -5427,12 +5555,15 @@ public:
         auto& km = audioEngine.getKeymap();
 
         juce::PopupMenu m;
-        m.addSectionHeader (clip.getName());
+        m.addSectionHeader (menuTitle (clip));
         m.addItem (30, "Cut"       + km.menuHint ("clip.cut"),       editable);
         m.addItem (31, "Copy"      + km.menuHint ("clip.copy"),      true);
         m.addItem (32, "Paste"     + km.menuHint ("clip.paste"),     editable && audioEngine.hasCopiedClips());
         m.addItem (33, "Duplicate" + km.menuHint ("clip.duplicate"), editable);
         m.addItem (34, "Delete"    + km.menuHint ("clip.delete"),    editable);
+
+        m.addSeparator();
+        TargetCommands::addItem (m, km, "clip.mute", "Mute Clip", editable, clip.isMuted());
 
         if (dynamic_cast<tracktion::MidiClip*> (&clip) != nullptr)
         {
@@ -5448,6 +5579,11 @@ public:
             {
                 if (safe == nullptr || result == 0)
                     return;
+                if (const auto command = Aerion::ActionRegistry::actionForMenuId (result); command.isNotEmpty())
+                {
+                    safe->runClipCommand (command, id);
+                    return;
+                }
                 if (result == 61 || result == 64)
                 {
                     if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
@@ -5509,11 +5645,8 @@ public:
                 std::unique_ptr<juce::AlertWindow> owned (alert);
                 if (safe == nullptr || r != 1)
                     return;
-                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
-                {
-                    w->setGainDB (owned->getTextEditorContents ("db").getFloatValue());
-                    safe->requestTimelineRefresh (false);
-                }
+                const float db = owned->getTextEditorContents ("db").getFloatValue();
+                safe->changeAudioClips (id, "Clip Gain", [db] (auto& w) { w.setGainDB (db); });
             }), false);
     }
 
@@ -5533,11 +5666,8 @@ public:
                 std::unique_ptr<juce::AlertWindow> owned (alert);
                 if (safe == nullptr || r != 1)
                     return;
-                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
-                {
-                    safe->audioEngine.setClipPitchSemitones (*w, owned->getTextEditorContents ("st").getFloatValue());
-                    safe->requestTimelineRefresh (false);
-                }
+                const float st = owned->getTextEditorContents ("st").getFloatValue();
+                safe->changeAudioClips (id, "Clip Pitch", [&] (auto& w) { safe->audioEngine.setClipPitchSemitones (w, st); });
             }), false);
     }
 
@@ -5557,11 +5687,8 @@ public:
                 std::unique_ptr<juce::AlertWindow> owned (alert);
                 if (safe == nullptr || r != 1)
                     return;
-                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), id)))
-                {
-                    safe->audioEngine.setClipSpeedRatio (*w, owned->getTextEditorContents ("speed").getDoubleValue());
-                    safe->requestTimelineRefresh (false);
-                }
+                const double speed = owned->getTextEditorContents ("speed").getDoubleValue();
+                safe->changeAudioClips (id, "Clip Speed", [&] (auto& w) { if (! w.getAutoTempo()) safe->audioEngine.setClipSpeedRatio (w, speed); });
             }), false);
     }
 
