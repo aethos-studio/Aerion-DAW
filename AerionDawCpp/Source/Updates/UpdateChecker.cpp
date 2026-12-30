@@ -43,18 +43,22 @@ namespace
         {
             case Platform::windows:     return ".exe";
             case Platform::macOS:       return ".dmg";
+            case Platform::linuxDeb:    return ".deb";
+            case Platform::linuxRpm:    return ".rpm";
             case Platform::unsupported: break;
         }
         return {};
     }
 
-    /** The first asset whose name ends with `extension`, served over HTTPS. */
+    /** The first asset whose name ends with `extension`, served over HTTPS. Not
+        the suite's own Linux packages, which are beside Aerion's. */
     Asset findAsset (const juce::var& assets, const juce::String& extension)
     {
         if (extension.isNotEmpty())
             if (auto* list = assets.getArray())
                 for (const auto& a : *list)
                     if (a["name"].toString().endsWithIgnoreCase (extension)
+                        && ! a["name"].toString().startsWithIgnoreCase ("AetherisSuite")
                         && a["browser_download_url"].toString().startsWithIgnoreCase ("https://"))
                     {
                         Asset asset;
@@ -161,6 +165,10 @@ Platform currentPlatform()
     return Platform::windows;
    #elif JUCE_MAC
     return Platform::macOS;
+   #elif JUCE_LINUX
+    // What the system installs, by the tool it has.
+    return juce::File ("/usr/bin/dpkg").existsAsFile() ? Platform::linuxDeb
+         : juce::File ("/usr/bin/rpm").existsAsFile()  ? Platform::linuxRpm : Platform::unsupported;
    #else
     return Platform::unsupported;
    #endif
@@ -365,6 +373,8 @@ InstallMethod chooseInstallMethod (Platform platform, const Release& release, co
         case Platform::windows:     return InstallMethod::silentInstaller;
         case Platform::macOS:       return release.appArchive.isValid() ? InstallMethod::replaceApp
                                                                          : InstallMethod::interactiveInstaller;
+        case Platform::linuxDeb:    // the system's own installer opens the package and asks for the password
+        case Platform::linuxRpm:
         case Platform::unsupported: break;
     }
     return InstallMethod::interactiveInstaller;

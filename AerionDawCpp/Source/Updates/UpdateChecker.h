@@ -51,7 +51,7 @@ namespace Updates
         bool operator== (const Version& o) const   { return compare (*this, o) == 0; }
     };
 
-    enum class Platform { windows, macOS, unsupported };
+    enum class Platform { windows, macOS, linuxDeb, linuxRpm, unsupported };
     Platform currentPlatform();
 
     /** One downloadable file of a release. */
@@ -70,7 +70,7 @@ namespace Updates
         juce::String tag, title, notes, pageUrl;
         bool         preRelease = false;
 
-        Asset installer;     // .exe (Windows) or .dmg (macOS)
+        Asset installer;     // .exe (Windows), .dmg (macOS), .deb or .rpm (Linux)
         Asset appArchive;    // macOS: the app bundle zipped, for updating in place; may be missing
     };
 

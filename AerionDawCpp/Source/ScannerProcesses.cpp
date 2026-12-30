@@ -6,7 +6,7 @@
  #endif
  #include <windows.h>
  #include <tlhelp32.h>
-#elif JUCE_MAC
+#else
  #include <unistd.h>
 #endif
 
@@ -38,13 +38,11 @@ void ScannerProcesses::endChildren (const juce::String& programName)
     }
 
     CloseHandle (snapshot);
-   #elif JUCE_MAC
+   #else
     juce::ignoreUnused (programName);
 
     juce::ChildProcess killer;
     if (killer.start (juce::StringArray { "/usr/bin/pkill", "-KILL", "-P", juce::String ((int) getpid()) }, 0))
         killer.waitForProcessToFinish (1000);
-   #else
-    juce::ignoreUnused (programName);
    #endif
 }

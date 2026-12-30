@@ -33,6 +33,9 @@ endif()
 # Release stage shown next to the version (About dialog, installer title).
 set(AERION_RELEASE_STAGE "Alpha" CACHE STRING "Release stage shown next to the version, e.g. Alpha, Beta; empty for none")
 
+# Linux packages: where Aerion and what it reads at run time lie.
+set(AERION_LINUX_FOLDER "opt/aerion-daw")
+
 # Fetch Tracktion Engine (includes JUCE)
 include(FetchContent)
 set(TRACKTION_BUILD_EXAMPLES OFF CACHE BOOL "Disable Tracktion examples" FORCE)
@@ -82,6 +85,9 @@ if (WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8)
 elseif (APPLE)
     set(_aerion_ort_url  "https://github.com/microsoft/onnxruntime/releases/download/v${AERION_ORT_VERSION}/onnxruntime-osx-arm64-${AERION_ORT_VERSION}.tgz")
     set(_aerion_ort_hash "SHA256=8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043")
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    set(_aerion_ort_url  "https://github.com/microsoft/onnxruntime/releases/download/v${AERION_ORT_VERSION}/onnxruntime-linux-x64-${AERION_ORT_VERSION}.tgz")
+    set(_aerion_ort_hash "SHA256=bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503")
 endif()
 
 if (_aerion_ort_url)
@@ -101,6 +107,9 @@ if (AERION_ENABLE_LOCAL_AI)
         set(AERION_ORT_RUNTIME_FILES
             "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime.dll"
             "${onnxruntime_prebuilt_SOURCE_DIR}/lib/onnxruntime_providers_shared.dll")
+    elseif (NOT APPLE)
+        set(AERION_ORT_RUNTIME_FILES
+            "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.so.${AERION_ORT_VERSION}")
     else()
         set(AERION_ORT_RUNTIME_FILES
             "${onnxruntime_prebuilt_SOURCE_DIR}/lib/libonnxruntime.${AERION_ORT_VERSION}.dylib")
@@ -134,6 +143,10 @@ function(aerion_use_local_ai target copy_runtime)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_ORT_RUNTIME_FILES} "$<TARGET_FILE_DIR:${target}>/libonnxruntime.dylib"
             COMMENT "Copying ONNX Runtime next to ${target}")
+    elseif (NOT WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_ORT_RUNTIME_FILES} "$<TARGET_FILE_DIR:${target}>/libonnxruntime.so"
+            COMMENT "Copying ONNX Runtime next to ${target}")
     else()
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AERION_ORT_RUNTIME_FILES} "$<TARGET_FILE_DIR:${target}>"
@@ -148,6 +161,7 @@ juce_add_gui_app(AerionDaw
     COMPANY_NAME "Aethos Studio Ltd."
     BUNDLE_ID "com.aethos.aeriondaw"
     MICROPHONE_PERMISSION_ENABLED TRUE
+    NEEDS_CURL TRUE   # Linux: updates and the Refract chat
     MICROPHONE_PERMISSION_TEXT "Aerion DAW records audio from your audio interface and microphone."
     ICON_BIG "Resources/aerion_logo.svg"
     ICON_SMALL "Resources/aerion_logo.svg"
@@ -230,6 +244,8 @@ if (AERION_ENABLE_LOCAL_AI)
             COMMENT "Copying the ${_rel} model into the build output")
         if (WIN32)
             install(FILES "${AERION_MODELS_DIR}/${_rel}" DESTINATION "Models/${_reldir}" COMPONENT local_ai)
+        elseif (NOT APPLE)
+            install(FILES "${AERION_MODELS_DIR}/${_rel}" DESTINATION "${AERION_LINUX_FOLDER}/Models/${_reldir}" COMPONENT aerion)
         endif()   # macOS: the bundle already holds it
     endforeach()
     list(LENGTH AERION_BUNDLED_MODELS _n)
@@ -250,6 +266,8 @@ if (APPLE)
         COMMENT "Copying the credits and licences into the app bundle")
 elseif (WIN32)
     install(FILES ${AERION_NOTICES} DESTINATION "Licences" COMPONENT core)
+else()
+    install(FILES ${AERION_NOTICES} DESTINATION "${AERION_LINUX_FOLDER}/Licences" COMPONENT aerion)
 endif()
 
 # ---- Recorded sounds of the Aetheris Suite ---------------------------------------
@@ -269,6 +287,8 @@ if (EXISTS "${AERION_SOUNDS_DIR}/sounds.json")
         COMMENT "Copying the recorded sounds into the build output")
     if (WIN32)
         install(DIRECTORY "${AERION_SOUNDS_DIR}/" DESTINATION "Sounds" COMPONENT core)
+    elseif (NOT APPLE)
+        install(DIRECTORY "${AERION_SOUNDS_DIR}/" DESTINATION "${AERION_LINUX_FOLDER}/Sounds" COMPONENT aerion)
     endif()
 elseif (AERION_REQUIRE_SOUNDS)
     message(FATAL_ERROR "Aerion DAW: no recorded sounds in ${AERION_SOUNDS_DIR}")
@@ -294,6 +314,11 @@ if (APPLE)
         COMMAND /usr/bin/codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:AerionDaw>"
         COMMENT "Ad-hoc code signing for macOS app bundle"
     )
+endif()
+
+# Linux: Aerion shows no web pages, and WebKit would be a large thing to depend on.
+if (NOT WIN32 AND NOT APPLE)
+    add_compile_definitions(JUCE_WEB_BROWSER=0)
 endif()
 
 # The rendered pictures of the Aetheris Suite (Tools/SuiteArt makes them).
@@ -639,7 +664,7 @@ option(AERION_BUILD_TESTS "Build the AerionTests smoke-test console app" OFF)
 if (AERION_BUILD_TESTS)
     enable_testing()
 
-    juce_add_console_app(AerionTests PRODUCT_NAME "AerionTests")
+    juce_add_console_app(AerionTests PRODUCT_NAME "AerionTests" NEEDS_CURL TRUE)
     juce_generate_juce_header(AerionTests)
 
     target_sources(AerionTests PRIVATE
@@ -780,7 +805,7 @@ target_link_libraries(AerionTests PRIVATE
     # dependent, so this is a tool you run and read, not a pass/fail gate.
     #
     #   .\build\AerionBench_artefacts\Release\AerionBench.exe --tracks=32 --clips=20
-    juce_add_console_app(AerionBench PRODUCT_NAME "AerionBench")
+    juce_add_console_app(AerionBench PRODUCT_NAME "AerionBench" NEEDS_CURL TRUE)
     juce_generate_juce_header(AerionBench)
 
     target_sources(AerionBench PRIVATE
@@ -946,6 +971,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(nam_core)
 file(GLOB_RECURSE _aerion_nam_sources "${nam_core_SOURCE_DIR}/NAM/*.cpp")
 add_library(AerionNam OBJECT ${_aerion_nam_sources})
+set_target_properties(AerionNam PROPERTIES POSITION_INDEPENDENT_CODE ON)   # it goes into the VST3 plugins
 target_compile_features(AerionNam PUBLIC cxx_std_20)
 # Hidden, or macOS shares NAM's list of model types between Aerion and every suite plugin
 # in the process: the second to load signs its types up again, and NAM ends the host.
@@ -1157,6 +1183,10 @@ if (WIN32)
             DESCRIPTION "The 22 Aetheris plugins as VST3 plugins, for use in other music programs (about 145 MB). Aerion does not need this: it has them built in."
             DISABLED)
     endif()
+endif()
+
+if (NOT WIN32 AND NOT APPLE)
+    include(CMake/LinuxPackages.cmake)
 endif()
 
 if (APPLE)

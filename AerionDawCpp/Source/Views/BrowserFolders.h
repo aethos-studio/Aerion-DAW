@@ -66,12 +66,37 @@ namespace BrowserFolders
         return share ? "\\\\" + rest : juce::String();
     }
 
+   #if JUCE_LINUX
+    /** Whether `path` lies in a network or cloud folder, by a list of mounts as in
+        /proc/mounts. Folders opened in the file manager (gvfs), rclone and sshfs
+        count; disks and sticks, also those that use FUSE (fuseblk), do not. */
+    inline bool isNetworkMount (const juce::String& path, const juce::String& mounts)
+    {
+        juce::String at, type;
+        for (auto& line : juce::StringArray::fromLines (mounts))
+        {
+            const auto f = juce::StringArray::fromTokens (line, " ", {});
+            if (f.size() < 3)
+                continue;
+            const auto point = f[1].replace ("\\040", " ");
+            if (point.length() >= at.length() && (path == point || path.startsWith (point.endsWithChar ('/') ? point : point + "/")))
+            {
+                at = point;
+                type = f[2];
+            }
+        }
+        return type.startsWith ("nfs") || type == "cifs" || type.startsWith ("smb") || type.startsWith ("fuse.");
+    }
+   #endif
+
     /** On a network drive or share. Does not touch the file. */
     inline bool isOnNetwork (const juce::File& f)
     {
        #if JUCE_WINDOWS
         const auto path = f.getFullPathName();
         return path.startsWith ("\\\\") || GetDriveTypeW (path.substring (0, 3).toWideCharPointer()) == 4;   // DRIVE_REMOTE
+       #elif JUCE_LINUX
+        return isNetworkMount (f.getFullPathName(), juce::File ("/proc/mounts").loadFileAsString());
        #else
         return ! f.isOnHardDisk();   // on macOS: nfs or smbfs
        #endif
@@ -161,6 +186,14 @@ namespace BrowserFolders
             else                                   add (name.upToFirstOccurrenceOf ("-", false, false), f);
         }
         add ("iCloud Drive", home.getChildFile ("Library/Mobile Documents/com~apple~CloudDocs"));
+       #elif JUCE_LINUX
+        // Network folders opened in the file manager: smb-share:server=nas,share=samples
+        for (auto& f : F ("/run/user").findChildFiles (F::findDirectories, false))
+            for (auto& share : f.getChildFile ("gvfs").findChildFiles (F::findDirectories, false, "smb-share*"))
+                add (share.getFileName().fromFirstOccurrenceOf ("share=", false, true).upToFirstOccurrenceOf (",", false, false), share);
+        add ("Google Drive", home.getChildFile ("Google Drive"));   // where Insync and rclone users put it
+        add ("Google Drive", home.getChildFile ("GoogleDrive"));
+        add ("OneDrive", home.getChildFile ("OneDrive"));
        #endif
         add ("Google Drive", home.getChildFile ("My Drive"));   // mirrored instead of streamed
         add ("Dropbox", home.getChildFile ("Dropbox"));

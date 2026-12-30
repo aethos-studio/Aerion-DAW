@@ -128,6 +128,16 @@ public:
             expectEquals (Updates::findUpdate (releases, v ("0.5.0"), false, Platform::windows)->installer.name,
                           juce::String ("AerionDAW-0.7.0-Windows.exe"));
             expect (! Updates::findUpdate (releases, v ("0.5.0"), false, Platform::unsupported).has_value());
+            expect (! Updates::findUpdate (releases, v ("0.5.0"), false, Platform::linuxDeb).has_value(), "no Linux package yet");
+            const auto packages = juce::JSON::parse (R"([{"tag_name":"v0.8.0","assets":[
+                {"name":"AetherisSuite-0.8.0-Linux-x86_64.deb","browser_download_url":"https://x/suite.deb"},
+                {"name":"AerionDAW-0.8.0-Linux-x86_64.deb","browser_download_url":"https://x/aerion.deb"},
+                {"name":"AerionDAW-0.8.0-Linux-x86_64.rpm","browser_download_url":"https://x/aerion.rpm"}]}])");
+            for (auto [platform, url] : { std::pair { Platform::linuxDeb, "https://x/aerion.deb" }, { Platform::linuxRpm, "https://x/aerion.rpm" } })
+            {
+                const auto found = Updates::findUpdate (packages, v ("0.7.2"), false, platform);
+                expect (found.has_value() && found->installer.url == url, url);
+            }
         }
 
         beginTest ("macOS also gets the zipped app, when the release has one");

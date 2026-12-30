@@ -324,7 +324,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <div class="meta">
       <span class="chip">Version 0.7.2</span>
       <span class="chip alpha">Alpha</span>
-      <span class="chip">Windows 10 / 11 · macOS 11+</span>
+      <span class="chip">Windows 10 / 11 · macOS 11+ · Linux</span>
       <span class="chip">GPL v3</span>
     </div>
   </div>
@@ -378,7 +378,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 <section class="chapter" id="welcome">
   <div class="eyebrow">Chapter 01</div>
   <h2>Welcome to Aerion</h2>
-  <p class="intro">Aerion DAW is a free, open-source digital audio workstation for recording, arranging, editing and mixing music on Windows and macOS. It is developed by Aethos Studio and built on the JUCE framework and Tracktion Engine.</p>
+  <p class="intro">Aerion DAW is a free, open-source digital audio workstation for recording, arranging, editing and mixing music on Windows, macOS and Linux. It is developed by Aethos Studio and built on the JUCE framework and Tracktion Engine.</p>
   <p>This manual covers version 0.7.2 Alpha. Everything described here works in that version. Where a feature is only partly there, the manual says so, and <a href="#limits">Known limitations</a> lists what is still missing. You can open this manual at any time from <span class="menu">Help › User Manual</span>; it opens in your web browser and works without an internet connection.</p>
   <div class="note warn"><span class="ico">!</span><div><p><strong>Aerion is alpha software.</strong> Keep backups of projects you care about. The project file format may still change before version 1.0.</p></div></div>
 
@@ -394,21 +394,21 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <div class="table-wrap"><table>
     <thead><tr><th>&nbsp;</th><th>Minimum</th><th>Recommended</th></tr></thead>
     <tbody>
-      <tr><td>Operating system</td><td class="wrap">Windows 10 (64-bit) or macOS 11 Big Sur</td><td class="wrap">Windows 11 (64-bit)</td></tr>
+      <tr><td>Operating system</td><td class="wrap">Windows 10 (64-bit), macOS 11 Big Sur, or Ubuntu 24.04 / a current Fedora (64-bit Intel or AMD)</td><td class="wrap">Windows 11 (64-bit)</td></tr>
       <tr><td>Processor</td><td class="wrap">Intel Core i5 / AMD Ryzen 5 / Apple Silicon</td><td class="wrap">Intel Core i7 / AMD Ryzen 7 / Apple Silicon</td></tr>
       <tr><td>Memory</td><td>4 GB</td><td>16 GB</td></tr>
       <tr><td>Graphics</td><td>OpenGL 3.2 compatible</td><td>Dedicated GPU</td></tr>
       <tr><td>Audio</td><td class="wrap">Built-in audio (Windows Audio, Core Audio) or ASIO4ALL</td><td class="wrap">An audio interface with an ASIO driver (Windows)</td></tr>
     </tbody>
   </table></div>
-  <p>Windows is the main platform Aerion is developed and tested on. The macOS version is built from the same code but has had less hands-on testing.</p>
+  <p>Windows is the main platform Aerion is developed and tested on. The macOS and Linux versions are built from the same code but have had less hands-on testing. The Linux version is the newest.</p>
 </section>
 
 <!-- 02 -->
 <section class="chapter" id="install">
   <div class="eyebrow">Chapter 02</div>
   <h2>Installing</h2>
-  <p class="intro">Download the installer for your system from the release page on GitHub: the <code>.exe</code> for Windows, the <code>.dmg</code> for macOS.</p>
+  <p class="intro">Download the installer for your system from the release page on GitHub: the <code>.exe</code> for Windows, the <code>.dmg</code> for macOS, the <code>.deb</code> for Ubuntu or the <code>.rpm</code> for Fedora.</p>
 
   <h3>Windows</h3>
   <ol class="steps">
@@ -429,9 +429,17 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li>If you want Convert to MIDI, Separate Stems and the Refract chat (Apple silicon only), open <span class="menu">Audio › Refract Models…</span> and click <span class="ui">TURN ON</span>. Refract is off until you do.</li>
   </ol>
 
+  <h3>Linux</h3>
+  <ol class="steps">
+    <li>Download the package whose name starts with <code>AerionDAW</code>: <code>.deb</code> for Ubuntu, <code>.rpm</code> for Fedora.</li>
+    <li>Open a terminal in the download folder and type <code>sudo apt install ./AerionDAW-*.deb</code> on Ubuntu, or <code>sudo dnf install ./AerionDAW-*.rpm</code> on Fedora.</li>
+    <li>Open <span class="ui">Aerion DAW</span> from your applications.</li>
+  </ol>
+  <p>The package named <code>AetherisSuite</code> is optional. It adds the suite's VST3 plugins for other music programs.</p>
+
   <h3>The first start</h3>
   <p>Aerion shows a splash screen while it opens your audio device, then the main window with an empty project.</p>
-  <p>In the background it scans your computer for plugins: VST3 on Windows and macOS, plus Audio Units on macOS. The splash screen shows which plugin it is checking, and the <span class="ui">Plugins</span> tab of the Browser shows <em>SCANNING</em> until it finishes. Later starts only check plugins that are new or have been updated. Each plugin is checked in a separate process, so a plugin that crashes while being checked is skipped, and Aerion keeps running.</p>
+  <p>In the background it scans your computer for plugins: VST3 plugins, plus Audio Units on macOS. The splash screen shows which plugin it is checking, and the <span class="ui">Plugins</span> tab of the Browser shows <em>SCANNING</em> until it finishes. Later starts only check plugins that are new or have been updated. Each plugin is checked in a separate process, so a plugin that crashes while being checked is skipped, and Aerion keeps running.</p>
 
   <h3 id="updates">Updates</h3>
   <p>Aerion keeps itself up to date. A few seconds after it starts, and every four hours while it stays open, it asks GitHub whether there is a newer version. If there is, it downloads it in the background, with <span class="ui">DOWNLOADING UPDATE</span> in the toolbar, and checks it against the checksum published with the release, so a damaged download is never installed. Then a window opens and tells you what is new. It waits while you play or record, while a menu or another window is open, and while you work in another program. It opens once for each version; after that, <span class="ui">UPDATE READY</span> stays in the toolbar.</p>
@@ -725,7 +733,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><span class="menu">Add Folder…</span> takes a folder on any drive, also an external disk, a cloud drive or a network drive.</li>
     <li><strong>Cloud drives</strong> found on this computer, such as Google Drive, OneDrive or Dropbox, are in the same menu. Aerion opens them through the provider's own desktop program, so install that first and sign in there.</li>
-    <li><span class="menu">Add Network Folder…</span> (Windows) takes a path such as <code class="path">\\server\samples</code>. If the folder needs a password, open it in Explorer once first. On macOS, connect with <span class="menu">Go › Connect to Server…</span> in the Finder, then use <span class="menu">Add Folder…</span>.</li>
+    <li><span class="menu">Add Network Folder…</span> (Windows) takes a path such as <code class="path">\\server\samples</code>. If the folder needs a password, open it in Explorer once first. On macOS, connect with <span class="menu">Go › Connect to Server…</span> in the Finder, then use <span class="menu">Add Folder…</span>. On Linux, connect in the file manager first (<span class="menu">Other Locations</span> or <span class="menu">Network</span>); the folder is then offered under <strong>+</strong>.</li>
   </ul>
   <p>Right-click a folder further down the list and choose <span class="menu">Add This Folder to Files</span> to put it at the top. Right-click an added folder for <span class="menu">Remove from Files</span>; its files stay where they are. A folder that can't be reached says <span class="ui">Not available</span> and comes back by itself when the drive or network is connected again.</p>
   <p>When you use an audio file from a cloud or network drive in a project, Aerion copies that file into the project's own folder first, named after the project with <em>Files</em> at the end. The rest stays where it is, so your disk only holds what your songs use, and a song plays without the connection. The toolbar says when a copy is under way, and the clip appears when it is done. In a project you haven't saved yet, the copy goes into its folder when you save it.</p>
@@ -993,7 +1001,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 <section class="chapter" id="plugins">
   <div class="eyebrow">Chapter 12</div>
   <h2>Instruments &amp; plugins</h2>
-  <p class="intro">Each track runs its sound through a chain of devices: instrument and effect plugins. Aerion hosts VST3 plugins on Windows and macOS, and Audio Units on macOS.</p>
+  <p class="intro">Each track runs its sound through a chain of devices: instrument and effect plugins. Aerion hosts VST3 plugins, and Audio Units on macOS. On Linux, a plugin needs a Linux version of its own; Windows plugins do not load.</p>
 
   <h3>Finding your plugins</h3>
   <p>The Browser's <span class="ui">Plugins</span> tab lists every plugin Aerion found, grouped by what it does: Instruments, Tone &amp; Drive, Dynamics, Space &amp; Movement, and Tools &amp; Mastering. Plugins that don't say what they are for are under More Effects. Aerion's own come first in each group; rest the mouse on one to read what it is for.</p>
@@ -1074,6 +1082,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>Windows:</strong> tick <span class="ui">Aetheris Suite VST3</span> in the installer. Run the installer again to add them later, or to take them out by unticking the box. Updates bring the new versions along. Close other music programs first: Windows can't replace a plugin that is in use.</li>
     <li><strong>macOS:</strong> the disk image has a folder <span class="ui">Aetheris Suite</span>. Drag the whole folder to <code>/Library/Audio/Plug-Ins/VST3</code> (in the Finder, <span class="menu">Go › Go to Folder…</span>). Aerion's updates don't change this copy, so replace it yourself from a newer disk image.</li>
+    <li><strong>Linux:</strong> install the package <code>AetherisSuite</code>, <code>.deb</code> or <code>.rpm</code>, the same way as Aerion.</li>
     <li><strong>Keep Aerion installed.</strong> The recorded instruments take their sounds from it. On macOS it has to be in <span class="ui">Applications</span>. Without the recordings they fall back to simpler, calculated sounds.</li>
     <li>In other programs <span class="btnface">Add to Track</span> is greyed out. Drag a beat or riff out of the plugin's window onto a track instead.</li>
   </ul>
@@ -2063,7 +2072,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h3 id="refract-chat">The Refract chat</h3>
   <p>The Refract chat can do things in the open project: “write an 8-bar melody over the chords”, “colour the drum tracks red and put them in a folder”, “the vocal gets lost in the chorus, help me fix it”, “which tracks have no plugins?”. Open it with the <span class="ui">Refract</span> tab of the Browser or <span class="menu">View › Refract</span>. It is off until you set it up.</p>
-  <p><strong>Set it up once.</strong> Choose <span class="ui">CLAUDE</span>, <span class="ui">OPENAI</span> or <span class="ui">GEMINI</span>, click <span class="ui">GET A KEY</span> to make an API key on the provider's website, paste it and click <span class="ui">CONNECT</span>. The setup is for all your projects. The key is kept in Windows Credential Manager or the macOS Keychain, never in a project. The provider bills the key by use; a Claude or ChatGPT subscription does not include it. Google also has a free tier for Gemini keys, with lower limits; there, Google may use what you send to improve its products. <span class="ui">OPTIONS</span> changes the model or removes the key.</p>
+  <p><strong>Set it up once.</strong> Choose <span class="ui">CLAUDE</span>, <span class="ui">OPENAI</span> or <span class="ui">GEMINI</span>, click <span class="ui">GET A KEY</span> to make an API key on the provider's website, paste it and click <span class="ui">CONNECT</span>. The setup is for all your projects. The key is kept in Windows Credential Manager, the macOS Keychain or, on Linux, your desktop's keyring, never in a project. The provider bills the key by use; a Claude or ChatGPT subscription does not include it. Google also has a free tier for Gemini keys, with lower limits; there, Google may use what you send to improve its products. <span class="ui">OPTIONS</span> changes the model or removes the key.</p>
   <ul>
     <li><kbd>Enter</kbd> sends, <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. While Refract works, the round button at the bottom right stops it. Click an idea in an empty chat to put it in the box, and the model's name under the box to choose another model, which starts a new chat.</li>
     <li><strong>Going on with a chat.</strong> Chats are saved with the project they are about. An empty chat lists the last three; the clock button shows all of them. Click one to go on where you stopped, and the cross to move it to the recycle bin. <span class="ui">+</span> starts a new chat. If the model that wrote a chat is no longer available, or you changed provider, the current model goes on from the words of the chat. <span class="menu">File › Save Project As…</span> gives the new file copies of the chats.</li>
@@ -2269,7 +2278,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   </ul>
 
   <h3>Aerion's log</h3>
-  <p>Aerion writes a log of device changes, plugin scans, warnings and errors to <code class="path">aerion.log</code>, in <code class="path">%APPDATA%\AerionDAW</code> on Windows and <code class="path">~/Library/AerionDAW</code> on macOS. It is the first place to look when something doesn't work.</p>
+  <p>Aerion writes a log of device changes, plugin scans, warnings and errors to <code class="path">aerion.log</code>, in <code class="path">%APPDATA%\AerionDAW</code> on Windows and <code class="path">~/Library/AerionDAW</code> on macOS and <code class="path">~/.config/AerionDAW</code> on Linux. It is the first place to look when something doesn't work.</p>
 
   <h3>Crash reports</h3>
   <p>If Aerion crashes, it writes a report folder: what went wrong, where, the session's log and, on Windows, a memory dump. The next start tells you and offers to show it.</p>
@@ -2278,6 +2287,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <tbody>
       <tr><td>Windows</td><td class="wrap"><code class="path">%APPDATA%\AerionDAW\Crashes</code></td></tr>
       <tr><td>macOS</td><td class="wrap"><code class="path">~/Library/AerionDAW/Crashes</code></td></tr>
+      <tr><td>Linux</td><td class="wrap"><code class="path">~/.config/AerionDAW/Crashes</code></td></tr>
     </tbody>
   </table></div>
 
@@ -2385,7 +2395,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
     <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
-    <li><strong>No CLAP or VST2 plugins, and no Linux version.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
+    <li><strong>No CLAP or VST2 plugins.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
     <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only. The Refract chat can work in the windows of other makers' plugins on Windows only.</li>
     <li><strong>Installer warnings:</strong> the Windows installer is signed with Aethos Studio's own certificate and the macOS app isn't signed yet, so both systems warn when you install (see <a href="#install">Installing</a>).</li>

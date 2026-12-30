@@ -10,6 +10,7 @@
 #endif
 
 #include "KeyStore.h"
+#include <cstdio>
 
 namespace Aerion::Assistant
 {
@@ -93,6 +94,43 @@ namespace Aerion::Assistant
             auto d = item (name);
             SecItemDelete (d);
             CFRelease (d);
+        }
+    };
+   #elif JUCE_LINUX
+    /** The desktop's keyring (GNOME Keyring, KWallet), through libsecret's own
+        tool, so that Aerion also starts where there is none. */
+    struct SystemKeyStore : KeyStore
+    {
+        static juce::String tool (const juce::String& command, const juce::String& name)
+        {
+            return "secret-tool " + command + " application aerion-daw-assistant key '" + name.replace ("'", "'\\''") + "' 2>/dev/null";
+        }
+
+        bool save (const juce::String& name, const juce::String& key) override
+        {
+            // The key goes in through the pipe: arguments are visible to other programs.
+            auto* pipe = popen (tool ("store --label='Aerion DAW assistant'", name).toRawUTF8(), "w");
+            if (pipe == nullptr) return false;
+            const auto bytes = key.getNumBytesAsUTF8();
+            const bool written = std::fwrite (key.toRawUTF8(), 1, bytes, pipe) == bytes;
+            return pclose (pipe) == 0 && written;
+        }
+
+        juce::String load (const juce::String& name) override
+        {
+            auto* pipe = popen (tool ("lookup", name).toRawUTF8(), "r");
+            if (pipe == nullptr) return {};
+            juce::MemoryOutputStream found;
+            char part[256];
+            while (const auto n = std::fread (part, 1, sizeof (part), pipe))
+                found.write (part, n);
+            return pclose (pipe) == 0 ? found.toUTF8().trimEnd() : juce::String();
+        }
+
+        void remove (const juce::String& name) override
+        {
+            if (auto* pipe = popen (tool ("clear", name).toRawUTF8(), "r"))
+                pclose (pipe);
         }
     };
    #else

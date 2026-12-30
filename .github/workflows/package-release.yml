@@ -1,7 +1,8 @@
 name: release-package
 
 # Manual release packaging. Builds and (optionally) signs the Windows NSIS
-# installer and the macOS DMG. Smoke tests live in their own workflow
+# installer, the macOS DMG and the Linux packages (.deb for Ubuntu, .rpm for
+# Fedora; Aerion and the VST3 plugins are separate packages). Smoke tests live in their own workflow
 # (build-test.yml); run those first if you want a pre-release check.
 #
 # Installers are named after the tag (v0.5.0-alpha -> AerionDAW-0.5.0-alpha-Windows.exe / -macOS.dmg).
@@ -44,8 +45,8 @@ on:
       platforms:
         description: 'Installers to build. Running again with the same tag adds them to that release.'
         type: choice
-        options: [both, windows, macos]
-        default: both
+        options: [all, windows, macos, linux]
+        default: all
 
 permissions:
   contents: read
@@ -215,7 +216,7 @@ jobs:
   windows-installer:
     name: Windows installer (NSIS)
     needs: [validate-tag, models, sounds]
-    if: ${{ inputs.platforms != 'macos' }}
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'windows' }}
     runs-on: windows-latest
 
     # Code signing is optional. The certificate comes from a Keeper vault
@@ -393,7 +394,7 @@ jobs:
   macos-installer:
     name: macOS installer (DMG)
     needs: [validate-tag, models, sounds]
-    if: ${{ inputs.platforms != 'windows' }}
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'macos' }}
     runs-on: macos-latest
 
     # Developer ID signing and notarization are optional, like Windows
@@ -569,15 +570,89 @@ jobs:
             ${{ steps.zip_app.outputs.path }}
           if-no-files-found: error
 
+  # Built on the older Ubuntu LTS, so that the packages also run on newer
+  # systems. Not signed: Linux has no counterpart to the other two's certificates.
+  linux-packages:
+    name: Linux packages (.deb, .rpm)
+    needs: [validate-tag, models, sounds]
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'linux' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the build tools and libraries
+        run: bash .github/linux-packages.sh
+
+      - name: Pre-clone Tracktion Engine with HTTPS submodules
+        run: |
+          git clone --depth 1 --branch v3.2.0 https://github.com/Tracktion/tracktion_engine.git tracktion_engine-src
+          cd tracktion_engine-src
+          git submodule set-url modules/juce https://github.com/juce-framework/JUCE.git
+          git submodule update --init --recursive --depth 1
+
+      - name: Download the bundled models
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-models
+          path: models
+
+      - name: Download the recorded sounds
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-sounds
+          path: sounds
+
+      - name: Configure (Release)
+        env:
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: >
+          cmake -S AerionDawCpp -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DAERION_PACKAGE_VERSION="${TAG_NAME#[vV]}"
+          -DAERION_MODELS_DIR="$GITHUB_WORKSPACE/models"
+          -DAERION_SOUNDS_DIR="$GITHUB_WORKSPACE/sounds"
+          -DAERION_REQUIRE_SOUNDS=ON
+          -DAERION_BUILD_SUITE_PLUGINS=ON
+          -DAERION_REQUIRE_BUNDLED_MODELS=ON
+          -DAERION_ENABLE_ASIO=NEVER
+          -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="$GITHUB_WORKSPACE/tracktion_engine-src"
+
+      - name: Build (Release)
+        run: cmake --build build --target AerionDaw AetherisPlugins --parallel
+
+      - name: Package (.deb and .rpm)
+        run: |
+          cpack --config build/CPackConfig.cmake -G "DEB;RPM" -C Release -B dist
+          mkdir packages
+          mv dist/*.deb dist/*.rpm packages/
+          ls -l packages
+          test "$(ls packages | wc -l)" = 4
+
+      - name: Install and start on Ubuntu
+        run: docker run --rm -v "$PWD:/w:ro" ubuntu:24.04 bash /w/.github/linux-check-package.sh /w/packages
+
+      - name: Install and start on Fedora
+        run: docker run --rm -v "$PWD:/w:ro" fedora:latest bash /w/.github/linux-check-package.sh /w/packages
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: aerion-linux-packages
+          path: packages
+          if-no-files-found: error
+          compression-level: 0
+
   # Publishes whichever installers built, so a failed or skipped platform does
   # not hold back the other. The failed job still marks the run as failed.
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [windows-installer, macos-installer]
+    needs: [windows-installer, macos-installer, linux-packages]
     if: >-
       ${{ !cancelled() && (needs.windows-installer.result == 'success'
-                           || needs.macos-installer.result == 'success') }}
+                           || needs.macos-installer.result == 'success'
+                           || needs.linux-packages.result == 'success') }}
     permissions:
       contents: write
 
@@ -595,6 +670,13 @@ jobs:
         with:
           name: aerion-macos-dmg
           path: dist/macos
+
+      - name: Download Linux packages
+        if: ${{ needs.linux-packages.result == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: aerion-linux-packages
+          path: dist/linux
 
       - name: Create or update GitHub Release
         env:

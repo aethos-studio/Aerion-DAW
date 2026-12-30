@@ -20,6 +20,8 @@ namespace Devices::Shared
         if (juce::File::isAbsolutePath (place) && there (juce::File (place))) return juce::File (place);
        #if JUCE_MAC
         if (const juce::File app ("/Applications/Aerion DAW.app/Contents/Resources/Sounds"); there (app)) return app;
+       #elif JUCE_LINUX
+        if (const juce::File app ("/opt/aerion-daw/Sounds"); there (app)) return app;
        #endif
         return own;
     }

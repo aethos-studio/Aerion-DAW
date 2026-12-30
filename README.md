@@ -122,7 +122,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 |---|---|
 | **Windows 11 / 10 (x64)** | Primary development and daily-use target. Visual Studio 2022 + MSVC. |
 | **macOS** | Secondary. Built and packaged via GitHub Actions (universal ARM64 + Intel DMG). Refract needs Apple silicon. |
-| **Linux** | Not a supported product target. Engine code has ALSA/JACK hooks via JUCE, but there is no Linux installer or CI preset on `main`. |
+| **Linux (x64)** | New. Built and tested on Ubuntu and Fedora via GitHub Actions, with `.deb` and `.rpm` packages. ALSA and JACK (PipeWire works through both). Refract can't work inside other makers' plugin windows here. |
 
 ---
 

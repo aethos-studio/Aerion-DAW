@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Aerion DAW
+GenericName=Digital Audio Workstation
+Comment=Record, edit and mix music
+Exec=aerion-daw %f
+Icon=aerion-daw
+Terminal=false
+Categories=AudioVideo;Audio;Music;Midi;Sequencer;
+Keywords=music;recording;mixing;midi;vst3;
+StartupWMClass=Aerion DAW

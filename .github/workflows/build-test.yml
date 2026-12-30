@@ -172,3 +172,89 @@ jobs:
           name: aerion-macos-test-logs
           path: build/Testing/Temporary/*.log
           if-no-files-found: ignore
+
+  # Ubuntu runs on GitHub's machine itself, Fedora in a container on it.
+  # Tests that open windows draw them on a virtual screen (.github/linux-screen.sh).
+  linux:
+    name: Linux GCC build + smoke tests (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu
+            container: ''
+          - name: Fedora
+            container: 'fedora:latest'
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # The container has no git until this is done, and checkout needs it.
+      - name: Install git
+        if: ${{ matrix.container != '' }}
+        run: dnf install -y -q git
+
+      - uses: actions/checkout@v7
+
+      - name: Install the build tools and libraries
+        run: bash .github/linux-packages.sh
+
+      - name: Show build tools
+        run: |
+          cmake --version
+          c++ --version
+          ninja --version
+          df -h .
+
+      - name: Pre-clone Tracktion Engine with HTTPS submodules
+        run: |
+          git clone --depth 1 --branch v3.2.0 https://github.com/Tracktion/tracktion_engine.git tracktion_engine-src
+          cd tracktion_engine-src
+          git submodule set-url modules/juce https://github.com/juce-framework/JUCE.git
+          git submodule update --init --recursive --depth 1
+
+      # Without debug symbols, which would fill the machine's disk.
+      - name: Configure (Debug + tests)
+        run: >
+          cmake -S AerionDawCpp -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_FLAGS_DEBUG=-g0
+          -DCMAKE_C_FLAGS_DEBUG=-g0
+          -DAERION_BUILD_TESTS=ON
+          -DAERION_BUILD_SUITE_PLUGINS=ON
+          -DAERION_ENABLE_ASIO=NEVER
+          -DFETCHCONTENT_SOURCE_DIR_TRACKTION_ENGINE="$PWD/tracktion_engine-src"
+
+      - name: Build app
+        run: cmake --build build --target AerionDaw --parallel
+
+      - name: Build smoke tests
+        run: cmake --build build --target AerionTests --parallel
+
+      - name: Build AerionBench
+        run: cmake --build build --target AerionBench --parallel
+
+      - name: Build and check the Aetheris Suite's VST3 plugins
+        run: |
+          cmake --build build --target AetherisPlugins --parallel
+          bash .github/linux-screen.sh ./build/AerionBench_artefacts/Debug/AerionBench "--suite-plugins=build/AetherisSuite/Aetheris Suite"
+
+      - name: Run smoke tests
+        run: bash .github/linux-screen.sh ctest --test-dir build -R "^AerionSmokeTests$" --output-on-failure --verbose
+
+      - name: Run AerionBench verification
+        run: bash .github/linux-screen.sh ./build/AerionBench_artefacts/Debug/AerionBench --verify
+
+      - name: Run AerionBench verification at 125 % UI size
+        run: bash .github/linux-screen.sh ./build/AerionBench_artefacts/Debug/AerionBench --verify --scale=1.25 --tracks=8 --clips=6 --frames=1
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: aerion-linux-${{ matrix.name }}-test-logs
+          path: build/Testing/Temporary/*.log
+          if-no-files-found: ignore
