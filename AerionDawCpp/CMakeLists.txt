@@ -332,8 +332,18 @@ file(GLOB _aerion_suite_pictures CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/
 juce_add_binary_data(AerionSuitePictures HEADER_NAME "SuiteArt.h" NAMESPACE SuiteArt SOURCES ${_aerion_suite_pictures})
 set_target_properties(AerionSuitePictures PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The interface fonts: Windows and macOS bring their own.
+set(_aerion_interface_fonts)
+if (UNIX AND NOT APPLE)
+    set(_aerion_interface_fonts
+        Resources/Fonts/Inter-Regular.ttf
+        Resources/Fonts/Inter-Bold.ttf
+        Resources/Fonts/JetBrainsMono-Bold.ttf)
+endif()
+
 juce_add_binary_data(AerionDawResources
     SOURCES
+        ${_aerion_interface_fonts}
         Resources/aerion_logo_ui.svg
         Resources/aerion_fader.svg
         Resources/asio_compatible_logo.svg
@@ -678,6 +688,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/GlobalKeysTests.cpp
         Source/UI/GlobalKeys.h
         Source/UI/GlobalKeys.cpp
+        Source/UI/ThemeTypefaces.cpp
         Source/Tests/PluginFaultTests.cpp
         Source/Tests/CrashReporterTests.cpp
         Source/Tests/UpdateTests.cpp

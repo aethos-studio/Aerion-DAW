@@ -97,7 +97,8 @@ All under the SIL Open Font License 1.1.
 
 - [Cinzel](https://github.com/NDISCOVER/Cinzel), by the Cinzel Project Authors: Aerion and the manual
 - [Figtree](https://github.com/erikdkennedy/figtree), by the Figtree Project Authors: the manual
-- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), by the JetBrains Mono Project Authors: the manual
+- [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), by the JetBrains Mono Project Authors: Aerion on Linux and the manual
+- [Inter](https://github.com/rsms/inter), by the Inter Project Authors: Aerion on Linux
 
 ## Tools we build with
 

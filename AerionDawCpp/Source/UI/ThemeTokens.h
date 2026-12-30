@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "ThemeTypefaces.h"
 
 // Centralized design tokens: the colours of the theme in use, sizes and fonts.
 // This is intentionally lightweight and header-only for now.
@@ -83,10 +84,24 @@ namespace Theme
         return "Segoe UI";
        #elif JUCE_MAC
         return "Helvetica Neue";
+       #elif (JUCE_LINUX || JUCE_BSD) && ! AETHERIS_PLUGINS
+        ThemeTypefaces::registerInterfaceFonts();
+        return "Inter";
        #elif JUCE_LINUX || JUCE_BSD
-        return "DejaVu Sans";
+        return "DejaVu Sans";   // the VST3 plugins do not carry the fonts
        #else
         return {};
+       #endif
+    }
+
+    /** The face for readouts whose digits keep their width while they count. */
+    inline juce::String monospacedFaceName()
+    {
+       #if (JUCE_LINUX || JUCE_BSD) && ! AETHERIS_PLUGINS
+        ThemeTypefaces::registerInterfaceFonts();
+        return "JetBrains Mono";
+       #else
+        return juce::Font::getDefaultMonospacedFontName();
        #endif
     }
 

@@ -487,10 +487,10 @@ public:
 
     enum class Glyph { play, stop, record, rewind, forward, loop };
 
-    /** Digits that keep their width while they count: the OS monospace face. */
+    /** Digits that keep their width while they count: a monospace face. */
     static juce::Font lcdFont (float logicalPt)
     {
-        return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(),
+        return juce::Font (juce::FontOptions (Theme::monospacedFaceName(),
                                               logicalPt * Theme::kUiFontScale, juce::Font::bold));
     }
 
