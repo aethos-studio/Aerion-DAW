@@ -2093,6 +2093,14 @@ public:
         return isSelected;
     }
 
+    /** What a command on `t` applies to: every selected track when it is one of
+        them, otherwise that track alone. */
+    juce::Array<tracktion::Track*> getCommandTracks (tracktion::Track* t) const
+    {
+        auto selected = getSelectedTracks();
+        return selected.contains (t) ? selected : juce::Array<tracktion::Track*> { t };
+    }
+
     juce::Array<tracktion::Track*> getSelectedTracks() const
     {
         juce::Array<tracktion::Track*> result;
@@ -4902,13 +4910,13 @@ public:
                     {
                         auto& btns = it->second;
                         if (btns.m.contains(e.getPosition())) {
-                            audioEngine.toggleTrackMute(clickedTrack); repaint(); return;
+                            audioEngine.toggleTracks (AudioEngineManager::TrackSwitch::mute, clickedTrack, getCommandTracks (clickedTrack)); repaint(); return;
                         }
                         if (btns.s.contains(e.getPosition())) {
-                            audioEngine.toggleTrackSolo(clickedTrack); repaint(); return;
+                            audioEngine.toggleTracks (AudioEngineManager::TrackSwitch::solo, clickedTrack, getCommandTracks (clickedTrack)); repaint(); return;
                         }
                         if (btns.r.contains(e.getPosition())) {
-                            audioEngine.setTrackArmed(clickedTrack, ! audioEngine.isTrackArmed(clickedTrack));
+                            audioEngine.toggleTracks (AudioEngineManager::TrackSwitch::arm, clickedTrack, getCommandTracks (clickedTrack));
                             repaint();
                             return;
                         }

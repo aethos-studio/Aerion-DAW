@@ -140,13 +140,15 @@ MainComponent::MainComponent()
         else                detachMixer();
     };
 
-    browser.onFileDoubleClicked = [this] (const juce::File& f) {
+    browser.onFileDoubleClicked = [this] (const juce::File& chosen) {
+        const double pos = audioEngine.getTransportPosition();   // the song may go on while the file is copied
+        bringIntoProject ({ chosen }, [this, pos] (const juce::Array<juce::File>& ready) {
+        const auto f = ready[0];
         auto sel = timeline.getSelectedTracks();
         tracktion::AudioTrack* targetTrack = nullptr;
         if (! sel.isEmpty())
             targetTrack = dynamic_cast<tracktion::AudioTrack*> (sel[0]);
 
-        double pos = audioEngine.getTransportPosition();
         if (importMidiAndKeepAudio ({ f }, targetTrack, pos).isEmpty())
             return;
         if (targetTrack != nullptr) {
@@ -162,6 +164,7 @@ MainComponent::MainComponent()
 
         timeline.repaint();
         mixer.repaint();
+        });
     };
 
     driveClient.onFileDownloaded = [this] (const juce::File& f) {
@@ -416,10 +419,15 @@ MainComponent::MainComponent()
     };
 
     // Multi-file drag-and-drop with insertion mode dialog
-    timeline.onImportFiles = [this] (const juce::Array<juce::File>& dropped,
-                                      tracktion::AudioTrack* targetTrack,
+    timeline.onImportFiles = [this] (const juce::Array<juce::File>& all,
+                                      tracktion::AudioTrack* droppedOn,
                                       double insertTime)
     {
+        const auto droppedOnId = droppedOn != nullptr ? droppedOn->itemID.toString() : juce::String();
+        bringIntoProject (all, [this, droppedOnId, insertTime] (const juce::Array<juce::File>& dropped)
+        {
+        // Looked up again: the track may have gone while the files were copied.
+        auto* targetTrack = dynamic_cast<tracktion::AudioTrack*> (droppedOnId.isNotEmpty() ? audioEngine.findTrackById (droppedOnId) : nullptr);
         namespace te = tracktion;
 
         // MIDI files become MIDI clips; files Aerion cannot read are refused
@@ -503,6 +511,7 @@ MainComponent::MainComponent()
 
             timeline.repaint();
             mixer.repaint();
+        });
         });
     };
 
@@ -612,6 +621,8 @@ MainComponent::MainComponent()
     {
         inspector.setSelectedClip (clip);
     };
+    inspector.getCommandClips  = [this] (tracktion::EditItemID id) { return timeline.getCommandClips (id); };
+    inspector.getCommandTracks = [this] (tracktion::Track* t) { return timeline.getCommandTracks (t); };
 
     timeline.onSaveTrackAsTemplate = [this] (tracktion::Track* t) { saveTrackAsTemplate (t); };
     mixer.onSaveTrackAsTemplate    = [this] (tracktion::Track* t) { saveTrackAsTemplate (t); };
@@ -848,6 +859,7 @@ MainComponent::MainComponent()
     startTimerHz (5);
 
     updater.checkAfterStartup();
+    BrowserFolders::inBackground ([folder = audioEngine.getUnsavedMediaFolder()] { AudioEngineManager::tidyUnsavedMedia (folder); return true; }, [] (bool&) {});
 
     juce::Logger::writeToLog ("Startup: MainComponent ctor completed in "
                               + juce::String (juce::Time::getMillisecondCounterHiRes() - ctorStartMs, 1)
@@ -2229,9 +2241,59 @@ void MainComponent::importAudioFile()
                           [this] (const juce::FileChooser& fc)
                           {
                               auto file = fc.getResult();
-                              if (file.existsAsFile() && ! importMidiAndKeepAudio ({ file }, nullptr, 0.0).isEmpty())
-                                  audioEngine.importAudioFile (file);
+                              if (file.existsAsFile())
+                                  bringIntoProject ({ file }, [this] (const juce::Array<juce::File>& ready)
+                                  {
+                                      if (! importMidiAndKeepAudio (ready, nullptr, 0.0).isEmpty())
+                                          audioEngine.importAudioFile (ready[0]);
+                                  });
                           });
+}
+
+void MainComponent::bringIntoProject (const juce::Array<juce::File>& files, std::function<void (const juce::Array<juce::File>&)> then)
+{
+    juce::Array<juce::File> far;
+    for (auto& f : files)
+        if (! AudioEngineManager::isMidiFile (f) && browser.isCloudOrNetwork (f))   // MIDI files are read once and not needed again
+            far.add (f);
+    if (far.isEmpty())
+        return then (files);
+
+    const auto folder = currentProjectFile.existsAsFile() ? AudioEngineManager::getMediaFolderFor (currentProjectFile)
+                                                          : audioEngine.getUnsavedMediaFolder();
+    const auto what = far.size() == 1 ? far[0].getFileName() : juce::String (far.size()) + " files";
+    const auto hint = "COPYING " + (far.size() == 1 ? juce::String ("1 FILE") : juce::String (far.size()) + " FILES") + " INTO THE PROJECT";
+    toolbar.setHint (hint, "Copying " + what + " from the cloud or the network, so that the project does not depend on the connection.", [] {});
+
+    BrowserFolders::inBackground ([files, far, folder]
+    {
+        juce::Array<juce::File> ready;
+        for (auto& f : files)
+            ready.add (far.contains (f) ? BrowserFolders::copyInto (folder, f) : f);
+        return ready;
+    },
+    [safe = juce::Component::SafePointer<MainComponent> (this), files, hint, project = audioEngine.getEditGeneration(), then = std::move (then)]
+    (juce::Array<juce::File>& ready)
+    {
+        if (safe == nullptr)
+            return;
+        if (safe->toolbar.getHint() == hint)
+            safe->toolbar.setHint ({}, {}, nullptr);
+        if (safe->audioEngine.getEditGeneration() != project)
+            return;   // another project was opened meanwhile
+
+        juce::StringArray failed;
+        for (int i = 0; i < ready.size(); ++i)
+            if (ready[i] == juce::File())
+                failed.add (files[i].getFileName());
+        ready.removeAllInstancesOf (juce::File());
+        if (! failed.isEmpty())
+            juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Not Copied",
+                "Aerion could not copy " + failed.joinIntoString (", ") + " into the project, so it was not added. "
+                "Check the connection and the free space on this computer, then try again.");
+        if (! ready.isEmpty())
+            then (ready);
+    });
 }
 
 juce::Array<juce::File> MainComponent::importMidiAndKeepAudio (const juce::Array<juce::File>& files,

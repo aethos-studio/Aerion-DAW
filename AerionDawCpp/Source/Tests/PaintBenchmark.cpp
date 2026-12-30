@@ -2793,6 +2793,39 @@ int main (int argc, char* argv[])
                           << (inspectorOk ? "ok (pitch, speed, follow, gain env, warp)" : "FAILED") << std::endl;
                 failures += inspectorOk ? 0 : 1;
 
+                // Gain and pitch move the clips selected with the one shown by as much, in one undo step.
+                if (auto* other = dynamic_cast<tracktion::WaveAudioClip*> (c1); other != nullptr && ic.find ("clipGain") != nullptr && ic.find ("clipPitch") != nullptr)
+                {
+                    inspector.getCommandClips = [&] (tracktion::EditItemID id) { return timeline.getCommandClips (id); };
+                    timeline.setSelectedClips ({ wave, other });
+                    audioEngine.getUndoManager().beginNewTransaction();
+                    wave->setGainDB (0.0f); other->setGainDB (-4.0f);
+                    const float pitch0 = other->getPitchChange();
+                    auto at = [&] (const char* id, float x) { auto r = ic.find (id)->getBounds().toFloat(); return juce::Point<float> (r.getX() + r.getWidth() * x, r.getCentreY()); };
+
+                    dragMouse (inspector, at ("clipGain", 0.5f), at ("clipGain", 0.7f));
+                    const float g = wave->getGainDB();
+                    const bool moved = g > 5.0f && std::abs (other->getGainDB() - (g - 4.0f)) < 0.01f;
+                    audioEngine.undo();
+                    const bool back = std::abs (wave->getGainDB()) < 0.01f && std::abs (other->getGainDB() + 4.0f) < 0.01f;
+                    dragMouse (inspector, at ("clipPitch", 0.5f), at ("clipPitch", 0.75f));
+                    const float p = wave->getPitchChange();
+                    const bool pitched = p > 1.0f && std::abs (other->getPitchChange() - pitch0 - p) < 0.01f;
+                    audioEngine.undo();
+                    const bool unpitched = std::abs (wave->getPitchChange()) < 0.01f && std::abs (other->getPitchChange() - pitch0) < 0.01f;
+
+                    timeline.setSelectedClips ({ other });
+                    dragMouse (inspector, at ("clipGain", 0.5f), at ("clipGain", 0.6f));
+                    const bool alone = wave->getGainDB() > 1.0f && std::abs (other->getGainDB() + 4.0f) < 0.01f;
+                    audioEngine.undo();
+                    const bool ok = moved && back && pitched && unpitched && alone;
+                    std::cout << "  " << juce::String ("inspector changes selected clips").paddedRight (' ', 32)
+                              << (ok ? "ok" : "FAILED") << " (" << g << " dB, " << p << " st, " << moved << back << pitched << unpitched << alone << ")" << std::endl;
+                    failures += ok ? 0 : 1;
+                    other->setGainDB (0.0f);
+                    timeline.clearSelectedClip();
+                }
+
                 ClipGainEnvelope::setShown (*wave, true);
                 ClipGainEnvelope::addPoint (*wave, 0.25, -6.0f, nullptr);
                 ClipGainEnvelope::addPoint (*wave, 1.25,  4.0f, nullptr);

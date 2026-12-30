@@ -4,6 +4,7 @@
 // the assistant.
 
 #include "BrowserList.h"
+#include "BrowserFolders.h"
 #include "../Devices/Device.h"
 #include "../Devices/Riffs.h"
 #include "../Devices/UserPresets.h"
@@ -29,6 +30,8 @@ public:
         places = { music.getChildFile ("Aerion Projects"), music, F::getSpecialLocation (F::userHomeDirectory).getChildFile ("Downloads"),
                    F::getSpecialLocation (F::userDesktopDirectory), F::getSpecialLocation (F::userDocumentsDirectory) };
         F::findFileSystemRoots (drives);
+        own = BrowserFolders::load (audioEngine.getUserSettings());
+        findClouds();
 
         for (int i = 0; i < 4; ++i)
         {
@@ -59,13 +62,15 @@ public:
 
         rescan.onClick = [this] { if (onRescanRequested) onRescanRequested(); refresh(); };
         addAndMakeVisible (rescan);
+        addFolderButton.onClick = [this] { showAddMenu(); };
+        addChildComponent (addFolderButton);
         suite.onClick = [this] { rebuild(); list.scrollToEnsureRowIsOnscreen (0); };
         addAndMakeVisible (suite);
 
         list.setTitle ("Browser");
         list.onToggle   = [this] (const Row& r) { setOpen (r.key, ! r.open); };
         list.onActivate = [this] (const Row& r) { activate (r); };
-        list.onSelect   = [this] (const Row& r) { select (r.file); };
+        list.onSelect   = [this] (const Row& r) { select (r); };
         list.onMenu     = [this] (const Row& r, const juce::MouseEvent&) { showMenu (r); };
         list.onDrag     = [this] (const Row& r, const juce::MouseEvent&) { drag (r); };
         addAndMakeVisible (list);
@@ -102,6 +107,9 @@ public:
         searchBox.setVisible (lists);
         list.setVisible (lists);
         rescan.setVisible (tab == Tab::plugins);
+        addFolderButton.setVisible (tab == Tab::files);
+        if (tab == Tab::files && changed)
+            findClouds();   // one may have been installed or signed in since
         suite.setVisible (tab == Tab::plugins);
         if (assistant != nullptr)
             assistant->setVisible (! lists);
@@ -135,9 +143,46 @@ public:
         if (open == startsOpen (key)) toggled.erase (key);
         else                          toggled.insert (key);
         if (! open)
-            folders.erase (key);   // looked at again when it opens
+            forgetFolder (key);   // looked at again when it opens
         rebuild();
     }
+
+    //==========================================================================
+    /** Adds a folder to the top of the Files tab, or opens it if it is there. */
+    void addOwnFolder (const juce::File& folder, juce::String name = {})
+    {
+        BrowserFolders::Place place { name.isNotEmpty() ? name : BrowserFolders::nameFor (folder), folder };
+        if (std::none_of (own.begin(), own.end(), [&] (auto& p) { return p.folder == folder; }))
+        {
+            own.push_back (place);
+            BrowserFolders::save (audioEngine.getUserSettings(), own);
+        }
+        searchBox.setText ({}, false);
+        toggled.erase (place.key());
+        folders.erase (place.key());
+        rebuild();
+        for (int i = 0; i < (int) getRows().size(); ++i)
+            if (getRows()[(size_t) i].key == place.key())
+                list.scrollToEnsureRowIsOnscreen (i);
+    }
+
+    /** In a cloud drive or on the network: slow, or away when it is needed. */
+    bool isCloudOrNetwork (const juce::File& f) const
+    {
+        return BrowserFolders::isOnNetwork (f)
+            || std::any_of (clouds.begin(), clouds.end(), [&] (auto& c) { return f.isAChildOf (c.all != juce::File() ? c.all : c.folder); });
+    }
+    void setCloudDrives (std::vector<BrowserFolders::Place> c)   { clouds = std::move (c); }   // for tests
+
+    /** Takes it off the list. Nothing on the disk changes. */
+    void removeOwnFolder (const juce::String& key)
+    {
+        own.erase (std::remove_if (own.begin(), own.end(), [&] (auto& p) { return p.key() == key; }), own.end());
+        BrowserFolders::save (audioEngine.getUserSettings(), own);
+        forgetFolder (key);
+        rebuild();
+    }
+    const std::vector<BrowserFolders::Place>& getOwnFolders() const   { return own; }
 
     void setPlaces (juce::Array<juce::File> p)   { places = std::move (p); drives.clear(); folders.clear(); rebuild(); }   // for tests
 
@@ -159,6 +204,11 @@ public:
         rescan.setScanning (audioEngine.isScanningPlugins());
         if (tab == Tab::plugins && isShowing() && signature() != shownSignature)
             rebuild();
+        if (tab == Tab::files && isShowing())
+            for (auto& p : own)   // a drive or network that was away may be back
+                if (auto it = folders.find (p.key()); it != folders.end() && ! it->second.available && ! it->second.loading
+                                                       && juce::Time::getMillisecondCounter() - it->second.readAt > 15000)
+                    readLater (p.folder, p.key());
     }
 
     //==========================================================================
@@ -224,6 +274,11 @@ public:
             assistant->setBounds (getLocalBounds().withTrimmedTop (kTabsH + 1).reduced (1, 0).withTrimmedBottom (1));
 
         auto bar = r.removeFromTop (42).reduced (8, 7);
+        if (addFolderButton.isVisible())
+        {
+            addFolderButton.setBounds (bar.removeFromRight (28));
+            bar.removeFromRight (6);
+        }
         if (rescan.isVisible())
         {
             rescan.setBounds (bar.removeFromRight (28));
@@ -233,7 +288,7 @@ public:
         if (suite.isVisible())
             suite.setBounds (r.removeFromTop (38).reduced (8, 0).withTrimmedBottom (4));
 
-        previewArea = tab == Tab::files && selectedFile.existsAsFile() ? r.removeFromBottom (84) : juce::Rectangle<int>();
+        previewArea = tab == Tab::files && selectedFile != juce::File() ? r.removeFromBottom (84) : juce::Rectangle<int>();
         list.setBounds (r.reduced (1, 0).withTrimmedBottom (4));
     }
 
@@ -289,7 +344,7 @@ private:
 
     bool startsOpen (const juce::String& key) const
     {
-        return key.startsWith ("group:") || key.startsWith ("beats:") || (key.startsWith ("place:") && ! key.containsChar ('/')) || key == "drives";
+        return (key.startsWith ("own:") && ! key.containsChar ('/')) || key.startsWith ("group:") || key.startsWith ("beats:") || (key.startsWith ("place:") && ! key.containsChar ('/')) || key == "drives";
     }
     bool isOpen (const juce::String& key) const   { return startsOpen (key) != (toggled.count (key) > 0); }
 
@@ -504,23 +559,45 @@ private:
     }
 
     //==========================================================================
-    const juce::Array<juce::File>& contentsOf (const juce::File& folder, const juce::String& key)
+    static bool isOwn (const juce::String& key)   { return key.startsWith ("own:"); }
+
+    /** Also what was read of the folders inside it. */
+    void forgetFolder (const juce::String& key)
+    {
+        for (auto it = folders.begin(); it != folders.end();)
+            it = it->first == key || it->first.startsWith (key + "/") ? folders.erase (it) : std::next (it);
+    }
+
+    /** Reads a folder in the background; the list is made again when it is done. */
+    void readLater (const juce::File& folder, const juce::String& key)
+    {
+        auto& l = folders[key];
+        l.loading = true;
+        l.ticket = ++lastTicket;
+        BrowserFolders::inBackground ([folder] { return BrowserFolders::read (folder); },
+            [safe = juce::Component::SafePointer<Browser> (this), key, ticket = l.ticket] (BrowserFolders::Listing& result)
+            {
+                if (safe == nullptr) return;
+                auto it = safe->folders.find (key);
+                if (it == safe->folders.end() || it->second.ticket != ticket) return;   // closed or read again since
+                const bool same = ! result.available && ! it->second.available;
+                it->second = std::move (result);
+                it->second.readAt = juce::Time::getMillisecondCounter();
+                if (! same && safe->tab == Tab::files) safe->rebuild();
+            });
+    }
+
+    const BrowserFolders::Listing& contentsOf (const juce::File& folder, const juce::String& key)
     {
         auto it = folders.find (key);
         if (it == folders.end())
         {
-            juce::Array<juce::File> all;
-            folder.findChildFiles (all, juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles, false);
-            all.removeIf ([] (const juce::File& f) { return ! f.isDirectory() && ! f.hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi"); });
-            std::vector<std::pair<bool, juce::File>> sorted;   // asked once: sorting would ask the disk each time
-            for (auto& f : all) sorted.push_back ({ ! f.isDirectory(), f });
-            std::sort (sorted.begin(), sorted.end(), [] (auto& a, auto& b)
+            if (isOwn (key))
             {
-                return a.first != b.first ? a.first < b.first : a.second.getFileName().compareNatural (b.second.getFileName()) < 0;
-            });
-            juce::Array<juce::File> result;
-            for (auto& s : sorted) result.add (s.second);
-            it = folders.emplace (key, result).first;
+                readLater (folder, key);
+                return folders[key];
+            }
+            it = folders.emplace (key, BrowserFolders::read (folder)).first;
         }
         return it->second;
     }
@@ -529,9 +606,20 @@ private:
     bool addFolder (std::vector<Row>& rows, const juce::File& folder, const juce::String& key, int depth, const juce::String& search)
     {
         bool any = false;
-        for (auto f : contentsOf (folder, key))
+        const auto contents = contentsOf (folder, key);   // a copy: opening what is inside adds to the map
+        if (isOwn (key) && search.isEmpty() && contents.entries.empty())
         {
-            const bool isFolder = f.isDirectory();
+            Row note;
+            note.key = key + "/";
+            note.depth = depth;
+            note.colour = Theme::textMuted;
+            note.name = ! contents.available ? "Not available" : contents.loading ? "Loading..." : "No audio or MIDI files";
+            note.tooltip = contents.available ? folder.getFullPathName()
+                                              : folder.getFullPathName() + "\nCheck that the drive or network is connected. Aerion looks again by itself.";
+            rows.push_back (note);
+        }
+        for (auto& [f, isFolder] : contents.entries)
+        {
             Row r;
             r.depth = depth;
             r.key = key + "/" + f.getFileName();
@@ -572,6 +660,9 @@ private:
                 rows.resize (place);
         };
 
+        for (auto& p : own)
+            addSection (p.key(), p.name, p.folder.getFullPathName(), Theme::accent, [&] { return addFolder (rows, p.folder, p.key(), 0, search); });
+
         for (int i = 0; i < places.size(); ++i)
             if (const auto place = places[i]; place.isDirectory())
             {
@@ -608,6 +699,7 @@ private:
     juce::File fileOf (const Row& r) const
     {
         if (r.riff >= 0) return Devices::Riffs::fileFor (beats[(size_t) r.riff]);
+        if (isOwn (r.key)) return r.opens ? juce::File() : r.file;   // without asking a slow disk
         return r.file.existsAsFile() ? r.file : juce::File();
     }
 
@@ -623,13 +715,30 @@ private:
         }
     }
 
-    void select (const juce::File& f)
+    void select (const Row& r)
     {
+        const auto f = r.riff >= 0 ? juce::File() : fileOf (r);
         if (f == selectedFile) return;
         const bool was = ! previewArea.isEmpty();
-        selectedFile = f.existsAsFile() ? f : juce::File();
+        selectedFile = f;
         if (selectedFile == juce::File() || f.hasFileExtension ("mid;midi")) thumb.clear();
-        else                                                                 thumb.setSource (new juce::FileInputSource (f));
+        else if (! isOwn (r.key))                                            thumb.setSource (new juce::FileInputSource (f));
+        else
+        {
+            // Opening a file in the cloud downloads it first.
+            thumb.clear();
+            BrowserFolders::inBackground ([f]
+            {
+                juce::AudioFormatManager formats;
+                formats.registerBasicFormats();
+                return std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (f));
+            },
+            [safe = juce::Component::SafePointer<Browser> (this), f] (std::unique_ptr<juce::AudioFormatReader>& reader)
+            {
+                if (safe != nullptr && safe->selectedFile == f && reader != nullptr)
+                    safe->thumb.setReader (reader.release(), f.hashCode64());
+            });
+        }
         resized();
         if (! was && ! previewArea.isEmpty())   // the strip may have covered the row
             list.scrollToEnsureRowIsOnscreen (list.getSelectedRow());
@@ -650,7 +759,7 @@ private:
                            [safe, d = *r.plugin] { if (safe != nullptr) safe->askToDelete (d); });
             }
         }
-        else if (r.riff >= 0 || r.file.existsAsFile())
+        else if (r.riff >= 0 || fileOf (r) != juce::File())
         {
             m.addItem ("Add at the Playhead", [safe, r] { if (safe != nullptr) safe->activate (r); });
         }
@@ -662,9 +771,72 @@ private:
             const char* text = "Show in Folder";
            #endif
             m.addItem (text, [f = r.file] { f.revealToUser(); });
+            if (r.opens)
+                m.addItem ("Add This Folder to Files", [safe, f = r.file] { if (safe != nullptr) safe->addOwnFolder (f); });
+        }
+        if (isOwn (r.key) && r.kind == Row::Kind::section)
+        {
+            m.addItem ("Look Again", [safe, r] { if (safe != nullptr) { safe->forgetFolder (r.key); safe->rebuild(); } });
+            m.addItem ("Remove from Files", [safe, r] { if (safe != nullptr) safe->removeOwnFolder (r.key); });
         }
         if (m.getNumItems() > 0)
             m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+    }
+
+    void findClouds()
+    {
+        BrowserFolders::inBackground ([] { return BrowserFolders::findCloudDrives(); },
+                                      [safe = juce::Component::SafePointer<Browser> (this)] (std::vector<BrowserFolders::Place>& found)
+                                      {
+                                          if (safe != nullptr) safe->clouds = found;
+                                      });
+    }
+
+    void showAddMenu()
+    {
+        juce::PopupMenu m;
+        juce::Component::SafePointer<Browser> safe (this);
+        m.addItem ("Add Folder...", [safe] { if (safe != nullptr) safe->chooseFolder(); });
+       #if JUCE_WINDOWS
+        m.addItem ("Add Network Folder...", [safe] { if (safe != nullptr) safe->askForNetworkFolder(); });
+       #endif
+        if (! clouds.empty())
+        {
+            m.addSectionHeader ("Cloud drives on this computer");
+            for (auto& c : clouds)
+                m.addItem (c.name, [safe, c] { if (safe != nullptr) safe->addOwnFolder (c.folder, c.name); });
+        }
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (addFolderButton));
+    }
+
+    void chooseFolder()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Add a folder to Files", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [safe = juce::Component::SafePointer<Browser> (this)] (const juce::FileChooser& c)
+                              {
+                                  if (safe != nullptr && c.getResult() != juce::File()) safe->addOwnFolder (c.getResult());
+                              });
+    }
+
+    void askForNetworkFolder()
+    {
+        networkWindow = std::make_unique<juce::AlertWindow> ("Add Network Folder",
+            "Type the path of the shared folder, such as \\\\server\\samples.\nIf it asks for a password, open it in Explorer once first.",
+            juce::MessageBoxIconType::NoIcon, this);
+        networkWindow->addTextEditor ("path", {}, "Path");
+        networkWindow->addButton ("Add", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        networkWindow->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        networkWindow->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<Browser> (this)] (int result)
+        {
+            if (safe == nullptr || safe->networkWindow == nullptr) return;
+            const auto path = BrowserFolders::networkPath (safe->networkWindow->getTextEditorContents ("path"));
+            safe->networkWindow.reset();
+            if (result == 0) return;
+            if (path.isNotEmpty()) safe->addOwnFolder (juce::File (path));
+            else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Add Network Folder",
+                                                         "A network path starts with two backslashes and names a server and a folder, such as \\\\server\\samples.");
+        }));
     }
 
     void askToDelete (const juce::PluginDescription& desc)
@@ -778,6 +950,7 @@ private:
     juce::TextEditor        searchBox;
     BrowserUI::RescanButton rescan;
     BrowserUI::SuiteButton suite;
+    BrowserUI::AddButton    addFolderButton;
     BrowserUI::List         list;
 
     std::set<juce::String> toggled;
@@ -786,7 +959,11 @@ private:
     std::vector<Devices::Riffs::Riff> beats;
 
     juce::Array<juce::File> places, drives;
-    std::map<juce::String, juce::Array<juce::File>> folders;
+    std::vector<BrowserFolders::Place> own, clouds;   // added by the user; cloud drives found on this computer
+    std::map<juce::String, BrowserFolders::Listing> folders;
+    int lastTicket = 0;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::AlertWindow> networkWindow;
     juce::File selectedFile;
     juce::Rectangle<int> previewArea;
     juce::AudioFormatManager  formatManager;

@@ -292,7 +292,7 @@ void MainComponent::registerActions()
     {
         auto* t = getActionTrack();
         if (t == nullptr) return false;
-        audioEngine.toggleTrackMute (t);
+        audioEngine.toggleTracks (AudioEngineManager::TrackSwitch::mute, t, timeline.getCommandTracks (t));
         repaintTracks();
         return true;
     }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && t->isMuted (false); });
@@ -300,7 +300,7 @@ void MainComponent::registerActions()
     {
         auto* t = getActionTrack();
         if (t == nullptr) return false;
-        audioEngine.toggleTrackSolo (t);
+        audioEngine.toggleTracks (AudioEngineManager::TrackSwitch::solo, t, timeline.getCommandTracks (t));
         repaintTracks();
         return true;
     }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && t->isSolo (false); });
@@ -308,9 +308,9 @@ void MainComponent::registerActions()
     {
         auto* t = getActionTrack();
         if (t == nullptr) return false;
-        audioEngine.setTrackArmed (t, ! audioEngine.isTrackArmed (t));
-        if (t == timeline.getSelectedTracks().getFirst())
-            syncInspectorToTrack (t);
+        audioEngine.toggleTracks (AudioEngineManager::TrackSwitch::arm, t, timeline.getCommandTracks (t));
+        if (auto* shown = timeline.getSelectedTracks().getFirst(); timeline.getCommandTracks (t).contains (shown))
+            syncInspectorToTrack (shown);
         repaintTracks();
         return true;
     }, anyTrack, [this] { auto* t = getActionTrack(); return t != nullptr && audioEngine.isTrackArmed (t); });

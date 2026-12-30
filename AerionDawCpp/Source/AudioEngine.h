@@ -123,6 +123,8 @@ public:
     tracktion::Track* findTrackById (const juce::String& id) const;
     /** Whether this pointer, kept from an earlier moment, is still a track of the project. */
     bool isLiveTrack (const tracktion::Track* track) const;
+    /** Changes when another project is loaded or begun. */
+    uint64_t getEditGeneration() const noexcept   { return editGeneration; }
 
     /** The track's own colour, the same in every view. Every track is given
         one when it is added (or when an older project is opened), so it stays
@@ -251,6 +253,11 @@ public:
     void toggleTrackMute (tracktion::Track*);
     void toggleTrackSolo (tracktion::Track*);
 
+    enum class TrackSwitch { mute, solo, arm };
+    bool isTrackSwitchOn (TrackSwitch, tracktion::Track&) const;
+    /** Flips the switch on `first`, and sets it the same way on all `tracks`. */
+    void toggleTracks (TrackSwitch, tracktion::Track* first, const juce::Array<tracktion::Track*>& tracks);
+
     // Undo / Redo
     /** One step back or forward; tells the views, since it can add or remove
         tracks, clips and anything else they show. */
@@ -377,6 +384,17 @@ public:
     /** The open project's file carries the id already. */
     bool isProjectIdSaved() const noexcept              { return projectIdSaved; }
     void createNewProject();
+
+    /** "<Project> Files" beside the project. */
+    static juce::File getMediaFolderFor (const juce::File& projectFile);
+    /** Where copies wait while the project has never been saved; saving it copies
+        what it uses into its own folder. */
+    juce::File getUnsavedMediaFolder() const;
+    /** Deletes what has been there for a month. Blocks. */
+    static void tidyUnsavedMedia (const juce::File& folder);
+    /** Copies the files the project uses and `wanted` accepts, and uses the copies.
+        Returns those that could not be copied. */
+    juce::StringArray copyMediaInto (const juce::File& folder, const std::function<bool (const juce::File&)>& wanted);
 
     juce::StringArray collectAndSave (const juce::File& projectFile, class ProjectData* projectData = nullptr);
     juce::RecentlyOpenedFilesList& getRecentProjects() { return recentProjects; }

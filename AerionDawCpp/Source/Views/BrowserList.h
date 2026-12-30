@@ -485,6 +485,28 @@ namespace BrowserUI
     };
 
     /** Looks for new plugins; lit while that goes on. */
+    /** A plus, for adding a folder. */
+    class AddButton : public juce::Button
+    {
+    public:
+        AddButton() : juce::Button ("Add folder")
+        {
+            setTitle ("Add folder");
+            setTooltip ("Add a folder: another disk, a cloud drive or the network");
+        }
+
+        void paintButton (juce::Graphics& g, bool over, bool down) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (0.5f);
+            g.setColour (over || down ? Theme::surface.brighter (0.1f) : Theme::surface);
+            g.fillRoundedRectangle (r, 6.0f);
+            if (hasKeyboardFocus (false)) { g.setColour (Theme::accent); g.drawRoundedRectangle (r, 6.0f, 1.0f); }
+            g.setColour (over ? Theme::textMain : Theme::textMuted);
+            g.fillRect (r.withSizeKeepingCentre (12.0f, 1.6f));
+            g.fillRect (r.withSizeKeepingCentre (1.6f, 12.0f));
+        }
+    };
+
     class RescanButton : public juce::Button
     {
     public:

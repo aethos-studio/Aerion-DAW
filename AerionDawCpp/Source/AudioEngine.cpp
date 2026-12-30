@@ -3699,6 +3699,31 @@ std::unique_ptr<te::Edit> AudioEngineManager::loadEdit (te::Engine& engine, cons
     return e;
 }
 
+bool AudioEngineManager::isTrackSwitchOn (TrackSwitch s, te::Track& t) const
+{
+    return s == TrackSwitch::mute ? t.isMuted (false) : s == TrackSwitch::solo ? t.isSolo (false) : isTrackArmed (&t);
+}
+
+void AudioEngineManager::toggleTracks (TrackSwitch s, te::Track* first, const juce::Array<te::Track*>& tracks)
+{
+    if (first == nullptr) return;
+    const bool on = ! isTrackSwitchOn (s, *first);
+
+    auto all = tracks;
+    all.removeFirstMatchingValue (first);
+    all.insert (0, first);
+    for (auto* t : all)
+    {
+        // Read again each time: a folder takes the tracks in it along.
+        if (t == nullptr || isTrackSwitchOn (s, *t) == on)
+            continue;
+        if (s == TrackSwitch::mute)       toggleTrackMute (t);
+        else if (s == TrackSwitch::solo)  toggleTrackSolo (t);
+        else if (t == first || dynamic_cast<te::AudioTrack*> (t) != nullptr)   // folders have nothing to record
+            setTrackArmed (t, on);
+    }
+}
+
 void AudioEngineManager::toggleTrackSolo (te::Track* t)
 {
     if (t == nullptr) return;
@@ -4536,6 +4561,10 @@ tracktion::AudioTrack* AudioEngineManager::importAudioFileAtPosition (
 void AudioEngineManager::saveProject (const juce::File& file, class ProjectData* projectData)
 {
     if (edit == nullptr) return;
+
+    // Copies that waited for the project to have a folder of its own.
+    if (const auto waiting = getUnsavedMediaFolder(); waiting.isDirectory())
+        copyMediaInto (getMediaFolderFor (file), [&] (const juce::File& f) { return f.isAChildOf (waiting); });
 
     auto root = createProjectXml (projectData);
 
@@ -6259,107 +6288,88 @@ void AudioEngineManager::setAutoSaveIntervalMins (int mins)
     }
 }
 
+juce::File AudioEngineManager::getMediaFolderFor (const juce::File& projectFile)
+{
+    return projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + " Files");
+}
+
+juce::File AudioEngineManager::getUnsavedMediaFolder() const
+{
+    return engine.getPropertyStorage().getAppPrefsFolder().getChildFile ("Imported");
+}
+
+void AudioEngineManager::tidyUnsavedMedia (const juce::File& folder)
+{
+    // Saving a project copies what it uses out of here, so only a session that
+    // was never saved can still need a file, and its recovery copy is recent.
+    const auto old = juce::Time::getCurrentTime() - juce::RelativeTime::days (30);
+    for (auto& f : folder.findChildFiles (juce::File::findFiles, false))
+        if (f.getCreationTime() < old)
+            f.deleteFile();
+}
+
+juce::StringArray AudioEngineManager::copyMediaInto (const juce::File& folder, const std::function<bool (const juce::File&)>& wanted)
+{
+    juce::StringArray skipped;
+    std::map<juce::String, juce::File> copies;   // a file used twice is copied once
+
+    // The copy, or no file when there is none.
+    auto copyOf = [&] (const juce::File& source)
+    {
+        auto& copy = copies[source.getFullPathName()];
+        if (copy == juce::File() && source.existsAsFile() && folder.createDirectory().wasOk())
+        {
+            // Never over a file that is there: it may be another sound with the same name.
+            const auto target = folder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+            if (source.copyFileTo (target)) copy = target;
+            else                            target.deleteFile();
+        }
+        if (copy == juce::File())
+            skipped.addIfNotAlreadyThere (source.getFullPathName());
+        return copy;
+    };
+
+    for (auto* track : te::getAudioTracks (*edit))
+        for (auto* clip : track->getClips())
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+            {
+                const auto source = wave->getSourceFileReference().getFile();
+
+                // The recording under pitch edits, or they could not be changed any more.
+                if (const auto recording = Aerion::AI::ClipPitch::recordingOf (*wave);
+                    recording != source && recording.existsAsFile() && wanted (recording))
+                    if (const auto copy = copyOf (recording); copy != juce::File())
+                        Aerion::AI::ClipPitch::setRecording (*wave, copy);
+
+                if (source != juce::File() && wanted (source))
+                    if (const auto copy = copyOf (source); copy != juce::File())
+                        wave->getSourceFileReference().setToDirectFileReference (copy, false);
+            }
+
+    // The sounds in Aerion's own plugins: samples, drum pads, a cabinet.
+    for (auto* plugin : te::getAllPlugins (*edit, true))
+    {
+        auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
+        auto* device = external != nullptr ? dynamic_cast<Devices::Device*> (external->getAudioPluginInstance()) : nullptr;
+        for (int slot = 0; device != nullptr && slot < device->getNumMediaSlots(); ++slot)
+            if (const auto source = device->getMediaFile (slot); source != juce::File() && wanted (source))
+                if (const auto copy = copyOf (source); copy != juce::File())
+                    device->setMediaFile (copy, slot);
+    }
+    return skipped;
+}
+
 juce::StringArray AudioEngineManager::collectAndSave (const juce::File& projectFile, class ProjectData* projectData)
 {
     juce::StringArray skipped;
     if (edit == nullptr || !projectFile.hasFileExtension ("aerion")) return skipped;
 
     // Create "<ProjectName> Files/" folder beside the .aerion file
-    auto mediaFolder = projectFile.getSiblingFile (projectFile.getFileNameWithoutExtension() + " Files");
+    const auto mediaFolder = getMediaFolderFor (projectFile);
     if (!mediaFolder.createDirectory().wasOk())
         return skipped;
 
-    // Walk all audio clips and copy files
-    std::map<juce::String, int> fileCountMap;  // for collision detection
-    std::map<juce::String, juce::File> copiedRecordings;
-
-    for (auto* track : te::getAudioTracks (*edit))
-    {
-        for (auto* clip : track->getClips())
-        {
-            if (auto* waveClip = dynamic_cast<te::WaveAudioClip*> (clip))
-            {
-                auto srcFile = waveClip->getSourceFileReference().getFile();
-
-                // Skip if file doesn't exist
-                if (!srcFile.existsAsFile())
-                {
-                    if (srcFile.getFullPathName().isNotEmpty())
-                        skipped.addIfNotAlreadyThere (srcFile.getFullPathName());
-                    continue;
-                }
-
-                // The recording under pitch edits, or they could not be changed any more.
-                if (const auto recording = Aerion::AI::ClipPitch::recordingOf (*waveClip);
-                    recording != srcFile && recording.existsAsFile() && recording.getParentDirectory() != mediaFolder)
-                {
-                    auto& copy = copiedRecordings[recording.getFullPathName()];
-                    if (copy == juce::File())
-                    {
-                        const auto target = mediaFolder.getNonexistentChildFile (recording.getFileNameWithoutExtension(), recording.getFileExtension(), false);
-                        if (recording.copyFileTo (target)) copy = target;
-                        else                               skipped.addIfNotAlreadyThere (recording.getFullPathName());
-                    }
-                    if (copy != juce::File())
-                        Aerion::AI::ClipPitch::setRecording (*waveClip, copy);
-                }
-
-                // Skip if already inside media folder
-                if (srcFile.getParentDirectory() == mediaFolder)
-                    continue;
-
-                // Handle filename collisions with _1, _2, ... counter suffix
-                auto baseName = srcFile.getFileNameWithoutExtension();
-                auto fileExt  = srcFile.getFileExtension();
-                int count = ++fileCountMap[baseName + fileExt];
-
-                juce::String destName = baseName + fileExt;
-                if (count > 1)
-                    destName = baseName + "_" + juce::String (count - 1) + fileExt;
-
-                auto destFile = mediaFolder.getChildFile (destName);
-
-                // Copy file to media folder
-                if (srcFile.copyFileTo (destFile))
-                {
-                    // Update clip to point to new path
-                    waveClip->getSourceFileReference().setToDirectFileReference (destFile, false);
-                }
-            }
-        }
-    }
-
-    // The sounds in Aerion's own plugins: samples, drum pads, a cabinet.
-    std::map<juce::String, juce::File> copiedSamples;
-    for (auto* plugin : te::getAllPlugins (*edit, true))
-    {
-        auto* external = dynamic_cast<te::ExternalPlugin*> (plugin);
-        auto* device = external != nullptr ? dynamic_cast<Devices::Device*> (external->getAudioPluginInstance()) : nullptr;
-        for (int slot = 0; device != nullptr && slot < device->getNumMediaSlots(); ++slot)
-        {
-            const auto source = device->getMediaFile (slot);
-            if (source == juce::File() || source.getParentDirectory() == mediaFolder)
-                continue;
-            if (! source.existsAsFile())
-            {
-                skipped.addIfNotAlreadyThere (source.getFullPathName());
-                continue;
-            }
-
-            auto& copy = copiedSamples[source.getFullPathName()];
-            if (copy == juce::File())
-            {
-                const auto target = mediaFolder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
-                if (! source.copyFileTo (target))
-                {
-                    skipped.addIfNotAlreadyThere (source.getFullPathName());
-                    continue;
-                }
-                copy = target;
-            }
-            device->setMediaFile (copy, slot);
-        }
-    }
+    skipped = copyMediaInto (mediaFolder, [&] (const juce::File& f) { return f.getParentDirectory() != mediaFolder; });
 
     // Save the project with updated paths
     saveProject (projectFile, projectData);

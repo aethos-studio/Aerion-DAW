@@ -2186,6 +2186,75 @@ public:
             expect (! engine.fixPluginOrder (tracks[tracks.size() - 2]), "nothing left to move");
         }
 
+        beginTest ("Copies wait for the first save; nothing in the project's folder is overwritten");
+        {
+            AudioEngineManager engine;
+            const juce::TemporaryFile place;
+            const auto home = place.getFile();
+            home.createDirectory();
+            const auto waiting = engine.getUnsavedMediaFolder();
+            const bool hadFolder = waiting.isDirectory();
+            waiting.createDirectory();
+            const auto wav = writeTestWav ("aerion_media_test.wav", 1.0, 0.5f);
+            const auto copy = waiting.getNonexistentChildFile ("aerion_media_test", ".wav", false);
+            expect (wav.copyFileTo (copy));
+
+            auto* track = engine.addAudioTrack();
+            auto* one = engine.insertAudioClipOnTrack (track, copy, 0.0);
+            auto* two = engine.insertAudioClipOnTrack (track, copy, 2.0);
+            auto* local = engine.insertAudioClipOnTrack (track, wav, 4.0);
+            expect (one != nullptr && two != nullptr && local != nullptr);
+            auto fileOf = [] (tracktion::WaveAudioClip* c) { return c->getSourceFileReference().getFile(); };
+
+            const auto project = home.getChildFile ("Song.aerion");
+            const auto media = AudioEngineManager::getMediaFolderFor (project);
+            engine.saveProject (project);
+            expect (fileOf (one).getParentDirectory() == media && fileOf (one).existsAsFile(), "saving takes it into the project");
+            expect (fileOf (two) == fileOf (one), "used twice, copied once");
+            expect (fileOf (local) == wav, "other files stay where they are");
+            expect (copy.existsAsFile(), "Undo may still need the first copy");
+            engine.saveProject (project);
+            expectEquals (media.getNumberOfChildFiles (juce::File::findFiles), 1, "saving again copies nothing");
+
+            // Another sound with the name of one that is there.
+            const auto other = home.getChildFile (fileOf (one).getFileName());
+            expect (writeTestWav ("aerion_media_other.wav", 0.5, 0.2f).moveFileTo (other));
+            auto* third = engine.insertAudioClipOnTrack (track, other, 6.0);
+            const auto before = fileOf (one).getSize();
+            expect (engine.collectAndSave (project).isEmpty());
+            expect (fileOf (third).getParentDirectory() == media && fileOf (third) != fileOf (one));
+            expectEquals (fileOf (one).getSize(), before, "the first sound is untouched");
+            expectEquals (fileOf (third).getSize(), other.getSize());
+            expect (fileOf (local).getParentDirectory() == media, "Collect takes everything");
+
+            copy.deleteFile(); wav.deleteFile();
+            if (! hadFolder) waiting.deleteRecursively();
+            home.deleteRecursively();
+        }
+
+        beginTest ("Mute, solo and arm go the same way on several tracks");
+        {
+            using Switch = AudioEngineManager::TrackSwitch;
+            AudioEngineManager engine;
+            auto* a = engine.addAudioTrack(); auto* b = engine.addMidiTrack(); auto* folder = engine.addFolderTrack(); auto* in = engine.addAudioTrack();
+            engine.moveTrackAfter (in, nullptr, folder);
+            for (auto s : { Switch::mute, Switch::solo })
+            {
+                engine.toggleTracks (s, b, { b });
+                expect (engine.isTrackSwitchOn (s, *b) && ! engine.isTrackSwitchOn (s, *a), "one track alone");
+                engine.toggleTracks (s, a, { a, b, folder, in });   // the folder takes `in` along; it must not flip back
+                for (tracktion::Track* t : std::initializer_list<tracktion::Track*> { a, b, folder, in })
+                    expect (engine.isTrackSwitchOn (s, *t), "all as the first goes, also the one that was on");
+                engine.toggleTracks (s, a, { b, a, folder, in });
+                for (tracktion::Track* t : std::initializer_list<tracktion::Track*> { a, b, folder, in })
+                    expect (! engine.isTrackSwitchOn (s, *t));
+            }
+            engine.toggleTracks (Switch::arm, a, { a, b, folder });
+            expect (engine.isTrackArmed (a) && engine.isTrackArmed (b) && ! engine.isTrackArmed (folder), "a folder has nothing to record");
+            engine.toggleTracks (Switch::arm, b, { a, b, folder });
+            expect (! engine.isTrackArmed (a) && ! engine.isTrackArmed (b));
+        }
+
         beginTest ("Clear all solos and mutes, jump between markers, tap a tempo");
         {
             AudioEngineManager engine;

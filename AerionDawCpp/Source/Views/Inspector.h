@@ -272,6 +272,11 @@ public:
 
     const Accessibility::ProxyPool& getAccessibleControls() const noexcept { return proxies; }
 
+    /** The clips or tracks a change to the one shown applies to: those selected
+        with it. Without these, the one shown alone. */
+    std::function<juce::Array<tracktion::Clip*> (tracktion::EditItemID)> getCommandClips;
+    std::function<juce::Array<tracktion::Track*> (tracktion::Track*)> getCommandTracks;
+
     /** Brings the accessible controls up to date with the last paint now (for tests). */
     void syncAccessibleControlsNow() { cancelPendingUpdate(); handleAsyncUpdate(); }
 
@@ -297,8 +302,8 @@ public:
                     onAnalyseClip (*wave, clipDetectTempoBounds.contains (pos) ? "clip.detectTempo" : "clip.detectKey");
                 return;
             }
-            if (clipGainBounds.contains (pos))    { setClipGainFromX (e.x); return; }
-            if (clipPitchBounds.contains (pos))   { setClipPitchFromX (e.x, e.mods.isShiftDown()); return; }
+            if (clipGainBounds.contains (pos))    { beginClipChange (ClipValue::gain);  setClipGainFromX (e.x); return; }
+            if (clipPitchBounds.contains (pos))   { beginClipChange (ClipValue::pitch); setClipPitchFromX (e.x, e.mods.isShiftDown()); return; }
             if (clipSpeedBounds.contains (pos))   { if (! wave->getAutoTempo()) setClipSpeedFromX (e.x); return; }
             if (clipReverseBounds.contains (pos))
             {
@@ -333,18 +338,17 @@ public:
         // ARM / MUTE / SOLO pills
         if (armBounds.contains (e.getPosition()) && selectedTrack != nullptr)
         {
-            armed = !armed;
-            audioEngine.setTrackArmed (selectedTrack, armed);
-            repaint(); return;
+            toggleSwitch (AudioEngineManager::TrackSwitch::arm);
+            armed = audioEngine.isTrackArmed (selectedTrack); repaint(); return;
         }
         if (muteBounds.contains (e.getPosition()) && selectedTrack != nullptr)
         {
-            audioEngine.toggleTrackMute (selectedTrack);
+            toggleSwitch (AudioEngineManager::TrackSwitch::mute);
             muted = selectedTrack->isMuted (false); repaint(); return;
         }
         if (soloBounds.contains (e.getPosition()) && selectedTrack != nullptr)
         {
-            audioEngine.toggleTrackSolo (selectedTrack);
+            toggleSwitch (AudioEngineManager::TrackSwitch::solo);
             solo = selectedTrack->isSolo (false); repaint(); return;
         }
 
@@ -521,14 +525,14 @@ public:
         {
             if (auto* wave = getSelectedWaveClip())
                 if (! isClipTrackFrozenOrFreezing (audioEngine, wave))
-                    wave->setGainDB (0.0f);
+                    resetClips (ClipValue::gain);
             return;
         }
         if (clipPitchBounds.contains (e.getPosition()))
         {
             if (auto* wave = getSelectedWaveClip())
                 if (! isClipTrackFrozenOrFreezing (audioEngine, wave))
-                    audioEngine.setClipPitchSemitones (*wave, 0.0f);
+                    resetClips (ClipValue::pitch);
             return;
         }
         if (clipSpeedBounds.contains (e.getPosition()))
@@ -656,23 +660,70 @@ private:
 
     void setClipGainFromX (int x)
     {
-        if (auto* wave = getSelectedWaveClip())
-        {
-            const float norm = juce::jlimit (0.0f, 1.0f, (float) (x - clipGainBounds.getX()) / (float) juce::jmax (1, clipGainBounds.getWidth()));
-            wave->setGainDB (juce::jmap (norm, kClipGainMinDb, kClipGainMaxDb));
-        }
+        const float norm = juce::jlimit (0.0f, 1.0f, (float) (x - clipGainBounds.getX()) / (float) juce::jmax (1, clipGainBounds.getWidth()));
+        changeClips (ClipValue::gain, juce::jmap (norm, kClipGainMinDb, kClipGainMaxDb));
     }
 
     void setClipPitchFromX (int x, bool fine)
     {
-        if (auto* wave = getSelectedWaveClip())
-        {
-            const float norm = juce::jlimit (0.0f, 1.0f, (float) (x - clipPitchBounds.getX()) / (float) juce::jmax (1, clipPitchBounds.getWidth()));
-            float st = juce::jmap (norm, AudioEngineManager::kMinClipPitchSemitones, AudioEngineManager::kMaxClipPitchSemitones);
-            if (! fine)
-                st = std::round (st);
-            audioEngine.setClipPitchSemitones (*wave, st);
-        }
+        const float norm = juce::jlimit (0.0f, 1.0f, (float) (x - clipPitchBounds.getX()) / (float) juce::jmax (1, clipPitchBounds.getWidth()));
+        float st = juce::jmap (norm, AudioEngineManager::kMinClipPitchSemitones, AudioEngineManager::kMaxClipPitchSemitones);
+        if (! fine)
+            st = std::round (st);
+        changeClips (ClipValue::pitch, st);
+    }
+
+    //== Gain and pitch of the clip shown and those selected with it ===========
+    enum class ClipValue { gain, pitch };
+    std::vector<std::pair<tracktion::EditItemID, float>> clipsAtStart;   // each clip's value when the change began; the one shown is first
+
+    static float valueOf (tracktion::WaveAudioClip& w, ClipValue v)   { return v == ClipValue::gain ? w.getGainDB() : w.getPitchChange(); }
+    void setValue (tracktion::WaveAudioClip& w, ClipValue v, float to)
+    {
+        if (v == ClipValue::gain) w.setGainDB (to);
+        else                      audioEngine.setClipPitchSemitones (w, to);
+    }
+
+    void beginClipChange (ClipValue v)
+    {
+        clipsAtStart.clear();
+        auto* shown = getSelectedWaveClip();
+        if (shown == nullptr)
+            return;
+        Aerion::UndoStep::begin (audioEngine.getUndoManager(), v == ClipValue::gain ? "Clip Gain" : "Clip Pitch");
+        clipsAtStart.push_back ({ shown->itemID, valueOf (*shown, v) });
+        if (getCommandClips != nullptr)
+            for (auto* c : getCommandClips (shown->itemID))
+                if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (c); w != nullptr && w != shown)
+                    clipsAtStart.push_back ({ w->itemID, valueOf (*w, v) });
+    }
+
+    /** Sets the clip shown to `value`; the others move by as much, so the
+        differences between them stay. */
+    void changeClips (ClipValue v, float value)
+    {
+        if (clipsAtStart.empty())
+            return;
+        const Aerion::UndoStep::Hold oneStep;
+        const float by = value - clipsAtStart.front().second;
+        for (auto& [id, start] : clipsAtStart)
+            if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), id)))
+                setValue (*w, v, start + by);
+    }
+
+    void resetClips (ClipValue v)
+    {
+        beginClipChange (v);
+        const Aerion::UndoStep::Hold oneStep;
+        for (auto& [id, start] : clipsAtStart)
+            if (auto* w = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), id)))
+                setValue (*w, v, 0.0f);
+    }
+
+    void toggleSwitch (AudioEngineManager::TrackSwitch s)
+    {
+        audioEngine.toggleTracks (s, selectedTrack, getCommandTracks != nullptr ? getCommandTracks (selectedTrack)
+                                                                               : juce::Array<tracktion::Track*> { selectedTrack });
     }
 
     void setClipSpeedFromX (int x)
@@ -883,7 +934,7 @@ private:
             gain.range = { kClipGainMinDb, kClipGainMaxDb };
             gain.step = 0.5; gain.fineStep = 0.1; gain.bigStep = 3.0; gain.resetValue = 0.0;
             gain.getValue = [this] { auto* w = getSelectedWaveClip(); return w != nullptr ? (double) w->getGainDB() : 0.0; };
-            gain.setValue = [this] (double v) { if (auto* w = getSelectedWaveClip()) w->setGainDB ((float) v); };
+            gain.setValue = [this] (double v) { beginClipChange (ClipValue::gain); changeClips (ClipValue::gain, (float) v); };
             gain.valueText = [] (double v) { return juce::String (v, 1) + " dB"; };
             controls.push_back (gain);
 
@@ -895,7 +946,7 @@ private:
             pitch.range = { AudioEngineManager::kMinClipPitchSemitones, AudioEngineManager::kMaxClipPitchSemitones };
             pitch.step = 1.0; pitch.fineStep = 0.1; pitch.bigStep = 12.0; pitch.resetValue = 0.0;
             pitch.getValue = [this] { auto* w = getSelectedWaveClip(); return w != nullptr ? (double) w->getPitchChange() : 0.0; };
-            pitch.setValue = [this] (double v) { if (auto* w = getSelectedWaveClip()) audioEngine.setClipPitchSemitones (*w, (float) v); };
+            pitch.setValue = [this] (double v) { beginClipChange (ClipValue::pitch); changeClips (ClipValue::pitch, (float) v); };
             pitch.valueText = [] (double v) { return (v > 0.0 ? "+" : "") + juce::String (v, 1) + " st"; };
             controls.push_back (pitch);
 

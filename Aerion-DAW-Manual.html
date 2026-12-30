@@ -610,7 +610,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><span class="ui">Read</span> (and Touch, Latch, Write) is the track's <strong>automation mode</strong>; see <a href="#automation">Automation</a>. Hidden when the tracks are zoomed down to a single line.</li>
     <li><strong>FX</strong> opens the window that lists the track's devices.</li>
   </ul>
-  <p>The keyboard shortcuts act on the selected track.</p>
+  <p>The keyboard shortcuts act on the selected tracks.</p>
 
   <h3>Selecting and arranging tracks</h3>
   <ul>
@@ -618,6 +618,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Reorder</strong> by dragging a header up or down. A line shows where it will go.</li>
     <li><strong>Put a track in a folder</strong> by dragging it onto the folder's header, or with <span class="menu">Move into folder</span> in its right-click menu. <span class="menu">Detach from folder</span> takes it out again.</li>
     <li><strong>Fold a folder</strong> with the arrow next to its name.</li>
+    <li><strong>Mute, solo or arm several tracks:</strong> select them, then use <kbd>M</kbd>, <kbd>S</kbd> or <kbd>R</kbd>, the buttons on one of their headers, or those in the Inspector. All of them go the same way as the one you use. The buttons on a Mixer strip change that strip only.</li>
     <li><strong>Change a track's height</strong> by dragging the bottom edge of its header. Selected tracks resize together. Double-click the edge to reset it, or choose Small, Normal, Large or Huge from <span class="menu">Track Height</span> in the right-click menu. Heights are saved with the project.</li>
     <li><strong>Colour a track</strong> with <span class="menu">Track Colour</span> in the right-click menu of its header or its Mixer strip. Or click the coloured circle by the track's name in the Inspector. Pick a colour from the list, or <span class="ui">Custom Colour…</span>. New tracks all start in the same colour until you add a folder. Each new folder gets a colour of its own, and tracks added after it take that folder's colour. The colour marks the track's header, row, clips and Mixer strip, stays with the track when you move it, and is saved with the project. With several tracks selected, it applies to all of them.</li>
     <li><strong>Delete</strong> the selected tracks with <kbd>Delete</kbd>, <span class="menu">Track › Delete Track</span> or the right-click menu. Everything that belongs to a track goes with it: its clips and open Piano Rolls, its plugin windows, the tracks inside a folder, and the sends to a deleted bus. One <span class="menu">Undo</span> brings the tracks back.</li>
@@ -719,6 +720,17 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><span class="menu">File › Import Audio File…</span> adds a file through a file chooser. It also takes MIDI files (see <a href="#midi">MIDI &amp; the Piano Roll</a>).</li>
   </ul>
 
+  <h3>Your own folders in Files</h3>
+  <p>Samples don't have to be on the computer's own disk. Click <span class="ui">+</span> beside the search box in the Browser's Files tab to add any folder:</p>
+  <ul>
+    <li><span class="menu">Add Folder…</span> takes a folder on any drive, also an external disk, a cloud drive or a network drive.</li>
+    <li><strong>Cloud drives</strong> found on this computer, such as Google Drive, OneDrive or Dropbox, are in the same menu. Aerion opens them through the provider's own desktop program, so install that first and sign in there.</li>
+    <li><span class="menu">Add Network Folder…</span> (Windows) takes a path such as <code class="path">\\server\samples</code>. If the folder needs a password, open it in Explorer once first. On macOS, connect with <span class="menu">Go › Connect to Server…</span> in the Finder, then use <span class="menu">Add Folder…</span>.</li>
+  </ul>
+  <p>Right-click a folder further down the list and choose <span class="menu">Add This Folder to Files</span> to put it at the top. Right-click an added folder for <span class="menu">Remove from Files</span>; its files stay where they are. A folder that can't be reached says <span class="ui">Not available</span> and comes back by itself when the drive or network is connected again.</p>
+  <p>When you use an audio file from a cloud or network drive in a project, Aerion copies that file into the project's own folder first, named after the project with <em>Files</em> at the end. The rest stays where it is, so your disk only holds what your songs use, and a song plays without the connection. The toolbar says when a copy is under way, and the clip appears when it is done. In a project you haven't saved yet, the copy goes into its folder when you save it.</p>
+  <p>Files on the computer's own and external disks are played from where they are, and so are sounds you load into a plugin such as the sampler. <span class="menu">File › Collect &amp; Save As…</span> copies those too.</p>
+
   <h3>The Select tool on a clip</h3>
   <div class="table-wrap"><table>
     <thead><tr><th>Point at</th><th>Drag to</th></tr></thead>
@@ -732,7 +744,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <p>To select many clips at once, press the mouse on empty space between the clips and drag a box over them. It works across tracks. Hold <kbd>Shift</kbd> or <kbd>Ctrl</kbd> while you drag to add to what is already selected. <kbd>Ctrl</kbd> <kbd>A</kbd> selects every clip in the project, and a click on empty space clears the selection.</p>
   <p>Drag any of the selected clips to move all of them, along the song or onto other tracks. They keep their distance from each other, and one Undo puts them all back. The arrow keys move them together too. Clips on frozen tracks stay where they are. A click on one of the selected clips, without dragging, selects only that one.</p>
   <p>Hold <kbd>Alt</kbd> (<kbd>Option</kbd> on macOS) when you start dragging to <strong>copy</strong> instead: the copies go where you drop them, with their automation when <span class="menu">Audio › Automation Follows Clips</span> is on, and the clips stay where they were.</p>
-  <p>The commands in a clip's right-click menu apply to every selected clip: mute, reverse, normalise, gain, pitch, speed and the switches for warping and following the tempo. A switch goes the same way on all of them, and each command is one undo step. The CLIP section of the Inspector, Edit Pitch and the commands under Analyse work on one clip.</p>
+  <p>The commands in a clip's right-click menu apply to every selected clip: mute, reverse, normalise, gain, pitch, speed and the switches for warping and following the tempo. A switch goes the same way on all of them, and each command is one undo step. <span class="ui">Gain</span> and <span class="ui">Pitch</span> in the Inspector also change all of them: the others move by as much as the clip shown, so the differences between them stay. The other controls in the CLIP section, Edit Pitch and the commands under Analyse work on one clip.</p>
 
   <h3>Copy, cut, paste and duplicate</h3>
   <ul>

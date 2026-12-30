@@ -86,6 +86,11 @@ private:
     void importAudioFile();
     /** Imports the MIDI files among `files` (the first may go on `target`) and
         says which files could not be imported; returns the audio files left. */
+    /** Copies the audio files among `files` that are in the cloud or on the
+        network into the project, in the background, then hands over the files to
+        use. At once when there is nothing to copy. */
+    void bringIntoProject (const juce::Array<juce::File>& files, std::function<void (const juce::Array<juce::File>&)> then);
+
     juce::Array<juce::File> importMidiAndKeepAudio (const juce::Array<juce::File>& files,
                                                     tracktion::AudioTrack* target, double time);
     void exportMixdown();
