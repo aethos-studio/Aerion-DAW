@@ -140,7 +140,8 @@ private:
 
         void timerCallback() override
         {
-            if (track != nullptr)
+            // The playback can hold a deleted track for a while, so existing is not enough.
+            if (track != nullptr && track->state.getParent().isValid())
                 return repaint();
 
             stopTimer();
