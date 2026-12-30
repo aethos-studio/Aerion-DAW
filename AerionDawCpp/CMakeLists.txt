@@ -36,6 +36,11 @@ set(AERION_RELEASE_STAGE "Alpha" CACHE STRING "Release stage shown next to the v
 # Linux packages: where Aerion and what it reads at run time lie.
 set(AERION_LINUX_FOLDER "opt/aerion-daw")
 
+# GCC 15 and later also check templates nobody uses, and Tracktion's nanorange has a misspelt name in one.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-template-body>)
+endif()
+
 # Fetch Tracktion Engine (includes JUCE)
 include(FetchContent)
 set(TRACKTION_BUILD_EXAMPLES OFF CACHE BOOL "Disable Tracktion examples" FORCE)

@@ -6708,7 +6708,13 @@ juce::StringArray AudioEngineManager::copyMediaInto (const juce::File& folder, c
         {
             // Never over a file that is there: it may be another sound with the same name.
             const auto target = folder.getNonexistentChildFile (source.getFileNameWithoutExtension(), source.getFileExtension(), false);
-            if (source.copyFileTo (target)) copy = target;
+            if (source.copyFileTo (target))
+            {
+               #if JUCE_LINUX   // JUCE's copy is as new as now there, and what was made from the file would be made again
+                target.setLastModificationTime (source.getLastModificationTime());
+               #endif
+                copy = target;
+            }
             else                            target.deleteFile();
         }
         if (copy == juce::File())
