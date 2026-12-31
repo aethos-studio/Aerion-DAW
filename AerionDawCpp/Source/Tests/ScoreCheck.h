@@ -50,7 +50,11 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
             {
                 const auto name = k.replace ("ctrl+", "command + ").replace ("shift+", "shift + ").replace ("alt+", "alt + ")
                                    .replace ("right", "cursor right").replace ("left", "cursor left").replace ("up", "cursor up").replace ("down", "cursor down");
+               #if JUCE_MAC
+                auto key = juce::KeyPress::createFromDescription (name.replace ("delete", "backspace"));   // the key labelled Delete there
+               #else
                 auto key = juce::KeyPress::createFromDescription (name);
+               #endif
                 if (k.length() == 1) key = juce::KeyPress (juce::CharacterFunctions::toUpperCase (k[0]), {}, k[0]);
                 roll->keyPressed (key);
             }

@@ -2035,7 +2035,12 @@ bool ScoreEditor::keyPressed (const juce::KeyPress& key)
         return true;
     }
     if (code == juce::KeyPress::insertKey) { shiftTime (true); return true; }
-    if (code == juce::KeyPress::deleteKey && shift) { shiftTime (false); return true; }
+   #if JUCE_MAC
+    const bool isDelete = code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey;   // the key labelled Delete on a Mac is Backspace
+   #else
+    const bool isDelete = code == juce::KeyPress::deleteKey;
+   #endif
+    if (isDelete && shift) { shiftTime (false); return true; }
     if (code == juce::KeyPress::returnKey && ! cursor.tab && ! command && ! alt) { enterNote (cursor.pitch, -1, true); return true; }
     if (command && ! alt && ! shift && (code == '1' || code == '2')) { setVoice (code - '1'); return true; }
     if (command || alt) return false;

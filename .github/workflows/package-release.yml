@@ -497,7 +497,8 @@ jobs:
       - name: Locate DMG
         id: find_dmg
         run: |
-          dmg=$(find dist -name "*.dmg" | head -n 1)
+          # Only the top level: CPack leaves its unfinished temp.dmg in dist/_CPack_Packages.
+          dmg=$(find dist -maxdepth 1 -name "*.dmg" | head -n 1)
           if [ -z "$dmg" ]; then
             echo "No DMG produced under dist/" >&2
             exit 1
