@@ -316,6 +316,7 @@ public:
     struct MovingClip { tracktion::Clip::Ptr clip; tracktion::TimeRange from; tracktion::Track::Ptr track; };
     std::vector<MovingClip> movingClips;   // the first is the one under the mouse
     int previewRows = 0;                   // how many tracks up or down they would land if dropped now
+    tracktion::Track* previewTarget = nullptr;   // while the clips are drawn on the track they are over
     bool clipsMoved = false;
     bool copyOnMove = false;               // Alt was held: copies move, the clips stay
     std::vector<tracktion::Clip::Ptr> copiedFrom;   // the clips that stayed, once there are copies
@@ -421,7 +422,7 @@ public:
     }
 
     /** Where a moving clip lands on the other track, while the mouse is over one. */
-    juce::Rectangle<float> previewBodyOf (const MovingClip& m, int* sourceY = nullptr)
+    juce::Rectangle<float> previewBodyOf (const MovingClip& m, int* sourceY = nullptr, tracktion::Track** target = nullptr)
     {
         if (previewRows == 0)
             return {};
@@ -436,6 +437,8 @@ public:
             const int y = laneTop() + row.y - scrollY;
             if (row.track == lanes[lane] && sourceY != nullptr)
                 *sourceY = y;
+            if (row.track == lanes[lane + previewRows] && target != nullptr)
+                *target = row.track;
             if (row.track == lanes[lane + previewRows])
                 body = clipBodyArea (y, getLaneHeight (row.track), timeToX (pos.getStart().inSeconds()), (float) (pos.getLength().inSeconds() * pxPerSec));
         }
@@ -451,7 +454,18 @@ public:
         return area.getIntersection ({ kHeaderWidth, laneTop(), getWidth() - kHeaderWidth, laneBottom() - laneTop() });
     }
 
-    /** The clips see-through on the track they would be dropped on, waveform and all. */
+    /** Whether a clip has left its own row for the one under the mouse. What Alt copies stays. */
+    bool isOverOtherTrack (const tracktion::Clip* clip) const
+    {
+        return dragMode == DragMode::move && previewRows != 0 && (clipsMoved || ! copyOnMove) && isMoving (clip);
+    }
+
+    bool isMoving (const tracktion::Clip* clip) const
+    {
+        return std::any_of (movingClips.begin(), movingClips.end(), [clip] (auto& m) { return m.clip.get() == clip; });
+    }
+
+    /** The clips a little see-through on the track they would be dropped on, waveform and all. */
     void paintMovePreview (juce::Graphics& g)
     {
         if (dragMode != DragMode::move || previewRows == 0)
@@ -461,7 +475,8 @@ public:
         for (auto& m : movingClips)
         {
             int sourceY = 0;
-            const auto body = previewBodyOf (m, &sourceY);
+            tracktion::Track* target = nullptr;
+            const auto body = previewBodyOf (m, &sourceY, &target);
             auto* track = m.clip->getTrack();
             if (track == nullptr || body.isEmpty() || ! g.clipRegionIntersects (body.expanded (kClipPaintMargin).getSmallestIntegerContainer()))
                 continue;
@@ -471,16 +486,17 @@ public:
                 const auto buttons = trackButtonCache[track->itemID.toString()];
                 juce::Graphics::ScopedSaveState s (g);
                 juce::Path shape;
-                shape.addRoundedRectangle (body.withHeight (juce::jmin (body.getHeight(), (float) getLaneHeight (track) + 1.0f)), 6.0f);
+                shape.addRoundedRectangle (body, 6.0f);
                 g.reduceClipRegion (shape);
-                g.beginTransparencyLayer (0.55f);
+                g.beginTransparencyLayer (0.8f);
                 g.addTransform (juce::AffineTransform::translation (0.0f, body.getY() - (float) (sourceY - 1)));
-                drawTrackRow (g, track, 0, 0, sourceY);
+                {
+                    const juce::ScopedValueSetter<tracktion::Track*> there (previewTarget, target, nullptr);
+                    drawTrackRow (g, track, 0, 0, sourceY);
+                }
                 g.endTransparencyLayer();
                 trackButtonCache[track->itemID.toString()] = buttons;
             }
-            g.setColour (Theme::active.withAlpha (0.10f));
-            g.fillRoundedRectangle (body, 6.0f);
             g.setColour (Theme::active.withAlpha (0.85f));
             g.drawRoundedRectangle (body.reduced (0.75f), 6.0f, 1.5f);
         }
@@ -3298,8 +3314,9 @@ public:
     {
         auto* folder = dynamic_cast<tracktion::FolderTrack*>(track);
         auto* audio  = dynamic_cast<tracktion::AudioTrack*>(track);
-        int   rowH   = getTrackHeight(track);
-        const int laneH = getLaneHeight (track);
+        // A clip on its way to another track has that one's height and colour already.
+        int   rowH   = getTrackHeight (previewTarget != nullptr ? previewTarget : track);
+        const int laneH = getLaneHeight (previewTarget != nullptr ? previewTarget : track);
         const auto layout = getHeaderLayout (y, laneH, indent);
 
         AERION_PROFILE_COUNT ("Timeline.rowsVisited", 1);
@@ -3344,7 +3361,7 @@ public:
         // more there than with the software renderer. clipRegionIntersects tests
         // each invalidated rectangle, not their combined bounding box.
 
-        const juce::Colour tColor = audioEngine.getTrackColour (track);
+        const juce::Colour tColor = audioEngine.getTrackColour (previewTarget != nullptr ? previewTarget : track);
         bool isSel = selectedIds.contains(track->itemID.toString());
         const bool isAuto = AutomationLanes::isShown (*track);
 
@@ -3463,7 +3480,7 @@ public:
 
         // Automation lanes (one parameter each, editable).
         for (auto& lane : getAutoLaneLayouts (track, y))
-            if (g.clipRegionIntersects ({ 0, lane.top, getWidth(), lane.height }))
+            if (previewTarget == nullptr && g.clipRegionIntersects ({ 0, lane.top, getWidth(), lane.height }))
                 drawAutomationLane (g, track, lane);
 
         // Clips (audio tracks only)
@@ -3481,7 +3498,9 @@ public:
                 {
                     double startT = clip->getPosition().getStart().inSeconds();
                     double endT   = clip->getPosition().getEnd().inSeconds();
-                    
+                    if (previewTarget != nullptr ? ! isMoving (clip) : isOverOtherTrack (clip))
+                        continue;
+
                     int laneIdx = 0;
                     while (laneIdx < laneEndTimes.size() && laneEndTimes[laneIdx] > startT)
                         laneIdx++;
@@ -3514,6 +3533,9 @@ public:
 
                 for (auto* clip : audio->getClips())
                 {
+                    if (previewTarget != nullptr ? ! isMoving (clip) : isOverOtherTrack (clip))
+                        continue;
+
                     auto start = (float)clip->getPosition().getStart().inSeconds();
                     auto len   = (float)clip->getPosition().getLength().inSeconds();
 

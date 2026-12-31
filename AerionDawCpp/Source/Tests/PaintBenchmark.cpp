@@ -2404,18 +2404,19 @@ int main (int argc, char* argv[])
                     const auto empty = laneOf (2);
                     timeline.mouseDrag (event (place (2), true));
                     const int shown = differs (empty, laneOf (2));
+                    const auto left = laneOf (0);              // it is not in two places at once
                     if (auto dir = stringArg (args, "--drag-picture"); dir.isNotEmpty())
                         writeSnapshot (timeline, 1.25f, juce::File::getCurrentWorkingDirectory().getChildFile (dir).getChildFile ("timeline_drag.png"));
                     timeline.mouseDrag (event (place (0), true));
-                    const int gone = differs (empty, laneOf (2));
+                    const int gone = differs (empty, laneOf (2)), taken = differs (left, laneOf (0));
                     timeline.mouseDrag (event (place (2), true));
                     timeline.mouseUp (event (place (2), true));
                     const bool landed = clip->getTrack() == rows[2].track;
                     audioEngine.getUndoManager().undo();
                     const bool back = ! track->getClips().isEmpty() && std::abs ((track->getClips().getFirst()->getPosition().getStart() - was).inSeconds()) < 1.0e-6;
                     timeline.repaint();
-                    check ("a clip shows on the track it is dragged to", shown > 500 && gone == 0 && landed && back,
-                           juce::String (shown) + " pixels, then " + juce::String (gone) + (landed ? ", landed" : ", not landed") + (back ? ", undone" : ", not undone"));
+                    check ("a clip shows on the track it is dragged to", shown > 500 && taken > 500 && gone == 0 && landed && back,
+                           juce::String (taken) + " pixels left its own, " + juce::String (shown) + " there, then " + juce::String (gone) + (landed ? ", landed" : ", not landed") + (back ? ", undone" : ", not undone"));
                 }
             }
 
