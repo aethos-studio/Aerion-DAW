@@ -2216,6 +2216,21 @@ public:
         return isSelected;
     }
 
+    /** The track clicked somewhere else, such as the Mixer. Several selected
+        tracks stay selected if it is one of them. The master has no header here:
+        then nothing is selected, so that no other track seems to be. */
+    void followSelectedTrack (tracktion::Track& t)
+    {
+        const auto id = t.itemID.toString();
+        if (selectedIds.contains (id))
+            return;
+        selectedIds.clearQuick();
+        if (! t.isMasterTrack())
+            selectedIds.add (selectionAnchorId = id);
+        if (onSelectionChanged) onSelectionChanged (getSelectedTracks());
+        repaint();
+    }
+
     /** What a command on `t` applies to: every selected track when it is one of
         them, otherwise that track alone. */
     juce::Array<tracktion::Track*> getCommandTracks (tracktion::Track* t) const

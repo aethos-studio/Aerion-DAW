@@ -58,6 +58,9 @@ private:
     {
         spectrum.update();
         meter.update (master.loudnessOut, true);
+        if (const int s = index ("style"); s != std::exchange (lastStyle, s) && master.getSong().known && lastSeen && master.isLoudnessAutomatic())
+            master.setUsualLoudness();   // each style has its own
+        lastSeen = true;
         const auto phase = master.getPhase();
         listen.setButtonText (phase == Mastering::Phase::listening ? "Stop" : phase == Mastering::Phase::thinking ? "Working..." : master.getSong().known ? "Listen Again" : "Listen");
         listen.setEnabled (phase != Mastering::Phase::thinking);
@@ -171,5 +174,7 @@ private:
     Aerion::LoudnessMeter meter;
     juce::TextButton listen { "Listen" }, song { "Match a Song..." }, original { "Original" }, same { "Same Loudness" };
     std::unique_ptr<juce::FileChooser> chooser;
+    int lastStyle = -1;
+    bool lastSeen = false;
 };
 }

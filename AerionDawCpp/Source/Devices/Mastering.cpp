@@ -449,6 +449,31 @@ Master::Profile Mastering::getTarget() const
     return likely[(size_t) guessed - Master::rock] > 0 ? Master::targetFor (likely) : Master::targetFor (guessed);
 }
 
+float Mastering::getUsualLoudness (int s) const
+{
+    Master::Profile target;
+    {
+        const juce::ScopedLock sl (lock);
+        if (s == Master::reference)                                                          target = reference;
+        else if (s == Master::automatic && likely[(size_t) (guessed - Master::rock)] > 0)    target = Master::targetFor (likely);
+        else                                                                                 target = Master::targetFor (s == Master::automatic ? guessed : s);
+    }
+    const float usual = target.known ? target.lufs : -11.0f;
+    // Louder than this is for the user to ask for: it costs the drums their punch.
+    const float loud = juce::jlimit (-14.0f, -9.0f, usual);
+    return juce::roundToInt (juce::jlimit (loud, -6.0f, getSong().lufs) * 10.0f) * 0.1f;
+}
+
+void Mastering::setUsualLoudness()
+{
+    const float wanted = getUsualLoudness (style->getIndex());
+    ownLoudness = wanted;
+    loudness->beginChangeGesture();
+    loudness->setValueNotifyingHost (loudness->convertTo0to1 (wanted));
+    loudness->endChangeGesture();
+    ownLoudness = loudness->get();
+}
+
 juce::String Mastering::getGuessText() const
 {
     const juce::ScopedLock sl (lock);
@@ -574,11 +599,13 @@ void Mastering::think()
         part = std::move (loudest);
     }
 
+    // Loudness is set along with the rest, unless the user or a preset chose it.
+    const bool own = isLoudnessAutomatic() || std::abs (loudness->get() + 14.0f) < 0.06f;
     std::array<Master::Plan, Master::kStyles> made;
     for (int i = 0; i < Master::kStyles && ! threadShouldExit(); ++i)
     {
         const auto target = i == Master::automatic ? Master::targetFor (mix) : i < Master::reference ? Master::targetFor (i) : ref.known ? ref : s;
-        made[(size_t) i] = Master::plan (s, target, amounts(), loudness->get(), ceiling->get(), partRate > 0 ? &part : nullptr,
+        made[(size_t) i] = Master::plan (s, target, amounts(), own ? getUsualLoudness (i) : loudness->get(), ceiling->get(), partRate > 0 ? &part : nullptr,
                                          partRate > 0 ? partRate : juce::jmax (8000.0, rate), [this] { return threadShouldExit(); });
     }
     if (threadShouldExit()) return;
@@ -586,6 +613,7 @@ void Mastering::think()
         const juce::ScopedLock sl (lock);
         plans = made;
     }
+    if (own) raise = true;
     publish();
 }
 
@@ -598,7 +626,11 @@ void Mastering::publish()
     liveSongLufs = song.lufs;
 }
 
-void Mastering::handleAsyncUpdate()   { updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true)); }
+void Mastering::handleAsyncUpdate()
+{
+    if (raise.exchange (false)) setUsualLoudness();
+    updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
 
 //== sound =====================================================================
 void Mastering::prepare()
@@ -708,6 +740,7 @@ void Mastering::saveSong (juce::XmlElement& xml) const
     if (reference.known) { xml.setAttribute ("reference", textOf (reference)); xml.setAttribute ("referenceName", referenceName); }
     if (! song.known) return;
     xml.setAttribute ("song", textOf (song));
+    if (ownLoudness.load() < 0) xml.setAttribute ("ownLoudness", ownLoudness.load());
     xml.setAttribute ("guess", guessed);
     if (likely[(size_t) (guessed - Master::rock)] > 0) { juce::StringArray c; put (c, likely); xml.setAttribute ("chances", c.joinIntoString (" ")); }
     for (int i = 0; i < Master::kStyles; ++i)
@@ -727,6 +760,7 @@ void Mastering::loadSong (const juce::XmlElement& xml)
         reference = profileFrom (xml.getStringAttribute ("reference"));
         referenceName = reference.known ? xml.getStringAttribute ("referenceName") : juce::String();
         guessed = juce::jlimit ((int) Master::rock, (int) Master::cinematic, xml.getIntAttribute ("guess", Master::rock));
+        ownLoudness = (float) xml.getDoubleAttribute ("ownLoudness", 1000.0);
         likely = {};
         if (Numbers c (xml.getStringAttribute ("chances")); c.list.size() == Master::Model::kKnown) c.get (likely, 0, 1);
         plans = {};

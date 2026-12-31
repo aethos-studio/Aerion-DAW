@@ -374,6 +374,12 @@ public:
     void  stopListening();
     void  setReference (const juce::File&);
     juce::String getReferenceName() const  { const juce::ScopedLock sl (lock); return referenceName; }
+    /** How loud finished songs like this one are, and never quieter than it is. */
+    float getUsualLoudness (int style) const;
+    /** Loudness was set by the plugin itself, not by the user. */
+    bool  isLoudnessAutomatic() const      { return std::abs (loudness->get() - ownLoudness.load()) < 0.06f; }
+    /** Sets Loudness for the chosen style. Message thread. */
+    void  setUsualLoudness();
     /** Why the last file could not be used; empty if it could. */
     juce::String getError() const          { const juce::ScopedLock sl (lock); return error; }
 
@@ -426,7 +432,8 @@ private:
     double captureRate = 44100;
     std::atomic<int> captured { 0 };
     std::atomic<Phase> phase { Phase::idle };
-    std::atomic<bool> enough { false };
+    std::atomic<bool> enough { false }, raise { false };
+    std::atomic<float> ownLoudness { 1000.0f };   // what the plugin set Loudness to; 1000: nothing yet
 
     Master::Shaper shaper;
     Master::PeakLimiter limiter;

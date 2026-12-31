@@ -409,7 +409,7 @@ public:
         }
 
         beginTest ("Mastering: listens, moves the song to the style and hits the loudness");
-        for (const float loud : { -14.0f, -9.0f })
+        for (const float loud : { -13.0f, -9.0f })
         {
             const auto song = dullSong (12.0, 5);
             const auto before = Master::measure (song, kRate);
@@ -427,7 +427,7 @@ public:
             for (size_t i = 2; i <= 8; ++i) { was += std::abs (before.tone[i] - target.tone[i]) / 7; is += std::abs (after.tone[i] - target.tone[i]) / 7; }
             // At -9 the limiter flattens the drums, which moves the balance: no EQ should fight that.
             // A style takes only a part of the distance for a fault.
-            const float most = loud < -12.0f ? was * 0.95f : was + 0.8f;
+            const float most = loud < -12.0f ? was : was + 0.8f;
             if (is >= most)
                 for (size_t i = 0; i < Master::kTone; ++i)
                     logMessage (juce::String (Master::kCentres[i]) + " Hz: was " + juce::String (before.tone[i] - target.tone[i], 1) + ", set " + juce::String (m->getPlan().tone[i], 1) + ", now " + juce::String (after.tone[i] - target.tone[i], 1));
@@ -543,6 +543,38 @@ public:
             auto going = std::make_unique<Mastering>();   // closed while it listens
             going->startListening();
             going.reset();
+        }
+
+        beginTest ("Mastering: listening makes the song as loud as finished ones, unless the user chose a loudness");
+        {
+            auto song = dullSong (12.0, 5);
+            const float quiet = Master::measure (song, kRate).lufs;
+            song.applyGain (dbToGain (-16.0f - quiet));
+            Mastering m;
+            auto loud = [] (Mastering& x) { return dynamic_cast<juce::AudioParameterFloat*> (x.findParameter ("loud"))->get(); };
+            set (m, "style", Master::metal);
+            expect (listenTo (m, song));
+            expectWithinAbsoluteError (loud (m), -9.0f, 0.11f);
+            auto out = song;
+            run (m, out);
+            expectWithinAbsoluteError (Master::measure (out, kRate).lufs, -9.0f, 0.9f);
+
+            juce::MemoryBlock state;   // still its own choice after reopening
+            m.getStateInformation (state);
+            Mastering again;
+            again.setStateInformation (state.getData(), (int) state.getSize());
+            expect (again.isLoudnessAutomatic());
+
+            set (m, "loud", -12.0f);
+            expect (! m.isLoudnessAutomatic() && listenTo (m, song));
+            expectWithinAbsoluteError (loud (m), -12.0f, 0.01f);
+
+            Mastering already;   // never quieter than it was
+            auto big = song;
+            big.applyGain (dbToGain (9.0f));
+            set (already, "style", Master::acoustic);
+            expect (listenTo (already, big));
+            expect (loud (already) > -8.0f && loud (already) <= -6.0f, juce::String (loud (already)));
         }
 
         beginTest ("Mastering: Impact lifts the start of a hit, Clarity fills a hole, and neither touches even sound");

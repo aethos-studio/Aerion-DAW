@@ -526,6 +526,7 @@ MainComponent::MainComponent()
 
         if (isInsertBarShown() && AudioEngineManager::getInsertDevices (track).contains (p.get()))
         {
+            timeline.followSelectedTrack (*track);
             syncInspectorToTrack (track);
             insertBar.selectPlugin (p.get());
         }
@@ -630,6 +631,8 @@ MainComponent::MainComponent()
 
     mixer.onStripSelected = [this] (tracktion::Track* track)
     {
+        if (track != nullptr)
+            timeline.followSelectedTrack (*track);
         if (track != inspector.selectedTrack)
             syncInspectorToTrack (track);
     };
@@ -3558,11 +3561,13 @@ void MainComponent::refreshFromEngine()
     syncMenuBarState();
 
     auto selected = timeline.getSelectedTracks();
-    // The master is never in the timeline selection; keep showing it while it is
-    // the inspector's track instead of falling back to "(no selection)".
+    // Any change in the project comes by here, so the track being worked on must
+    // stay: the master, which is never in the timeline selection, or the one
+    // clicked last of several.
+    auto* shown = inspector.selectedTrack;
     auto* master = audioEngine.getMasterTrack();
-    if (selected.isEmpty() && master != nullptr && inspector.selectedTrack == master)
-        syncInspectorToTrack (master);
+    if (shown != nullptr && ((shown == master && selected.isEmpty()) || selected.contains (shown)))
+        syncInspectorToTrack (shown);
     else
         syncInspectorToTrack (selected.isEmpty() ? nullptr : selected[0]);
 
