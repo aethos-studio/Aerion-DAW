@@ -37,6 +37,11 @@ public:
         /** A hosted plugin crashed while processing audio. It has been
             bypassed and the session kept running. */
         virtual void pluginFaulted (const juce::String& /*pluginName*/, PluginFaultMonitor::Stage, const juce::String& /*reason*/) {}
+
+        /** A plugin's own window would freeze Aerion, so it stayed closed. Aerion's
+            plain controls opened instead (told once per session), or nothing if
+            the plugin has no settings to show (told every time). */
+        virtual void pluginWindowBlocked (const juce::String& /*pluginName*/, bool /*plainControlsOpened*/) {}
     };
 
     /** Tracktion's own change tracking: true after any undoable edit (clip
@@ -729,6 +734,12 @@ public:
 
     /** True if the plugin has a window of its own (a VST3 or AU); false for built-in ones. */
     static bool hasOwnEditor (tracktion::Plugin& plugin);
+    /** See BridgedPluginWatch::windowFreezes. */
+    static bool windowIsBlocked (tracktion::ExternalPlugin& plugin);
+    /** True if the plugin offers its host settings to change. */
+    static bool hasPlainControls (tracktion::ExternalPlugin& plugin);
+    void tellWindowBlocked (tracktion::ExternalPlugin& plugin);
+    bool toldWindowBlocked = false;
     /** The plugin's own editor, to work with inside the rack. Null if it has
         none, or it failed to open. A plugin has one editor at a time: just
         before its own window opens, PluginWindowListeners must drop theirs. */

@@ -330,6 +330,17 @@ public:
             expectEquals (watch.takeEnded().size(), 1);
             expect (watch.takeEnded().isEmpty());
             expect (BridgedPluginWatch::windowsPluginOf ("/x.vst3").isEmpty());
+
+            // Only iZotope's, and only when they come from Windows
+            const auto dir = juce::File::createTempFile ("bridge");
+            const auto windows = dir.getChildFile ("Some.vst3/Contents/x86_64-win/Some.vst3"), linux_ = dir.getChildFile ("Own.vst3/Contents/x86_64-linux/Own.so");
+            expect (windows.create().wasOk() && linux_.create().wasOk());
+            const auto some = dir.getChildFile ("Some.vst3").getFullPathName(), own = dir.getChildFile ("Own.vst3").getFullPathName();
+            expect (BridgedPluginWatch::windowFreezes (some, "iZotope, Inc."));
+            expect (BridgedPluginWatch::windowFreezes (some + "/Contents/x86_64-linux/Some.so", "iZotope, Inc."));
+            expect (! BridgedPluginWatch::windowFreezes (some, "Native Instruments"));
+            expect (! BridgedPluginWatch::windowFreezes (own, "iZotope, Inc."));
+            dir.deleteRecursively();
         }
        #endif
 

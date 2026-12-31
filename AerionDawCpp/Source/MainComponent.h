@@ -52,6 +52,7 @@ public:
     void editStateChanged() override;
     void engineStatusChanged() override;
     void pluginFaulted (const juce::String& pluginName, PluginFaultMonitor::Stage, const juce::String& reason) override;
+    void pluginWindowBlocked (const juce::String& pluginName, bool plainControlsOpened) override;
     juce::String lastEndedPlugin;
     juce::uint32 lastEndedPluginTime = 0;
 

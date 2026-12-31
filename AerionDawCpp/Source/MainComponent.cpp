@@ -3490,6 +3490,14 @@ void MainComponent::focusNextPane()
         next->grabKeyboardFocus(); // a pane that does not take focus itself passes it to its first control
 }
 
+void MainComponent::pluginWindowBlocked (const juce::String& pluginName, bool plainControlsOpened)
+{
+    juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::InfoIcon, "Window Not Opened",
+        "On Linux, the windows of iZotope plugins can freeze Aerion, so it does not open them.\n\n"
+        + (plainControlsOpened ? "You can change the settings of " + pluginName + " with these plain controls instead."
+                               : pluginName + " has no settings that Aerion can show instead. It still runs with the settings it has."));
+}
+
 void MainComponent::pluginFaulted (const juce::String& pluginName, PluginFaultMonitor::Stage stage,
                                    const juce::String& reason)
 {

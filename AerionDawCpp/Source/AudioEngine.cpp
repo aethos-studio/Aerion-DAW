@@ -297,7 +297,7 @@ namespace
                 juce::AudioProcessorEditor* created = nullptr;
 
                 if (faultMonitorFor (plugin.engine).call (&plugin, PluginFaultMonitor::Stage::openingEditor,
-                                                          [&] { created = pi->createEditorIfNeeded(); }))
+                                                          [&] { if (! AudioEngineManager::windowIsBlocked (plugin)) created = pi->createEditorIfNeeded(); }))
                 {
                     editor.reset (created);
 
@@ -358,7 +358,9 @@ namespace
         void recreateEditor()
         {
             setEditor (nullptr);
-            if (auto e = plugin.createEditor())
+            if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin); ext != nullptr && AudioEngineManager::windowIsBlocked (*ext))
+                setEditor (std::make_unique<AerionPluginEditorContent> (*ext));   // plain controls
+            else if (auto e = plugin.createEditor())
                 setEditor (std::move (e));
             startAudioFor (plugin);
         }
@@ -418,6 +420,13 @@ namespace
                 if (ext != nullptr && ext->getAudioPluginInstance() == nullptr)
                     return {};
 
+                // No settings to offer either: an empty window would help nobody.
+                if (ext != nullptr && AudioEngineManager::windowIsBlocked (*ext) && ! AudioEngineManager::hasPlainControls (*ext))
+                {
+                    manager.tellWindowBlocked (*ext);
+                    return {};
+                }
+
                 // The rack hands over its copy of the editor first.
                 manager.notifyPluginWindowOpening (ws->plugin);
                 if (ext != nullptr) manager.beforeOpeningEditor (*ext);
@@ -430,6 +439,8 @@ namespace
                 if (ext != nullptr && faultMonitorFor (ext->engine).isBroken (ext)) return {};
                 w->setVisible (true);
                 w->toFront (false);
+                if (ext != nullptr && AudioEngineManager::windowIsBlocked (*ext))
+                    manager.tellWindowBlocked (*ext);
                 return w;
             }
             return {};
@@ -452,7 +463,31 @@ bool AudioEngineManager::hasOwnEditor (te::Plugin& plugin)
 {
     auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin);
     return ext != nullptr && ext->getAudioPluginInstance() != nullptr
+        && ! windowIsBlocked (*ext)
         && ext->getAudioPluginInstance()->hasEditor();
+}
+
+bool AudioEngineManager::windowIsBlocked (te::ExternalPlugin& plugin)
+{
+    return BridgedPluginWatch::windowFreezes (plugin.desc.fileOrIdentifier, plugin.desc.manufacturerName);
+}
+
+bool AudioEngineManager::hasPlainControls (te::ExternalPlugin& plugin)
+{
+    if (auto* pi = plugin.getAudioPluginInstance())
+        for (auto* p : pi->getParameters())
+            if (p->isAutomatable())
+                return true;
+    return false;
+}
+
+void AudioEngineManager::tellWindowBlocked (te::ExternalPlugin& plugin)
+{
+    const bool controls = hasPlainControls (plugin);
+
+    // With no window at all, a click must always get an answer.
+    if (! controls || ! std::exchange (toldWindowBlocked, true))
+        listeners.call ([name = plugin.getName(), controls] (Listener& l) { l.pluginWindowBlocked (name, controls); });
 }
 
 void AudioEngineManager::fitEmbeddedEditor (juce::Component& embedded, int maxHeight)

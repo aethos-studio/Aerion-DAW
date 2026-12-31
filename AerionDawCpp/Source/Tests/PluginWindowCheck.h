@@ -88,6 +88,8 @@ namespace PluginWindowCheck
         {
             void editStateChanged() override {}
             void pluginFaulted (const juce::String&, PluginFaultMonitor::Stage s, const juce::String&) override { ++count; stage = s; }
+            void pluginWindowBlocked (const juce::String&, bool) override { ++blocked; }
+            int blocked = 0;
             int count = 0; PluginFaultMonitor::Stage stage {};
         } told;
         engine.addListener (&told);
@@ -124,8 +126,25 @@ namespace PluginWindowCheck
         {
             ext->showWindowExplicitly();
             pumpMessages (3000);
-            check (ext->windowState->isWindowShowing(), "its window is open");
-            check (autoSaves == 1, "an auto-save came first");
+            const bool blocked = AudioEngineManager::windowIsBlocked (*ext), controls = AudioEngineManager::hasPlainControls (*ext);
+            check (ext->windowState->isWindowShowing() == (! blocked || controls),
+                   ! blocked ? "its window is open" : controls ? "a window with plain controls is open" : "no window, as it has no settings to show");
+            check (told.blocked == (blocked ? 1 : 0), "and the user is told if it is blocked");
+            check (AudioEngineManager::hasOwnEditor (*ext) != AudioEngineManager::windowIsBlocked (*ext), "the insert bar shows the same");
+            if (auto* w = dynamic_cast<juce::Component*> (ext->windowState->pluginWindow.get()); w != nullptr && AudioEngineManager::windowIsBlocked (*ext))
+            {
+                auto* pi = ext->getAudioPluginInstance();
+                int shown = 0;
+                for (auto* p : pi->getParameters()) shown += p->isAutomatable() ? 1 : 0;
+                std::cout << "parameters: " << pi->getParameters().size() << ", automatable " << shown
+                          << ", in Aerion's list " << ext->getNumAutomatableParameters() << "\n";
+                for (int i = 0; i < juce::jmin (12, pi->getParameters().size()); ++i)
+                    std::cout << "  " << pi->getParameters()[i]->getName (60) << " = " << pi->getParameters()[i]->getCurrentValueAsText() << "\n";
+                juce::FileOutputStream out (juce::File::getCurrentWorkingDirectory().getChildFile ("window.png"));
+                out.setPosition (0); out.truncate();
+                juce::PNGImageFormat().writeImageToStream (w->createComponentSnapshot (w->getLocalBounds()), out);
+            }
+            check (autoSaves == (blocked && ! controls ? 0 : 1), "an auto-save came first, if a window opened");
         }
         engine.play();
         pumpMessages (1000);

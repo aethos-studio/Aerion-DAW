@@ -50,6 +50,15 @@ public:
         return {};
     }
 
+    /** True for bridged plugins whose own window must not be opened: iZotope's come loose
+        from Aerion's window and freeze, and Aerion with them (seen with yabridge 5.1.1-72
+        and Wine 11.0 and 11.21). They get Aerion's plain controls instead. */
+    static bool windowFreezes (const juce::String& vst3, const juce::String& manufacturer)
+    {
+        return (manufacturer.containsIgnoreCase ("iZotope") || vst3.containsIgnoreCase ("/iZotope/"))
+            && windowsPluginOf (vst3).isNotEmpty();
+    }
+
     /** Call after an instance of the plugin was created. */
     void instanceCreated ([[maybe_unused]] const juce::String& vst3)
     {
