@@ -116,6 +116,10 @@ void MainComponent::registerActions()
                  always, [this] { return timeline.isFollowingPlayback(); });
     actions.add ("transport.punch", [this] { audioEngine.setPunchEnabled (! audioEngine.isPunchEnabled()); syncToolbarFromEngine(); },
                  always, [this] { return audioEngine.isPunchEnabled(); });
+    // Back from the Score's practice speed.
+    actions.add ("transport.normalSpeed", [this] { audioEngine.stopSpeedTrainer(); audioEngine.setPracticeSpeed (100); transport.repaint(); },
+                 [this] { return audioEngine.getPracticeSpeed() != 100; });
+
     const std::pair<const char*, int> countIns[] = { { "transport.countInOff", 0 }, { "transport.countIn1", 1 }, { "transport.countIn2", 2 } };
     for (auto [id, bars] : countIns)
         actions.add (id, [this, bars = bars] { audioEngine.setCountInMode (bars); syncToolbarFromEngine(); },

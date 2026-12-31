@@ -450,7 +450,8 @@ public:
             if (! tempoLabel.isBeingEdited())
                 tempoLabel.setText (juce::String::formatted ("%.2f", audioEngine.getTempoAtPosition (pos)),
                                     juce::dontSendNotification);
-            drawCaption (g, tempoBounds, "TEMPO");
+            const int speed = audioEngine.getPracticeSpeed();   // of the Score's practice tools
+            drawCaption (g, tempoBounds, speed == 100 ? juce::String ("TEMPO") : "AT " + juce::String (speed) + "%", speed != 100);
         }
         else if (cell == &timeSigBounds)
         {

@@ -475,6 +475,7 @@ target_sources(AerionDaw PRIVATE
     Source/Views/ScoreTechniques.cpp
     Source/Views/ScoreSong.cpp
     Source/Views/ScoreFiles.cpp
+    Source/Views/ScorePractice.cpp
     Source/Assistant/AssistantTools.h
     Source/Assistant/AssistantTools.cpp
     Source/Assistant/MixMeasurement.cpp
@@ -712,6 +713,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/TechniqueTests.cpp
         Source/Tests/SongTests.cpp
         Source/Tests/ScoreFileTests.cpp
+        Source/Tests/PracticeTests.cpp
         Source/Tests/CrashReporterTests.cpp
         Source/Tests/UpdateTests.cpp
         Source/Updates/UpdateChecker.h
@@ -863,6 +865,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/Views/ScoreTechniques.cpp
         Source/Views/ScoreSong.cpp
         Source/Views/ScoreFiles.cpp
+        Source/Views/ScorePractice.cpp
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp

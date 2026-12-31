@@ -4,6 +4,7 @@
 #include "UndoStep.h"
 #include "Actions/Macros.h"
 #include "Audio/Scales.h"
+#include "Score/SpeedTrainer.h"
 #include <map>
 #include <optional>
 #include <memory>
@@ -70,11 +71,11 @@ public:
     /** Where the user settings file lives; for reading a setting before the engine exists. */
     static juce::PropertiesFile::Options userSettingsOptions();
 
-    void play()    { if (refusedWithoutDevice()) return; rememberStart(); edit->getTransport().play (false); }
+    void play()    { if (refusedWithoutDevice()) return; rememberStart(); edit->getTransport().play (false); applyPracticeSpeed(); }
     /** Stops; if the user wants that (Behaviour "stop"), the playhead goes back
         to where playback or recording began. */
     void stop();
-    void record()  { if (refusedWithoutDevice()) return; rememberStart(); edit->getTransport().record (false); }
+    void record()  { if (refusedWithoutDevice()) return; stopSpeedTrainer(); setPracticeSpeed (100); rememberStart(); edit->getTransport().record (false); }
     /** Asked to play or record while no audio device is open: nothing would
         move. With this set, the request is dropped and the user is told. */
     std::function<void()> onNoAudioDevice;
@@ -623,6 +624,16 @@ public:
     bool isLooping() const  { return (bool) edit->getTransport().looping; }
     void toggleLoop()       { auto& tp = edit->getTransport(); tp.looping.setValue (! (bool) tp.looping, nullptr); }
 
+    // Practising: how fast the song plays, in per cent (25 to 150). Pitches, the project's tempo and
+    // exports stay as they are; recording always runs at 100. Not saved, and 100 again in the next project.
+    int  getPracticeSpeed() const                                   { return practiceSpeed; }
+    void setPracticeSpeed (int percent);
+    /** Loops from..to (seconds) and plays it from its start. Stopping playback ends it, and brings back
+        the loop and the speed there were. False if nothing can play. */
+    bool startSpeedTrainer (Aerion::Score::SpeedTrainer::Plan, double from, double to);
+    void stopSpeedTrainer();
+    const Aerion::Score::SpeedTrainer& getSpeedTrainer() const      { return trainer; }
+
     // Punch in/out (uses loop range as punch region)
     void setPunchEnabled (bool on);
     bool isPunchEnabled() const { return punchEnabled; }
@@ -1004,6 +1015,11 @@ private:
     void finishJoin();
     tracktion::MidiClip* mergeMidi (const juce::Array<tracktion::MidiClip*>& clips);
     void rememberRecentPlugin (const juce::PluginDescription& desc);
+    int practiceSpeed = 100;
+    Aerion::Score::SpeedTrainer trainer;
+    struct BeforeTrainer { int speed = 100; bool looping = false; tracktion::TimeRange loop, passage; double startedAt = 0.0; bool played = false; } beforeTrainer;
+    void applyPracticeSpeed();
+    void updatePractice();
     bool wasPlayingForAutomation = false;   // timerCallback: start Write passes when play starts
     juce::ReferenceCountedArray<tracktion::AutomatableParameter> paramsInGesture;
 

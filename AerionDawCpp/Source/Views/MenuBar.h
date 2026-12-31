@@ -622,6 +622,7 @@ private:
         addAction (m, "transport.punch", "Punch In/Out");
         addAction (m, "transport.tapTempo", "Tap Tempo");
         m.addSubMenu ("Count-In", countInMenu());
+        addAction (m, "transport.normalSpeed", "Normal Playback Speed");
         return m;
     }
 

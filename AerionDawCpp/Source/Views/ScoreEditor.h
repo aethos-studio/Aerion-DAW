@@ -9,6 +9,10 @@
 #include "../Score/Technique.h"
 #include "../Score/ChordShapes.h"
 #include "../Score/Form.h"
+#include "../Score/ScaleFinder.h"
+#include "../Score/SpeedTrainer.h"
+
+class NeckView;
 
 namespace Aerion::Score { struct Sheet; }
 
@@ -168,6 +172,16 @@ public:
     /** Returns the number of pages. */
     int writePdf (juce::OutputStream&, const juce::String& title, bool letter);
 
+    // Practising.
+    /** 0: none, 1: a fretboard, 2: a keyboard, under the Score. */
+    void showNeck (int mode);
+    NeckView* getNeck()                        { return neck.get(); }
+    void showScale (Aerion::Score::RootedScale);
+    void setKeyTo (Aerion::Score::RootedScale);
+    std::vector<Aerion::Score::ScaleMatch> findScalesHere();
+    /** Loops the selected bars, or the clip, and plays them faster and faster. Returns why it cannot. */
+    juce::String startTrainer (Aerion::Score::SpeedTrainer::Plan);
+
     /** Bars that are played again follow a change made to them the first time. The
         Piano Roll calls this after each change, within its undo step. */
     void mirrorRepeats();
@@ -263,7 +277,7 @@ private:
     bool allSelected (const std::function<bool (const Aerion::Score::Technique&)>& has);
     void toggleDead();
     void findLoudness();
-    juce::Rectangle<int> techniqueButtonBounds() const, songButtonBounds() const, fileButtonBounds() const;
+    juce::Rectangle<int> techniqueButtonBounds() const, songButtonBounds() const, fileButtonBounds() const, practiceButtonBounds() const;
 
     //== The song (ScoreSong.cpp)
     void showSongMenu();
@@ -285,6 +299,17 @@ private:
     void askForTitle();
     void withoutCursor (const std::function<void()>&);
     bool usesLetter() const;
+
+    //== Practising (ScorePractice.cpp)
+    void showPracticeMenu();
+    void openPractice();
+    void openScaleFinder();
+    std::pair<tracktion::TimeRange, juce::String> passage();
+    int neckMode() const;
+    int neckHeight() const;
+    void refreshNeck();
+    void updateNeck (bool playing);
+    void pickNote (int string, int pitch);
 
     //== Settings
     void showInstrumentMenu();
@@ -363,7 +388,8 @@ private:
 
     class ToolButton;
     std::vector<std::unique_ptr<ToolButton>> values;
-    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton, songButton, fileButton;
+    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton, songButton, fileButton, practiceButton;
+    std::unique_ptr<NeckView> neck;
     juce::ScrollBar scroll { true };
     static constexpr int kBarH = 28;
 

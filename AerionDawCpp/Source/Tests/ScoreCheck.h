@@ -2,6 +2,8 @@
 #include "../Views/PianoRoll.h"
 #include "../Views/BendEditor.h"
 #include "../Views/ChordFinder.h"
+#include "../Views/NeckView.h"
+#include "../Views/PracticePanel.h"
 #include "MessagePump.h"
 #include "../Score/Sheet.h"
 
@@ -485,6 +487,69 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         score.updatePlayhead (beat * 13.5, true);
         shot (s, "score_segno");
         edit.state.removeProperty (IDs::scoreForm, nullptr);
+    }
+
+    //== Practising
+    {
+        const int neckBefore = settings != nullptr ? settings->getIntValue ("score.neck", 0) : 0;
+        const auto scaleBefore = settings != nullptr ? settings->getValue ("score.scale") : juce::String();
+        const auto keyBefore = engine.getProjectKey();
+        auto& transport = edit.getTransport();
+        const auto loopBefore = transport.getLoopRange();
+        const bool loopedBefore = engine.isLooping();
+        Scene s (engine, project, "40 45 50 55 59 64", bar * 4, 600);
+        const int riff[] { 57, 60, 62, 64, 67, 69, 67, 64, 62, 60, 57, 55, 57, 60, 62, 57 };
+        for (int i = 0; i < 16; ++i) s.clip->getSequence().addNote (riff[i], te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (1), 90, 0, nullptr);
+        auto& score = *s.roll->getScore();
+        score.showNeck (1);
+        s.type ("home");
+        auto marks = [&] { juce::String t; for (auto& m : score.getNeck()->getMarks()) t << m.string << ":" << m.pitch << " "; return t.trim(); };
+        score.updatePlayhead (beat * 1.5, true);
+        check ("the fretboard shows what sounds", marks().endsWith (":60") && ! marks().contains (" "), marks());
+        score.updatePlayhead (0.0, false);
+        const int before = s.clip->getSequence().getNumNotes();
+        const auto place = score.getNeck()->boundsOf (0, 45).getCentre().toInt();
+        auto click = [&] { score.getNeck()->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), place.toFloat(), juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, score.getNeck(), score.getNeck(), juce::Time::getCurrentTime(), place.toFloat(), juce::Time::getCurrentTime(), 1, false)); };
+        click();
+        const auto added = s.tab().upToFirstOccurrenceOf ("  ", false, false);
+        const int with = s.clip->getSequence().getNumNotes();
+        click();
+        check ("a click on it writes a note, another takes it away", with == before + 1 && s.clip->getSequence().getNumNotes() == before && added.contains ("6:5"), added);
+
+        const auto found = score.findScalesHere();
+        const auto first = found.empty() ? S::RootedScale() : found.front().scale;
+        check ("the riff's scale is found", first.root == 9 && juce::String (S::namedScales()[(size_t) juce::jmax (0, first.scale)].id) == "minorPentatonic", first.toText());
+        score.showScale (first);
+        shot (s, "score_fretboard");
+        score.showNeck (2);
+        score.updatePlayhead (beat * 5.5, true);
+        shot (s, "score_keyboard");
+        score.updatePlayhead (0.0, false);
+        score.setKeyTo (first);
+        const auto key = engine.getProjectKey();
+        undo.undo();
+        check ("it becomes the song's key, with one Undo", key.root == 9 && key.contains (0) && ! key.contains (11) && engine.getProjectKey() == keyBefore, AudioEngineManager::getKeyName (key));
+
+        engine.setPracticeSpeed (80);
+        const auto why = score.startTrainer ({ 60, 100, 10, 1 });
+        const auto loop = transport.getLoopRange();
+        const bool set = engine.getPracticeSpeed() == 60 && engine.isLooping() && std::abs (loop.getLength().inSeconds() - bar * 4) < 0.01;
+        score.updatePlayhead (0.0, true);
+        shot (s, "score_practice_speed");
+        engine.stopSpeedTrainer();
+        engine.stop();
+        check ("the trainer loops the clip, and puts the loop and speed back", why.isEmpty() && set && engine.getPracticeSpeed() == 80 && engine.isLooping() == loopedBefore && transport.getLoopRange() == loopBefore, why + juce::String (loop.getLength().inSeconds()) + " s");
+        engine.setPracticeSpeed (100);
+        if (snapshot)
+        {
+            ScalePanel scales (found, first, "this clip");
+            snapshot (scales, "score_scales");
+            PracticePanel practice (engine, "Bars 5 to 8");
+            snapshot (practice, "score_trainer");
+        }
+        score.showScale ({});
+        score.showNeck (0);
+        if (settings != nullptr) { settings->setValue ("score.neck", neckBefore); settings->setValue ("score.scale", scaleBefore); }
     }
 
     //== A played part, loose in time, with everything on it

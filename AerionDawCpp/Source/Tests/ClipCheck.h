@@ -47,6 +47,9 @@ inline int runClipChecks (AudioEngineManager& engine)
             };
             Clips got;
             check ("Capture MIDI: nothing played, no clip", engine.captureMidi (track, got).isNotEmpty() && got.isEmpty(), "says so");
+            // Tracktion times MIDI anew at the first audio block, and drops what was played before it.
+            // Without an audio device no block comes, and nothing changes.
+            pumpMessagesUntil ([&] { return keys->getAdjustSecs() != 0.0; }, 2000);
             play (60); play (64);
             const auto problem = engine.captureMidi (track, got);
             auto* clip = got.isEmpty() ? nullptr : dynamic_cast<tracktion::MidiClip*> (got[0]);

@@ -163,6 +163,10 @@ namespace
 
         PluginFaultMonitor pluginFaults;
 
+        // Audio keeps its pitch while the Score's practice speed is not 100 per cent.
+        bool keepPitch = false;
+        bool keepPitchWhenSpeedChanges (te::Edit&) override   { return keepPitch; }
+
         // Notes with playing techniques from the Score: bends, slides, mutes...
         juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase base, bool mpe) override
         {
@@ -724,6 +728,8 @@ void AudioEngineManager::releaseEditResources()
     // Meters hold a reference to each track's LevelMeterPlugin. If that is the
     // last reference, the plugin's destructor calls back into its Edit, so
     // these must go while the Edit is still alive, never after it is replaced.
+    trainer.stop();
+    setPracticeSpeed (100);
     engine.getExternalControllerManager().setCurrentEdit (nullptr, nullptr);
     trackMeters.clear();
     thumbnails.clear();
@@ -7325,6 +7331,7 @@ void AudioEngineManager::timerCallback()
         correlationMeter.update();
 
         const bool playing = isPlaying();
+        updatePractice();
         if (playing && ! wasPlayingForAutomation)
             startWriteModePasses();
         wasPlayingForAutomation = playing;
@@ -7344,6 +7351,83 @@ void AudioEngineManager::timerCallback()
     double loopEnd = t.getLoopRange().getEnd().inSeconds();
     if (pos >= loopEnd)
         stop();
+}
+
+//== Practising ================================================================
+void AudioEngineManager::setPracticeSpeed (int percent)
+{
+    percent = juce::jlimit (25, 150, percent);
+    if (edit != nullptr && percent != 100 && isRecording()) return;
+    const bool changes = percent != practiceSpeed;
+    practiceSpeed = percent;
+    auto& behaviour = static_cast<AerionEngineBehaviour&> (engine.getEngineBehaviour());
+    if (behaviour.keepPitch != (percent != 100))
+    {
+        behaviour.keepPitch = percent != 100;
+        if (edit != nullptr) edit->restartPlayback();      // audio clips are read another way now
+    }
+    if (changes) applyPracticeSpeed();
+}
+
+void AudioEngineManager::applyPracticeSpeed()
+{
+    if (edit != nullptr)
+        if (auto* context = edit->getTransport().getCurrentPlaybackContext())
+            context->setTempoAdjustment (practiceSpeed / 100.0 - 1.0);
+}
+
+bool AudioEngineManager::startSpeedTrainer (Aerion::Score::SpeedTrainer::Plan plan, double from, double to)
+{
+    if (edit == nullptr || to <= from || isRecording() || refusedWithoutDevice()) return false;
+    stopSpeedTrainer();
+    auto& transport = edit->getTransport();
+    if (isPlaying()) transport.stop (false, false);
+    beforeTrainer = { practiceSpeed, isLooping(), transport.getLoopRange(), { te::TimePosition::fromSeconds (from), te::TimePosition::fromSeconds (to) },
+                      juce::Time::getMillisecondCounterHiRes(), false };
+    transport.setLoopRange (beforeTrainer.passage);
+    if (! isLooping()) toggleLoop();
+    trainer.start (plan);
+    setPracticeSpeed (trainer.getSpeed());
+    setTransportPosition (from);
+    play();
+    return true;
+}
+
+void AudioEngineManager::stopSpeedTrainer()
+{
+    if (! trainer.isRunning()) return;
+    trainer.stop();
+    if (edit == nullptr) return;
+    auto& transport = edit->getTransport();
+    // A loop the user has moved since is theirs.
+    const auto now = transport.getLoopRange();
+    if (std::abs ((now.getStart() - beforeTrainer.passage.getStart()).inSeconds()) < 0.01 && std::abs ((now.getEnd() - beforeTrainer.passage.getEnd()).inSeconds()) < 0.01)
+    {
+        transport.setLoopRange (beforeTrainer.loop);
+        if (isLooping() != beforeTrainer.looping) toggleLoop();
+    }
+    setPracticeSpeed (beforeTrainer.speed);
+}
+
+void AudioEngineManager::updatePractice()
+{
+    if (practiceSpeed != 100 && isRecording())             // begun from a controller, past record()
+    {
+        stopSpeedTrainer();
+        setPracticeSpeed (100);
+    }
+    if (trainer.isRunning())
+    {
+        const bool playing = isPlaying();
+        beforeTrainer.played = beforeTrainer.played || playing;
+        if (! playing)
+        {
+            if (beforeTrainer.played || juce::Time::getMillisecondCounterHiRes() - beforeTrainer.startedAt > 3000.0) stopSpeedTrainer();
+        }
+        else if (const auto loop = edit->getTransport().getLoopRange(); isLooping() && trainer.update (getTransportPosition(), loop.getStart().inSeconds(), loop.getEnd().inSeconds()))
+            setPracticeSpeed (trainer.getSpeed());
+    }
+    if (practiceSpeed != 100) applyPracticeSpeed();        // the playback context may be a new one
 }
 
 void AudioEngineManager::setMetronomeAccentEnabled (bool on)

@@ -1,4 +1,5 @@
 #include "ScoreEditor.h"
+#include "NeckView.h"
 #include "../UI/CachedLayer.h"
 #include <BinaryData.h>
 
@@ -157,6 +158,7 @@ ScoreEditor::ScoreEditor (ScoreHost& h, te::MidiClip& c, AudioEngineManager& e)
     add (techniqueButton, "TECHNIQUES", "Bends, slides, mutes, harmonics and the other ways to play the selected notes", [this] { showTechniqueMenu (false); });
     add (songButton, "SONG", "Repeats, endings and jumps, sections, triplet feel, lyrics and chords", [this] { showSongMenu(); });
     add (fileButton, "FILE", "Print the score, or save it as PDF, MusicXML, ASCII tab or MIDI", [this] { showFileMenu(); });
+    add (practiceButton, "PRACTICE", "Slower playback, the speed trainer, a fretboard or keyboard, and scales", [this] { showPracticeMenu(); });
 
     scroll.setAutoHide (false);
     scroll.addListener (this);
@@ -168,6 +170,7 @@ ScoreEditor::ScoreEditor (ScoreHost& h, te::MidiClip& c, AudioEngineManager& e)
     layer->setUnderlay ([] { return Theme::bgPanel; });
     layer->paintOverlay = [this] (juce::Graphics& g) { paintPlayhead (g); };
     setCachedComponentImage (layer);
+    refreshNeck();
 }
 
 ScoreEditor::~ScoreEditor()
@@ -1015,7 +1018,7 @@ void ScoreEditor::layOutSystem (System& sys, float extraTop)
 }
 
 //== Drawing ===================================================================
-juce::Rectangle<int> ScoreEditor::scoreArea() const       { return getLocalBounds().withTrimmedTop (kBarH).withTrimmedRight (14); }
+juce::Rectangle<int> ScoreEditor::scoreArea() const       { return getLocalBounds().withTrimmedTop (kBarH).withTrimmedRight (14).withTrimmedBottom (neckHeight()); }
 float ScoreEditor::stepY (const System& s, int staff, int step) const
 {
     return s.y + s.staffTop[(size_t) staff] + (float) (staves[(size_t) staff].bottomStep() + 8 - step) * space * 0.5f;
@@ -1084,7 +1087,7 @@ void ScoreEditor::paintToolbar (juce::Graphics& g)
         text = juce::MidiMessage::getMidiNoteName (cursor.pitch, true, true, 4);
     else if (text.isEmpty() && instrument.drums)
         text = S::drumSign (cursor.pitch).name != nullptr ? juce::String (S::drumSign (cursor.pitch).name) : "Note " + juce::String (cursor.pitch);
-    const auto area = juce::Rectangle<int> (fileButton->getRight() + 10, 0, getWidth() - fileButton->getRight() - 16, kBarH);
+    const auto area = juce::Rectangle<int> (practiceButton->getRight() + 10, 0, getWidth() - practiceButton->getRight() - 16, kBarH);
     if (area.getWidth() > 40 && text.isNotEmpty())
     {
         g.setColour (message.isNotEmpty() ? Theme::meterYellow : Theme::textMuted);
@@ -2241,6 +2244,9 @@ void ScoreEditor::scrollBarMoved (juce::ScrollBar*, double)   { repaint(); }
 //== Playback ==================================================================
 void ScoreEditor::updatePlayhead (double seconds, bool playing)
 {
+    const int speed = engine.getPracticeSpeed();
+    practiceButton->setText (speed == 100 ? juce::String() : juce::String (speed) + "%");
+    practiceButton->setToggleState (speed != 100, juce::dontSendNotification);
     if (dirty || ! laidOut || map == nullptr) return;
     const auto t = map->toTicks (clip.edit.tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats());
     playhead = t;
@@ -2260,6 +2266,7 @@ void ScoreEditor::updatePlayhead (double seconds, bool playing)
         now = juce::Rectangle<float> (xOf (*s, t) - 1.0f, y + space, 2.0f, others.empty() ? s->bottom : s->lineBottom - s->lineTop - space * 2.0f).getSmallestIntegerContainer().expanded (1);
     }
     wasPlaying = playing;
+    updateNeck (playing);
     if (now == playheadBounds) return;
     if (auto* layer = dynamic_cast<CachedLayer*> (getCachedComponentImage()))
     {
@@ -2290,8 +2297,11 @@ void ScoreEditor::resized()
     viewButton->setBounds (x, 3, 52, kBarH - 7); x += 56;
     techniqueButton->setBounds (x, 3, 86, kBarH - 7); x += 90;
     songButton->setBounds (x, 3, 48, kBarH - 7); x += 52;
-    fileButton->setBounds (x, 3, 44, kBarH - 7);
-    scroll.setBounds (getWidth() - 14, kBarH, 14, getHeight() - kBarH);
+    fileButton->setBounds (x, 3, 44, kBarH - 7); x += 48;
+    practiceButton->setBounds (x, 3, 72, kBarH - 7);
+    const int under = neckHeight();
+    if (neck != nullptr) { neck->setVisible (under > 0); neck->setBounds (0, getHeight() - under, getWidth(), under); }
+    scroll.setBounds (getWidth() - 14, kBarH, 14, getHeight() - kBarH - under);
     laidOut = false;
     if (arrival && getHeight() > kBarH + 20)       // where the user clicked in the last clip's editor
     {
@@ -2305,6 +2315,7 @@ void ScoreEditor::resized()
 }
 
 juce::Rectangle<int> ScoreEditor::fileButtonBounds() const        { return fileButton->getBounds(); }
+juce::Rectangle<int> ScoreEditor::practiceButtonBounds() const    { return practiceButton->getBounds(); }
 juce::Rectangle<int> ScoreEditor::songButtonBounds() const        { return songButton->getBounds(); }
 juce::Rectangle<int> ScoreEditor::techniqueButtonBounds() const   { return techniqueButton->getBounds(); }
 

@@ -53,6 +53,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Score**: the clip in the Piano Roll as notation and guitar tablature, written with the keyboard or mouse, with two voices, any tuning, drum notation and playing techniques (bends, slides, hammer-ons, harmonics and more) that Ravenstring and Grimroot play string by string
 - **Score files and paper**: print or save as PDF, export MusicXML, ASCII tab and MIDI, and open MusicXML and ASCII tabs
 - **Whole songs in the Score**: all tracks in one score, repeats, endings, segno and coda shown once and played in full, sections, lyrics, triplet feel, chord diagrams and a chord finder
+- **Practice tools in the Score**: a speed trainer that loops a passage and gets faster, playback at 25 to 150% with the pitch kept, a fretboard and keyboard, and a scale finder
 - **Keys and scales** that can change along the song; the Piano Roll highlights the scale, hides other rows or snaps notes to it
 - **Pitch Editor**: move, tune and stretch the single notes of a voice or instrument, or correct a selection to the key. The recording itself is never changed
 

@@ -91,6 +91,7 @@ struct AerionActionCatalog
         add ("transport.countInOff",   "Transport",  "Count-In Off",         "");
         add ("transport.countIn1",     "Transport",  "Count-In 1 Bar",       "");
         add ("transport.countIn2",     "Transport",  "Count-In 2 Bars",      "");
+        add ("transport.normalSpeed",  "Transport",  "Normal Playback Speed", "");
         add ("transport.metronomeSettings", "Transport", "Metronome Settings", "");
 
         add ("tool.select",            "Tools",      "Select Tool",          "1");
