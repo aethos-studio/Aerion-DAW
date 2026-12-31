@@ -427,6 +427,27 @@ public:
 
         for (auto* t : te::getAudioTracks (edit))
             for (auto* c : juce::Array<te::Clip*> (t->getClips())) c->removeFromParent();
+
+        // Damaged files that can still be read: whatever they say, one Undo takes it back.
+        const int had = te::getAudioTracks (edit).size();
+        juce::Random rng (5);
+        int taken = 0;
+        for (int run = 0; run < 60; ++run)
+        {
+            auto broken = data;
+            for (int k = 0; k < 2; ++k) broken[200 + rng.nextInt ((int) broken.getSize() - 200)] = (char) rng.nextInt (256);
+            juce::String problem;
+            const auto song = Aerion::GuitarPro::read (broken, problem);
+            if (! song || song->tracks.size() > 8 || song->order().size() > 200) continue;
+            file.replaceWithData (broken.getData(), broken.getSize());
+            if (engine.importMidiFile (file, nullptr, 0.0) == nullptr) continue;
+            ++taken;
+            um.undo();
+            expectEquals (te::getAudioTracks (edit).size(), had, "undone after damaged file " + juce::String (run));
+        }
+        expect (taken > 10, juce::String (taken) + " damaged files were imported");
+        file.replaceWithData (data.getData(), data.getSize());
+
         um.beginNewTransaction();
         const int before = te::getAudioTracks (edit).size();
         auto* clip = engine.importMidiFile (file, nullptr, 0.0);

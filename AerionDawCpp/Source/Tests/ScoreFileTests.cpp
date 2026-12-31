@@ -148,6 +148,32 @@ public:
                 for (int k = 0; k < 3; ++k) data[rng.nextInt ({ (int) good.indexOf ("<part-list>"), (int) data.getSize() })] = (char) (32 + rng.nextInt (90));
                 if (const auto s = readMusicXml (data, problem)) s->order();
             }
+            for (auto* number : { "nan", "inf", "-inf", "1e300", "-5", "" })
+                for (auto* where : { "<divisions>4<", "<duration>4<" })
+                {
+                    const auto s = readMusicXml (blockOf (good.replace (where, juce::String (where).upToFirstOccurrenceOf ("4", false, false) + number + "<")), problem);
+                    if (! s) continue;
+                    for (auto& bar : s->tracks[0].bars)
+                        for (auto& beat : bar[0]) expect (std::isfinite (beat.start) && std::isfinite (beat.length) && beat.length > 0.0, juce::String (where) + number);
+                }
+        }
+
+        beginTest ("MusicXML: chords over a part that is not the first, and text in 16 bits");
+        {
+            const juce::String chord ("<harmony><root><root-step>%</root-step></root><kind>major</kind></harmony>");
+            const auto bars = "<measure number=\"1\"><attributes><divisions>1</divisions></attributes>" + chord.replace ("%", "C") + note ("C", 4, 4) + "</measure><measure number=\"2\">" + chord.replace ("%", "G") + note ("G", 4, 4) + "</measure>";
+            const auto text = score (bars.replace (chord.replace ("%", "C"), "").replace (chord.replace ("%", "G"), ""), "<score-part id=\"P1\"><part-name>Voice</part-name></score-part><score-part id=\"P2\"><part-name>Guitar</part-name></score-part>")
+                                  .replace ("</part></score-partwise>", "</part><part id=\"P2\">" + bars + "</part></score-partwise>");
+            const auto s = readMusicXml (blockOf (text), problem);
+            expect (s && s->chords.size() == 2 && s->chords[0].name == "C" && s->chords[1].name == "G" && s->chords[1].bar == 1, "both chords");
+
+            juce::MemoryBlock wide;
+            wide.append ("\xff\xfe", 2);
+            const auto said = text.replace ("UTF-8", "UTF-16");      // holds the converted text too
+            const auto sixteen = said.toUTF16();
+            wide.append (sixteen.getAddress(), sixteen.sizeInBytes() - 2);
+            const auto w = readMusicXml (wide, problem);
+            expect (w && w->title == juce::String::fromUTF8 ("Caf\xc3\xa9 & Bar"), "UTF-16: " + problem);
         }
 
         beginTest ("ASCII tab as people write it");
@@ -182,6 +208,19 @@ public:
 
             const auto again = readAsciiTab ("e|*--0---|*--1---*|---2---|\nB|*------|*------*|-------|\nG|-------|--------|-------|\nD|-------|--------|-------|\n", problem);
             expect (again.has_value());
+
+            // Nonsense does no harm.
+            const juce::String signs ("0123456789hpbr/\\~<>()[]xX*:.|-- \n#eEoO");
+            juce::Random rng (9);
+            for (int run = 0; run < 1500; ++run)
+            {
+                auto broken = blockOf (run % 3 == 0 ? juce::String ("HH|x-x-x-x-|\nSD|--o---o-|\nBD|o---o---|\n") : text);
+                for (int k = 0; k < 2 + run % 9; ++k) broken[rng.nextInt ((int) broken.getSize())] = (char) signs[rng.nextInt (signs.length())];
+                if (const auto b = readAsciiTab (broken.toString(), problem))
+                    for (auto& t : b->tracks)
+                        for (size_t i = 0; i < t.bars.size(); ++i)
+                            for (auto& beat : t.bars[i][0]) expect (beat.start >= 0.0 && beat.length > 0.0 && beat.start + beat.length < b->bars[i].length() + 1.0e-6);
+            }
         }
 
         writtenAndRead();

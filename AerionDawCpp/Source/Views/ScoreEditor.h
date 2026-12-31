@@ -251,7 +251,7 @@ private:
     void selectUnderCursor();
     bool enterFret (int digit);
     bool enterLetter (int letter);
-    void enterNote (int pitch, int string, bool toggle = false);
+    bool enterNote (int pitch, int string, bool toggle = false, bool sameStep = false);   // whether it was written
     void setValue (int value, int dots, bool triplet);
     void applyLength();
     void tieHere();
@@ -259,6 +259,7 @@ private:
     void changeStrings (int direction);
     void setVoice (int voice);
     bool reach (Ticks end);
+    bool belongsElsewhere (const Onset*);
     void changed();
     void say (const juce::String& message);
     void sound (int pitch);
@@ -364,6 +365,7 @@ private:
     int inputValue = 2, inputDots = 0;
     bool inputTriplet = false;
     int typedFret = -1;
+    bool typedWritten = false;                 // its first digit is a note already
     juce::uint32 typedAt = 0;
     Ticks selectionAnchor = -1;
 
@@ -391,7 +393,8 @@ private:
     std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton, songButton, fileButton, practiceButton;
     std::unique_ptr<NeckView> neck;
     juce::ScrollBar scroll { true };
-    static constexpr int kBarH = 28;
+    static constexpr int kRowH = 28;           // of the toolbar
+    int barH() const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreEditor)
 };

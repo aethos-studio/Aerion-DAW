@@ -578,6 +578,101 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         s.track->state.setProperty (IDs::scoreClef, "grand", nullptr);
         shot (s, "score_grand");
     }
+
+    //== Another clip on the same track, and any keys in any order
+    {
+        const bool allBefore = settings != nullptr && settings->getBoolValue ("score.allTracks", false);
+        if (settings != nullptr) settings->setValue ("score.allTracks", false);
+        {
+            Scene s (engine, project, "40 45 50 55 59 64", bar * 2, 600);
+            s.type ("home 1 2");
+            const auto twelve = s.tab();
+            undo.undo();
+            check ("a fret of two digits is one step to undo", twelve.endsWith (":12") && s.clip->getSequence().getNumNotes() == 0, twelve + ", then " + juce::String (s.clip->getSequence().getNumNotes()) + " notes");
+
+            for (int i = 0; i < 8; ++i) s.clip->getSequence().addNote (52 + i, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (1), 90, 0, nullptr);
+            te::MidiClip::Ptr next = s.track->insertMIDIClip ({ te::TimePosition::fromSeconds (bar * 2), te::TimePosition::fromSeconds (bar * 4) }, nullptr);
+            for (int i = 0; i < 8; ++i) next->getSequence().addNote (60 + i, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (1), 90, 0, nullptr);
+            auto textOf = [] (te::MidiClip& c)
+            {
+                juce::StringArray out;
+                for (auto* n : c.getSequence().getNotes()) out.add (n->state.toXmlString (juce::XmlElement::TextFormat().singleLine().withoutHeader()));
+                out.sort (false);
+                return juce::String (c.getPosition().getEnd().inSeconds(), 4) + out.joinIntoString ("");
+            };
+            auto& score = *s.roll->getScore();
+            score.setAllTracks (true);
+            const auto nextBefore = textOf (*next), ownBefore = textOf (*s.clip);
+            s.type ("home ctrl+right ctrl+right 5 7 + - . h v p shift+up alt+up l insert ctrl+right 3");
+            check ("typing leaves the track's next clip alone", textOf (*next) == nextBefore && textOf (*s.clip) == ownBefore, juce::String (next->getSequence().getNumNotes()) + " notes there");
+
+            // Everything on the keyboard, in any order: nothing breaks, and Undo leads all the way back.
+            const auto keys = juce::StringArray::fromTokens ("left right up down home end ctrl+left ctrl+right shift+left shift+right shift+up shift+down alt+up alt+down ctrl+up ctrl+down"
+                                                             " 0 1 2 3 5 7 9 + - . / l a c e g h s v p b x t i o insert delete shift+delete return ctrl+1 ctrl+2", " ", {});
+            for (const bool all : { false, true })
+            {
+                score.setAllTracks (all);
+                undo.beginNewTransaction();
+                juce::Random rng (all ? 21 : 20);
+                juce::String wrong, last, earlier = textOf (*s.clip);
+                int steps = 0;
+                for (int i = 0; i < 700 && wrong.isEmpty(); ++i)
+                {
+                    const auto key = keys[rng.nextInt (keys.size())];
+                    const auto before = textOf (*s.clip);
+                    s.type (key);
+                    const auto after = textOf (*s.clip);
+                    const auto when = "after " + last + " " + key + " (" + juce::String (i) + ") ";
+                    for (auto* n : s.clip->getSequence().getNotes())
+                        if (n->getStartBeat().inBeats() < -1.0e-6 || n->getLengthBeats().inBeats() <= 0.0) wrong = when + "a note has no length or starts too early";
+                    if (textOf (*next) != nextBefore) wrong = when + "the next clip changed";
+                    if (after != before && wrong.isEmpty())
+                    {
+                        ++steps;
+                        undo.undo();
+                        const auto undone = textOf (*s.clip);
+                        const bool twoDigits = last.containsOnly ("0123456789") && key.containsOnly ("0123456789") && undone == earlier;
+                        if (undone != before && ! twoDigits) wrong = when + "Undo led to\n" + undone + "\ninstead of\n" + before;
+                        undo.redo();
+                        if (wrong.isEmpty() && textOf (*s.clip) != after) wrong = when + "Redo led elsewhere";
+                    }
+                    earlier = before;
+                    last = key;
+                }
+                check (juce::String ("700 keys in any order") + (all ? ", all tracks shown" : ""), wrong.isEmpty() && steps > 50, wrong.isEmpty() ? juce::String (steps) + " changes, each undone and redone" : wrong);
+            }
+            score.setAllTracks (false);
+            // Some keys open a small window, such as the bend editor.
+            const int windows = juce::ModalComponentManager::getInstance()->getNumModalComponents();
+            juce::ModalComponentManager::getInstance()->cancelAllModalComponents();
+            check ("windows the keys opened close again", pumpMessagesUntil ([] { return juce::Component::getCurrentlyModalComponent() == nullptr; }, 2000), juce::String (windows) + " open");
+
+            // A narrow panel still says why nothing happened.
+            auto yellow = [&]
+            {
+                const auto picture = s.roll->createComponentSnapshot (score.getBounds().withHeight (80));
+                int n = 0;
+                for (int y = 0; y < picture.getHeight(); ++y)
+                    for (int x = 0; x < picture.getWidth(); ++x)
+                        if (const auto c = picture.getPixelAt (x, y); c.getRed() > 140 && c.getGreen() > 110 && c.getBlue() < 110) ++n;
+                return n;
+            };
+            for (const int width : { 640, 460, 790 })
+            {
+                s.roll->setBounds (0, 0, width, 500);
+                pumpMessages (4100);                     // what was said before is gone
+                const int quiet = yellow();
+                s.type ("ctrl+right ctrl+right ctrl+right 5");
+                const int said = yellow();
+                bool inside = true;
+                for (auto* c : score.getChildren()) inside = inside && (! c->isVisible() || score.getLocalBounds().contains (c->getBounds()));
+                shot (s, "score_narrow_" + juce::String (width));
+                check ("every button and message fits in " + juce::String (width), said > quiet + 100 && inside, juce::String (quiet) + " -> " + juce::String (said) + " yellow pixels" + (inside ? "" : ", a button is cut off"));
+            }
+            next = nullptr;
+        }
+        if (settings != nullptr) settings->setValue ("score.allTracks", allBefore);
+    }
     if (settings != nullptr) settings->setValue ("pianoRoll.score", shownBefore);
     return failures;
 }

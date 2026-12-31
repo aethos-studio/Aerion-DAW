@@ -422,7 +422,7 @@ bool isScoreFile (const juce::File& f)
     if (! in.openedOk()) return false;
     juce::MemoryBlock start;
     in.readIntoMemoryBlock (start, 65536);
-    const auto text = start.toString();
+    const auto text = juce::String::createStringFromData (start.getData(), (int) start.getSize());
     return f.hasFileExtension ("xml") ? text.contains ("<score-partwise") || text.contains ("<score-timewise") : Score::looksLikeTab (text);
 }
 

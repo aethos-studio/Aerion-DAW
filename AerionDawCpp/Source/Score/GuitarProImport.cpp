@@ -52,7 +52,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
     juce::MemoryBlock data;
     if (! file.loadFileAsData (data)) { problem = "The file could not be read."; return nullptr; }
     const bool xml = file.hasFileExtension ("musicxml;mxl;xml"), text = file.hasFileExtension ("tab;txt");
-    const auto song = xml ? Score::readMusicXml (data, problem) : text ? Score::readAsciiTab (data.toString(), problem) : read (data, problem);
+    const auto song = xml ? Score::readMusicXml (data, problem) : text ? Score::readAsciiTab (juce::String::createStringFromData (data.getData(), (int) data.getSize()), problem) : read (data, problem);
     if (! song) return nullptr;
     const juce::String kind (xml ? "MusicXML" : text ? "Tablature" : "Guitar Pro");
 

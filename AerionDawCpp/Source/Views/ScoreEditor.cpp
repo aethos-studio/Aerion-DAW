@@ -1018,7 +1018,7 @@ void ScoreEditor::layOutSystem (System& sys, float extraTop)
 }
 
 //== Drawing ===================================================================
-juce::Rectangle<int> ScoreEditor::scoreArea() const       { return getLocalBounds().withTrimmedTop (kBarH).withTrimmedRight (14).withTrimmedBottom (neckHeight()); }
+juce::Rectangle<int> ScoreEditor::scoreArea() const       { return getLocalBounds().withTrimmedTop (barH()).withTrimmedRight (14).withTrimmedBottom (neckHeight()); }
 float ScoreEditor::stepY (const System& s, int staff, int step) const
 {
     return s.y + s.staffTop[(size_t) staff] + (float) (staves[(size_t) staff].bottomStep() + 8 - step) * space * 0.5f;
@@ -1078,21 +1078,31 @@ void ScoreEditor::paint (juce::Graphics& g)
 void ScoreEditor::paintToolbar (juce::Graphics& g)
 {
     g.setColour (Theme::bgPanel.darker (0.05f));
-    g.fillRect (0, 0, getWidth(), kBarH);
+    g.fillRect (0, 0, getWidth(), barH());
     g.setColour (Theme::border.withAlpha (0.5f));
-    g.drawHorizontalLine (kBarH - 1, 0.0f, (float) getWidth());
+    g.drawHorizontalLine (barH() - 1, 0.0f, (float) getWidth());
 
     juce::String text = message;
     if (text.isEmpty() && ! instrument.drums && cursor.tab == false && cursorPlaced)
         text = juce::MidiMessage::getMidiNoteName (cursor.pitch, true, true, 4);
     else if (text.isEmpty() && instrument.drums)
         text = S::drumSign (cursor.pitch).name != nullptr ? juce::String (S::drumSign (cursor.pitch).name) : "Note " + juce::String (cursor.pitch);
-    const auto area = juce::Rectangle<int> (practiceButton->getRight() + 10, 0, getWidth() - practiceButton->getRight() - 16, kBarH);
-    if (area.getWidth() > 40 && text.isNotEmpty())
+    const int beside = (barH() > kRowH ? voice2 : practiceButton)->getRight() + 10;      // room is left behind the first row's last button
+    const auto area = juce::Rectangle<int> (beside, 0, getWidth() - beside - 6, kRowH);
+    if (area.getWidth() > 40 && text.isNotEmpty() && (message.isEmpty() || area.getWidth() >= 220))
     {
         g.setColour (message.isNotEmpty() ? Theme::meterYellow : Theme::textMuted);
         g.setFont (Theme::uiSize (9.0f));
         g.drawFittedText (text, area, juce::Justification::centredLeft, 2);
+    }
+    if (message.isNotEmpty() && area.getWidth() < 220)      // no room beside the buttons: over the score
+    {
+        const juce::Rectangle<int> strip (0, barH(), getWidth(), 24);
+        g.setColour (Theme::bgPanel.withAlpha (0.96f));
+        g.fillRect (strip);
+        g.setColour (Theme::meterYellow);
+        g.setFont (Theme::uiSize (10.0f));
+        g.drawFittedText (message, strip.reduced (10, 0), juce::Justification::centredLeft, 1);
     }
 }
 
@@ -1459,7 +1469,7 @@ void ScoreEditor::paintTab (juce::Graphics& g, const System& s)
 //== Places ====================================================================
 juce::Point<float> ScoreEditor::toContent (juce::Point<float> p) const
 {
-    return { p.x, p.y - (float) kBarH + (float) scroll.getCurrentRangeStart() };
+    return { p.x, p.y - (float) barH() + (float) scroll.getCurrentRangeStart() };
 }
 
 const ScoreEditor::System* ScoreEditor::systemAt (float y) const
@@ -1732,15 +1742,24 @@ void ScoreEditor::reachBeat (double beat)
     reach (map->toTicks (clip.getContentStartBeat().inBeats() + beat));
 }
 
-void ScoreEditor::enterNote (int pitch, int string, bool toggle)
+/** With all tracks shown, the track's other clips are there too. Only a click opens them. */
+bool ScoreEditor::belongsElsewhere (const Onset* o)
 {
-    if (! host.canEditScore() || pitch < 0 || pitch > 127) return;
+    if (o == nullptr || std::any_of (o->notes.begin(), o->notes.end(), [this] (int i) { return shown[(size_t) i].mine; })) return false;
+    say ("These notes are in another clip. Click one to open it.");
+    return true;
+}
+
+bool ScoreEditor::enterNote (int pitch, int string, bool toggle, bool sameStep)
+{
+    if (! host.canEditScore() || pitch < 0 || pitch > 127) return false;
     update();
-    if (cursor.at >= clipEnd - 8 && clip.isLooping()) return say ("The clip loops here. Make it longer in the Timeline first.");
+    if (cursor.at >= clipEnd - 8 && clip.isLooping()) { say ("The clip loops here. Make it longer in the Timeline first."); return false; }
+    if (belongsElsewhere (onsetAt (cursor.at, cursor.voice))) return false;
 
     auto* um = &clip.edit.getUndoManager();
     auto& seq = clip.getSequence();
-    host.beginScoreUndo ("Write Note");
+    if (! sameStep) host.beginScoreUndo ("Write Note");
     te::MidiNote* target = nullptr;
     auto mark = [&] (te::MidiNote& n)
     {
@@ -1755,27 +1774,29 @@ void ScoreEditor::enterNote (int pitch, int string, bool toggle)
         for (int i : here->notes)
         {
             auto& n = shown[(size_t) i];
-            if (string >= 0 ? n.string == string : n.note->getNoteNumber() == pitch) target = n.note;
+            if (n.mine && (string >= 0 ? n.string == string : n.note->getNoteNumber() == pitch)) target = n.note;
         }
         if (target != nullptr && toggle)
         {
             seq.removeNote (*target, um);
             host.setScoreSelection ({});
-            return changed();
+            changed();
+            return true;
         }
         if (target != nullptr) target->setNoteNumber (pitch, um);
         else
         {
-            const auto& first = *shown[(size_t) here->notes.front()].note;
+            const auto own = std::find_if (here->notes.begin(), here->notes.end(), [this] (int i) { return shown[(size_t) i].mine; });
+            const auto& first = *shown[(size_t) *own].note;
             target = seq.addNote (pitch, first.getStartBeat(), first.getLengthBeats(), first.getVelocity(), 0, um);
         }
     }
     else
     {
         const Ticks end = juce::jmin (cursor.at + inputLength(), nextOnset (cursor.at, cursor.voice));
-        if (! reach (end)) return;
+        if (! reach (end)) return false;
         const double from = clipBeat (cursor.at);
-        if (from < -1.0e-6) return;
+        if (from < -1.0e-6) return false;
         if (! instrument.drums)                 // a note still sounding in this voice stops here
             for (auto& o : onsets)
                 if (o.voice == cursor.voice && o.start < cursor.at)
@@ -1784,12 +1805,13 @@ void ScoreEditor::enterNote (int pitch, int string, bool toggle)
                             n.setStartAndLength (n.getStartBeat(), te::BeatDuration::fromBeats (from - n.getStartBeat().inBeats()), um);
         target = seq.addNote (pitch, te::BeatPosition::fromBeats (juce::jmax (0.0, from)), te::BeatDuration::fromBeats (map->beatsFor (cursor.at, end - cursor.at)), 100, 0, um);
     }
-    if (target == nullptr) return;
+    if (target == nullptr) return false;
     mark (*target);
     host.setScoreSelection ({ target });
     if (string < 0) cursor.pitch = pitch;
     sound (pitch);
     changed();
+    return true;
 }
 
 bool ScoreEditor::enterFret (int digit)
@@ -1797,8 +1819,9 @@ bool ScoreEditor::enterFret (int digit)
     update();
     const auto now = juce::Time::getMillisecondCounter();
     int fret = digit;
+    bool second = false;
     if (typedFret > 0 && now - typedAt < 1000)
-        if (const int two = typedFret * 10 + digit; instrument.drums ? two < 100 : two <= 36) fret = two;
+        if (const int two = typedFret * 10 + digit; instrument.drums ? two < 100 : two <= 36) { fret = two; second = true; }
     typedFret = fret;
     typedAt = now;
     if (instrument.drums)                       // drums by their General MIDI number, as in Guitar Pro
@@ -1811,7 +1834,8 @@ bool ScoreEditor::enterFret (int digit)
     }
     if (! cursor.tab || open.empty()) return false;
     const int keep = typedFret;
-    enterNote (open[(size_t) cursor.string] + fret, cursor.string);
+    // Both digits are one note, and one step to undo.
+    typedWritten = enterNote (open[(size_t) cursor.string] + fret, cursor.string, false, second && typedWritten);
     typedFret = keep;
     return true;
 }
@@ -1850,7 +1874,7 @@ void ScoreEditor::applyLength()
     if (chosen.size() <= 1 && here != nullptr)
     {
         chosen.clear();
-        for (int i : here->notes) chosen.insert (shown[(size_t) i].note);
+        for (int i : here->notes) if (shown[(size_t) i].mine) chosen.insert (shown[(size_t) i].note);
     }
     if (chosen.empty() || ! host.canEditScore() || instrument.drums) return;
 
@@ -1883,6 +1907,7 @@ void ScoreEditor::tieHere()
     const Onset* before = nullptr;
     for (auto& o : onsets) if (o.voice == cursor.voice && o.start < cursor.at && o.end == cursor.at) before = &o;
     if (before == nullptr) return say ("There is no note right before the cursor to tie to.");
+    if (belongsElsewhere (before)) return;
     const Ticks end = juce::jmin (cursor.at + inputLength(), nextOnset (cursor.at, cursor.voice));
     host.beginScoreUndo ("Tie Note");
     if (! reach (end)) return;
@@ -2069,7 +2094,7 @@ bool ScoreEditor::openClipAt (int part, juce::Point<float> p)
 void ScoreEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
-    if (e.y < kBarH) return;
+    if (e.y < barH()) return;
     update();
     press (toContent (e.position), e.mods);
 }
@@ -2090,6 +2115,18 @@ void ScoreEditor::press (juce::Point<float> p, juce::ModifierKeys mods)
     if (dragNote >= 0)
     {
         auto* n = shown[(size_t) dragNote].note;
+        if (! shown[(size_t) dragNote].mine)    // clips that overlap: the other one's note
+        {
+            dragNote = -1;
+            if (auto* track = clip.getClipTrack())
+                for (auto* c : track->getClips())
+                    if (auto* m = dynamic_cast<te::MidiClip*> (c); m != nullptr && m->getSequence().getNotes().contains (n))
+                    {
+                        arriving = Arrival { m->itemID, scroll.getCurrentRangeStart(), p };
+                        return host.openScoreClip (*m);
+                    }
+            return;
+        }
         auto chosen = host.scoreSelection();
         if (mods.isShiftDown() || mods.isCommandDown())
         {
@@ -2168,6 +2205,9 @@ void ScoreEditor::mouseDrag (const juce::MouseEvent& e)
         host.beginScoreUndo ("Move Notes");
     }
     if (map == nullptr || systems.empty()) return;
+    // Undone or deleted while the mouse was held: there is nothing left to move.
+    for (auto& o : originals)
+        if (! clip.getSequence().getNotes().contains (o.note)) { drag = Drag::none; originals.clear(); return; }
     auto* um = &clip.edit.getUndoManager();
     const auto* s = systemAt (p.y);
     const float rows = (dragFrom.y - p.y) / (dragOnTab ? stringGap() : space * 0.5f);
@@ -2227,7 +2267,7 @@ void ScoreEditor::mouseUp (const juce::MouseEvent&)
 
 void ScoreEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (e.y < kBarH || cursor.tab || dragStarted) return;
+    if (e.y < barH() || cursor.tab || dragStarted) return;
     bool onTab = false;
     update();
     if (noteAt (toContent (e.position), onTab) < 0) enterNote (cursor.pitch, -1);
@@ -2262,7 +2302,7 @@ void ScoreEditor::updatePlayhead (double seconds, bool playing)
                 scroll.setCurrentRangeStart (juce::jlimit (0.0, juce::jmax (0.0, (double) contentHeight - h), a - 6.0));
         }
         followedSystem = index;
-        const float y = (float) kBarH - (float) scroll.getCurrentRangeStart() + (others.empty() ? s->y : s->lineTop);
+        const float y = (float) barH() - (float) scroll.getCurrentRangeStart() + (others.empty() ? s->y : s->lineTop);
         now = juce::Rectangle<float> (xOf (*s, t) - 1.0f, y + space, 2.0f, others.empty() ? s->bottom : s->lineBottom - s->lineTop - space * 2.0f).getSmallestIntegerContainer().expanded (1);
     }
     wasPlaying = playing;
@@ -2284,26 +2324,25 @@ void ScoreEditor::paintPlayhead (juce::Graphics& g)
     g.fillRect (playheadBounds.reduced (1).withWidth (2));
 }
 
+/** The buttons take a second row when one is too narrow for them all. */
+int ScoreEditor::barH() const      { return getWidth() > 0 && getWidth() < 754 ? kRowH * 2 - 3 : kRowH; }
+
 void ScoreEditor::resized()
 {
-    int x = 8;
-    for (auto& b : values) { b->setBounds (x, 3, 24, kBarH - 7); x += 26; }
+    int x = 8, y = 3;
+    auto place = [&] (ToolButton& b, int width, int gap) { b.setBounds (x, y, width, kRowH - 7); x += width + gap; };
+    for (auto& b : values) place (*b, 24, 2);
     x += 6;
-    for (auto* b : { dotButton.get(), tripletButton.get() }) { b->setBounds (x, 3, 24, kBarH - 7); x += 26; }
-    x += 6;
-    for (auto* b : { voice1.get(), voice2.get() }) { b->setBounds (x, 3, 24, kBarH - 7); x += 26; }
-    x += 6;
-    instrumentButton->setBounds (x, 3, 112, kBarH - 7); x += 116;
-    viewButton->setBounds (x, 3, 52, kBarH - 7); x += 56;
-    techniqueButton->setBounds (x, 3, 86, kBarH - 7); x += 90;
-    songButton->setBounds (x, 3, 48, kBarH - 7); x += 52;
-    fileButton->setBounds (x, 3, 44, kBarH - 7); x += 48;
-    practiceButton->setBounds (x, 3, 72, kBarH - 7);
+    place (*dotButton, 24, 2); place (*tripletButton, 24, 8);
+    place (*voice1, 24, 2); place (*voice2, 24, 8);
+    if (barH() > kRowH) { x = 8; y += kRowH - 3; }
+    place (*instrumentButton, 112, 4); place (*viewButton, 52, 4); place (*techniqueButton, 86, 4);
+    place (*songButton, 48, 4); place (*fileButton, 44, 4); place (*practiceButton, 72, 4);
     const int under = neckHeight();
     if (neck != nullptr) { neck->setVisible (under > 0); neck->setBounds (0, getHeight() - under, getWidth(), under); }
-    scroll.setBounds (getWidth() - 14, kBarH, 14, getHeight() - kBarH - under);
+    scroll.setBounds (getWidth() - 14, barH(), 14, getHeight() - barH() - under);
     laidOut = false;
-    if (arrival && getHeight() > kBarH + 20)       // where the user clicked in the last clip's editor
+    if (arrival && getHeight() > barH() + 20)       // where the user clicked in the last clip's editor
     {
         const auto here = *arrival;
         arrival.reset();
@@ -2341,6 +2380,6 @@ juce::Rectangle<int> ScoreEditor::getNoteBounds (int note, bool tab)
         for (auto& it : s.items)
             for (auto& h : it.heads)
                 if (h.note == note)
-                    return boundsOf (s, it, h, tab).translated (0.0f, (float) kBarH - (float) scroll.getCurrentRangeStart()).toNearestInt();
+                    return boundsOf (s, it, h, tab).translated (0.0f, (float) barH() - (float) scroll.getCurrentRangeStart()).toNearestInt();
     return {};
 }

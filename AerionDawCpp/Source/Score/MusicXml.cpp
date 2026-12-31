@@ -464,10 +464,16 @@ namespace
         const auto* c = e != nullptr ? e->getChildByName (child) : nullptr;
         return c != nullptr ? c->getAllSubText().trim() : juce::String();
     }
+    /** A damaged file may say "nan", "inf" or something endless. */
+    double real (const juce::String& s)
+    {
+        const double v = s.getDoubleValue();
+        return std::isfinite (v) ? juce::jlimit (-1.0e6, 1.0e6, v) : 0.0;
+    }
     int pitchOfName (const Xml& e, const char* step, const char* alter, const char* octave)
     {
         const int s = juce::String (kSteps).indexOfChar (text (&e, step).toUpperCase()[0]);
-        return s < 0 ? -1 : kPitchOfStep[s] + juce::roundToInt (text (&e, alter).getDoubleValue()) + (octave != nullptr ? 12 * (number (&e, octave, 4) + 1) : 0);
+        return s < 0 ? -1 : kPitchOfStep[s] + juce::roundToInt (real (text (&e, alter))) + (octave != nullptr ? 12 * (number (&e, octave, 4) + 1) : 0);
     }
 
     struct Reader
@@ -546,6 +552,7 @@ namespace
             double divisions = 1.0;
             int transpose = 0, numerator = 4, denominator = 4, key = 0, feel = 0, lines = 0, ending = 0;
             bool minor = false, grand = false, unpitched = false;
+            const bool names = leads || song.chords.empty();   // the chords of the first part that has any
             std::optional<Raw> grace;
             int b = -1;
             for (auto* m : part.getChildWithTagNameIterator ("measure"))
@@ -559,7 +566,7 @@ namespace
                 {
                     if (e->hasTagName ("attributes"))
                     {
-                        if (const double d = text (e, "divisions").getDoubleValue(); d > 0.0) divisions = d;
+                        if (const double d = real (text (e, "divisions")); d >= 0.001) divisions = d;
                         if (const auto* k = e->getChildByName ("key")) { key = juce::jlimit (-7, 7, number (k, "fifths", 0)); minor = text (k, "mode") == "minor"; }
                         if (const auto* time = e->getChildByName ("time"); time != nullptr && time->getChildByName ("beats") != nullptr)
                         {
@@ -580,18 +587,18 @@ namespace
                                     tuning[s->getIntAttribute ("line")] = pitch;
                         }
                     }
-                    else if (e->hasTagName ("backup"))  { at = juce::jmax (0.0, at - text (e, "duration").getDoubleValue() / divisions); }
-                    else if (e->hasTagName ("forward")) { at += text (e, "duration").getDoubleValue() / divisions; furthest = juce::jmax (furthest, at); }
+                    else if (e->hasTagName ("backup"))  { at = juce::jmax (0.0, at - real (text (e, "duration")) / divisions); }
+                    else if (e->hasTagName ("forward")) { at += real (text (e, "duration")) / divisions; furthest = juce::jmax (furthest, at); }
                     else if (e->hasTagName ("barline") && leads) barline (*e, bar, b, ending);
-                    else if (e->hasTagName ("harmony") && (leads || song.chords.empty())) harmony (*e, b, at + text (e, "offset").getDoubleValue() / divisions);
+                    else if (e->hasTagName ("harmony") && names) harmony (*e, b, at + real (text (e, "offset")) / divisions);
                     else if (e->hasTagName ("direction") || e->hasTagName ("sound"))
                     {
-                        if (leads) direction (*e, bar, b, at + text (e, "offset").getDoubleValue() / divisions, feel);
+                        if (leads) direction (*e, bar, b, at + real (text (e, "offset")) / divisions, feel);
                         for (auto* d : e->getChildWithTagNameIterator ("direction-type")) song.showDynamics = song.showDynamics || d->getChildByName ("dynamics") != nullptr;
                     }
                     else if (e->hasTagName ("note"))
                     {
-                        const double length = juce::jlimit (0.0, 64.0, text (e, "duration").getDoubleValue() / divisions);
+                        const double length = juce::jlimit (0.0, 64.0, real (text (e, "duration")) / divisions);
                         const bool chord = e->getChildByName ("chord") != nullptr, isGrace = e->getChildByName ("grace") != nullptr;
                         const double start = chord ? last : at;
                         if (! chord) { last = at; chordStart = notes.size(); if (! isGrace) at += length; }
@@ -727,7 +734,7 @@ namespace
                 else if (e->hasTagName ("harmonic")) t.harmonic = e->getChildByName ("artificial") != nullptr ? Harmonic::artificial : Harmonic::natural;
                 else if (e->hasTagName ("down-bow")) t.pick = 1;
                 else if (e->hasTagName ("up-bow"))   t.pick = -1;
-                else if (e->hasTagName ("bend"))     bends.push_back ({ juce::jlimit (-12.0f, 12.0f, text (e, "bend-alter").getFloatValue()), e->getChildByName ("pre-bend") != nullptr });
+                else if (e->hasTagName ("bend"))     bends.push_back ({ juce::jlimit (-12.0f, 12.0f, (float) real (text (e, "bend-alter"))), e->getChildByName ("pre-bend") != nullptr });
                 else if (e->hasTagName ("other-technical")) t.hand = words == "slap" ? Hand::slap : words == "pop" ? Hand::pop : t.hand;
             }
             if (bends.empty()) return;
@@ -769,7 +776,7 @@ namespace
             if (kind == nullptr) return;
             auto tone = [] (const Xml& x, const char* step, const char* alter)
             {
-                const int a = juce::roundToInt (text (&x, alter).getDoubleValue());
+                const int a = juce::roundToInt (real (text (&x, alter)));
                 return text (&x, step).toUpperCase().substring (0, 1) + juce::String::repeatedString (a < 0 ? "b" : "#", juce::jmin (2, std::abs (a)));
             };
             const auto what = kind->getAllSubText().trim();
@@ -986,7 +993,7 @@ std::optional<GuitarPro::Song> readMusicXml (const juce::MemoryBlock& data, juce
     }
     else plain = data;
 
-    auto xml = juce::parseXML (plain.toString());
+    auto xml = juce::parseXML (juce::String::createStringFromData (plain.getData(), (int) plain.getSize()));
     if (xml == nullptr) { problem = "The file is damaged, or is not MusicXML."; return {}; }
     if (! xml->hasTagName ("score-partwise") && ! xml->hasTagName ("score-timewise")) { problem = "The file is not a MusicXML score."; return {}; }
     Reader r;
