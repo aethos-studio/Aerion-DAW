@@ -1254,7 +1254,7 @@ if (WIN32)
     if (AERION_BUILD_SUITE_PLUGINS)
         cpack_add_component(plugins_aetheris
             DISPLAY_NAME "Aetheris Suite VST3"   # longer names are cut off in the list; AerionComponents.nsh finds the section by this name
-            DESCRIPTION "The 22 Aetheris plugins as VST3 plugins, for use in other music programs (about 145 MB). Aerion does not need this: it has them built in."
+            DESCRIPTION "The 23 Aetheris plugins as VST3 plugins, for use in other music programs (about 145 MB). Aerion does not need this: it has them built in."
             DISABLED)
     endif()
 endif()

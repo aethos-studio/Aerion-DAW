@@ -348,7 +348,8 @@ jobs:
           & "${{ github.workspace }}\AerionDawCpp\Tools\Test-AerionSignature.ps1" -Path $exe -Thumbprint $env:SIGN_THUMBPRINT
           # The Aetheris Suite's VST3 plugins: the binaries inside the bundles, in one go.
           $plugins = @(Get-ChildItem -Path build\AetherisSuite -Recurse -File -Filter "*.vst3" | ForEach-Object FullName)
-          if ($plugins.Count -ne 22) { Write-Error "Expected 22 suite plugins, found $($plugins.Count)"; exit 1 }
+          $want = @(Select-String -Path AerionDawCpp/CMake/AetherisPlugins.cmake -Pattern '^aetheris_plugin\(').Count
+          if ($plugins.Count -ne $want) { Write-Error "Expected $want suite plugins, found $($plugins.Count)"; exit 1 }
           & $signtool sign /f $env:SIGN_PFX /p $password /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $plugins
           if ($LASTEXITCODE -ne 0) { Write-Error "signtool could not sign the suite plugins"; exit 1 }
 
