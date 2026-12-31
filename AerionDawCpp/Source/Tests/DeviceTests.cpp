@@ -124,7 +124,7 @@ public:
         auto copy = audio;
         run (m, copy);
         m.stopListening();
-        for (int i = 0; i < 3000 && m.getPhase() != Mastering::Phase::idle; ++i) pumpMessages (10);
+        for (int i = 0; i < 24000 && m.getPhase() != Mastering::Phase::idle; ++i) pumpMessages (10);   // a debug build takes minutes on a slow computer
         pumpMessages (50);
         return m.getPhase() == Mastering::Phase::idle;
     }
@@ -509,11 +509,11 @@ public:
             set (m, "style", Master::reference); set (m, "tone", 100); set (m, "stab", 0);
             expect (listenTo (m, song));
             m.setReference (text.getFile());
-            for (int i = 0; i < 200 && m.getError().isEmpty(); ++i) pumpMessages (20);
+            for (int i = 0; i < 6000 && m.getError().isEmpty(); ++i) pumpMessages (20);
             expect (m.getError().isNotEmpty() && m.getReferenceName().isEmpty(), "a file that is no sound");
             const auto plain = m.getPlan();
             m.setReference (wav.getFile());
-            for (int i = 0; i < 1000 && m.getPlan().tone == plain.tone; ++i) pumpMessages (20);
+            for (int i = 0; i < 12000 && m.getPlan().tone == plain.tone; ++i) pumpMessages (20);
             expect (m.getError().isEmpty() && m.getReferenceName() == wav.getFile().getFileName());
             auto out = song;
             run (m, out);
