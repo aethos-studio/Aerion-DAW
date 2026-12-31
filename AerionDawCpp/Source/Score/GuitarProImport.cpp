@@ -1,4 +1,5 @@
 #include "GuitarPro.h"
+#include "Sheet.h"
 #include "ScoreTrack.h"
 #include "ChordShapes.h"
 #include "../UndoStep.h"
@@ -50,20 +51,22 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
 {
     juce::MemoryBlock data;
     if (! file.loadFileAsData (data)) { problem = "The file could not be read."; return nullptr; }
-    const auto song = read (data, problem);
+    const bool xml = file.hasFileExtension ("musicxml;mxl;xml"), text = file.hasFileExtension ("tab;txt");
+    const auto song = xml ? Score::readMusicXml (data, problem) : text ? Score::readAsciiTab (data.toString(), problem) : read (data, problem);
     if (! song) return nullptr;
+    const juce::String kind (xml ? "MusicXML" : text ? "Tablature" : "Guitar Pro");
 
     const auto order = song->order();
     bool anyNotes = false;
     for (auto& t : song->tracks)
         for (auto& bar : t.bars)
             anyNotes = anyNotes || ! bar[0].empty() || ! bar[1].empty();
-    if (order.empty() || ! anyNotes) { problem = "The Guitar Pro file has no notes."; return nullptr; }
+    if (order.empty() || ! anyNotes) { problem = "The file has no notes."; return nullptr; }
 
     auto& edit = engine.getEdit();
     auto& tempo = edit.tempoSequence;
     auto* um = &edit.getUndoManager();
-    Aerion::UndoStep::begin (*um, "Import Guitar Pro File");
+    Aerion::UndoStep::begin (*um, "Import " + kind + " File");
     const Aerion::UndoStep::Hold oneStep;
 
     bool empty = true;
@@ -146,11 +149,12 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                     juce::String lyric;       // the first line the first time, the second line the second
                     if (voice == 0 && number - 1 == song->lyricTrack)
                         if (auto w = words.find ({ order[i], index }); w != words.end()) lyric = w->second[pass];
+                    if (lyric.isEmpty() && voice == 0) lyric = beat.words[pass];
                     if (beat.start > length - 1.0e-6) continue;   // more notes than the bar holds
                     const double start = barStarts[i] + beat.start, end = barStarts[i] + juce::jmin (length, beat.start + beat.length);
                     for (auto& n : beat.notes)
                     {
-                        const int key = voice * 16 + n.string;
+                        const int key = n.string > 0 ? voice * 16 + n.string : 1000 + voice * 128 + n.pitch;
                         if (n.tied)
                             if (auto it = last.find (key); it != last.end() && std::abs (notes[it->second].end - start) < 1.0e-6)
                             {
@@ -160,7 +164,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                                 continue;
                             }
                         const int fret = n.tied && lastFret.count (key) > 0 ? lastFret[key] : n.fret;
-                        const int pitch = t.drums ? n.fret : t.strings[(size_t) n.string - 1] + t.capo + fret;
+                        const int pitch = n.pitch >= 0 ? n.pitch : t.drums ? n.fret : t.strings[(size_t) n.string - 1] + t.capo + fret;
                         if (pitch < 0 || pitch > 127) continue;
                         lastFret[key] = fret;
                         last[key] = notes.size();
@@ -181,7 +185,8 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
         for (int s : open) numbers.add (juce::String (s));
         track->state.setProperty (IDs::scoreTuning, t.drums ? juce::String ("drums") : open.empty() ? juce::String ("none") : numbers.joinIntoString (" "), um);
         if (t.capo > 0 && ! t.drums) track->state.setProperty (IDs::scoreCapo, t.capo, um);
-        if (! t.drums) track->state.setProperty (IDs::scoreDynamics, true, um);
+        if (! t.drums && song->showDynamics) track->state.setProperty (IDs::scoreDynamics, true, um);
+        if (t.clef.isNotEmpty()) track->state.setProperty (IDs::scoreClef, t.clef, um);
         if (const auto choice = instrumentFor (t); choice.device.name.isNotEmpty())
             engine.addPluginToTrack (track, choice);
 
@@ -193,7 +198,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                 const double from = beatAt (n.start);
                 auto* added = seq.addNote (n.pitch, te::BeatPosition::fromBeats (from - firstBeat), te::BeatDuration::fromBeats (beatAt (n.end) - from), n.velocity, 0, um);
                 if (added == nullptr) continue;
-                if (! t.drums) added->state.setProperty (IDs::scoreString, n.string, um);
+                if (! t.drums && n.string > 0) added->state.setProperty (IDs::scoreString, n.string, um);
                 if (n.voice == 1) added->state.setProperty (IDs::scoreVoice, 1, um);
                 if (n.lyric.isNotEmpty()) added->state.setProperty (IDs::scoreLyric, n.lyric, um);
                 if (n.dead) added->state.setProperty (IDs::scoreDead, true, um);
@@ -213,13 +218,30 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
     }
     if (takeMap)
     {
+        if (song->title.isNotEmpty())  edit.state.setProperty (IDs::scoreTitle, song->title, um);
+        if (song->artist.isNotEmpty()) edit.state.setProperty (IDs::scoreArtist, song->artist, um);
         std::vector<Score::Feel> feels;
         for (size_t i = 0; i < order.size(); ++i) feels.push_back ({ beatAt (barStarts[i]), song->bars[(size_t) order[i]].feel });
         Score::storeFeels (edit, feels);
     }
 
-    // Chords, from the first track that names some.
-    if (engine.getChords().empty())
+    // Chords: those over the bars, or from the first track that names some.
+    if (engine.getChords().empty() && ! song->chords.empty())
+    {
+        struct Named { double at; const Chord* chord; };
+        std::vector<Named> chords;
+        for (size_t i = 0; i < order.size(); ++i)
+            for (auto& c : song->chords)
+                if (c.bar == order[i] && c.at < song->bars[(size_t) c.bar].length() - 1.0e-6) chords.push_back ({ barStarts[i] + c.at, &c });
+        std::stable_sort (chords.begin(), chords.end(), [] (auto& a, auto& b) { return a.at < b.at; });
+        auto seconds = [&] (double quarters) { return tempo.toTime (te::BeatPosition::fromBeats (beatAt (quarters))).inSeconds(); };
+        for (size_t i = 0; i < chords.size(); ++i)
+            if (const double end = i + 1 < chords.size() ? chords[i + 1].at : total; end > chords[i].at + 1.0e-6)
+                if (auto* added = engine.addChord (seconds (chords[i].at), seconds (end), chords[i].chord->name))
+                    if (const Score::ChordFrets shape { chords[i].chord->frets }; ! shape.isEmpty())
+                        added->state.setProperty (IDs::scoreShape, shape.toText(), um);
+    }
+    else if (engine.getChords().empty())
         for (auto& t : song->tracks)
         {
             struct Named { double at; juce::String name; std::vector<int> frets; };

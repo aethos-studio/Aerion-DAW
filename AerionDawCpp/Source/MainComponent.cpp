@@ -2273,8 +2273,8 @@ void MainComponent::collectAndSaveAs()
 
 void MainComponent::importAudioFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Import Audio, MIDI or Guitar Pro...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"),
-                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.mid;*.midi;*.gp3;*.gp4;*.gp5");
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Audio, MIDI or Score...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"),
+                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.mid;*.midi;*.gp3;*.gp4;*.gp5;*.musicxml;*.mxl;*.xml;*.tab;*.txt");
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {

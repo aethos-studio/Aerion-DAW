@@ -441,7 +441,7 @@ private:
         addAction (m, "file.collect",      "Collect & Save As...");
         addAction (m, "file.saveTemplate", "Save as Template...");
         m.addSeparator();
-        addAction (m, "file.import", "Import Audio, MIDI or Guitar Pro...");
+        addAction (m, "file.import", "Import Audio, MIDI or Score...");
         addAction (m, "file.export", "Export Mixdown...");
         if (! inMacMenuBar)   // on macOS: Aerion > Settings...
         {

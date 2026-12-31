@@ -13,7 +13,7 @@ bool playsTouches (te::Track* track)
     return false;
 }
 
-std::optional<juce::MidiMessageSequence> performClip (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase base, bool mpe)
+std::optional<juce::MidiMessageSequence> performClip (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase base, bool mpe, bool forFile)
 {
     auto plain = [] (const te::MidiNote& n) { return ! n.state.hasProperty (IDs::scoreTechnique) && ! n.state.hasProperty (IDs::scoreDead); };
     const auto& all = list.getNotes();
@@ -69,7 +69,7 @@ std::optional<juce::MidiMessageSequence> performClip (const te::MidiList& list, 
     const auto usual = te::MidiList::createDefaultPlaybackMidiSequence (list, clip, base, false);
     juce::MidiMessageSequence out;
     for (auto* e : usual) if (! e->message.isNoteOnOrOff()) out.addEvent (e->message);
-    for (auto& e : perform (notes, playsTouches (clip.getTrack()), list.getMidiChannel().getChannelNumber()))
+    for (auto& e : perform (notes, ! forFile && playsTouches (clip.getTrack()), list.getMidiChannel().getChannelNumber()))
     {
         const double at = raw ? ts.toBeats (te::TimePosition::fromSeconds (e.at)).inBeats() - origin : e.at - clipStart;
         if (at < 0.0 && e.message.isNoteOff()) continue;

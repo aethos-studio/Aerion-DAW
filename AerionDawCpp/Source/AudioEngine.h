@@ -157,7 +157,8 @@ public:
     tracktion::AudioTrack*  addAudioTrack();
     tracktion::AudioTrack*  addMidiTrack();
 
-    /** A file with notes, by its extension: .mid, .midi, .smf, or Guitar Pro's .gp3, .gp4, .gp5. */
+    /** A file with notes, by its extension: .mid, .midi, .smf, Guitar Pro's .gp3, .gp4, .gp5,
+        MusicXML, or text that holds tablature. */
     static bool isMidiFile (const juce::File&);
     /** True when Aerion can read the file as audio (a format it knows, and a
         length). Other files are refused rather than becoming empty clips. */

@@ -409,6 +409,10 @@ target_sources(AerionDaw PRIVATE
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
     Source/Score/GuitarProImport.cpp
+    Source/Score/MusicXml.cpp
+    Source/Score/AsciiTab.cpp
+    Source/Score/MidiExport.cpp
+    Source/Score/PdfPages.cpp
     Source/Devices/Device.cpp
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
@@ -470,6 +474,7 @@ target_sources(AerionDaw PRIVATE
     Source/Views/ScoreEditor.cpp
     Source/Views/ScoreTechniques.cpp
     Source/Views/ScoreSong.cpp
+    Source/Views/ScoreFiles.cpp
     Source/Assistant/AssistantTools.h
     Source/Assistant/AssistantTools.cpp
     Source/Assistant/MixMeasurement.cpp
@@ -706,6 +711,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/ScoreTests.cpp
         Source/Tests/TechniqueTests.cpp
         Source/Tests/SongTests.cpp
+        Source/Tests/ScoreFileTests.cpp
         Source/Tests/CrashReporterTests.cpp
         Source/Tests/UpdateTests.cpp
         Source/Updates/UpdateChecker.h
@@ -726,6 +732,10 @@ if (AERION_BUILD_TESTS)
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
     Source/Score/GuitarProImport.cpp
+    Source/Score/MusicXml.cpp
+    Source/Score/AsciiTab.cpp
+    Source/Score/MidiExport.cpp
+    Source/Score/PdfPages.cpp
     Source/Devices/Device.cpp
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
@@ -852,6 +862,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/Views/ScoreEditor.cpp
         Source/Views/ScoreTechniques.cpp
         Source/Views/ScoreSong.cpp
+        Source/Views/ScoreFiles.cpp
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp
@@ -881,6 +892,10 @@ target_link_libraries(AerionTests PRIVATE
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
     Source/Score/GuitarProImport.cpp
+    Source/Score/MusicXml.cpp
+    Source/Score/AsciiTab.cpp
+    Source/Score/MidiExport.cpp
+    Source/Score/PdfPages.cpp
     Source/Devices/Device.cpp
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp

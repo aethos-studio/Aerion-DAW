@@ -67,6 +67,8 @@ namespace IDs
     DECLARE_ID (scoreShape);          // String on a chord's MarkerClip: its frets, "x 3 2 0 1 0", lowest string first
     DECLARE_ID (scoreDiagrams);       // bool on a track: chord diagrams stand over its score; absent: on a guitar's
     DECLARE_ID (scoreForm);           // String on the project: its repeats and jumps (Score/Form.h)
+    DECLARE_ID (scoreTitle);          // String on the project: over the printed score
+    DECLARE_ID (scoreArtist);
     DECLARE_ID (scoreFeel);           // String on the project: triplet feel from these beats on, "0:8 16:0"
     DECLARE_ID (scoreDead);           // bool on a NOTE: a muted string, an x in the tab
     DECLARE_ID (chordMarker);         // bool: on a MarkerClip that Detect Chords wrote

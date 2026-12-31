@@ -565,7 +565,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td>Save Project As…</td><td>&nbsp;</td><td class="wrap">Saves under a new name or location.</td></tr>
       <tr><td>Collect &amp; Save As…</td><td>&nbsp;</td><td class="wrap">Saves the project and copies every audio file it uses into the project's folder, so the folder can be moved or shared on its own.</td></tr>
       <tr><td>Save as Template…</td><td>&nbsp;</td><td class="wrap">Saves the project's setup as a template for new projects.</td></tr>
-      <tr><td>Import Audio, MIDI or Guitar Pro File…</td><td>&nbsp;</td><td class="wrap">Adds an audio, MIDI or Guitar Pro file to the project.</td></tr>
+      <tr><td>Import Audio, MIDI or Score File…</td><td>&nbsp;</td><td class="wrap">Adds an audio, MIDI, Guitar Pro, MusicXML or tablature file to the project.</td></tr>
       <tr><td>Export Mixdown…</td><td>&nbsp;</td><td class="wrap">Renders the song to an audio file. See <a href="#export">Exporting</a>.</td></tr>
     </tbody>
   </table></div>
@@ -725,7 +725,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>Drag files</strong> from Explorer or Finder, or from the Browser's Files tab, onto the timeline. A shaded preview shows where the clip will land before you let go, snapped to the grid.</li>
     <li><strong>Drag several files</strong> at once and Aerion asks how to place them: on separate tracks at the same position, one after another on one track, or stacked in lanes on one track.</li>
-    <li><span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span> adds a file through a file chooser. It also takes MIDI and Guitar Pro files (see <a href="#midi">MIDI &amp; the Piano Roll</a>).</li>
+    <li><span class="menu">File › Import Audio, MIDI or Score File…</span> adds a file through a file chooser. It also takes MIDI files and scores (see <a href="#midi">MIDI &amp; the Piano Roll</a>).</li>
   </ul>
 
   <h3>Your own folders in Files</h3>
@@ -942,7 +942,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>Record</strong> from a MIDI keyboard on an armed MIDI track (see <a href="#recording">Recording</a>).</li>
     <li><strong>Double-click</strong> an empty spot on a MIDI track to create a 2-bar MIDI clip there.</li>
-    <li><strong>Import a MIDI file</strong> (<code>.mid</code>): drag it onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span>. Dropped on a MIDI track, its notes land there; otherwise Aerion adds a MIDI track. A file with several parts gets one track per part, named after them. The notes follow the project's tempo, not the file's.</li>
+    <li><strong>Import a MIDI file</strong> (<code>.mid</code>): drag it onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Score File…</span>. Dropped on a MIDI track, its notes land there; otherwise Aerion adds a MIDI track. A file with several parts gets one track per part, named after them. The notes follow the project's tempo, not the file's.</li>
     <li><strong>Convert an audio clip</strong> into notes with <span class="menu">Analyse › Convert to MIDI…</span> (see <a href="#analysis">Analysis &amp; Refract</a>).</li>
   </ul>
   <p><strong>Double-click a MIDI clip</strong> to open it in the Piano Roll, in the bottom panel, or select a track and click the <span class="ui">PIANO ROLL</span> tab: it opens the clip under the playhead, or the track's first clip. On a MIDI track with no clip yet, <span class="ui">NEW MIDI CLIP</span> makes a one-bar clip at the playhead. The Piano Roll's <span class="ui">DETACH</span> button moves the Piano Roll into its own window. A white line shows the playhead, and with Follow Playback on the Piano Roll keeps it in view (see <a href="#transport">Transport &amp; navigation</a>).</p>
@@ -1060,8 +1060,20 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   </ul>
   <p>Repeats change the length of the song, so Aerion refuses them where bars hold audio clips, looping clips or frozen tracks, and says why.</p>
 
+  <h3 id="score-files">Printing, exporting and other programs' scores</h3>
+  <p><span class="ui">FILE</span> in the Score's toolbar saves what the Score shows: one track, or every track with <span class="ui">VIEW › All Tracks</span> on.</p>
+  <ul>
+    <li><strong>Export PDF…</strong> makes white pages with sharp notes at any size. <span class="ui">Paper</span> chooses A4 or Letter.</li>
+    <li><strong>Print…</strong> opens the same pages in your PDF viewer, and you print from there.</li>
+    <li><strong>Export MusicXML…</strong> is for other notation programs, such as MuseScore, Dorico and Sibelius. Notes, strings and frets, repeats, lyrics, chords and most techniques go along. The whammy bar does not, and bends arrive in a simpler shape.</li>
+    <li><strong>Export ASCII Tab…</strong> writes tablature as plain text, for tracks with strings and for drums.</li>
+    <li><strong>Export MIDI…</strong> always saves the whole song as it plays, repeats written out. Bends reach two semitones. Muted clips are left out.</li>
+    <li><strong>Title and Composer…</strong> stand on the first page and in the exported files.</li>
+  </ul>
+  <p>Aerion also opens <strong>MusicXML</strong> (<code>.musicxml</code>, <code>.mxl</code>, <code>.xml</code>) and <strong>ASCII tabs</strong> (<code>.tab</code>, <code>.txt</code>), in the same ways as Guitar Pro files. A text tab shows its rhythm only by its spacing, so check the timing after you open one. It is read in 4/4 unless a line above it says otherwise, such as <code>Time: 3/4</code>.</p>
+
   <h3 id="guitar-pro">Opening Guitar Pro files</h3>
-  <p>Aerion opens the files of Guitar Pro 3, 4 and 5 (<code>.gp3</code>, <code>.gp4</code>, <code>.gp5</code>). Drag one onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span>. Each part gets its own track with its tuning, capo and frets, and an instrument of the Aetheris Suite. In a project without clips, the song's tempo, time signatures and keys come along too. One Undo takes it all back.</p>
+  <p>Aerion opens the files of Guitar Pro 3, 4 and 5 (<code>.gp3</code>, <code>.gp4</code>, <code>.gp5</code>). Drag one onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Score File…</span>. Each part gets its own track with its tuning, capo and frets, and an instrument of the Aetheris Suite. In a project without clips, the song's tempo, time signatures and keys come along too. One Undo takes it all back.</p>
   <p>Repeats, alternate endings and jumps are written out along the Timeline. Bends, slides and the other <a href="#score-techniques">playing techniques</a> come along, and so do chords with their diagrams, lyrics and triplet feel. In a project without clips, the Score shows the repeated bars once, as the file does.</p>
 
   <h3>Velocity and controller lanes</h3>
@@ -2472,7 +2484,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
     <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
-    <li><strong>The Score</strong> can't be printed or exported, and files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>) can't be opened.</li>
+    <li><strong>The Score</strong> can't open files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>). Export them as MusicXML there first.</li>
     <li><strong>No CLAP or VST2 plugins.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
     <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only. The Refract chat can work in the windows of other makers' plugins on Windows only.</li>

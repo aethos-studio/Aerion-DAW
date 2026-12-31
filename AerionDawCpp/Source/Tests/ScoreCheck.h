@@ -3,6 +3,7 @@
 #include "../Views/BendEditor.h"
 #include "../Views/ChordFinder.h"
 #include "MessagePump.h"
+#include "../Score/Sheet.h"
 
 /** The Score as a user works in it: typing, moving and undoing notes. Returns how
     many checks failed. Leaves the project as it was; `snapshot` is optional. */
@@ -82,6 +83,22 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
     auto shot = [&] (Scene& s, const juce::String& name) { if (snapshot) snapshot (*s.roll, name); };
     const double beat = 60.0 / engine.getTempoBpm (0), bar = beat * edit.tempoSequence.getTimeSig (0)->numerator;
 
+    // Every note of a track: where, how long, pitch, string and techniques.
+    auto notesOf = [&] (te::AudioTrack* t, bool techniques)
+    {
+        juce::StringArray out;
+        for (auto* c : t->getClips())
+            if (auto* m = dynamic_cast<te::MidiClip*> (c))
+                for (auto* n : m->getSequence().getNotes())
+                    out.add (juce::String (n->getStartBeat().inBeats(), 2) + "+" + juce::String (n->getLengthBeats().inBeats(), 2) + " " + juce::String (n->getNoteNumber()) + "/" + n->state[IDs::scoreString].toString()
+                             + (techniques ? " " + n->state[IDs::scoreTechnique].toString() + n->state[IDs::scoreLyric].toString() : juce::String()));
+        out.sort (false);
+        return out;
+    };
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("AerionScore", "", false);
+    struct Remove { juce::File f; ~Remove() { f.deleteRecursively(); } } removeScratch { scratch };
+    scratch.createDirectory();
+
     if (guitarPro.existsAsFile())
     {
         const int before = te::getAudioTracks (edit).size();
@@ -111,12 +128,41 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
                         roll.getScore()->getNumSystems();
                         std::cout << "  all " << parts << " tracks, " << roll.getScore()->getNumBars() << " bars: " << juce::String (first, 1) << " ms, then " << juce::String (juce::Time::getMillisecondCounterHiRes() - whole - first, 1) << " ms" << std::endl;
                         if (snapshot) snapshot (roll, "guitarpro_all");
+                        const auto files = juce::File::getCurrentWorkingDirectory().getChildFile ("gpfiles");
+                        files.createDirectory();
+                        for (auto* kind : { "pdf", "musicxml", "tab", "mid" })
+                        {
+                            const auto began = juce::Time::getMillisecondCounterHiRes();
+                            const auto f = files.getChildFile (juce::String ("Demo.") + kind);
+                            const bool wrote = roll.getScore()->writeFile (f);
+                            check (juce::String ("writes .") + kind, wrote, juce::String (f.getSize() / 1024) + " KB, " + juce::String (juce::Time::getMillisecondCounterHiRes() - began, 0) + " ms");
+                            if (juce::String (kind) == "pdf") continue;
+                            const int had = te::getAudioTracks (edit).size();
+                            const bool came = engine.importMidiFile (f, nullptr, 0.0) != nullptr;
+                            check (juce::String ("reads .") + kind, came, juce::String (te::getAudioTracks (edit).size() - had) + " tracks");
+                            if (juce::String (kind) == "musicxml")
+                                for (int k = 0; k < parts && had + k < te::getAudioTracks (edit).size(); ++k)
+                                {
+                                    auto *was = te::getAudioTracks (edit)[before + k], *is = te::getAudioTracks (edit)[had + k];
+                                    // A chord has one length in written music, and a drum none.
+                                    int lengths = 0;
+                                    auto places = [&] (te::AudioTrack* t) { auto n = notesOf (t, false); for (auto& x : n) x = x.upToFirstOccurrenceOf ("+", false, false) + x.fromFirstOccurrenceOf (" ", true, false); n.sort (false); return n; };
+                                    { const auto one = notesOf (was, false), two = notesOf (is, false); for (auto& x : one) lengths += ! two.contains (x); }
+                                    const auto a = places (was), b = places (is), at = notesOf (was, true), bt = notesOf (is, true);
+                                    juce::StringArray lost, first;
+                                    for (int q = 0; q < juce::jmin (at.size(), bt.size()); ++q) if (at[q] != bt[q]) lost.addIfNotAlreadyThere (at[q].fromFirstOccurrenceOf (" ", false, false) + " -> " + bt[q].fromFirstOccurrenceOf (" ", false, false));
+                                    for (int q = 0; q < juce::jmax (a.size(), b.size()) && first.size() < 4; ++q) if (a[q] != b[q]) first.add (a[q] + " -> " + b[q]);
+                                    check ("the same notes come back: " + was->getName(), a == b && (Aerion::Score::Instrument::of (was).drums || lengths * 20 < a.size()), juce::String (lengths) + " other lengths, " + juce::String (a.size()) + " and " + juce::String (b.size()) + " notes " + first.joinIntoString (", "));
+                                    std::cout << "    techniques that differ: " << lost.size() << "  " << lost.joinIntoString (" | ").substring (0, 900) << std::endl;
+                                }
+                            undo.undo();
+                        }
                         roll.getScore()->setAllTracks (false);
                     }
                 }
         }
         undo.undo();
-        return 0;
+        return failures;
     }
 
     //== Typing tablature
@@ -333,6 +379,28 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         const double b4 = beat * 4.0;
         engine.addChord (0.0, b4, "Em"); engine.addChord (b4, 2 * b4, "Cadd9"); engine.addChord (2 * b4, 3 * b4, "B7/F#");
         shot (s, "score_song");
+
+        // Files, and back.
+        for (auto* kind : { "pdf", "musicxml", "tab", "mid" })
+        {
+            const auto f = scratch.getChildFile (juce::String ("Song.") + kind);
+            const bool wrote = score.writeFile (f);
+            juce::String told = juce::String (f.getSize()) + " bytes";
+            bool same = juce::String (kind) == "pdf";
+            if (! same)
+            {
+                const int had = te::getAudioTracks (edit).size();
+                if (engine.importMidiFile (f, nullptr, 0.0) != nullptr)
+                {
+                    auto pitchesOf = [&] (te::AudioTrack* t) { juce::StringArray p; for (auto& n : notesOf (t, false)) p.add (n.fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("/", false, false)); p.sort (true); return p; };
+                    same = te::getAudioTracks (edit).size() == had + 1 && pitchesOf (te::getAudioTracks (edit).getLast()) == pitchesOf (s.track);
+                    told << ", " << te::getAudioTracks (edit).getLast()->getName() << ": " << pitchesOf (te::getAudioTracks (edit).getLast()).size() << " of " << pitchesOf (s.track).size() << " notes";
+                    undo.undo();
+                }
+            }
+            check (juce::String ("saved as .") + kind + (juce::String (kind) == "pdf" ? "" : " and read back"), wrote && same, told);
+        }
+        check ("saving changes nothing", pitches() == second, pitches());
 
         // Written again behind the end, everything on one step.
         s.type ("end");

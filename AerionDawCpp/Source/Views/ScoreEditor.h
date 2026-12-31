@@ -10,6 +10,8 @@
 #include "../Score/ChordShapes.h"
 #include "../Score/Form.h"
 
+namespace Aerion::Score { struct Sheet; }
+
 /** What the Score needs from the Piano Roll around it. */
 struct ScoreHost
 {
@@ -159,6 +161,13 @@ public:
     juce::String toggleJump (int jump);
     void writeChord (const Aerion::Score::ChordFrets&);
 
+    /** What is shown, for the files other programs read. */
+    Aerion::Score::Sheet getSheet();
+    /** The kind follows from the name: .pdf, .musicxml, .tab or .txt, .mid (the whole song). */
+    bool writeFile (const juce::File&);
+    /** Returns the number of pages. */
+    int writePdf (juce::OutputStream&, const juce::String& title, bool letter);
+
     /** Bars that are played again follow a change made to them the first time. The
         Piano Roll calls this after each change, within its undo step. */
     void mirrorRepeats();
@@ -254,7 +263,7 @@ private:
     bool allSelected (const std::function<bool (const Aerion::Score::Technique&)>& has);
     void toggleDead();
     void findLoudness();
-    juce::Rectangle<int> techniqueButtonBounds() const, songButtonBounds() const;
+    juce::Rectangle<int> techniqueButtonBounds() const, songButtonBounds() const, fileButtonBounds() const;
 
     //== The song (ScoreSong.cpp)
     void showSongMenu();
@@ -268,6 +277,14 @@ private:
     void report (const juce::String& problem);
     bool showsDiagrams() const;
     bool setting (const char* key, bool otherwise) const;
+
+    //== Files and paper (ScoreFiles.cpp)
+    void showFileMenu();
+    void exportAs (const juce::String& extension);
+    void print();
+    void askForTitle();
+    void withoutCursor (const std::function<void()>&);
+    bool usesLetter() const;
 
     //== Settings
     void showInstrumentMenu();
@@ -314,6 +331,8 @@ private:
     std::vector<ChordName> chordNames;
     float contentHeight = 0.0f;
     float zoom = 1.0f, space = 7.0f;
+    float paperWidth = 0.0f;                   // while pages are drawn
+    std::unique_ptr<juce::FileChooser> chooser;
 
     Cursor cursor;
     bool cursorPlaced = false;
@@ -344,9 +363,23 @@ private:
 
     class ToolButton;
     std::vector<std::unique_ptr<ToolButton>> values;
-    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton, songButton;
+    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton, songButton, fileButton;
     juce::ScrollBar scroll { true };
     static constexpr int kBarH = 28;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ScoreEditor)
 };
+
+/** Calls this once for every part, from the top, with that part's music in place of the edited one's. */
+template <typename Function>
+void ScoreEditor::eachPart (Function&& f)
+{
+    for (int k = 0; k <= (int) others.size(); ++k)
+    {
+        if (k == myPlace) { f (k); continue; }
+        auto& other = others[(size_t) (k < myPlace ? k : k - 1)]->part;
+        std::swap (static_cast<ScorePart&> (*this), other);
+        f (k);
+        std::swap (static_cast<ScorePart&> (*this), other);
+    }
+}

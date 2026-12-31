@@ -64,7 +64,7 @@ struct AerionActionCatalog
         add ("file.collect",           "File",       "Collect & Save As",    "");
         add ("file.saveTemplate",      "File",       "Save as Template",     "");
         add ("file.showTemplates",     "File",       "Show Templates Folder", "");
-        add ("file.import",            "File",       "Import Audio, MIDI or Guitar Pro File", "");
+        add ("file.import",            "File",       "Import Audio, MIDI or Score File", "");
         add ("file.export",            "File",       "Export Mixdown",       "");
         add ("file.clearRecent",       "File",       "Clear Recent Projects", "");
 

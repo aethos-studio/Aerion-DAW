@@ -1,4 +1,5 @@
 #include "GuitarPro.h"
+#include "Sheet.h"
 
 namespace Aerion::GuitarPro
 {
@@ -412,6 +413,18 @@ namespace
 }
 
 bool isFile (const juce::File& f)         { return f.hasFileExtension ("gp3;gp4;gp5"); }
+
+bool isScoreFile (const juce::File& f)
+{
+    if (isFile (f) || f.hasFileExtension ("musicxml;mxl")) return true;
+    if (! f.hasFileExtension ("xml;tab;txt") || ! f.existsAsFile()) return false;
+    juce::FileInputStream in (f);
+    if (! in.openedOk()) return false;
+    juce::MemoryBlock start;
+    in.readIntoMemoryBlock (start, 65536);
+    const auto text = start.toString();
+    return f.hasFileExtension ("xml") ? text.contains ("<score-partwise") || text.contains ("<score-timewise") : Score::looksLikeTab (text);
+}
 
 std::optional<Song> read (const juce::MemoryBlock& data, juce::String& problem)
 {
