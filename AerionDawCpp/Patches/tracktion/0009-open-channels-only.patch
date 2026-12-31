@@ -1,0 +1,38 @@
+diff --git a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+--- a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
++++ b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+@@ -126,8 +126,19 @@
+             return isInput ? dm.isDeviceInEnabled (index) : dm.isDeviceOutEnabled (index);
+         };
+ 
++        // Only the channels that were opened: a device can offer many more (PipeWire on
++        // Linux: 64), and each one described here is served in every audio block.
++        const auto openChannels = isInput ? device.getActiveInputChannels()
++                                          : device.getActiveOutputChannels();
++
+         for (int i = 0; i < channelNames.size(); ++i)
+         {
++            if (! (openChannels[i] || openChannels[i + 1]))
++            {
++                ++i;
++                continue;
++            }
++
+             const bool canBeStereo = i < channelNames.size() - 1;
+ 
+             if (canBeStereo && (isInput ? dm.isDeviceInChannelStereo (i)
+@@ -139,10 +150,12 @@
+             }
+             else
+             {
+-                descriptions.push_back (WaveDeviceDescription (channelNames[i], i, -1, isDeviceEnabled (i)));
++                if (openChannels[i])
++                    descriptions.push_back (WaveDeviceDescription (channelNames[i], i, -1, isDeviceEnabled (i)));
++
+                 ++i;
+ 
+-                if (i < channelNames.size())
++                if (i < channelNames.size() && openChannels[i])
+                     descriptions.push_back (WaveDeviceDescription (channelNames[i], i, -1, isDeviceEnabled (i)));
+             }
+         }

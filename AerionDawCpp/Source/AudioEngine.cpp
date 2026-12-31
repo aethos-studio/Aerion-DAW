@@ -11,6 +11,7 @@
 #include "ProcessExit.h"
 #include "ProjectData.h"
 #include "Export/MixdownExportJob.h"
+#include "Audio/AudioThreads.h"
 #include "Audio/OutputTap.h"
 #include "Audio/MasterTap.h"
 #include "Audio/ClipGainEnvelope.h"
@@ -161,6 +162,8 @@ namespace
             limits.maxNumMasterPlugins = 64;
             return limits;
         }
+
+        int getNumberOfCPUsToUseForAudio() override   { return Aerion::numAudioThreads(); }
 
         PluginFaultMonitor pluginFaults;
 

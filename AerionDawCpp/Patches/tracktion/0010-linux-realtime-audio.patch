@@ -1,0 +1,32 @@
+diff --git a/modules/tracktion_graph/utilities/tracktion_Threads.cpp b/modules/tracktion_graph/utilities/tracktion_Threads.cpp
+--- a/modules/tracktion_graph/utilities/tracktion_Threads.cpp
++++ b/modules/tracktion_graph/utilities/tracktion_Threads.cpp
+@@ -51,6 +51,14 @@
+         const int maxPriority = sched_get_priority_max (policy);
+ 
+         param.sched_priority = ((maxPriority - minPriority) * priority) / 10 + minPriority;
++
++       #if JUCE_LINUX
++        // 99 is more than desktops allow, and the request would fail. Below the audio
++        // callback (juce_ALSA_linux.cpp) and the sound server.
++        if (policy == SCHED_RR)
++            param.sched_priority = std::min (param.sched_priority, 65);
++       #endif
++
+         return pthread_setschedparam ((pthread_t) handle, policy, &param) == 0;
+     }
+ #endif
+diff --git a/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp b/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp
+--- a/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp
++++ b/modules/juce/modules/juce_audio_devices/native/juce_ALSA_linux.cpp
+@@ -636,7 +636,9 @@
+         if (outputDevice != nullptr && JUCE_ALSA_FAILED (snd_pcm_prepare (outputDevice->handle)))
+             return;
+ 
+-        startThread (Priority::high);
++        // Realtime (69 of 99) if the system allows it, or the desktop's own work makes the sound crackle.
++        if (! startRealtimeThread (RealtimeOptions().withPriority (7)))
++            startThread (Priority::high);
+ 
+         int count = 1000;
+ 

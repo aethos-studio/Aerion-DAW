@@ -3,6 +3,7 @@
 #include "AudioBenchmark.h"
 #include "BenchBaseline.h"
 #include "MessagePump.h"
+#include "../Audio/AudioThreads.h"
 #include "../Audio/OutputTap.h"
 #include <algorithm>
 #include <atomic>
@@ -362,6 +363,7 @@ int runAudioBenchmark (const juce::StringArray& args)
     // the calling thread at a normal priority, as an export has it.
     if (const int stallBlocks = intArg (args, "--audio-stall", 0); stallBlocks > 0)
     {
+        bench->numThreads = Aerion::numAudioThreads (audioCpus());   // as Aerion has it
         te::HostedAudioDeviceInterface::Parameters params;
         params.sampleRate = sampleRate;
         params.blockSize = 128;
@@ -421,7 +423,10 @@ int runAudioBenchmark (const juce::StringArray& args)
             te::EditPlaybackContext::enablePooledMemory (pooled);
             te::EditPlaybackContext::enableNodeMemorySharing (pooled);
 
-            for (int threads : { 1, audioCpus() })
+            std::vector<int> counts { 1 };
+            for (int n : { 4, 8 }) if (n < audioCpus()) counts.push_back (n);
+            counts.push_back (audioCpus());
+            for (int threads : counts)
             {
                 bench->numThreads = threads;
 

@@ -1237,6 +1237,35 @@ int main (int argc, char* argv[])
         }
     }
 
+    // --write-song=<file.aerion>: eight stems of three minutes, so quiet that nobody
+    // hears them, with Crownforge on the master; to watch the app itself play them.
+    if (auto song = stringArg (args, "--write-song"); song.isNotEmpty())
+    {
+        const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (song);
+        const auto stems = file.getSiblingFile ("Stems");
+        stems.createDirectory();
+        juce::Random random (1);
+        for (int s = 0; s < 8; ++s)
+        {
+            const auto wav = stems.getChildFile ("Stem " + juce::String (s + 1) + ".wav");
+            juce::AudioBuffer<float> b (2, 44100 * 180);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                for (int c = 0; c < 2; ++c)
+                    b.setSample (c, i, 0.0004f * std::exp (-(float) (i % (9000 + 1500 * s)) / 5000.0f) * (2.0f * random.nextFloat() - 1.0f));
+            wav.deleteFile();
+            if (auto w = std::unique_ptr<juce::AudioFormatWriter> (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (wav), 44100.0, 2, 24, {}, 0)))
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            audioEngine.importAudioFileAtPosition (wav, 0.0);
+        }
+        for (auto& info : Devices::all())
+            if (juce::String (info.id) == "mastering")
+                audioEngine.addPluginToTrack (audioEngine.getEdit().getMasterTrack(), Devices::describe (info));
+        ProjectData data;
+        audioEngine.saveProject (file, &data);
+        std::cout << (file.existsAsFile() ? "wrote " : "FAILED to write ") << file.getFullPathName() << std::endl;
+        return file.existsAsFile() ? 0 : 1;
+    }
+
     if (args.contains ("--verify"))      // here too: whole songs need a project without audio
         startupFailures += runScoreChecks (audioEngine, projectData, nullptr);
 
