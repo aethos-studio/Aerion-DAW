@@ -55,6 +55,18 @@ static const std::map<juce::String, Help>& pages()
         { { "Rock", "3 to 5 dB of reduction in the loudest chorus is a normal amount." }, { "Metal", "Often more, with Release near 50 ms. Control the snare and kick on their own tracks first, so the limiter has less to do." } },
         { { "in", "How much louder the sound is made before it is limited." }, { "ceil", "The highest level that comes out. -1 dB is safe for streaming." }, { "rel", "How quickly it recovers after a peak. Faster is louder, slower is cleaner." } } } },
 
+    { "mastering", {
+        "Finishes a song: it listens to your mix, compares it with a style or a song you like, and sets tone, width, dynamics and loudness for you.",
+        { "Put it last on the Master, with no limiter after it.", "Play the loudest part of the song and press Listen. After 20 seconds it works out the settings.",
+          "Auto takes the style your song is closest to. Choose another at the top to compare: each one is ready at once.", "Set Loudness, then turn the Match knobs down if it changes your mix too much.",
+          "Switch Same Loudness and Original on and off to hear whether it is really better, and not only louder." },
+        { { "Streaming", "Loudness at -14 LUFS and Ceiling at -1 dB. Louder songs are turned down by the services." }, { "Rock and metal", "Loudness from -10 to -8 LUFS. If Peaks turned down by goes above 6 dB, control the drums in the mix first." },
+          { "Match a song", "Press Match a Song or drop a file on the picture. It copies the tone, width and dynamics, not the loudness: that is shown at the right, for you to set." } },
+        { { "style", "What your song is measured against. Auto picks the closest, Reference is the song you chose." }, { "tone", "How far the balance of bass, middle and treble moves towards the style." }, { "width", "How far the stereo width moves towards the style, in four bands. A mono song stays mono." },
+          { "dyn", "How much loud moments are evened out, in four bands, where they stand out more than the style's." }, { "stab", "Turns down frequencies that stick out harshly, only while they do." },
+          { "vocal", "Raises or lowers the range of the voice in the middle of the stereo picture. Other sounds there move with it." }, { "low", "More or less bass, to taste." }, { "high", "More or less treble, to taste." },
+          { "loud", "How loud the part it listened to comes out. The whole song measures a little quieter, as it has softer parts." }, { "ceil", "The highest peak that comes out, also between the samples. -1 dB is safe for streaming." } } } },
+
     { "saturator", {
         "Adds warmth, edge or full distortion by bending the wave, as overloaded tape, tubes or circuits do.",
         { "Choose a character at the top.", "Drag the wave up until you hear it, then turn Output down to the level you had before.", "Use Mix to blend the clean sound back in." },

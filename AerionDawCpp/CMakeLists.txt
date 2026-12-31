@@ -417,6 +417,7 @@ target_sources(AerionDaw PRIVATE
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
+    Source/Devices/Mastering.cpp
     Source/Devices/Riffs.cpp
     Source/Devices/UserPresets.cpp
     Source/UI/ThemeTypefaces.cpp
@@ -743,6 +744,7 @@ if (AERION_BUILD_TESTS)
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
+    Source/Devices/Mastering.cpp
     Source/Devices/Riffs.cpp
     Source/Devices/UserPresets.cpp
         Source/ProjectData.h
@@ -905,6 +907,7 @@ target_link_libraries(AerionTests PRIVATE
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
     Source/Devices/Help.cpp
+    Source/Devices/Mastering.cpp
     Source/Devices/Riffs.cpp
     Source/Devices/UserPresets.cpp
         Source/Updates/UpdateChecker.cpp

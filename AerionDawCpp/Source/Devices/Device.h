@@ -271,7 +271,7 @@ namespace Devices
         //== building the device ===============================================
         void section (const juce::String& title)   { sections.push_back ({ title, {} }); }
 
-        enum class Unit { none, dB, Hz, ms, percent, semitones, cents, ratio, seconds, count, note, slowHz };
+        enum class Unit { none, dB, Hz, ms, percent, semitones, cents, ratio, seconds, count, note, slowHz, lufs };
 
         /** `centre` is the value at the middle of the knob; 0 = linear. */
         juce::AudioParameterFloat& knob (const char* id, const char* name, float min, float max, float def,
@@ -282,6 +282,9 @@ namespace Devices
         /** Extra state besides the parameters. */
         virtual void saveExtra (juce::XmlElement&) const {}
         virtual void loadExtra (const juce::XmlElement&) {}
+        /** What it knows about this song: in the project, but not in presets. */
+        virtual void saveSong (juce::XmlElement&) const {}
+        virtual void loadSong (const juce::XmlElement&) {}
 
         std::vector<Preset> presets;
         double rate = 44100.0;

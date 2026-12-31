@@ -5,6 +5,7 @@
 #include "Soundscapes.h"
 #include "Ambience.h"
 #include "Voidtide.h"
+#include "Mastering.h"
 #include "Ravenstring.h"
 #include "Guitar.h"
 #include "UserPresets.h"
@@ -68,6 +69,7 @@ static juce::String textFor (float v, int unit)
         case 9:  return number (v, 0);
         case 10: return juce::MidiMessage::getMidiNoteName (juce::roundToInt (v), true, true, 4);   // C4 is middle C, as in the piano roll
         case 11: return number (v, 2) + " Hz";
+        case 12: return number (v, 1) + " LUFS";
         default: return number (v, 2);
     }
 }
@@ -188,6 +190,7 @@ void Device::getStateInformation (juce::MemoryBlock& block)
     const auto xml = getSettings();
     xml->setAttribute ("program", program);
     if (ownPreset.isNotEmpty()) xml->setAttribute ("preset", ownPreset);
+    saveSong (*xml);
     copyXmlToBinary (*xml, block);
 }
 
@@ -200,6 +203,7 @@ void Device::setStateInformation (const void* data, int size)
     program = juce::jlimit (0, (int) presets.size(), xml->getIntAttribute ("program"));
     ownPreset = xml->getStringAttribute ("preset");
     apply (*xml);
+    loadSong (*xml);
 }
 
 void Device::apply (const juce::XmlElement& settings)
@@ -390,7 +394,7 @@ namespace
     {
         static const std::vector<Entry> list { entry<Equaliser>(), entry<Compressor>(), entry<Gate>(), entry<DeEsser>(), entry<Limiter>(),
                                                entry<Saturator>(), entry<Delay>(), entry<Reverb>(), entry<Modulation>(), entry<Pump>(),
-                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>(), entry<Soundscapes>(), entry<Ambience>(), entry<Ravenstring>(), entry<Voidtide>() };
+                                               entry<Utility>(), entry<Synth>(), entry<Sampler>(), entry<Drums>(), entry<Amp>(), entry<Tuner>(), entry<Bass>(), entry<Celtic>(), entry<Soundscapes>(), entry<Ambience>(), entry<Ravenstring>(), entry<Voidtide>(), entry<Mastering>() };
         return list;
     }
 

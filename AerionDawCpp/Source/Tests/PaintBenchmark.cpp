@@ -1,4 +1,5 @@
 #include <JuceHeader.h>
+#include "../Devices/Mastering.h"
 #include "../Devices/Device.h"
 #include "../Devices/Celtic.h"
 #include "../Devices/Help.h"
@@ -807,12 +808,40 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
         std::cout << juce::String (info.name).paddedRight (' ', 20) << juce::String (100.0 * busy / (blocks * length), 2).paddedLeft (' ', 7)
                   << " %   longest block " << juce::String (100.0 * worst / length, 1) << " %" << std::endl;
 
+        if (auto* m = dynamic_cast<Devices::Mastering*> (d.get()))   // it has listened to something like a song
+        {
+            m->startListening();
+            float slow[2] {};
+            for (int i = 0; i < 48000 * 21 / block; ++i)
+            {
+                for (int n = 0; n < block; ++n)
+                {
+                    const int at = i * block + n;
+                    const float hit = std::exp (-(float) (at % 24000) / 4000.0f), middle = 2.0f * random.nextFloat() - 1.0f;
+                    float chord = 0;
+                    for (float hz : { 55.0f, 110.0f, 165.0f, 220.0f, 330.0f, 440.0f }) chord += 0.03f * std::sin (juce::MathConstants<float>::twoPi * hz * (float) (at % 48000) / 48000.0f);
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        const float white = 0.8f * middle + 0.2f * (2.0f * random.nextFloat() - 1.0f);
+                        slow[c] += 0.06f * (white - slow[c]);
+                        b.setSample (c, n, 0.4f * chord + (0.15f + 0.85f * hit) * (0.5f * slow[c] + 0.05f * white));
+                    }
+                }
+                juce::MidiBuffer none;
+                d->processBlock (b, none);
+            }
+            const auto start = juce::Time::getMillisecondCounter();
+            pumpMessages (100);
+            while (m->getPhase() != Devices::Mastering::Phase::idle && juce::Time::getMillisecondCounter() - start < 60000) pumpMessages (50);
+            std::cout << "  worked out its settings in " << (juce::Time::getMillisecondCounter() - start) << " ms" << std::endl;
+        }
+
         if (std::unique_ptr<juce::AudioProcessorEditor> editor { d->createEditorIfNeeded() })
         {
             pumpMessages (300);
             if (juce::String (info.id) == "soundscape")   // its instruments load in the background
                 for (int i = 0; i < 30; ++i) { juce::MidiBuffer none; d->processBlock (b, none); pumpMessages (100); }
-            for (int i = 0; i < 20; ++i)   // some sound for the pictures to show
+            for (int i = 0; i < 20 && juce::String (info.id) != "mastering"; ++i)   // some sound for the pictures to show
             {
                 for (int k = 0; k < 40; ++k)
                 {

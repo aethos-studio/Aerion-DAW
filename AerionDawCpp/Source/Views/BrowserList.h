@@ -73,7 +73,8 @@ namespace BrowserUI
             { "tuner", "Tune your guitar" },     { "synth", "Leads, pads, keys" },      { "sampler", "Play any sound" },
             { "drums", "Kits and pads" },        { "bass", "Electric bass" },         { "celtic", "Harp, pipes, whistles" },
             { "soundscape", "Cinematic worlds" }, { "ambience", "Vast, slow spaces" },
-            { "guitar", "Electric guitar" },     { "voidtide", "Echoes into clouds" } };
+            { "guitar", "Electric guitar" },     { "voidtide", "Echoes into clouds" },
+            { "mastering", "Finish your song" } };
         const auto it = texts.find (deviceId);
         return it != texts.end() ? it->second : "";
     }
@@ -154,6 +155,11 @@ namespace BrowserUI
             // A body with two horns, and the neck.
             p.startNewSubPath (9.5f, 6.5f); p.cubicTo (7, 4.5f, 5.5f, 7, 6, 8); p.cubicTo (2.5f, 7.5f, 0.5f, 12, 2.5f, 13.7f); p.cubicTo (4.5f, 15.5f, 8.5f, 13.5f, 8, 10); p.cubicTo (9, 10.5f, 11.5f, 9, 9.5f, 6.5f);
             line ({ { 7, 9 }, { 14.5f, 1.5f } });
+        }
+        else if (id == "mastering")
+        {
+            // A crown.
+            p.startNewSubPath (2.5f, 13); p.lineTo (1.5f, 4.5f); p.lineTo (5.2f, 8.2f); p.lineTo (8, 2.5f); p.lineTo (10.8f, 8.2f); p.lineTo (14.5f, 4.5f); p.lineTo (13.5f, 13); p.closeSubPath();
         }
         else if (id == "voidtide")
         {

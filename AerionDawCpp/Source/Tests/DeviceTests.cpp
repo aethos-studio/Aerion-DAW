@@ -9,6 +9,7 @@
 #include "../Devices/FolkPicture.h"
 #include "../Devices/Ambience.h"
 #include "../Devices/Voidtide.h"
+#include "../Devices/Mastering.h"
 #include "../Devices/Ravenstring.h"
 #include "../Devices/Guitar.h"
 #include "../Devices/Help.h"
@@ -91,6 +92,41 @@ public:
         m.addEvent (juce::MidiMessage::noteOff (1, number), (int) (off * kRate));
         return m;
     }
+    /** Something like a mix: drum hits over a held chord and noise, too dull and
+        too narrow. A higher `treble` is brighter. */
+    static Buffer dullSong (double seconds, int seed, float treble = 0.04f)
+    {
+        juce::Random r (seed);
+        Buffer b (2, (int) (seconds * kRate));
+        float brown[2] {};
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float hit = std::exp (-(float) (i % 24000) / 4000.0f);
+            float chord = 0;
+            for (double hz : { 55.0, 110.0, 220.0, 277.0, 330.0, 660.0 }) chord += 0.05f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / kRate);
+            const float middle = 2 * r.nextFloat() - 1;
+            for (int c = 0; c < 2; ++c)
+            {
+                const float white = 0.85f * middle + 0.15f * (2 * r.nextFloat() - 1);
+                brown[c] += 0.06f * (white - brown[c]);
+                b.setSample (c, i, 0.3f * chord + (0.1f + 0.9f * hit) * (0.6f * brown[c] + treble * white));
+            }
+        }
+        return b;
+    }
+    /** Presses Listen, plays `audio`, and waits for the settings. */
+    static bool listenTo (Mastering& m, const Buffer& audio)
+    {
+        m.setRateAndBufferSizeDetails (kRate, 512);
+        m.prepareToPlay (kRate, 512);
+        m.startListening();
+        auto copy = audio;
+        run (m, copy);
+        m.stopListening();
+        for (int i = 0; i < 3000 && m.getPhase() != Mastering::Phase::idle; ++i) pumpMessages (10);
+        pumpMessages (50);
+        return m.getPhase() == Mastering::Phase::idle;
+    }
     /** Frequency from upward zero crossings. */
     static double pitchOf (const Buffer& b, double from, double to)
     {
@@ -153,7 +189,7 @@ public:
             auto unique = ids;
             unique.removeDuplicates (false);
             expectEquals (unique.size(), ids.size());
-            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic soundscape ambience guitar voidtide"),
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic soundscape ambience guitar voidtide mastering"),
                           "saved in projects: ids may be added, never changed");
         }
 
@@ -306,6 +342,175 @@ public:
             Buffer click (2, 4800); click.clear(); click.setSample (0, 1000, 0.25f);
             run (clean, click);
             expectWithinAbsoluteError (click.getSample (0, 1000 + clean.getLatencySamples()), 0.25f, 1.0e-4f);
+        }
+
+        beginTest ("Mastering: the bands add up, and nothing changes that need not");
+        {
+            Master::Splitter splitter;
+            splitter.prepare (kRate);
+            auto in = noise (0.5f, 1.0);
+            double a = 0, b = 0;
+            for (int i = 0; i < in.getNumSamples(); ++i)
+            {
+                float bands[Master::kBands];
+                const float x = in.getSample (0, i);
+                splitter.process (x, bands);
+                const float y = bands[0] + bands[1] + bands[2] + bands[3];
+                a += x * x; b += y * y;
+            }
+            expectWithinAbsoluteError (10 * std::log10 (b / a), 0.0, 0.05);
+            for (double hz : { 60.0, 120.0, 500.0, 1000.0, 3000.0, 6000.0, 12000.0 })
+            {
+                Mastering m;
+                for (auto* id : { "tone", "width", "dyn", "stab" }) set (m, id, 0);
+                auto tone = sine (hz, 0.1f, 1.0);
+                run (m, tone);
+                expectWithinAbsoluteError (db (rms (tone, 0.5, 0.9)), db (0.1f) - 3.01f, 0.1f, juce::String (hz) + " Hz");
+            }
+        }
+
+        beginTest ("Mastering: no peak over the ceiling, not between the samples either, and its delay is what it reports");
+        {
+            for (int kind = 0; kind < 3; ++kind)
+            {
+                Mastering m;
+                set (m, "loud", -6); set (m, "ceil", -1);
+                juce::Random r (3);
+                Buffer b (2, 96000);
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                {
+                    const float g = (i / 700) % 3 == 0 ? 1.0f : 0.02f;
+                    for (int c = 0; c < 2; ++c)
+                        b.setSample (c, i, kind == 0 ? g * (2 * r.nextFloat() - 1) : kind == 1 ? 0.95f * (float) std::sin (juce::MathConstants<double>::halfPi * i + 0.785) : g * (float) std::sin (0.9 * i));
+                }
+                run (m, b);
+                Aerion::LoudnessAnalyser meter;
+                meter.prepare (kRate, 2);
+                meter.process (b.getArrayOfReadPointers(), 2, b.getNumSamples());
+                const float peak = db (meter.getAndResetTruePeak());
+                expect (b.getMagnitude (0, b.getNumSamples()) <= dbToGain (-1) + 1.0e-5f && peak < -0.8f, juce::String (peak) + " dBTP, kind " + juce::String (kind));
+            }
+            Mastering clean;
+            clean.hearOriginal = true;
+            Buffer click (2, 4800); click.clear(); click.setSample (0, 1000, 0.25f);
+            run (clean, click);
+            expectWithinAbsoluteError (click.getSample (0, 1000 + clean.getLatencySamples()), 0.25f, 1.0e-5f);
+
+            Mastering through;
+            for (auto* id : { "tone", "width", "dyn", "stab" }) set (through, id, 0);
+            auto high = sine (3000, 0.1f, 0.2);
+            Buffer burst (2, 9600); burst.clear();
+            for (int i = 0; i < 200; ++i) for (int c = 0; c < 2; ++c) burst.setSample (c, 2000 + i, high.getSample (c, i) * std::sin ((float) i * juce::MathConstants<float>::pi / 200));
+            run (through, burst);
+            int top = 0;
+            for (int i = 0; i < 9600; ++i) if (std::abs (burst.getSample (0, i)) > std::abs (burst.getSample (0, top))) top = i;
+            expect (std::abs (top - 2100 - through.getLatencySamples()) < 25, "a burst comes out in time: " + juce::String (top - 2100 - through.getLatencySamples()));
+        }
+
+        beginTest ("Mastering: listens, moves the song to the style and hits the loudness");
+        for (const float loud : { -14.0f, -9.0f })
+        {
+            const auto song = dullSong (12.0, 5);
+            const auto before = Master::measure (song, kRate);
+            expect (before.known);
+            auto m = std::make_unique<Mastering>();
+            for (auto* id : { "tone", "width", "dyn" }) set (*m, id, 100);
+            set (*m, "stab", 0); set (*m, "style", Master::rock); set (*m, "loud", loud);
+            expect (listenTo (*m, song), "it finishes");
+            expect (m->getSong().known && m->getError().isEmpty());
+            auto out = song;
+            run (*m, out);
+            const auto after = Master::measure (out, kRate), target = Master::targetFor (Master::rock);
+            float was = 0, is = 0;
+            for (size_t i = 2; i <= 8; ++i) { was += std::abs (before.tone[i] - target.tone[i]) / 7; is += std::abs (after.tone[i] - target.tone[i]) / 7; }
+            // At -9 the limiter flattens the drums, which moves the balance: no EQ should fight that.
+            const float most = loud < -12.0f ? was * 0.6f : was;
+            if (is >= most)
+                for (size_t i = 0; i < Master::kTone; ++i)
+                    logMessage (juce::String (Master::kCentres[i]) + " Hz: was " + juce::String (before.tone[i] - target.tone[i], 1) + ", set " + juce::String (m->getPlan().tone[i], 1) + ", now " + juce::String (after.tone[i] - target.tone[i], 1));
+            expect (is < most, "tone: " + juce::String (was, 1) + " dB away before, " + juce::String (is, 1) + " after");
+            expect (std::abs (after.width[2] - target.width[2]) < std::abs (before.width[2] - target.width[2]), "width: " + juce::String (before.width[2], 1) + " to " + juce::String (after.width[2], 1));
+            expect (after.punch[1] < before.punch[1] + 0.3f, "dynamics: " + juce::String (before.punch[1], 1) + " to " + juce::String (after.punch[1], 1));
+            expectWithinAbsoluteError (after.lufs, loud, 0.8f);
+
+            // Saved with the project, but not in presets.
+            juce::MemoryBlock state;
+            m->getStateInformation (state);
+            Mastering again;
+            again.setStateInformation (state.getData(), (int) state.getSize());
+            auto twice = song;
+            run (again, twice);
+            expectWithinAbsoluteError (rms (twice, 2, 10), rms (out, 2, 10), 0.002f);
+            expect (again.getGuess() == m->getGuess() && again.getSong().known);
+            expect (! m->getSettings()->hasAttribute ("song"));
+
+            // Same Loudness: as loud as the song was.
+            m->sameLoudness = true;
+            auto quiet = song;
+            run (*m, quiet);
+            expectWithinAbsoluteError (Master::measure (quiet, kRate).lufs, juce::jmin (before.lufs, loud), 1.0f);
+        }
+
+        beginTest ("Mastering: finds the style, takes a reference, and refuses what it cannot use");
+        {
+            for (int s = Master::allPurpose; s < Master::reference; ++s) expectEquals (Master::guess (Master::targetFor (s)), s);
+            const auto song = dullSong (12.0, 5), other = dullSong (8.0, 9, 0.35f);
+            const juce::TemporaryFile wav (".wav"), text (".wav");
+            {
+                std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (new juce::FileOutputStream (wav.getFile()), kRate, 2, 24, {}, 0));
+                w->writeFromAudioSampleBuffer (other, 0, other.getNumSamples());
+            }
+            text.getFile().replaceWithText ("not a sound");
+            Mastering m;
+            set (m, "style", Master::reference); set (m, "tone", 100); set (m, "stab", 0);
+            expect (listenTo (m, song));
+            m.setReference (text.getFile());
+            for (int i = 0; i < 200 && m.getError().isEmpty(); ++i) pumpMessages (20);
+            expect (m.getError().isNotEmpty() && m.getReferenceName().isEmpty(), "a file that is no sound");
+            const auto plain = m.getPlan();
+            m.setReference (wav.getFile());
+            for (int i = 0; i < 1000 && m.getPlan().tone == plain.tone; ++i) pumpMessages (20);
+            expect (m.getError().isEmpty() && m.getReferenceName() == wav.getFile().getFileName());
+            auto out = song;
+            run (m, out);
+            const auto a = Master::measure (song, kRate), b = Master::measure (out, kRate), t = Master::measure (other, kRate);
+            expect (std::abs (b.tone[7] - t.tone[7]) < 0.6f * std::abs (a.tone[7] - t.tone[7]), juce::String (a.tone[7]) + " to " + juce::String (b.tone[7]) + ", reference " + juce::String (t.tone[7]));
+
+            Mastering hasty;
+            expect (listenTo (hasty, sine (200, 0.2f, 1.0)));
+            expect (! hasty.getSong().known && hasty.getError().isNotEmpty(), "too short");
+
+            // Damaged settings must not reach the sound.
+            juce::MemoryBlock state;
+            m.getStateInformation (state);
+            if (auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize()))
+            {
+                for (auto* id : { "plan1", "plan2", "song" }) { juce::StringArray n; for (int i = 0; i < (juce::String (id) == "song" ? 19 : 23); ++i) n.add (i % 2 ? "1e30" : "nan"); xml->setAttribute (id, n.joinIntoString (" ")); }
+                juce::MemoryBlock bad;
+                juce::AudioProcessor::copyXmlToBinary (*xml, bad);
+                Mastering d;
+                d.setStateInformation (bad.getData(), (int) bad.getSize());
+                set (d, "style", Master::rock);
+                auto x = song;
+                run (d, x);
+                expect (std::isfinite (x.getMagnitude (0, x.getNumSamples())) && x.getMagnitude (0, x.getNumSamples()) <= 1.0f);
+            }
+
+            auto going = std::make_unique<Mastering>();   // closed while it listens
+            going->startListening();
+            going.reset();
+        }
+
+        beginTest ("Mastering: the Stabilizer turns down a whistle and leaves even sound alone");
+        {
+            Mastering on, off, evenOn, evenOff;
+            for (auto* m : { &on, &off, &evenOn, &evenOff }) for (auto* id : { "tone", "width", "dyn" }) set (*m, id, 0);
+            for (auto* m : { &on, &evenOn }) set (*m, "stab", 100);
+            for (auto* m : { &off, &evenOff }) set (*m, "stab", 0);
+            auto a = sine (2036, 0.1f, 2.0), b = a, c = noise (0.1f, 2.0), d = c;
+            run (on, a); run (off, b); run (evenOn, c); run (evenOff, d);
+            expect (db (rms (a, 1, 1.9)) < db (rms (b, 1, 1.9)) - 3.0f, juce::String (db (rms (a, 1, 1.9)) - db (rms (b, 1, 1.9))) + " dB");
+            expectWithinAbsoluteError (db (rms (c, 1, 1.9)), db (rms (d, 1, 1.9)), 0.8f);
         }
 
         beginTest ("Saturator: Mix at zero is the input, at the delay it reports; drive adds harmonics");
@@ -1456,7 +1661,7 @@ public:
                     p->setValue (p->getValueForText (shown));
                     expectEquals (p->getText (p->getValue(), 64), shown, juce::String (info.name) + " " + p->getName (64));
                     if (dynamic_cast<juce::AudioParameterFloat*> (p) != nullptr)
-                        expect (shown.length() <= 9, juce::String (info.name) + " " + p->getName (64) + " shows " + shown);   // "-12.5 dB", not "28.7522 %"
+                        expect (shown.length() <= (shown.endsWith ("LUFS") ? 10 : 9), juce::String (info.name) + " " + p->getName (64) + " shows " + shown);   // "-12.5 dB", not "28.7522 %"
                 }
         }
         {

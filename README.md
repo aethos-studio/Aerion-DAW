@@ -12,7 +12,7 @@
 
 ## About
 
-Aerion is a free, open-source DAW for writing, recording, mixing and finishing whole songs. It comes with the instruments and effects to do it: 22 plugins of its own, the **Aetheris Suite**, from war drums and Celtic instruments to guitar amps and long ambient reverbs. It also hosts your own VST3 plugins, and Audio Units on a Mac.
+Aerion is a free, open-source DAW for writing, recording, mixing and finishing whole songs. It comes with the instruments and effects to do it: 23 plugins of its own, the **Aetheris Suite**, from war drums and Celtic instruments to guitar amps and long ambient reverbs. It also hosts your own VST3 plugins, and Audio Units on a Mac.
 
 Three things guide it:
 
@@ -58,11 +58,12 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Pitch Editor**: move, tune and stretch the single notes of a voice or instrument, or correct a selection to the key. The recording itself is never changed
 
 ### Aetheris Suite
-22 instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
+23 instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
 - **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps, steel-string and nylon-string acoustic guitars) and **Feywind** (Celtic instruments), played from recordings that are in the public domain or free for any use. Thunderhide has layered **war drums** for the biggest moments
 - **Veilwalker**: hold a chord and hear a cinematic landscape, deep in the low octaves and light in the high ones; **Nightspire** (synth) and **Shardkeeper** (sampler)
 - **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
 - **Everdeep** (very long, swelling reverb), **Voidtide** (echoes that dissolve into clouds), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
+- **Crownforge**: a mastering tool that listens to your song, matches its tone, width and dynamics to a style or to a song you like, and brings it to the loudness you choose
 - **Beats & Riffs**: ready-made MIDI patterns by style, to drag onto a track
 - **As VST3 plugins** too, for other music programs: a component of the Windows installer, a folder in the macOS disk image
 
