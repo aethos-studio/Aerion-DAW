@@ -135,6 +135,8 @@ ScoreEditor::ScoreEditor (ScoreHost& h, te::MidiClip& c, AudioEngineManager& e)
     add (instrumentButton, "TUNING", "What the track plays: a guitar or bass and its tuning, drums, or notation only", [this] { showInstrumentMenu(); });
     add (viewButton, "VIEW", "Tablature, notation or both, the clef, and how played notes are written", [this] { showViewMenu(); });
 
+    add (techniqueButton, "TECHNIQUES", "Bends, slides, mutes, harmonics and the other ways to play the selected notes", [this] { showTechniqueMenu (false); });
+
     scroll.setAutoHide (false);
     scroll.addListener (this);
     addAndMakeVisible (scroll);
@@ -274,12 +276,15 @@ void ScoreEditor::showViewMenu()
     for (int i = 0; i < 4; ++i) finest.addItem (20 + i, juce::StringArray { "1/4", "1/8", "1/16", "1/32" }[i], true, f == 1 << i);
     menu.addSubMenu ("Finest Value", finest);
     menu.addItem (30, "Triplets", true, trackState.getProperty (IDs::scoreTriplets, true));
+    menu.addSeparator();
+    menu.addItem (31, "Dynamics (p, mf, f)", ! instrument.drums, trackState.getProperty (IDs::scoreDynamics, false));
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*viewButton), [safe = juce::Component::SafePointer<ScoreEditor> (this)] (int r)
     {
         if (safe == nullptr || r == 0) return;
         if (r <= 3)       safe->setTrackProperty (IDs::scoreView, r == 1 ? juce::var() : juce::var (r == 2 ? "tab" : "staff"), "Score View");
         else if (r <= 13) safe->setTrackProperty (IDs::scoreClef, r == 10 ? juce::var() : juce::var (r == 11 ? "treble" : r == 12 ? "bass" : "grand"), "Set Clef");
         else if (r < 30)  safe->setTrackProperty (IDs::scoreFinest, 1 << (r - 20), "Finest Value");
+        else if (r == 31) safe->setTrackProperty (IDs::scoreDynamics, ! (bool) safe->trackState.getProperty (IDs::scoreDynamics, false), "Show Dynamics");
         else              safe->setTrackProperty (IDs::scoreTriplets, ! (bool) safe->trackState.getProperty (IDs::scoreTriplets, true), "Write Triplets");
     });
 }
@@ -366,7 +371,8 @@ void ScoreEditor::collect()
         const double from = origin + n->getStartBeat().inBeats();
         const double start = map->toTicksExact (from) / (double) kQuarter, end = map->toTicksExact (from + n->getLengthBeats().inBeats()) / (double) kQuarter;
         if (S::toTicks (start) < clipStart - 8 || S::toTicks (start) >= clipEnd - 8) continue;
-        shown.push_back ({ n, -1, (bool) n->state.getProperty (IDs::scoreDead, false) });
+        shown.push_back ({ n, -1, (bool) n->state.getProperty (IDs::scoreDead, false),
+                          S::Technique::fromText (n->state[IDs::scoreTechnique].toString()) });
         notes.push_back ({ start, end - start, n->getNoteNumber(), n->state.hasProperty (IDs::scoreVoice) ? juce::jlimit (0, 1, (int) n->state[IDs::scoreVoice]) : -1 });
         int string = strings - (int) n->state.getProperty (IDs::scoreString, strings + 1);
         if (string < 0 || string >= strings || ! juce::isPositiveAndBelow (n->getNoteNumber() - open[(size_t) string], 37)
@@ -440,6 +446,25 @@ void ScoreEditor::collect()
         }
         else ++i;
 
+    graces.clear();
+    std::vector<S::Played> sequence;
+    for (size_t i = 0; i < shown.size(); ++i)
+    {
+        S::Played p;
+        p.start = notes[i].start; p.end = notes[i].start + notes[i].length; p.pitch = notes[i].pitch;
+        p.string = shown[i].string; p.voice = juce::jmax (0, notes[i].voice);
+        sequence.push_back (std::move (p));
+    }
+    const auto next = S::followers (sequence);
+    for (size_t i = 0; i < shown.size(); ++i) shown[i].next = next[i];
+    for (auto& o : onsets)
+        for (int i : o.notes)
+        {
+            shown[(size_t) i].written = o.start;
+            if (shown[(size_t) i].technique.grace) graces.insert (o.start);
+        }
+    findLoudness();
+
     chordNames.clear();
     if (! bars.empty())
         for (auto* c : engine.getChords())
@@ -478,6 +503,7 @@ float ScoreEditor::widthOf (int bar, std::vector<std::pair<Ticks, float>>& colum
     float x = space * 2.2f;
     for (size_t i = 0; i < at.size(); ++i)
     {
+        if (graces.count (at[i]) > 0) x += space * 1.8f;
         columns.push_back ({ at[i], x });
         const Ticks to = i + 1 < at.size() ? at[i + 1] : b.end();
         const float quarters = (float) S::toBeats (to - at[i]);
@@ -593,6 +619,7 @@ void ScoreEditor::layOutSystem (System& sys, float extraTop)
                             h.accidental = spelt.alter;   // decided below
                         }
                         if (shown[(size_t) h.note].dead) h.shape = S::Head::cross;
+                        else if (shown[(size_t) h.note].technique.harmonic != S::Harmonic::none) h.shape = S::Head::diamond;
                         it.heads.push_back (h);
                     }
                     std::sort (it.heads.begin(), it.heads.end(), [] (auto& a, auto& z) { return a.step < z.step; });
@@ -636,8 +663,13 @@ void ScoreEditor::layOutSystem (System& sys, float extraTop)
         sys.staffTop.push_back (y);
         y += space * 4.0f + below + space * 1.0f;
     }
+    bool bends = false;
+    sys.rows = techniqueRows (sys, bends);
+    sys.rowTop = y;
+    y += (float) sys.rows.size() * kRowSpaces * space;
     if (showsTab())
     {
+        if (bends) y += space * 1.9f;
         if (! showsStaff())                     // the rhythm is written under the tab
         {
             for (int b = sys.first; b <= sys.last; ++b)
@@ -779,7 +811,7 @@ void ScoreEditor::paintToolbar (juce::Graphics& g)
         text = juce::MidiMessage::getMidiNoteName (cursor.pitch, true, true, 4);
     else if (text.isEmpty() && instrument.drums)
         text = S::drumSign (cursor.pitch).name != nullptr ? juce::String (S::drumSign (cursor.pitch).name) : "Note " + juce::String (cursor.pitch);
-    const auto area = juce::Rectangle<int> (viewButton->getRight() + 10, 0, getWidth() - viewButton->getRight() - 16, kBarH);
+    const auto area = juce::Rectangle<int> (techniqueButton->getRight() + 10, 0, getWidth() - techniqueButton->getRight() - 16, kBarH);
     if (area.getWidth() > 40 && text.isNotEmpty())
     {
         g.setColour (message.isNotEmpty() ? Theme::meterYellow : Theme::textMuted);
@@ -848,7 +880,13 @@ void ScoreEditor::paintSystem (juce::Graphics& g, const System& s)
     }
 
     for (int k = 0; k < (int) s.staffTop.size(); ++k) paintStaff (g, s, k);
-    if (showsTab()) paintTab (g, s);
+    if (showsStaff()) for (int k = 0; k < (int) s.staffTop.size(); ++k) paintStaffTechniques (g, s, k);
+    paintTechniqueRows (g, s);
+    if (showsTab())
+    {
+        paintTab (g, s);
+        paintTabTechniques (g, s);
+    }
 
     // The cursor.
     if (cursor.at >= bars[(size_t) s.first].start && cursor.at < bars[(size_t) s.last].end())
@@ -1099,7 +1137,8 @@ void ScoreEditor::paintTab (juce::Graphics& g, const System& s)
             const bool chosen = selected.count (n.note) > 0, playable = n.string >= 0;
             const float y = stringY (s, playable ? n.string : 0);
             auto text = ! playable ? juce::MidiMessage::getMidiNoteName (n.note->getNoteNumber(), true, true, 4) : n.dead ? juce::String ("x") : juce::String (n.note->getNoteNumber() - open[(size_t) n.string]);
-            if (sym.tiedBack) text = "(" + text + ")";
+            if (playable && n.technique.harmonic != S::Harmonic::none && ! n.dead) text = "<" + text + ">";
+            if (sym.tiedBack || n.technique.ghost) text = "(" + text + ")";
             const float w = juce::GlyphArrangement::getStringWidth (font, text) + space * 0.5f;
             const auto r = juce::Rectangle<float> (w, stringGap() * 0.92f).withCentre ({ it.x, y });
             g.setColour (chosen ? Theme::active : Theme::bgPanel);
@@ -1693,6 +1732,7 @@ bool ScoreEditor::keyPressed (const juce::KeyPress& key)
     if (command || alt) return false;
 
     const auto c = key.getTextCharacter();
+    if (techniqueKey (c, shift)) return true;
     const int numpad = code >= juce::KeyPress::numberPad0 && code <= juce::KeyPress::numberPad9 ? code - juce::KeyPress::numberPad0 : -1;
     if (numpad >= 0 || (c >= '0' && c <= '9')) return enterFret (numpad >= 0 ? numpad : (int) (c - '0'));
     if (c == '+' || c == '=' || code == juce::KeyPress::numberPadAdd)       { setValue (inputValue - 1, inputDots, inputTriplet); return true; }
@@ -1744,7 +1784,13 @@ void ScoreEditor::mouseDown (const juce::MouseEvent& e)
         cursor.string = juce::jmax (0, shown[(size_t) dragNote].string);
         cursor.pitch = n->getNoteNumber();
         if (! chosen.contains (n)) host.setScoreSelection ({ n });
-        if (! e.mods.isPopupMenu()) sound (n->getNoteNumber());
+        if (e.mods.isPopupMenu())
+        {
+            dirty = true;
+            repaint();
+            return showTechniqueMenu (true);
+        }
+        sound (n->getNoteNumber());
         drag = Drag::notes;
         dirty = true;                           // the voice buttons
         return repaint();
@@ -1923,10 +1969,13 @@ void ScoreEditor::resized()
     for (auto* b : { voice1.get(), voice2.get() }) { b->setBounds (x, 3, 24, kBarH - 7); x += 26; }
     x += 6;
     instrumentButton->setBounds (x, 3, 112, kBarH - 7); x += 116;
-    viewButton->setBounds (x, 3, 52, kBarH - 7);
+    viewButton->setBounds (x, 3, 52, kBarH - 7); x += 56;
+    techniqueButton->setBounds (x, 3, 86, kBarH - 7);
     scroll.setBounds (getWidth() - 14, kBarH, 14, getHeight() - kBarH);
     laidOut = false;
 }
+
+juce::Rectangle<int> ScoreEditor::techniqueButtonBounds() const   { return techniqueButton->getBounds(); }
 
 //== For tests =================================================================
 juce::String ScoreEditor::getTabText()

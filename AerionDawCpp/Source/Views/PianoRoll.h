@@ -997,7 +997,7 @@ public:
     static juce::NamedValueSet scoreOf (const tracktion::MidiNote& n)
     {
         juce::NamedValueSet out;
-        for (auto& id : { IDs::scoreString, IDs::scoreVoice, IDs::scoreDead })
+        for (auto& id : { IDs::scoreString, IDs::scoreVoice, IDs::scoreDead, IDs::scoreTechnique })
             if (n.state.hasProperty (id)) out.set (id, n.state[id]);
         return out;
     }

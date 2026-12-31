@@ -1,5 +1,6 @@
 #pragma once
 #include "../Views/PianoRoll.h"
+#include "../Views/BendEditor.h"
 
 /** The Score as a user works in it: typing, moving and undoing notes. Returns how
     many checks failed. Leaves the project as it was; `snapshot` is optional. */
@@ -207,6 +208,62 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         s.clip->setStart (te::TimePosition::fromSeconds (beat), false, true);
         check ("a clip in the middle of a bar", s.roll->getScore()->getNumSystems() >= 1 && std::abs (s.roll->getScore()->getCursorBeat()) < 100.0, "is drawn");
         shot (s, "score_midbar");
+    }
+
+    //== Playing techniques, as keys
+    {
+        Scene s (engine, project, "40 45 50 55 59 64", bar * 2, 420);
+        auto text = [&] { return s.roll->getScore()->getTechniqueText(); };
+        s.type ("down down down 5 right 7 right 5 right 7 home");
+        s.type ("h");
+        check ("H hammers on to the next note", text() == "55[h]", text());
+        s.type ("s");
+        check ("S makes it a slide instead", text() == "55[sl:2]", text());
+        s.type ("s p v");
+        check ("techniques add up, and go again", text() == "55[pm vib:1]", text());
+        undo.undo();
+        check ("one Undo takes one back", text() == "55[pm]", text());
+        s.type ("end h");
+        check ("the last note has nowhere to go", text() == "55[pm]", text());
+        s.type ("x o");
+        check ("a dead and a ghost note", text() == "55[pm] 57[x gh]", text());
+        s.type ("home ctrl+a i");
+        check ("selected notes change together", text() == "55[pm lr] 57[lr] 55[lr] 57[x lr gh]", text());
+        s.type ("ctrl+c end right ctrl+v");
+        check ("copied notes keep their techniques", text().endsWith ("55[pm lr] 57[lr] 55[lr] 57[x lr gh]") && text().length() > 50, text());
+        s.type ("home up n");
+        check ("an empty place changes nothing", ! text().contains ("harm"), text());
+    }
+    //== Every sign
+    for (int how = 0; how < 3; ++how)
+    {
+        Scene s (engine, project, how == 2 ? "none" : "40 45 50 55 59 64", bar * 8, 760);
+        s.track->state.setProperty (IDs::scoreDynamics, true, nullptr);
+        if (how == 1) s.track->state.setProperty (IDs::scoreView, "tab", nullptr);
+        auto put = [&] (double at, double length, int string, int fret, const char* technique, int velocity = 79, bool dead = false)
+        {
+            static constexpr int open[] { 64, 59, 55, 50, 45, 40 };
+            auto* n = s.clip->getSequence().addNote (open[string - 1] + fret, te::BeatPosition::fromBeats (at), te::BeatDuration::fromBeats (length), velocity, 0, nullptr);
+            n->state.setProperty (IDs::scoreString, string, nullptr);
+            if (*technique) n->state.setProperty (IDs::scoreTechnique, technique, nullptr);
+            if (dead) n->state.setProperty (IDs::scoreDead, true, nullptr);
+        };
+        put (0, 1, 3, 7, "bend:0/0,30/200,60/200"); put (1, 1, 3, 7, "bend:0/0,20/200,35/200,50/0,60/0"); put (2, 1, 2, 8, "bend:0/200,60/200"); put (3, 1, 2, 8, "bend:0/0,60/100 vib:1");
+        put (4, 0.5, 3, 5, "h", 111); put (4.5, 0.5, 3, 7, "h", 111); put (5, 1, 3, 5, "", 111); put (6, 1, 4, 5, "sl:2", 111); put (7, 1, 4, 9, "sl:1", 111);
+        put (8, 1, 4, 7, "", 111); put (9, 1, 4, 7, "si:1 so:1"); put (10, 1, 4, 7, "si:2 so:2"); put (11, 1, 2, 10, "vib:2");
+        for (int i = 0; i < 8; ++i) { put (12 + i * 0.5, 0.5, 6, i % 4 == 3 ? 3 : 0, i == 6 ? "" : "pm", 95); if (i % 4 == 0) put (12 + i * 0.5, 0.5, 5, 2, "pm", 95); }
+        put (16, 1, 6, 12, "harm:1"); put (17, 1, 3, 5, "harm:4"); put (18, 1, 3, 5, "gr:-2,3,0,0"); put (19, 1, 3, 7, "gr:-2,1,0,0 ac:1");
+        for (int k = 0; k < 6; ++k) { static constexpr int e[] { 0, 0, 1, 2, 2, 0 }; put (20, 2, k + 1, e[k], "str:4 lr"); put (22, 2, k + 1, e[k], "str:-2 lr"); }
+        put (24, 1, 4, 5, "tp:32"); put (25, 1, 4, 5, "tr:2,16"); put (26, 0.5, 5, 7, "gh"); put (26.5, 0.5, 5, 7, "", 79, true); put (27, 0.5, 5, 7, "st"); put (27.5, 0.5, 5, 7, "st ac:2");
+        put (28, 1, 1, 12, "hand:1 pk:1"); put (29, 1, 6, 0, "hand:2 pk:-1"); put (30, 1, 1, 5, "hand:3 fade"); put (31, 1, 1, 7, "bar:0/0,30/-250,60/0");
+        shot (s, how == 0 ? "score_techniques" : how == 1 ? "score_techniques_tab" : "score_techniques_staff");
+    }
+    if (snapshot)
+    {
+        BendEditor bend (Aerion::Score::Technique::fromText ("bend:0/0,20/200,35/200,50/0,60/0").bend, false, {});
+        snapshot (bend, "score_bend");
+        BendEditor whammy (Aerion::Score::Technique::fromText ("bar:0/0,30/-250,60/0").whammy, true, {});
+        snapshot (whammy, "score_whammy");
     }
 
     //== A played part, loose in time, with everything on it

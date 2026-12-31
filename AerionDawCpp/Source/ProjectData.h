@@ -61,6 +61,8 @@ namespace IDs
     DECLARE_ID (scoreTriplets);       // bool on a track: played notes can become triplets
     DECLARE_ID (scoreString);         // int on a NOTE: the string it is played on, 1 = the highest
     DECLARE_ID (scoreVoice);          // int on a NOTE: 1 = the second voice
+    DECLARE_ID (scoreTechnique);      // String on a NOTE: how it is played, "pm vib:1 bend:0/0,30/200" (Score/Technique.h); absent: plainly
+    DECLARE_ID (scoreDynamics);       // bool on a track: loudness is written under the staff
     DECLARE_ID (scoreDead);           // bool on a NOTE: a muted string, an x in the tab
     DECLARE_ID (chordMarker);         // bool: on a MarkerClip that Detect Chords wrote
 

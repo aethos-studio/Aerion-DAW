@@ -800,6 +800,9 @@ static int readGuitarProFiles (const juce::File& folder)
                     for (auto& beat : v) { notes += (int) beat.notes.size(); overfull += beat.start + beat.length > song->bars[b].length() + 1.0e-6 ? 1 : 0; }
             std::cout << "    " << t.name << ": " << t.strings.size() << " strings, capo " << t.capo << ", program " << t.program << (t.drums ? ", drums, " : ", ")
                       << notes << " notes, " << overfull << " beats past their bar" << std::endl;
+            std::map<juce::String, int> techniques;
+            for (auto& bar : t.bars) for (auto& v : bar) for (auto& beat : v) for (auto& n : beat.notes) if (const auto text = n.technique.toText(); text.isNotEmpty()) ++techniques[text];
+            for (auto& [text, count] : techniques) std::cout << "        " << count << " x " << text << std::endl;
         }
     }
     return bad;

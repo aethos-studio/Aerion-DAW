@@ -198,7 +198,7 @@ namespace
             }
             if (flags & 2) readChord();
             if (flags & 4) longText();
-            if (flags & 8) readBeatEffects();
+            const auto shared = flags & 8 ? readBeatEffects() : Score::Technique();
             if (flags & 16) readMix (bar, start);
 
             Beat beat;
@@ -208,7 +208,7 @@ namespace
                 if (strings & (1 << (7 - s)))
                 {
                     if (s > (int) track.strings.size()) throw Damaged();
-                    beat.notes.push_back (readNote (s));
+                    beat.notes.push_back (readNote (s, track.strings[(size_t) s - 1], shared));
                 }
             if (five) { const int more = i16(); if (more & 2048) u8(); }
             if (status == 0) return 0.0;
@@ -228,24 +228,48 @@ namespace
             else                { skip (1 + 3 + 5 * 4 + 1); fixedText (22); skip (3 * 4 + 4 + 6 * 4 + 4 + 6 * 4 + 7 + 1); }
         }
 
-        void readBeatEffects()
+        /** What the file says of a whole chord belongs to each of its notes. */
+        Score::Technique readBeatEffects()
         {
-            song.hasTechniques = true;
+            using namespace Score;
+            Technique t;
             const int one = u8(), two = version >= 400 ? u8() : 0;
+            if (one & 1) t.vibrato = 1;
+            if (one & 2) t.vibrato = 2;
+            if (version < 400 && (one & 4)) t.harmonic = Harmonic::natural;
+            if (version < 400 && (one & 8)) t.harmonic = Harmonic::artificial;
+            t.fadeIn = (one & 16) != 0;
             if (one & 32)
             {
-                u8();
-                if (version < 400) i32();
+                const int kind = u8();
+                if (kind >= 1 && kind <= 3) t.hand = (Hand) kind;
+                if (version < 400)
+                    if (const int dip = i32(); kind == 0 && dip != 0) t.whammy = { { 0, 0.0f }, { 30, (float) -juce::jlimit (0, 600, std::abs (dip)) / 50.0f }, { 60, 0.0f } };
             }
-            if (two & 4) readBend();
-            if (one & 64) skip (2);
-            if (two & 2) u8();
+            if (two & 4) t.whammy = readBend();
+            if (one & 64)
+            {
+                const int first = i8(), second = i8();   // 1 (fast) to 6; version 5 has them the other way round
+                const int down = version >= 500 ? second : first, up = version >= 500 ? first : second;
+                t.stroke = down > 0 ? juce::jmin (6, down) : up > 0 ? -juce::jmin (6, up) : 0;
+            }
+            if (two & 2) { const int pick = i8(); t.pick = pick == 1 ? -1 : pick == 2 ? 1 : 0; }
+            return t;
         }
 
-        void readBend()
+        Score::Curve readBend()
         {
+            Score::Curve c;
             u8(); i32();
-            for (int n = count (1000); --n >= 0;) skip (4 + 4 + 1);
+            for (int n = count (1000); --n >= 0;)
+            {
+                const int at = i32(), value = i32();   // 100 is a whole tone
+                u8();
+                if (c.size() < 64) c.push_back ({ juce::jlimit (0, 60, at), (float) juce::jlimit (-1200, 1200, value) / 50.0f });
+            }
+            std::stable_sort (c.begin(), c.end(), [] (auto& a, auto& b) { return a.at < b.at; });
+            if (std::all_of (c.begin(), c.end(), [] (auto& p) { return p.semitones == 0.0f; })) c.clear();
+            return c;
         }
 
         void readMix (int bar, double beat)
@@ -273,12 +297,15 @@ namespace
             }
         }
 
-        Note readNote (int string)
+        Note readNote (int string, int open, const Score::Technique& shared)
         {
+            using namespace Score;
             const bool five = version >= 500;
             const int flags = u8();
             Note n;
             n.string = string;
+            n.technique = shared;
+            auto& t = n.technique;
             int type = 1;
             if (flags & 32) type = u8();
             if (! five && (flags & 1)) skip (2);
@@ -286,6 +313,9 @@ namespace
             if (flags & 32) n.fret = juce::jlimit (0, 99, i8());
             n.tied = type == 2;
             n.dead = type == 3;
+            t.ghost = (flags & 4) != 0;
+            if (flags & 64) t.accent = 1;
+            if (five && (flags & 2)) t.accent = 2;
             if (flags & 128) skip (2);
             if (five)
             {
@@ -294,18 +324,60 @@ namespace
             }
             if (flags & 8)
             {
-                song.hasTechniques = true;
                 const int one = u8(), two = version >= 400 ? u8() : 0;
-                if (one & 1) readBend();
-                if (one & 16) skip (five ? 5 : 4);
-                if (two & 4) u8();
-                if (two & 8) u8();
+                if (one & 1) t.bend = readBend();
+                t.hammer = (one & 2) != 0;
+                t.letRing = (one & 8) != 0;
+                if (version < 400 && (one & 4)) t.slideTo = SlideTo::shift;
+                if (one & 16)
+                {
+                    Grace g;
+                    const int fret = u8();
+                    u8();
+                    const int link = u8();
+                    u8();                                         // how long: Aerion's own length is used
+                    const int extra = five ? u8() : 0;
+                    g.dead = fret == 255 || (extra & 1) != 0;
+                    g.onBeat = (extra & 2) != 0;
+                    g.step = g.dead ? 0 : juce::jlimit (-36, 36, fret - n.fret);
+                    g.link = link >= 1 && link <= 3 ? (GraceLink) link : GraceLink::none;
+                    t.grace = g;
+                }
+                t.staccato = (two & 1) != 0;
+                t.palmMute = (two & 2) != 0;
+                if (two & 4) { const int s = u8(); t.tremolo = s <= 1 ? 8 : s == 2 ? 16 : 32; }
+                if (two & 8)
+                {
+                    const int s = i8();
+                    if (five)
+                    {
+                        t.slideTo  = s & 1 ? SlideTo::shift : s & 2 ? SlideTo::legato : SlideTo::none;
+                        t.slideOut = s & 4 ? SlideOut::down : s & 8 ? SlideOut::up : SlideOut::none;
+                        t.slideIn  = s & 16 ? SlideIn::below : s & 32 ? SlideIn::above : SlideIn::none;
+                    }
+                    else if (s == 1 || s == 2)   t.slideTo = (SlideTo) s;
+                    else if (s == 3 || s == 4)   t.slideOut = (SlideOut) (s - 2);
+                    else if (s == -1 || s == -2) t.slideIn = (SlideIn) -s;
+                }
                 if (two & 16)
                 {
-                    const int kind = u8();
-                    if (five) skip (kind == 2 ? 3 : kind == 3 ? 1 : 0);
+                    const int kind = i8();
+                    t.harmonic = kind == 1 ? Harmonic::natural : kind == 3 ? Harmonic::tapped : kind == 4 ? Harmonic::pinch : kind == 5 ? Harmonic::semi : Harmonic::artificial;
+                    if (five && kind == 2)   // the note that sounds: its name, sharp or flat, and octaves up
+                    {
+                        const int name = u8(), sign = i8(), octaves = u8();
+                        const int above = ((name + sign - open - n.fret) % 12 + 12) % 12;
+                        t.harmonicLift = octaves == 1 || octaves == 2 ? above + 12 * octaves : 12;
+                    }
+                    if (five && kind == 3) { const int at = u8() - n.fret; t.harmonicLift = at == 7 || at == 19 ? 19 : at == 5 ? 24 : 12; }
+                    if (! five) t.harmonicLift = kind == 15 ? 24 : kind == 17 ? 19 : 0;
                 }
-                if (two & 32) skip (2);
+                if (two & 32)
+                {
+                    const int fret = i8(), speed = i8();
+                    if (fret != n.fret) t.trill = Trill { juce::jlimit (-24, 24, fret - n.fret), speed <= 1 ? 16 : speed == 2 ? 32 : 64 };
+                }
+                if (two & 64) t.vibrato = juce::jmax (1, t.vibrato);
             }
             return n;
         }

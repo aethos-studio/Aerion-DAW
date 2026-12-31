@@ -72,13 +72,14 @@ namespace
         void text (const char* t)              { const int n = (int) strlen (t); i (n + 1); b (n); out.write (t, (size_t) n); }
         bool five() const                      { return version >= 500; }
 
-        struct N { int string, fret, type = 1; bool bend = false; };
-        void beat (int value, std::vector<N> notes, bool dotted = false, int tuplet = 0, bool rest = false, int bpm = 0)
+        struct N { int string, fret, type = 1; bool bend = false; std::vector<int> signs {}; };   // signs: the bytes behind the note
+        void beat (int value, std::vector<N> notes, bool dotted = false, int tuplet = 0, bool rest = false, int bpm = 0, std::vector<int> stroke = {})
         {
-            b ((dotted ? 1 : 0) | (tuplet ? 32 : 0) | (rest ? 64 : 0) | (bpm ? 16 : 0));
+            b ((dotted ? 1 : 0) | (tuplet ? 32 : 0) | (rest ? 64 : 0) | (bpm ? 16 : 0) | (stroke.empty() ? 0 : 8));
             if (rest) b (2);
             b (value);
             if (tuplet) i (tuplet);
+            if (! stroke.empty()) { b (64); if (version >= 400) b (0); for (int x : stroke) b (x); }
             if (bpm)
             {
                 b (-1);
@@ -95,9 +96,10 @@ namespace
             b (strings);
             for (auto& n : notes)
             {
-                b (32 | 16 | (n.bend ? 8 : 0));
+                b (32 | 16 | (n.bend || ! n.signs.empty() ? 8 : 0));
                 b (n.type); b (6); b (n.fret);
                 if (five()) b (0);
+                for (int x : n.signs) b (x);
                 if (n.bend)
                 {
                     b (1); if (version >= 400) b (0);
@@ -156,7 +158,16 @@ namespace
         w.beat (0, { { 1, 12 } });
         end(); kit();
         w.i (1); w.beat (-2, { { 1, 0, 2 } }); end(); kit();                                       // tied to the bar before
-        w.i (2); w.beat (-1, { { 3, 4, 3 } }, true); w.beat (0, { { 3, 9 } }, false, 0, false, 90); end(); kit();
+        w.i (2); w.beat (-1, { { 3, 4, 3 } }, true);
+        // A grace note two frets lower, hammered on; from version 4 a harmonic an octave and a fifth up, and a trill two frets up.
+        std::vector<int> signs { 16 };
+        if (version >= 400) signs.push_back (16 | 32);
+        for (int x : { 7, 6, 3, 1 }) signs.push_back (x);
+        if (five) signs.push_back (2);
+        if (five) for (int x : { 2, 11, 0, 1 }) signs.push_back (x);   // it sounds as a B
+        else if (version >= 400) signs.push_back (17);
+        if (version >= 400) for (int x : { 11, 2 }) signs.push_back (x);
+        w.beat (0, { { 3, 9, 1, false, signs } }, false, 0, false, 90, five ? std::vector<int> { 0, 4 } : std::vector<int> { 4, 0 }); end(); kit();
         w.i (2); w.beat (0, { { 6, 3 } }, true); w.beat (0, { { 6, 5 } }, true);
         end ([&] { w.i (1); w.beat (-1, { { 1, 0 } }, true); }); kit();
         return w.out.getMemoryBlock();
@@ -341,7 +352,15 @@ public:
             expectEquals (song->tracks[0].name, juce::String ("Rhythm"));
             expectEquals (song->tracks[0].program, 25);
             expect (song->tracks[1].drums && ! song->tracks[0].drums);
-            expect (song->hasTechniques);
+            {
+                const auto& bent = song->tracks[0].bars[0][0][1].notes[0].technique;
+                expectEquals (bent.toText(), juce::String ("bend:0/0,60/200"), "a whole tone up");
+            }
+            if (const auto& third = song->tracks[0].bars[2][0]; third.size() == 2)
+                expectEquals (third[1].notes[0].technique.toText(),
+                              juce::String (version >= 400 ? "str:4 harm:2 lift:19 gr:-2,3,0," : "str:4 gr:-2,3,0,") + (version >= 500 ? "1" : "0") + (version >= 400 ? " tr:2,32" : ""));
+            else
+                expect (false, "two beats in the third bar");
             expect (song->order() == std::vector<int> { 0, 1, 0, 2, 3 });
             expectEquals ((int) song->tempos.size(), 2);
             expectEquals (song->tempos.back().bpm, 90);

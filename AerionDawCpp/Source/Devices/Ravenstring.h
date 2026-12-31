@@ -91,6 +91,7 @@ private:
         String strings[kTogether];
         DelayLine wire[kTogether];   // when the recordings are not here
         float pitch = 40, t = 0, damp = 0, dull[2] {}, dull2[2] {}, off = 0;
+        Touched hand, second;        // the second guitarist hears the same hand through a filter of their own
     };
 
     void prepare() override
@@ -108,6 +109,8 @@ private:
         voices.stop(); lastPitch = -1; turn = 0; source = {}; level = dbToGain (gain->get()); wide = twin->get() * 0.01f; late.clear();
         for (auto& a : rig) a.reset();
         hall.clear(); wet = room->get() * 0.01f; for (auto& f : body) f.reset();
+        for (auto& v : voices.list) v.hand = v.second = {};
+        touches.clear(); told = {};
         for (auto& v : voices.list) for (int s = 0; s < kTogether; ++s) { v.strings[s].layer = nullptr; v.strings[s].on = false; v.wire[s].clear(); }
     }
 
@@ -132,6 +135,7 @@ private:
 
     void handleMidi (const juce::MidiMessage& m) override
     {
+        if (followTouch (touches, told, voices, m)) return;
         if (m.isNoteOn() && mono->get())
             for (auto& v : voices.list) if (v.amp.active() && v.held) { v.held = false; v.amp.release(); }
         voices.handle (m, [this] (Voice& v, bool) { begin (v); });
@@ -139,6 +143,9 @@ private:
 
     void begin (Voice& v)
     {
+        using namespace Aerion;
+        v.hand.begin (std::exchange (told, {})); v.second = v.hand;
+        const bool softly = v.hand.touch.has (Touch::soft);
         // The chords as they lie under a hand laid across all six strings.
         static constexpr int kShapes[6][kTogether] = { { 0, -1, -1, -1, -1, -1 }, { 0, 12, -1, -1, -1, -1 }, { 0, 7, -1, -1, -1, -1 }, { 0, 7, 12, -1, -1, -1 }, { 0, 7, 12, 15, 19, 24 }, { 0, 7, 12, 16, 19, 24 } };
         const auto* sound = ready(); v.sound = sound;
@@ -147,7 +154,7 @@ private:
         lastPitch = (float) v.note;
         // The hand on the strings: always as much as Palm Mute says, or only for soft notes, which are then as loud as the rest.
         const bool resting = touch->get() && v.velocity < 0.55f;
-        v.damp = juce::jmax (mute->get() * 0.01f, resting ? 0.75f : 0.0f);
+        v.damp = juce::jmax (mute->get() * 0.01f, resting ? 0.75f : 0.0f, v.hand.touch.has (Touch::dead) ? 1.0f : v.hand.touch.has (Touch::palm) ? 0.78f : 0.0f);
         const float hard = resting ? 0.60f + 0.55f * v.velocity : v.velocity;
         v.t = 0; v.off = 0; v.amp.value = 0;
         for (int c = 0; c < 2; ++c) v.dull[c] = v.dull2[c] = 0;
@@ -156,7 +163,7 @@ private:
             auto& s = v.strings[k];
             s.on = intervals[k] >= 0; if (! s.on) continue;
             s.interval = (float) intervals[k]; s.wait = strum->get() * 0.001f * (float) (rate * k); s.at[0] = s.at[1] = 0; s.last = 0; s.pluck = 0; s.layer = nullptr;
-            const int note = v.note + intervals[k];
+            const int note = juce::jmin (120, v.note + intervals[k] + v.hand.touch.lift);
             if (sound != nullptr)
             {
                 int nearest = 1000, strengths = 0;
@@ -168,6 +175,7 @@ private:
                 const int takes = (int) s.layer->takes.size(); ++turn;
                 for (int c = 0; c < 2; ++c) s.take[c] = s.layer->takes[(size_t) ((turn + c) % takes)];
                 s.loud = dbToGain (-s.layer->level) * (0.25f + 0.75f * hard) * (k < 3 ? 1.0f : 0.75f);
+                if (softly) { s.at[0] = s.at[1] = 0.02 * sound->rate; s.wait = 0; s.loud *= 0.85f; }   // no pick on the string
             }
             else if (! here)
             {
@@ -206,7 +214,11 @@ private:
             const auto* sound = v.sound;
             v.pitch += move * ((float) v.note - v.pitch);
             const float shake = (vibrato->get() * 0.01f * juce::jlimit (0.0f, 1.0f, (v.t - 0.18f) * 4.0f) + voices.modWheel) * 0.38f * std::sin (v.t * 35.0f);
-            const float pitch = v.pitch + tune->get() + voices.bend + shake;
+            const float pitch = v.pitch + (float) v.hand.touch.lift + v.hand.move (n, rate, v.t) + tune->get() + voices.bend + shake;
+            if (v.hand.gone()) { v.amp.stop(); v.held = false; continue; }
+            using namespace Aerion;
+            const float snap = v.hand.touch.has (Touch::pop) ? 2.6f : v.hand.touch.has (Touch::slap) ? 1.6f : v.hand.touch.has (Touch::soft | Touch::pure) ? -0.5f : 0.0f;
+            const float hz = noteHz (pitch);
             const float open = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * juce::jmin (9000.0f * std::pow (0.055f, v.damp), 0.4f * (float) rate) / (float) rate);
             double step[kTogether] {}; float period[kTogether] {}, bright[kTogether] {}, keep[kTogether] {};
             for (int k = 0; k < kTogether; ++k)
@@ -250,12 +262,12 @@ private:
                 if (! sounding && here) { v.amp.stop(); v.held = false; break; }
 
                 // The palm takes the treble and the length; the pick is the bright first instant.
-                const float quick = std::exp (-v.t * 70.0f), rest = std::exp (-v.t * (11.0f * v.damp * v.damp)), a = v.amp.next (rates);
+                const float quick = std::exp (-v.t * 70.0f), rest = std::exp (-v.t * (11.0f * v.damp * v.damp)), a = v.amp.next (rates) * v.hand.gain (v.t, rate);
                 for (int c = 0; c < players; ++c)
                 {
                     v.dull[c] += open * (y[c] - v.dull[c]); v.dull2[c] += open * (v.dull[c] - v.dull2[c]);
                     const float body = v.damp > 0.001f ? v.dull2[c] * (1 + 0.8f * v.damp) + (y[c] - v.dull2[c]) * (0.55f * quick * v.damp + (1 - v.damp) * (1 - v.damp)) : y[c];
-                    x[c][i] += body * rest * (1 + edge * quick) * a;
+                    x[c][i] += (c == 0 ? v.hand : v.second).colour (body, hz, rate) * rest * juce::jmax (0.0f, 1 + (edge + snap) * quick) * a;
                 }
                 v.t += dt;
                 if (! v.amp.active()) break;
@@ -328,6 +340,8 @@ private:
     std::array<std::atomic<Recording*>, (size_t) numWoods> sounds {};
     juce::CriticalSection loading;
     Voices<Voice, 8> voices;
+    Aerion::Touch::Pending touches;
+    Aerion::Touch::Note told;       // of the note that is starting
     Amp rig[2];
     Svf pickup[2], body[8];
     Space hall;

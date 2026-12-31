@@ -1,6 +1,7 @@
 #pragma once
 #include "Device.h"
 #include "Recordings.h"
+#include "../Score/Touch.h"
 
 // Aerion's own instruments: a synth, a sampler and a drum machine.
 namespace Devices
@@ -105,6 +106,83 @@ struct Voices
     bool pedal = false;
     float bend = 0, modWheel = 0;
 };
+
+/** How the string of one voice is played (Score/Touch.h): slides and bends, the
+    fretting hand, harmonics and mutes. Part of the voices of Ravenstring and Grimroot. */
+struct Touched
+{
+    void begin (const Aerion::Touch::Note& t) noexcept   { touch = t; lean = t.pitch; choke = 1; choked = false; high = 0; }
+
+    /** Once per run. Semitones to add to the note. */
+    float move (int n, double rate, float time) noexcept
+    {
+        using namespace Aerion::Touch;
+        lean += (1.0f - std::exp ((float) -n / (0.0025f * (float) rate))) * (touch.pitch - lean);
+        const float deep = touch.has (wide) ? 0.75f : touch.has (vibrato) ? 0.32f : 0.0f;
+        return lean + deep * juce::jlimit (0.0f, 1.0f, (time - 0.08f) * 6.0f) * std::sin (time * 36.0f);
+    }
+    /** What the hand leaves of the sound, by sample. */
+    float gain (float time, double rate) noexcept
+    {
+        using namespace Aerion::Touch;
+        float g = 1.0f;
+        if (choked) { choke *= 1.0f - 1.0f / (0.004f * (float) rate); g = choke; }
+        if (touch.flags == 0) return g;
+        if (touch.has (dead)) g *= std::exp (-time * 45.0f);
+        if (touch.has (soft)) g *= juce::jmin (1.0f, time * 250.0f);
+        if (touch.has (swell)) { const float r = juce::jmin (1.0f, time * 2.5f); g *= r * std::sqrt (r); }
+        return g;
+    }
+    /** Harmonics: one clear tone, or a squeal over the note. */
+    float colour (float x, float hz, double rate) noexcept
+    {
+        using namespace Aerion::Touch;
+        if (! touch.has (pure | squeal)) return x;
+        const float open = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * juce::jmin (hz * 2.2f, 0.4f * (float) rate) / (float) rate);
+        high += open * (x - high);
+        return touch.has (pure) ? 1.35f * high : x + 1.2f * (x - high);
+    }
+    void silence() noexcept   { choked = true; }
+    bool gone() const noexcept   { return choked && choke < 0.002f; }
+
+    Aerion::Touch::Note touch;
+    float lean = 0, choke = 1, high = 0;
+    bool choked = false;
+};
+
+/** Takes the messages of Score/Touch.h, and the notes that go on without a new
+    sound. True when nothing else is left to do. */
+template <typename VoiceList>
+bool followTouch (Aerion::Touch::Pending& pending, Aerion::Touch::Note& now, VoiceList& voices, const juce::MidiMessage& m)
+{
+    using namespace Aerion::Touch;
+    if (m.isSysEx())
+        return pending.receive (m, [&] (int note, float pitch)
+        {
+            for (auto& v : voices.list) if (v.held && v.amp.active() && v.note == note) { v.hand.touch.pitch = pitch; return true; }
+            return false;
+        });
+    if (m.isAllNotesOff() || m.isAllSoundOff()) pending.clear();
+    if (! m.isNoteOn()) return false;
+
+    now = pending.take (m.getNoteNumber());
+    if (now.from < 0) return false;
+    decltype (&voices.list[0]) before = nullptr;
+    for (auto& v : voices.list)
+        if (v.amp.active() && v.note == now.from && ! v.hand.choked && (before == nullptr || v.order > before->order)) before = &v;
+    if (before == nullptr || before->amp.value < 0.2f) return false;    // it has died away: this one starts anew
+    if (! now.has (carry)) { before->hand.silence(); before->held = false; return false; }
+
+    auto& v = *before;
+    v.hand.lean += v.pitch - (float) m.getNoteNumber();
+    v.hand.touch = now;
+    v.note = m.getNoteNumber();
+    v.pitch = (float) v.note;
+    v.order = ++voices.counter;
+    v.held = true;
+    v.amp.start();
+    return true;
+}
 
 /** The room around an instrument: eight echoes that feed each other. */
 struct Space
@@ -1641,7 +1719,8 @@ private:
         const Recording::Layer* layer = nullptr;
         Recording::Take take;
         double position = 0;
-        float pitch = 40, loud = 1, t = 0, dull = 0;
+        float pitch = 40, loud = 1, t = 0, dull = 0, damp = 0;
+        Touched hand;
         DelayLine string;    // when the recordings are not here
         float last = 0;
         int pluck = 0;
@@ -1657,7 +1736,8 @@ private:
     {
         voices.stop(); lastPitch = -1; turn = 0; source = {}; squeeze = 0; level = dbToGain (gain->get());
         for (auto& f : tone) f.reset();
-        for (auto& v : voices.list) { v.layer = nullptr; v.string.clear(); }
+        for (auto& v : voices.list) { v.layer = nullptr; v.string.clear(); v.hand = {}; }
+        touches.clear(); told = {};
     }
 
     void timerCallback() override   { if (here) load(); }
@@ -1680,6 +1760,7 @@ private:
 
     void handleMidi (const juce::MidiMessage& m) override
     {
+        if (followTouch (touches, told, voices, m)) return;
         if (m.isNoteOn() && mono->get())
             for (auto& v : voices.list) if (v.amp.active() && v.held) { v.held = false; v.amp.release(); }
         voices.handle (m, [this] (Voice& v, bool) { begin (v); });
@@ -1687,6 +1768,10 @@ private:
 
     void begin (Voice& v)
     {
+        using namespace Aerion;
+        v.hand.begin (std::exchange (told, {}));
+        const int note = juce::jmin (120, v.note + v.hand.touch.lift);
+        v.damp = juce::jmax (mute->get() * 0.01f, v.hand.touch.has (Touch::dead) ? 0.9f : v.hand.touch.has (Touch::palm) ? 0.6f : 0.0f);
         v.pitch = slide->get() > 0.5f && lastPitch >= 0 ? lastPitch : (float) v.note;
         lastPitch = (float) v.note;
         v.t = 0; v.position = 0; v.layer = nullptr; v.pluck = 0; v.dull = 0; v.last = 0;
@@ -1696,17 +1781,18 @@ private:
         {
             // The recorded note nearest to this one, as hard as it is played.
             int nearest = 1000, strengths = 0;
-            for (auto& l : sound->layers) nearest = std::abs (l.note - v.note) < std::abs (nearest - v.note) ? l.note : nearest;
+            for (auto& l : sound->layers) nearest = std::abs (l.note - note) < std::abs (nearest - note) ? l.note : nearest;
             for (auto& l : sound->layers) if (l.note == nearest) ++strengths;
             int want = juce::jlimit (0, strengths - 1, (int) (v.velocity * (float) strengths));
             for (auto& l : sound->layers) if (l.note == nearest && want-- == 0) v.layer = &l;
             v.take = v.layer->takes[(size_t) (++turn % (int) v.layer->takes.size())];
             v.loud = dbToGain (-v.layer->level) * (0.25f + 0.75f * v.velocity) * 0.9f;
+            if (v.hand.touch.has (Touch::soft)) v.position = 0.02 * sound->rate;   // the finger's own sound is left out
         }
         else if (! here)
         {
             v.string.clear();
-            v.pluck = (int) (rate / noteHz ((float) v.note + tune->get()));
+            v.pluck = (int) (rate / noteHz ((float) note + tune->get()));
             v.loud = 0.25f + 0.75f * v.velocity;
         }
     }
@@ -1714,10 +1800,8 @@ private:
     void process (float* l, float* r, const float*, const float*, int n) override
     {
         glide (level, dbToGain (gain->get()), n);
-        const float damp = mute->get() * 0.01f;
         const auto rates = Envelope::rates (0.5f, 1, 1, release->get(), rate);
         const float move = slide->get() > 0.5f ? 1.0f - std::pow (1.0f - onePole (slide->get() * 0.33f, rate), (float) n) : 1.0f;
-        const float open = damp > 0 ? 1.0f - std::exp (-juce::MathConstants<float>::twoPi * (3500.0f * std::pow (0.08f, damp)) / (float) rate) : 1.0f;
         const float dt = 1.0f / (float) rate, click = finger->get() * 0.01f;
         float x[kRun] {};
 
@@ -1725,7 +1809,12 @@ private:
         {
             if (! v.amp.active()) continue;
             v.pitch += move * ((float) v.note - v.pitch);
-            const float pitch = v.pitch + tune->get() + voices.bend + voices.modWheel * 0.25f * std::sin (v.t * 34.0f);
+            using namespace Aerion;
+            const float damp = juce::jmax (v.damp, mute->get() * 0.01f);
+            const float open = damp > 0 ? 1.0f - std::exp (-juce::MathConstants<float>::twoPi * (3500.0f * std::pow (0.08f, damp)) / (float) rate) : 1.0f;
+            const float pitch = v.pitch + (float) v.hand.touch.lift + v.hand.move (n, rate, v.t) + tune->get() + voices.bend + voices.modWheel * 0.25f * std::sin (v.t * 34.0f);
+            const float snap = v.hand.touch.has (Touch::pop) ? 2.6f : v.hand.touch.has (Touch::slap) ? 1.6f : v.hand.touch.has (Touch::soft | Touch::pure) ? -0.4f : 0.0f;
+            if (v.hand.gone()) { v.amp.stop(); v.held = false; continue; }
             const auto* sound = v.sound;
             const double step = v.layer != nullptr ? sound->rate / rate * std::pow (2.0, ((double) pitch - v.layer->note - v.take.cents * 0.01) / 12.0) : 0.0;
             const float period = (float) rate / noteHz (pitch);
@@ -1751,7 +1840,8 @@ private:
                 v.dull += open * (s - v.dull);
                 const float quick = std::exp (-v.t * 55.0f);
                 s = v.dull * std::exp (-v.t * 9.0f * damp) + (s - v.dull) * quick * damp * click;
-                x[i] += s * v.loud * (1.0f + 0.9f * (click - 0.4f) * quick) * v.amp.next (rates);
+                s = v.hand.colour (s, (float) rate / period, rate) * v.hand.gain (v.t, rate);
+                x[i] += s * v.loud * juce::jmax (0.0f, 1.0f + (0.9f * (click - 0.4f) + snap) * quick) * v.amp.next (rates);
                 v.t += dt;
                 if (! v.amp.active()) break;
             }
@@ -1787,6 +1877,8 @@ private:
     std::array<std::atomic<Recording*>, 2> sounds {};
     juce::CriticalSection loading;
     Voices<Voice, 6> voices;
+    Aerion::Touch::Pending touches;
+    Aerion::Touch::Note told;       // of the note that is starting
     Svf tone[5];
     Noise source;
     int turn = 0;

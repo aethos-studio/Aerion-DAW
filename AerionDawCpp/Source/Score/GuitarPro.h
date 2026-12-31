@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include "Technique.h"
 
 class AudioEngineManager;
 
@@ -11,6 +12,7 @@ namespace Aerion::GuitarPro
         int string = 1;                   // 1 is the highest
         int fret = 0, velocity = 95;
         bool tied = false, dead = false;
+        Score::Technique technique;
     };
     struct Beat
     {
@@ -43,7 +45,6 @@ namespace Aerion::GuitarPro
         std::vector<Track> tracks;
         std::vector<Tempo> tempos;        // in order; the first is the song's
         size_t unread = 0;                // bytes behind the last bar: some programs write a few
-        bool hasTechniques = false;       // bends, slides and others, which are not read yet
         std::array<int, 5> signs { -1, -1, -1, -1, -1 };   // Coda, Double Coda, Segno, Segno Segno, Fine: bars from 0
         std::array<int, 14> jumps { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
         std::vector<int> order() const;   // the bars as they are played, repeats written out

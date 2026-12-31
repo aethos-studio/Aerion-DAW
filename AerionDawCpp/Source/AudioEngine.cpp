@@ -1,5 +1,6 @@
 #include "AudioEngine.h"
 #include "Score/GuitarPro.h"
+#include "Score/Performance.h"
 #include "Behaviour.h"
 #include "PluginListCleanup.h"
 #include "PluginLists.h"
@@ -160,6 +161,13 @@ namespace
         }
 
         PluginFaultMonitor pluginFaults;
+
+        // Notes with playing techniques from the Score: bends, slides, mutes...
+        juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase base, bool mpe) override
+        {
+            if (auto played = Aerion::Score::performClip (list, clip, base, mpe)) return std::move (*played);
+            return te::EngineBehaviour::createPlaybackMidiSequence (list, clip, base, mpe);
+        }
 
         void processExternalPluginBlock (te::ExternalPlugin& plugin, juce::AudioPluginInstance& instance,
                                          juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi,

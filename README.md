@@ -45,12 +45,12 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Piano roll** with note editing, velocity lane, MIDI CC / pitch-bend lanes, quantize, and snap
 - **Tempo map** and **time signature** changes on the timeline ruler, and **tap tempo**
 - **MIDI file import** (`.mid`): drag in or import, one track per part
-- **Guitar Pro import** (`.gp3`, `.gp4`, `.gp5`): one track per part, with its tuning and frets
+- **Guitar Pro import** (`.gp3`, `.gp4`, `.gp5`): one track per part, with its tuning, frets and playing techniques
 - **Automation** of volume, pan, sends and any plugin parameter, in several lanes per track, drawn or recorded (Read / Touch / Latch / Write), following clips when they are moved, copied, cut, pasted or duplicated
 
 ### Compose
 - **Chord Track**: write, copy and transpose chords on their own lane, hear them, and turn them into MIDI with one command
-- **Score**: the clip in the Piano Roll as notation and guitar tablature, written with the keyboard or mouse, with two voices, any tuning and drum notation
+- **Score**: the clip in the Piano Roll as notation and guitar tablature, written with the keyboard or mouse, with two voices, any tuning, drum notation and playing techniques (bends, slides, hammer-ons, harmonics and more) that Ravenstring and Grimroot play string by string
 - **Keys and scales** that can change along the song; the Piano Roll highlights the scale, hides other rows or snaps notes to it
 - **Pitch Editor**: move, tune and stretch the single notes of a voice or instrument, or correct a selection to the key. The recording itself is never changed
 

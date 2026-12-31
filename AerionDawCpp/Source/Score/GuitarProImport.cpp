@@ -24,6 +24,27 @@ static AudioEngineManager::PluginChoice instrumentFor (const Track& t)
     return {};
 }
 
+/** A note goes on through a tie, with what is written beside the tied one. */
+static void extend (Score::Technique& t, const Score::Technique& more, double length, double added)
+{
+    const double all = juce::jmax (1.0e-6, length + added), first = length / all;
+    auto join = [&] (Score::Curve& c, const Score::Curve& next)
+    {
+        if (c.empty() && next.empty()) return;
+        if (c.empty()) c.push_back ({ 0, 0.0f });    // straight up to the tie
+        else for (auto& p : c) p.at = juce::roundToInt (p.at * first);
+        if (! next.empty() && c.size() == 1 && c.front().at == 0) c.push_back ({ juce::roundToInt (60.0 * first), c.front().semitones });
+        for (auto& p : next) c.push_back ({ juce::roundToInt (60.0 * first + p.at * (1.0 - first)), p.semitones });
+    };
+    join (t.bend, more.bend);
+    join (t.whammy, more.whammy);
+    t.vibrato = juce::jmax (t.vibrato, more.vibrato);
+    t.letRing = t.letRing || more.letRing;
+    t.hammer = more.hammer;               // what leads to the next note stands at the end
+    t.slideTo = more.slideTo;
+    t.slideOut = more.slideOut;
+}
+
 te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double startSeconds, juce::String& problem)
 {
     juce::MemoryBlock data;
@@ -92,7 +113,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
     for (auto& t : song->tracks)
     {
         ++number;
-        struct Sounding { double start = 0, end = -1; int pitch = 0, velocity = 95, string = 0, voice = 0; bool dead = false; };
+        struct Sounding { double start = 0, end = -1; int pitch = 0, velocity = 95, string = 0, voice = 0; bool dead = false; Score::Technique technique; };
         std::vector<Sounding> notes;
         std::map<int, size_t> last;       // by voice and string
         std::map<int, int> lastFret;
@@ -110,7 +131,9 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                         if (n.tied)
                             if (auto it = last.find (key); it != last.end() && std::abs (notes[it->second].end - start) < 1.0e-6)
                             {
-                                notes[it->second].end = end;
+                                auto& whole = notes[it->second];
+                                extend (whole.technique, n.technique, whole.end - whole.start, end - start);
+                                whole.end = end;
                                 continue;
                             }
                         const int fret = n.tied && lastFret.count (key) > 0 ? lastFret[key] : n.fret;
@@ -118,7 +141,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                         if (pitch < 0 || pitch > 127) continue;
                         lastFret[key] = fret;
                         last[key] = notes.size();
-                        notes.push_back ({ start, end, pitch, n.dead ? juce::jmin (45, n.velocity) : n.velocity, n.string, voice, n.dead });
+                        notes.push_back ({ start, end, pitch, n.dead ? juce::jmin (45, n.velocity) : n.velocity, n.string, voice, n.dead, n.technique });
                     }
                 }
         }
@@ -133,6 +156,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
         for (int s : open) numbers.add (juce::String (s));
         track->state.setProperty (IDs::scoreTuning, t.drums ? juce::String ("drums") : open.empty() ? juce::String ("none") : numbers.joinIntoString (" "), um);
         if (t.capo > 0 && ! t.drums) track->state.setProperty (IDs::scoreCapo, t.capo, um);
+        if (! t.drums) track->state.setProperty (IDs::scoreDynamics, true, um);
         if (const auto choice = instrumentFor (t); choice.device.name.isNotEmpty())
             engine.addPluginToTrack (track, choice);
 
@@ -147,6 +171,8 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                 if (! t.drums) added->state.setProperty (IDs::scoreString, n.string, um);
                 if (n.voice == 1) added->state.setProperty (IDs::scoreVoice, 1, um);
                 if (n.dead) added->state.setProperty (IDs::scoreDead, true, um);
+                if (! t.drums)
+                    if (const auto text = n.technique.toText(); text.isNotEmpty()) added->state.setProperty (IDs::scoreTechnique, text, um);
             }
             if (first == nullptr && ! notes.empty()) first = clip.get();
         }

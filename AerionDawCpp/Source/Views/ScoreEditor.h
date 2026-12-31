@@ -6,6 +6,7 @@
 
 #include "ViewShared.h"
 #include "../Score/ScoreTrack.h"
+#include "../Score/Technique.h"
 
 /** What the Score needs from the Piano Roll around it. */
 struct ScoreHost
@@ -57,6 +58,8 @@ public:
     juce::String getTabText();
     /** Where a note is drawn, in this component: in the tab, or else on the staff. */
     juce::Rectangle<int> getNoteBounds (int noteIndex, bool tab);
+    /** The notes with techniques, in time order: "57[pm h] 59[vib:1]". */
+    juce::String getTechniqueText();
     int getNumSystems()                        { update(); return (int) systems.size(); }
 
 private:
@@ -68,6 +71,9 @@ private:
         tracktion::MidiNote* note = nullptr;
         int string = -1;                       // 0 = the lowest; -1: cannot be played
         bool dead = false;
+        Aerion::Score::Technique technique;
+        int next = -1;                         // the note after it on its string
+        Ticks written = -1;                    // where it stands in the score
     };
     struct Staff
     {
@@ -105,6 +111,8 @@ private:
         float y = 0.0f, height = 0.0f;
         std::vector<float> staffTop;           // from y
         float tabTop = 0.0f, bottom = 0.0f;
+        std::vector<int> rows;                 // of technique signs, from rowTop down
+        float rowTop = 0.0f;
         std::vector<Item> items;
     };
     struct Onset { Ticks start = 0, end = 0; int voice = 0; std::vector<int> notes; };
@@ -128,6 +136,10 @@ private:
     void paintTab (juce::Graphics&, const System&);
     void paintBeams (juce::Graphics&, const System&, const std::vector<const Item*>&);
     void paintPlayhead (juce::Graphics&);
+    void paintTechniqueRows (juce::Graphics&, const System&);
+    void paintTabTechniques (juce::Graphics&, const System&);
+    void paintStaffTechniques (juce::Graphics&, const System&, int staff);
+    void paintArc (juce::Graphics&, float x0, float y0, float x1, float y1, float height) const;
     float stepY (const System& s, int staff, int step) const;
     float stringY (const System& s, int string) const;
     void glyph (juce::Graphics&, juce::juce_wchar, float x, float y, float size = 1.0f) const;
@@ -168,6 +180,20 @@ private:
     int pitchOfLine (int step) const;
     double clipBeat (Ticks) const;
 
+    //== Techniques (ScoreTechniques.cpp)
+    static constexpr float kRowSpaces = 1.9f;
+    std::vector<int> techniqueRows (const System&, bool& bends) const;
+    bool techniqueKey (juce::juce_wchar, bool shift);
+    void showTechniqueMenu (bool atNote);
+    void openBendEditor (bool whammy);
+    bool editTechniques (const juce::String& undoName, const std::function<void (Aerion::Score::Technique&, const Shown&)>& change);
+    void toggleTechnique (const juce::String& name, const std::function<bool (const Aerion::Score::Technique&)>& has, const std::function<void (Aerion::Score::Technique&, bool)>& set);
+    void toggleLink (const juce::String& name, const std::function<bool (const Aerion::Score::Technique&)>& has, const std::function<void (Aerion::Score::Technique&, bool)>& set);
+    bool allSelected (const std::function<bool (const Aerion::Score::Technique&)>& has);
+    void toggleDead();
+    void findLoudness();
+    juce::Rectangle<int> techniqueButtonBounds() const;
+
     //== Settings
     enum class View { both, tab, staff };
     void showInstrumentMenu();
@@ -198,6 +224,8 @@ private:
     std::vector<Shown> shown;
     std::vector<Staff> staves;
     std::vector<Onset> onsets;
+    std::map<Ticks, int> loudness;             // where a sign for it stands: 0 = ppp .. 7 = fff
+    std::set<Ticks> graces;                    // chords with a small note in front
     std::vector<BarBox> boxes;
     std::vector<System> systems;
     struct ChordName { Ticks at; juce::String name; };
@@ -234,7 +262,7 @@ private:
 
     class ToolButton;
     std::vector<std::unique_ptr<ToolButton>> values;
-    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton;
+    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton;
     juce::ScrollBar scroll { true };
     static constexpr int kBarH = 28;
 

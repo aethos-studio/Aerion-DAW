@@ -1018,9 +1018,36 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     </tbody>
   </table></div>
 
+  <h3 id="score-techniques">Playing techniques</h3>
+  <p><span class="ui">TECHNIQUES</span> in the Score's toolbar, or a right-click on a note, holds everything a string player can do to a note: bends, slides, hammer-ons and pull-offs, vibrato, palm mute, let ring, harmonics, dead and ghost notes, accents, trills, tremolo picking, grace notes, tapping, slap and pop, the whammy bar and strummed chords. They apply to the selected notes, or to the one at the cursor. Drum tracks have none.</p>
+  <ul>
+    <li><strong>You hear them:</strong> Ravenstring and Grimroot play each note's techniques on its own string, so one string can bend while the others hold. Other instruments get the nearest thing plain MIDI can say: shorter or softer notes, and bends of up to two semitones that move every note of the track.</li>
+    <li><strong>Bends and the whammy bar</strong> open a curve editor. Pick a shape, or click to add a point, drag to move it and right-click to remove it.</li>
+    <li><strong>Hammer-ons and slides</strong> lead to the next note on the same string.</li>
+    <li><strong>Dynamics:</strong> <span class="ui">VIEW › Dynamics</span> writes signs such as <em>p</em>, <em>mf</em> and <em>f</em> from how hard the notes are played.</li>
+    <li>If you start playback in the middle of a note, that note sounds plain. Pick direction is written but makes no difference to the sound.</li>
+  </ul>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Key</th><th>Technique</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>H</kbd></td><td class="wrap">Hammer-on or pull-off to the next note</td></tr>
+      <tr><td><kbd>S</kbd> / <kbd>Shift</kbd> <kbd>S</kbd></td><td class="wrap">Slide to the next note; with <kbd>Shift</kbd>, pick that note again</td></tr>
+      <tr><td><kbd>V</kbd></td><td class="wrap">Vibrato</td></tr>
+      <tr><td><kbd>P</kbd></td><td class="wrap">Palm mute</td></tr>
+      <tr><td><kbd>I</kbd></td><td class="wrap">Let ring</td></tr>
+      <tr><td><kbd>X</kbd></td><td class="wrap">Dead note</td></tr>
+      <tr><td><kbd>O</kbd></td><td class="wrap">Ghost note</td></tr>
+      <tr><td><kbd>N</kbd></td><td class="wrap">Natural harmonic</td></tr>
+      <tr><td><kbd>T</kbd></td><td class="wrap">Tremolo picking</td></tr>
+      <tr><td><kbd>W</kbd></td><td class="wrap">Whammy bar</td></tr>
+      <tr><td><kbd>&gt;</kbd></td><td class="wrap">Accent</td></tr>
+      <tr><td><kbd>B</kbd> / <kbd>G</kbd></td><td class="wrap">Bend; grace note. Only with the cursor on the tablature: on the staff, these keys write the notes B and G.</td></tr>
+    </tbody>
+  </table></div>
+
   <h3 id="guitar-pro">Opening Guitar Pro files</h3>
   <p>Aerion opens the files of Guitar Pro 3, 4 and 5 (<code>.gp3</code>, <code>.gp4</code>, <code>.gp5</code>). Drag one onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span>. Each part gets its own track with its tuning, capo and frets, and an instrument of the Aetheris Suite. In a project without clips, the song's tempo, time signatures and keys come along too. One Undo takes it all back.</p>
-  <p>Repeats and alternate endings are written out along the Timeline. Bends, slides and other playing techniques are not read yet, nor is a file's triplet feel.</p>
+  <p>Repeats and alternate endings are written out along the Timeline. Bends, slides and the other <a href="#score-techniques">playing techniques</a> come along. A file's triplet feel is not read yet.</p>
 
   <h3>Velocity and controller lanes</h3>
   <p>Below the notes are two lanes. Drag their dividing line to give either more room.</p>
@@ -2430,7 +2457,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
     <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
-    <li><strong>The Score</strong> shows one clip at a time and has no signs for playing techniques such as bends and slides yet. It can't be printed or exported, and files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>) can't be opened.</li>
+    <li><strong>The Score</strong> shows one clip at a time. It can't be printed or exported, and files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>) can't be opened.</li>
     <li><strong>No CLAP or VST2 plugins.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
     <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only. The Refract chat can work in the windows of other makers' plugins on Windows only.</li>
