@@ -53,16 +53,25 @@ public:
     void drawPopupMenuBackground (juce::Graphics& g, int width, int height) override
     {
         const auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height);
+        // Where windows cannot be see-through (Linux), round corners would show the bare window.
+        const float radius = juce::Desktop::canUseSemiTransparentWindows() ? kMenuRadius : 0.0f;
         g.setColour (Theme::menuFill);
-        g.fillRoundedRectangle (r, kMenuRadius);
+        g.fillRoundedRectangle (r, radius);
 
         // A faint sheen along the top edge.
         g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.04f), 0.0f, 0.0f,
                                                  juce::Colours::transparentWhite, 0.0f, 36.0f, false));
-        g.fillRoundedRectangle (r, kMenuRadius);
+        g.fillRoundedRectangle (r, radius);
 
         g.setColour (Theme::border.withAlpha (0.9f));
-        g.drawRoundedRectangle (r.reduced (0.5f), kMenuRadius, 1.0f);
+        g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.0f);
+    }
+
+    /** Tooltip windows are never see-through: behind their round corners lies the same colour. */
+    void drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height) override
+    {
+        g.fillAll (findColour (juce::TooltipWindow::backgroundColourId).withAlpha (1.0f));
+        juce::LookAndFeel_V4::drawTooltip (g, text, width, height);
     }
 
     void drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<int>& area,

@@ -78,19 +78,18 @@ public:
         }
 
         const auto& kItems = menuNames();
-        g.setFont (Theme::uiSize (12.0f));
-        int x = 50;
+        g.setFont (menuFont());
         for (int i = 0; i < kItems.size(); ++i)
         {
             bool hov = (i == hoveredMenu);
+            const auto item = menuItemBounds (i);
             if (hov)
             {
                 g.setColour (Theme::surface.brighter (0.1f));
-                g.fillRoundedRectangle (juce::Rectangle<float> ((float)(x - 2), 4.f, 58.f, (float)(getHeight() - 8)), 3.0f);
+                g.fillRoundedRectangle (item.reduced (1, 4).toFloat(), 3.0f);
             }
             g.setColour (hov ? Theme::accent : Theme::textMuted);
-            g.drawText (kItems[i], x, 0, 60, getHeight(), juce::Justification::centred);
-            x += 60;
+            g.drawText (kItems[i], item, juce::Justification::centred, false);
         }
 
         g.setColour (Theme::textMuted.withAlpha (0.5f));
@@ -354,12 +353,18 @@ private:
         });
     }
 
+    static juce::Font menuFont()   { return Theme::uiSize (12.0f); }
+
     juce::Rectangle<int> menuItemBounds (int idx) const
     {
-        if (idx < 0) return {};
-        constexpr int menuX0 = 50;
-        constexpr int menuW  = 60;
-        return { menuX0 + idx * menuW, 0, menuW, getHeight() };
+        // As wide as its name, so the gaps are the same whatever the font.
+        const auto& names = menuNames();
+        if (! juce::isPositiveAndBelow (idx, names.size())) return {};
+        const auto font = menuFont();
+        auto width = [&] (int i) { return juce::GlyphArrangement::getStringWidthInt (font, names[i]) + 20; };
+        int x = 44;
+        for (int i = 0; i < idx; ++i) x += width (i);
+        return { x, 0, width (idx), getHeight() };
     }
 
     juce::PopupMenu::Options anchoredMenuOptions() const
@@ -373,9 +378,10 @@ private:
 
     int menuIndexAt (int x) const
     {
-        if (x < 50) return -1;
-        int i = (x - 50) / 60;
-        return (i >= 0 && i < 9) ? i : -1;
+        for (int i = 0; i < menuNames().size(); ++i)
+            if (const auto b = menuItemBounds (i); x >= b.getX() && x < b.getRight())
+                return i;
+        return -1;
     }
 
     /** The shortcut after a menu item's name. In the macOS menu bar, text after
