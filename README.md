@@ -4,7 +4,7 @@
 
 **Aerion DAW** is a native digital audio workstation built in **C++20** with **JUCE 8** and the **Tracktion Engine v3.2**. It targets serious home and project-studio production on **Windows 11** first, with **macOS** builds supported through CI and release packaging.
 
-**Current version:** v0.7.2 Alpha · **Latest milestone:** M8 — Pro Composition & Audio Editing · **[User Manual](Aerion-DAW-Manual.html)**
+**Current version:** v0.7.3 Alpha · **Latest milestone:** M8 — Pro Composition & Audio Editing · **[User Manual](Aerion-DAW-Manual.html)**
 
 [![Build & Smoke Tests](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml/badge.svg)](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml)
 
@@ -26,7 +26,7 @@ Aerion is made by Aethos Studio and licensed under the GNU GPL v3. It is an **al
 
 ## What Aerion is today
 
-Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–8 are complete: editing, mixing, recording, project workflow, polish and stability, the complete core, local audio analysis and, since **v0.7.0 Alpha**, composition tools, a pitch editor, a workspace you can rearrange and the Aetheris Suite. **v0.7.1** and **v0.7.2** refine them.
+Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–8 are complete: editing, mixing, recording, project workflow, polish and stability, the complete core, local audio analysis and, since **v0.7.0 Alpha**, composition tools, a pitch editor, a workspace you can rearrange and the Aetheris Suite. **v0.7.1** and **v0.7.2** refine them, and **v0.7.3** adds the Score and Stormcrest.
 
 **Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
@@ -153,6 +153,8 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 ---
 
 ## Recent progress (December 2026)
+
+**v0.7.3 Alpha** adds the **Score**: notation and guitar tablature with playing techniques, Guitar Pro 3 to 5 import, whole songs, printing, MusicXML and practice tools. **Stormcrest** finishes a song: it listens, compares it with a style or a song you like, and sets tone, width, dynamics and loudness. Aerion runs far lighter on Linux and can use many Windows plugins there through yabridge.
 
 **v0.7.2 Alpha** makes recording and arranging quicker: Capture MIDI keeps what you just played, Join Clips, mute, solo and arm on several tracks at once, favourite and recently used plugins, your own, cloud and network folders in the Browser, a window that announces updates, and each plugin's delay in the insert bar.
 
