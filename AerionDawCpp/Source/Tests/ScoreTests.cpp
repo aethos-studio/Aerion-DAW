@@ -73,12 +73,21 @@ namespace
         bool five() const                      { return version >= 500; }
 
         struct N { int string, fret, type = 1; bool bend = false; std::vector<int> signs {}; };   // signs: the bytes behind the note
+        bool chord = false;                    // the next beat has one
         void beat (int value, std::vector<N> notes, bool dotted = false, int tuplet = 0, bool rest = false, int bpm = 0, std::vector<int> stroke = {})
         {
-            b ((dotted ? 1 : 0) | (tuplet ? 32 : 0) | (rest ? 64 : 0) | (bpm ? 16 : 0) | (stroke.empty() ? 0 : 8));
+            b ((dotted ? 1 : 0) | (tuplet ? 32 : 0) | (rest ? 64 : 0) | (bpm ? 16 : 0) | (stroke.empty() ? 0 : 8) | (chord ? 2 : 0));
             if (rest) b (2);
             b (value);
             if (tuplet) i (tuplet);
+            if (std::exchange (chord, false))
+            {
+                if (version >= 400) { b (1); zeros (16); fixed ("Em", 22); zeros (3); }
+                else { b (0); text ("Em"); }
+                i (1);
+                for (int f : { 0, 0, 0, 2, 2, 0 }) i (f);
+                if (version >= 400) { i (-1); zeros (32); }
+            }
             if (! stroke.empty()) { b (64); if (version >= 400) b (0); for (int x : stroke) b (x); }
             if (bpm)
             {
@@ -119,8 +128,8 @@ namespace
         w.text ("Test \xe9tude"); w.text (""); w.text ("Aethos");
         for (int k = 0; k < (five ? 6 : 5); ++k) w.text ("");
         w.i (0);
-        if (! five) w.b (0);
-        if (version >= 400) { w.i (1); for (int k = 0; k < 5; ++k) { w.i (1); w.i (0); } }
+        if (! five) w.b (1);                          // triplet feel
+        if (version >= 400) { w.i (1); for (int k = 0; k < 5; ++k) { w.i (1); w.i (k == 0 ? 13 : 0); if (k == 0) w.out.write ("Hel-lo my son", 13); } }
         if (five) { w.zeros (19); w.zeros (30); for (int k = 0; k < 11; ++k) w.text (""); }
         w.i (140);
         if (five) { w.b (0); w.b (1); w.i (0); }
@@ -129,7 +138,7 @@ namespace
         if (five) { for (int k = 0; k < 19; ++k) w.s (-1); w.i (0); }
         w.i (4); w.i (2);
         auto header = [&] (int flags, std::function<void()> rest) { w.b (flags); rest(); };
-        header (1 | 2 | 4, [&] { w.b (4); w.b (4); if (five) { w.zeros (4); w.b (0); w.b (0); } });
+        header (1 | 2 | 4, [&] { w.b (4); w.b (4); if (five) { w.zeros (4); w.b (0); w.b (1); } });
         if (five) w.b (0);
         header (8 | 16, [&] { w.b (five ? 2 : 1); w.b (1); if (five) w.b (0); });
         if (five) w.b (0);
@@ -153,6 +162,7 @@ namespace
         auto end = [&] (std::function<void()> second = {}) { if (! five) return; if (second) second(); else w.i (0); w.b (0); };
         auto kit = [&] { w.i (1); w.beat (0, { { 1, 42 }, { 5, 36 } }); end(); };
         w.i (7);
+        w.chord = true;
         w.beat (0, { { 5, 2 }, { 6, 0 } }); w.beat (1, { { 4, 2, 1, true } }); w.beat (1, {}, false, 0, true);
         for (int f : { 5, 7, 8 }) w.beat (1, { { 2, f } }, false, 3);
         w.beat (0, { { 1, 12 } });
@@ -362,6 +372,13 @@ public:
             else
                 expect (false, "two beats in the third bar");
             expect (song->order() == std::vector<int> { 0, 1, 0, 2, 3 });
+            const auto& first = song->tracks[0].bars[0][0][0];
+            expectEquals (first.chord, juce::String ("Em"));
+            expect (first.frets == std::vector<int> { 0, 2, 2, 0, 0, 0 }, "its frets, the lowest string first");
+            expectEquals (song->bars[0].feel, 8);
+            expectEquals (song->bars[3].feel, version >= 500 ? 0 : 8);
+            expectEquals ((int) song->lyrics.size(), version >= 400 ? 1 : 0);
+            if (! song->lyrics.empty()) expect (song->lyricTrack == 0 && song->lyrics[0].text == "Hel-lo my son");
             expectEquals ((int) song->tempos.size(), 2);
             expectEquals (song->tempos.back().bpm, 90);
             expectWithinAbsoluteError (song->tempos.back().beat, 3.0, 1.0e-9);
@@ -433,6 +450,15 @@ public:
             // 15 quarters at 140, then 4 at 90.
             expectWithinAbsoluteError (clip->getPosition().getEnd().inSeconds(), 15.0 * 60.0 / 140.0 + 4.0 * 60.0 / 90.0, 1.0e-3);
             expectEquals (engine.getKeyChanges().front().key.root, 7);
+            expect (Form::of (edit).value_or (Form()).order() == std::vector<int> { 0, 1, 0, 2, 3 }, "the repeat and its endings are kept");
+            expectEquals (feelAt (feelsOf (edit), 0.0), 8);
+            expectEquals (feelAt (feelsOf (edit), 17.0), 0);
+            expect (! engine.getChords().empty());
+            if (! engine.getChords().empty())
+            {
+                expectEquals (engine.getChords()[0]->getName(), juce::String ("Em"));
+                expectEquals (engine.getChords()[0]->state[IDs::scoreShape].toString(), juce::String ("0 2 2 0 0 0"));
+            }
 
             std::vector<te::MidiNote*> notes (clip->getSequence().getNotes().begin(), clip->getSequence().getNotes().end());
             expectEquals ((int) notes.size(), 7 + 7 + 2 + 3);
@@ -443,6 +469,9 @@ public:
                 expectWithinAbsoluteError (tied.getLengthBeats().inBeats(), 5.0, 1.0e-4);   // into the bar behind
                 expectWithinAbsoluteError (notes[13]->getLengthBeats().inBeats(), 1.0, 1.0e-4);   // but not the second time
                 expect ((bool) notes[14]->state[IDs::scoreDead]);
+                juce::StringArray words;
+                for (auto* n : notes) if (n->state.hasProperty (IDs::scoreLyric)) words.add (n->state[IDs::scoreLyric].toString());
+                expectEquals (words.joinIntoString (" "), juce::String ("Hel- lo my son"));
                 int second = 0;
                 for (auto* n : notes) second += (int) n->state.getProperty (IDs::scoreVoice, 0);
                 expectEquals (second, 1);
@@ -452,6 +481,7 @@ public:
             um.undo();
             expectEquals (te::getAudioTracks (edit).size(), before);
             expectEquals (engine.getNumTimeSigs(), 1);
+            expect (! Form::of (edit) && feelsOf (edit).empty() && engine.getChords().empty(), "Undo takes the song's form, feel and chords too");
         }
 
         // Into a song that has clips: its bars and tempo stay.

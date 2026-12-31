@@ -68,11 +68,18 @@ namespace
             song.artist = longText();
             for (int i = 0; i < (five ? 6 : 5); ++i) longText();
             for (int i = count (10000); --i >= 0;) longText();
-            if (! five) u8();             // triplet feel
+            const int feel = five ? 0 : u8() != 0 ? 8 : 0;
             if (version >= 400)           // lyrics
             {
-                i32();
-                for (int i = 0; i < 5; ++i) { i32(); skip ((size_t) count (1 << 24)); }
+                song.lyricTrack = i32() - 1;
+                for (int i = 0; i < 5; ++i)
+                {
+                    const int bar = i32() - 1, length = count (1 << 24);
+                    need ((size_t) length);
+                    const auto words = juce::String::createStringFromData (data + at, length);
+                    at += (size_t) length;
+                    if (words.trim().isNotEmpty()) song.lyrics.push_back ({ juce::jmax (0, bar), words });
+                }
             }
             if (version > 500) skip (4 + 4 + 11);
             if (five)
@@ -94,7 +101,7 @@ namespace
                 i32();
             }
             const int bars = count (20000), tracks = count (256);
-            for (int i = 0; i < bars; ++i) readBar (i, key);
+            for (int i = 0; i < bars; ++i) { readBar (i, key); if (! five) song.bars.back().feel = feel; }
             for (int i = 0; i < tracks; ++i) readTrack (i);
             if (five) skip (version == 500 ? 2 : 1);
 
@@ -140,7 +147,8 @@ namespace
                 ending();
                 if (flags & 3) skip (4);
                 if ((flags & 16) == 0) u8();
-                u8();                     // triplet feel
+                const int feel = u8();
+                b.feel = feel == 1 ? 8 : feel == 2 ? 16 : 0;
             }
             else if (b.endings != 0)      // a count: this ending and those before it that none has taken
             {
@@ -196,12 +204,12 @@ namespace
                 int p = 1; while (p * 2 < n) p *= 2;
                 if (n > 1) length *= (double) p / n;
             }
-            if (flags & 2) readChord();
+            Beat beat;
+            if (flags & 2) readChord (beat, (int) track.strings.size());
             if (flags & 4) longText();
             const auto shared = flags & 8 ? readBeatEffects() : Score::Technique();
             if (flags & 16) readMix (bar, start);
 
-            Beat beat;
             beat.start = start; beat.length = length;
             const int strings = u8();
             for (int s = 1; s <= 7; ++s)
@@ -216,16 +224,35 @@ namespace
             return length;
         }
 
-        void readChord()
+        void readChord (Beat& beat, int strings)
         {
+            std::array<int, 7> frets;
+            frets.fill (-1);
             if (u8() == 0)
             {
-                longText();
-                if (i32() != 0) skip (6 * 4);
-                return;
+                beat.chord = longText().trim();
+                if (i32() == 0) return;
+                for (int i = 0; i < 6; ++i) frets[(size_t) i] = i32();
             }
-            if (version >= 400) { skip (1 + 3 + 3 + 4 + 4 + 1); fixedText (22); skip (3 + 4 + 7 * 4 + 1 + 15 + 7 + 1 + 7 + 1); }
-            else                { skip (1 + 3 + 5 * 4 + 1); fixedText (22); skip (3 * 4 + 4 + 6 * 4 + 4 + 6 * 4 + 7 + 1); }
+            else if (version >= 400)
+            {
+                skip (1 + 3 + 3 + 4 + 4 + 1);
+                beat.chord = fixedText (22).trim();
+                skip (3);
+                i32();                    // the first fret of the picture
+                for (auto& f : frets) f = i32();
+                skip (1 + 5 + 5 + 5 + 7 + 1 + 7 + 1);
+            }
+            else
+            {
+                skip (1 + 3 + 5 * 4 + 1);
+                beat.chord = fixedText (22).trim();
+                skip (3 * 4);
+                i32();
+                for (int i = 0; i < 6; ++i) frets[(size_t) i] = i32();
+                skip (4 + 6 * 4 + 7 + 1);
+            }
+            for (int i = strings; --i >= 0;) beat.frets.push_back (juce::isPositiveAndBelow (frets[(size_t) i], 37) ? frets[(size_t) i] : -1);
         }
 
         /** What the file says of a whole chord belongs to each of its notes. */
@@ -402,60 +429,13 @@ std::optional<Song> read (const juce::MemoryBlock& data, juce::String& problem)
     }
 }
 
-std::vector<int> Song::order() const
+Score::Form Song::form() const
 {
-    std::vector<int> out;
-    const int n = (int) bars.size();
-    int start = 0, pass = 1, ending = 0, coda = -1;
-    bool stopAtFine = false;
-    std::array<bool, 14> done {};
-    auto valid = [&] (int b) { return juce::isPositiveAndBelow (b, n); };
-
-    for (int i = 0; i < n && out.size() < 20000;)
-    {
-        const auto& b = bars[(size_t) i];
-        if (b.opens && i != start) { start = i; pass = 1; ending = 0; }
-        if (b.endings != 0) ending = b.endings;
-        if (ending != 0 && ((ending >> juce::jmin (pass - 1, 30)) & 1) == 0)   // another time's ending
-        {
-            if (b.repeats > 0) ending = 0;
-            ++i;
-            continue;
-        }
-        out.push_back (i);
-
-        if (b.repeats > 0)
-        {
-            bool again = pass <= b.repeats;
-            for (int k = i + 1; ending != 0 && k < n && ! again && ! bars[(size_t) k].opens; ++k)
-                again = ((bars[(size_t) k].endings >> juce::jmin (pass, 30)) & 1) != 0;
-            ending = 0;
-            if (again) { ++pass; i = start; continue; }
-            start = i + 1;
-            pass = 1;
-        }
-
-        if (stopAtFine && i == signs[4]) break;
-        if (coda >= 0 && i == jumps[coda == 0 ? 12u : 13u] && valid (signs[(size_t) coda]))
-        {
-            i = start = signs[(size_t) coda];
-            coda = -1; pass = 1; ending = 0;
-            continue;
-        }
-        bool jumped = false;
-        for (size_t j = 0; j < 12 && ! jumped; ++j)   // da capo, dal segno, dal segno segno; each plain, al coda, al double coda, al fine
-        {
-            if (jumps[j] != i || done[j]) continue;
-            const int to = j < 4 ? 0 : signs[j < 8 ? 2u : 3u];
-            if (! valid (to)) continue;
-            done[j] = jumped = true;
-            coda = j % 4 == 1 ? 0 : j % 4 == 2 ? 1 : -1;
-            stopAtFine = j % 4 == 3;
-            i = start = to;
-            pass = 1; ending = 0;
-        }
-        if (! jumped) ++i;
-    }
-    return out;
+    Score::Form f;
+    for (auto& b : bars) f.bars.push_back ({ b.numerator, b.denominator, b.opens, b.repeats, b.endings });
+    f.signs = signs;
+    f.jumps = jumps;
+    return f;
 }
+std::vector<int> Song::order() const   { return form().order(); }
 }

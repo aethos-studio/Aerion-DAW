@@ -104,11 +104,30 @@ private:
 };
 
 //==============================================================================
+struct ScoreEditor::Watch final : private juce::ValueTree::Listener
+{
+    Watch (juce::ValueTree t, std::function<void()> f) : tree (std::move (t)), changed (std::move (f))   { tree.addListener (this); }
+    ~Watch() override   { tree.removeListener (this); }
+    bool stale = true;
+    juce::ValueTree tree;
+
+private:
+    void note()   { stale = true; changed(); }
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override   { note(); }
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override               { note(); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override        { note(); }
+    std::function<void()> changed;
+};
+std::optional<ScoreEditor::Arrival> ScoreEditor::arriving;
+
 ScoreEditor::ScoreEditor (ScoreHost& h, te::MidiClip& c, AudioEngineManager& e)
     : host (h), clip (c), engine (e)
 {
     if (auto* t = clip.getTrack()) trackState = t->state;
-    trackState.addListener (this);             // the clip and its notes are part of the track
+    watched = trackState;
+    if (arriving && arriving->clip == clip.itemID) arrival = arriving;
+    arriving.reset();
+    watched.addListener (this);             // the clip and its notes are part of the track
     if (auto* s = engine.getUserSettings()) zoom = juce::jlimit (0.6f, 2.5f, (float) s->getDoubleValue (kZoomKey, 1.0));
     space = 7.0f * zoom;
 
@@ -136,6 +155,7 @@ ScoreEditor::ScoreEditor (ScoreHost& h, te::MidiClip& c, AudioEngineManager& e)
     add (viewButton, "VIEW", "Tablature, notation or both, the clef, and how played notes are written", [this] { showViewMenu(); });
 
     add (techniqueButton, "TECHNIQUES", "Bends, slides, mutes, harmonics and the other ways to play the selected notes", [this] { showTechniqueMenu (false); });
+    add (songButton, "SONG", "Repeats, endings and jumps, sections, triplet feel, lyrics and chords", [this] { showSongMenu(); });
 
     scroll.setAutoHide (false);
     scroll.addListener (this);
@@ -151,7 +171,7 @@ ScoreEditor::ScoreEditor (ScoreHost& h, te::MidiClip& c, AudioEngineManager& e)
 
 ScoreEditor::~ScoreEditor()
 {
-    trackState.removeListener (this);
+    watched.removeListener (this);
 }
 
 void ScoreEditor::refresh()
@@ -278,6 +298,10 @@ void ScoreEditor::showViewMenu()
     menu.addItem (30, "Triplets", true, trackState.getProperty (IDs::scoreTriplets, true));
     menu.addSeparator();
     menu.addItem (31, "Dynamics (p, mf, f)", ! instrument.drums, trackState.getProperty (IDs::scoreDynamics, false));
+    menu.addItem (32, "Chord Diagrams", strings, showsDiagrams());
+    menu.addSeparator();
+    menu.addItem (33, "All Tracks", true, allTracks);
+    menu.addItem (34, "Show Repeated Bars Once", true, setting ("score.fold", true));
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (*viewButton), [safe = juce::Component::SafePointer<ScoreEditor> (this)] (int r)
     {
         if (safe == nullptr || r == 0) return;
@@ -285,6 +309,14 @@ void ScoreEditor::showViewMenu()
         else if (r <= 13) safe->setTrackProperty (IDs::scoreClef, r == 10 ? juce::var() : juce::var (r == 11 ? "treble" : r == 12 ? "bass" : "grand"), "Set Clef");
         else if (r < 30)  safe->setTrackProperty (IDs::scoreFinest, 1 << (r - 20), "Finest Value");
         else if (r == 31) safe->setTrackProperty (IDs::scoreDynamics, ! (bool) safe->trackState.getProperty (IDs::scoreDynamics, false), "Show Dynamics");
+        else if (r == 32) safe->setTrackProperty (IDs::scoreDiagrams, ! safe->showsDiagrams(), "Show Chord Diagrams");
+        else if (r == 33) safe->setAllTracks (! safe->allTracks);
+        else if (r == 34)
+        {
+            if (auto* st = safe->engine.getUserSettings()) st->setValue ("score.fold", ! safe->setting ("score.fold", true));
+            safe->cursorPlaced = false;
+            safe->refresh();
+        }
         else              safe->setTrackProperty (IDs::scoreTriplets, ! (bool) safe->trackState.getProperty (IDs::scoreTriplets, true), "Write Triplets");
     });
 }
@@ -318,22 +350,19 @@ void ScoreEditor::collect()
 {
     dirty = false;
     laidOut = false;
-    if (auto* t = clip.getTrack(); t != nullptr && t->state != trackState)   // moved to another track
+    if (auto* t = clip.getTrack(); t != nullptr && t->state != watched)   // moved to another track
     {
-        trackState.removeListener (this);
-        trackState = t->state;
-        trackState.addListener (this);
+        watched.removeListener (this);
+        trackState = watched = t->state;
+        watched.addListener (this);
     }
-    auto& edit = clip.edit;
-    map = std::make_unique<S::BeatMap> (edit);
+    collectSong();
+
     instrument = S::Instrument::of (clip.getTrack());
+    name = clip.getTrack() != nullptr ? clip.getTrack()->getName() : juce::String();
     open = instrument.openPitches();
     const auto v = trackState[IDs::scoreView].toString();
     view = v == "tab" ? View::tab : v == "staff" ? View::staff : View::both;
-
-    auto& ts = edit.tempoSequence;
-    clipStart = map->toTicks (ts.toBeats (clip.getPosition().getStart()).inBeats());
-    clipEnd   = map->toTicks (ts.toBeats (clip.getPosition().getEnd()).inBeats());
     if (! cursorPlaced)
     {
         cursorPlaced = true;
@@ -345,40 +374,229 @@ void ScoreEditor::collect()
     if (! showsTab()) cursor.tab = false;
     else if (! showsStaff()) cursor.tab = true;
     cursor.string = juce::jlimit (0, juce::jmax (0, (int) open.size() - 1), cursor.string);
-    bars = map->bars (clipStart + 8, juce::jmax (clipEnd - 8, cursor.at + 1), &firstBarNumber);
+
+    std::vector<te::MidiClip*> clips { &clip };
+    if (auto* t = allTracks ? clip.getClipTrack() : nullptr)
+        for (auto* c : t->getClips())
+            if (auto* m = dynamic_cast<te::MidiClip*> (c); m != nullptr && m != &clip) clips.push_back (m);
+    collectPart (clips);
+    collectOthers();
+    if (drag != Drag::notes) passes = passTexts();
+
+    instrumentButton->setText (instrument.drums ? juce::String ("DRUMS") : [this]() -> juce::String
+    {
+        if (instrument.strings.empty()) return "NO TAB";
+        for (auto& t : S::tunings())
+            if (t.strings == instrument.strings) return juce::String (t.name).fromLastOccurrenceOf (": ", false, false) + (instrument.capo > 0 ? ", capo " + juce::String (instrument.capo) : juce::String());
+        return "Custom Tuning";
+    }());
+    for (int i = 0; i < (int) values.size(); ++i) values[(size_t) i]->setToggleState (i == inputValue, juce::dontSendNotification);
+    dotButton->setToggleState (inputDots > 0, juce::dontSendNotification);
+    tripletButton->setToggleState (inputTriplet, juce::dontSendNotification);
+    voice1->setToggleState (cursor.voice == 0, juce::dontSendNotification);
+    voice2->setToggleState (cursor.voice == 1, juce::dontSendNotification);
+}
+
+/** The bars, and what stands over them. */
+void ScoreEditor::collectSong()
+{
+    auto& edit = clip.edit;
+    auto& ts = edit.tempoSequence;
+    allTracks = setting ("score.allTracks", false);
+    const double from = ts.toBeats (clip.getPosition().getStart()).inBeats(), to = ts.toBeats (clip.getPosition().getEnd()).inBeats();
+    map = std::make_unique<S::SongMap> (edit, setting ("score.fold", true));
+    // A clip that holds only part of what is repeated is shown as it is played.
+    if (map->isFolded() && ! allTracks && (from > map->playedFrom() + 1.0e-3 || to < map->playedTo() - 1.0e-3)) map = std::make_unique<S::SongMap> (edit, false);
+
+    double end = to;
+    if (allTracks)
+        for (auto* t : te::getAudioTracks (edit))
+            for (auto* c : t->getClips())
+                if (dynamic_cast<te::MidiClip*> (c) != nullptr) end = juce::jmax (end, ts.toBeats (c->getPosition().getEnd()).inBeats());
+
+    clipStart = map->toTicks (from);
+    clipEnd = map->endTicks (to);
+    if (map->isFolded() && allTracks && to < map->playedTo() - 1.0e-3)   // the bars it plays first
+    {
+        bool any = false;
+        for (auto& b : map->bars (0, map->endTicks (map->playedTo())))
+            if (const double t = map->toBeat (b.start), z = t + map->beatsFor (b.start, b.length); z > from + 1.0e-3 && t < to - 1.0e-3)
+            {
+                if (! any) clipStart = juce::jmax (b.start, t < from ? map->toTicks (from) : b.start);
+                clipEnd = z > to + 1.0e-3 ? map->toTicks (to) : b.end();
+                any = true;
+            }
+        if (! any) clipStart = clipEnd = map->toTicks (from);
+    }
+    bars = map->bars (allTracks ? 0 : clipStart + 8, juce::jmax ((allTracks ? map->endTicks (end) : clipEnd) - 8, juce::jlimit (clipStart, juce::jmax (clipStart, clipEnd), cursor.at) + 1, cursorPlaced ? cursor.at + 1 : (Ticks) 0), &firstBarNumber);
+    formBars.clear();
+    for (auto& b : bars) formBars.push_back (map->formBarAt (b.start));
 
     // The key signatures: the clip's own key, or the song's.
-    if (const auto own = Aerion::Scales::Key::fromText (clip.state[IDs::clipKey].toString()))
+    const auto own = allTracks ? std::optional<Aerion::Scales::Key>() : Aerion::Scales::Key::fromText (clip.state[IDs::clipKey].toString());
+    if (own)
         for (auto& b : bars) b.fifths = S::fifthsFor (own->root, Aerion::Scales::all[own->scale].notes, own->minor);
     else
     {
         const auto keys = engine.getKeyChanges();
         for (auto& b : bars)
+        {
+            const double at = map->toBeat (b.start);
             for (auto& k : keys)
-                if (map->toTicks (k.beat) <= b.start + 8 && k.key.scale != 12)
+                if (k.beat <= at + 1.0e-3 && k.key.scale != 12)
                     b.fifths = S::fifthsFor (k.key.root, Aerion::Scales::all[k.key.scale].notes, k.key.minor);
+        }
     }
 
-    // The notes that can be heard: those inside the clip.
-    const double origin = clip.getContentStartBeat().inBeats();
+    chordNames.clear(); sections.clear(); tempos.clear(); feels.clear();
+    if (bars.empty()) return;
+    const Ticks first = bars.front().start, last = bars.back().end();
+    auto beatOf = [&] (te::TimePosition t) { return ts.toBeats (t).inBeats(); };
+    const auto guitar = S::Instrument::of (clip.getTrack());
+    const auto strings = guitar.openPitches();
+    for (auto* c : engine.getChords())
+    {
+        const double a = beatOf (c->getPosition().getStart()), z = beatOf (c->getPosition().getEnd());
+        if (map->passAt (a) > 0) continue;
+        const auto at = map->toTicks (a);
+        if (map->isFolded() ? at < first || at >= last : map->toTicks (z) <= first || at >= last) continue;
+        ChordName n { juce::jmax (at, first), c->getName(), {} };
+        if (strings.size() > 2 && showsDiagrams())
+        {
+            const auto chord = Aerion::AI::Analysis::parseChord (n.name);
+            n.shape = S::ChordFrets::fromText (c->state[IDs::scoreShape].toString());
+            bool fits = n.shape.frets.size() == strings.size();
+            if (fits && chord && chord->isChord())       // drawn for another tuning
+            {
+                int inChord = 0, all = 0;
+                const auto notes = Aerion::AI::Analysis::chordShape (chord->quality);
+                for (int p : n.shape.pitches (guitar.strings)) if (p >= 0) { ++all; inChord += (notes.required | notes.optional) >> ((p - chord->root + 120) % 12) & 1; }
+                fits = inChord * 2 >= all;
+            }
+            if (! fits)
+            {
+                n.shape = {};
+                if (chord)
+                    if (const auto shapes = S::findShapes (*chord, guitar.strings, 1); ! shapes.empty()) n.shape = shapes.front();
+            }
+        }
+        chordNames.push_back (std::move (n));
+    }
+    if (auto* mt = edit.getMarkerTrack())
+        for (auto* c : mt->getClips())
+            if (dynamic_cast<te::MarkerClip*> (c) != nullptr && ! (bool) c->state.getProperty (IDs::chordMarker, false))
+                if (const double b = beatOf (c->getPosition().getStart()); map->passAt (b) == 0)
+                    if (const auto at = map->toTicks (b); at >= first - 8 && at < last) sections.push_back ({ juce::jmax (first, at), c->getName() });
+    auto now = [&] (double beat) { return map->toBeat (first) >= beat; };
+    juce::String startTempo, startFeel;
+    for (int i = 0; i < engine.getNumTempos(); ++i)
+    {
+        const double b = engine.getTempoStartBeat (i);
+        const auto text = juce::String (juce::roundToInt (engine.getTempoBpm (i)));
+        if (i == 0 || now (b)) startTempo = text;
+        else if (map->passAt (b) == 0 && map->toTicks (b) < last) tempos.push_back ({ map->toTicks (b), text });
+    }
+    tempos.insert (tempos.begin(), { first, startTempo });
+    auto feelText = [] (int kind) { return juce::String (kind == 8 ? "Triplet feel 1/8" : kind == 16 ? "Triplet feel 1/16" : "Straight"); };
+    for (auto& f : S::feelsOf (edit))
+        if (now (f.beat)) startFeel = f.kind != 0 ? feelText (f.kind) : juce::String();
+        else if (map->passAt (f.beat) == 0 && map->toTicks (f.beat) < last) feels.push_back ({ map->toTicks (f.beat), feelText (f.kind) });
+    if (startFeel.isNotEmpty()) feels.insert (feels.begin(), { first, startFeel });
+}
+
+/** The other tracks with MIDI clips, in the project's order. */
+void ScoreEditor::collectOthers()
+{
+    std::vector<std::unique_ptr<Other>> now;
+    myPlace = 0;
+    if (allTracks)
+    {
+        const bool sameSong = songBefore.size() == bars.size() && foldBefore == map->isFolded()
+                           && std::equal (bars.begin(), bars.end(), songBefore.begin(), [] (auto& a, auto& b) { return a.start == b.start && a.length == b.length && a.fifths == b.fifths; });
+        for (auto* t : te::getAudioTracks (clip.edit))
+        {
+            if (t == clip.getTrack()) { myPlace = (int) now.size(); continue; }
+            std::vector<te::MidiClip*> clips;
+            for (auto* c : t->getClips()) if (auto* m = dynamic_cast<te::MidiClip*> (c)) clips.push_back (m);
+            if (clips.empty()) continue;
+            std::unique_ptr<Other> o;
+            for (auto& x : others) if (x != nullptr && x->part.trackState == t->state) o = std::move (x);
+            if (o == nullptr)
+            {
+                o = std::make_unique<Other>();
+                o->part.trackState = t->state;
+                o->watch = std::make_unique<Watch> (t->state, [this] { refresh(); });
+            }
+            if (o->watch->stale || ! sameSong)
+            {
+                o->watch->stale = false;
+                std::swap (static_cast<ScorePart&> (*this), o->part);
+                track = t;
+                name = t->getName();
+                instrument = S::Instrument::of (t);
+                open = instrument.openPitches();
+                const auto v = trackState[IDs::scoreView].toString();
+                view = v == "tab" ? View::tab : v == "staff" ? View::staff : View::both;
+                collectPart (clips);
+                std::swap (static_cast<ScorePart&> (*this), o->part);
+            }
+            now.push_back (std::move (o));
+        }
+        songBefore = bars;
+        foldBefore = map->isFolded();
+    }
+    others = std::move (now);
+}
+
+/** Calls this once for every part, from the top, with that part's music in place of the edited one's. */
+template <typename Function>
+void ScoreEditor::eachPart (Function&& f)
+{
+    for (int k = 0; k <= (int) others.size(); ++k)
+    {
+        if (k == myPlace) { f (k); continue; }
+        auto& other = others[(size_t) (k < myPlace ? k : k - 1)]->part;
+        std::swap (static_cast<ScorePart&> (*this), other);
+        f (k);
+        std::swap (static_cast<ScorePart&> (*this), other);
+    }
+}
+
+void ScoreEditor::collectPart (const std::vector<te::MidiClip*>& clips)
+{
+    auto& ts = clip.edit.tempoSequence;
+    // The notes that can be heard: those inside their clip.
     shown.clear();
+    lyrics.clear();
     std::vector<S::Note> notes;
     std::vector<int> fixed;
     std::set<std::pair<Ticks, int>> taken;
+    std::vector<std::tuple<Ticks, int, juce::String>> words;
     const int strings = (int) open.size();
-    for (auto* n : clip.getSequence().getNotes())
+    for (auto* c : clips)
     {
-        const double from = origin + n->getStartBeat().inBeats();
-        const double start = map->toTicksExact (from) / (double) kQuarter, end = map->toTicksExact (from + n->getLengthBeats().inBeats()) / (double) kQuarter;
-        if (S::toTicks (start) < clipStart - 8 || S::toTicks (start) >= clipEnd - 8) continue;
-        shown.push_back ({ n, -1, (bool) n->state.getProperty (IDs::scoreDead, false),
-                          S::Technique::fromText (n->state[IDs::scoreTechnique].toString()) });
-        notes.push_back ({ start, end - start, n->getNoteNumber(), n->state.hasProperty (IDs::scoreVoice) ? juce::jlimit (0, 1, (int) n->state[IDs::scoreVoice]) : -1 });
-        int string = strings - (int) n->state.getProperty (IDs::scoreString, strings + 1);
-        if (string < 0 || string >= strings || ! juce::isPositiveAndBelow (n->getNoteNumber() - open[(size_t) string], 37)
-            || ! taken.insert ({ S::toTicks (start) / (kQuarter / 32), string }).second)
-            string = -1;
-        fixed.push_back (string);
+        const double origin = c->getContentStartBeat().inBeats(), first = ts.toBeats (c->getPosition().getStart()).inBeats(), last = ts.toBeats (c->getPosition().getEnd()).inBeats();
+        for (auto* n : c->getSequence().getNotes())
+        {
+            const double from = origin + n->getStartBeat().inBeats();
+            if (from < first - 4.0e-4 || from >= last - 4.0e-4) continue;
+            const int pass = map->passAt (from);
+            if (const auto word = n->state[IDs::scoreLyric].toString(); word.isNotEmpty()) words.push_back ({ map->toTicks (from), pass, word });
+            if (pass > 0) continue;
+            const double start = map->toTicksExact (from) / (double) kQuarter, end = map->endOf (from, from + n->getLengthBeats().inBeats()) / (double) kQuarter;
+            Shown sh;
+            sh.note = n;
+            sh.dead = n->state.getProperty (IDs::scoreDead, false);
+            sh.technique = S::Technique::fromText (n->state[IDs::scoreTechnique].toString());
+            sh.mine = c == &clip;
+            shown.push_back (std::move (sh));
+            notes.push_back ({ start, end - start, n->getNoteNumber(), n->state.hasProperty (IDs::scoreVoice) ? juce::jlimit (0, 1, (int) n->state[IDs::scoreVoice]) : -1 });
+            int string = strings - (int) n->state.getProperty (IDs::scoreString, strings + 1);
+            if (string < 0 || string >= strings || ! juce::isPositiveAndBelow (n->getNoteNumber() - open[(size_t) string], 37)
+                || ! taken.insert ({ S::toTicks (start) / (kQuarter / 32), string }).second)
+                string = -1;
+            fixed.push_back (string);
+        }
     }
     if (strings > 0)
     {
@@ -464,80 +682,100 @@ void ScoreEditor::collect()
             if (shown[(size_t) i].technique.grace) graces.insert (o.start);
         }
     findLoudness();
-
-    chordNames.clear();
-    if (! bars.empty())
-        for (auto* c : engine.getChords())
-        {
-            const auto at = map->toTicks (ts.toBeats (c->getPosition().getStart()).inBeats());
-            const auto end = map->toTicks (ts.toBeats (c->getPosition().getEnd()).inBeats());
-            if (end > bars.front().start && at < bars.back().end()) chordNames.push_back ({ juce::jmax (at, bars.front().start), c->getName() });
-        }
-
-    instrumentButton->setText (instrument.drums ? juce::String ("DRUMS") : [this]() -> juce::String
+    for (auto& [at, pass, word] : words)
     {
-        if (instrument.strings.empty()) return "NO TAB";
-        for (auto& t : S::tunings())
-            if (t.strings == instrument.strings) return juce::String (t.name).fromLastOccurrenceOf (": ", false, false) + (instrument.capo > 0 ? ", capo " + juce::String (instrument.capo) : juce::String());
-        return "Custom Tuning";
-    }());
-    for (int i = 0; i < (int) values.size(); ++i) values[(size_t) i]->setToggleState (i == inputValue, juce::dontSendNotification);
-    dotButton->setToggleState (inputDots > 0, juce::dontSendNotification);
-    tripletButton->setToggleState (inputTriplet, juce::dontSendNotification);
-    voice1->setToggleState (cursor.voice == 0, juce::dontSendNotification);
-    voice2->setToggleState (cursor.voice == 1, juce::dontSendNotification);
+        Ticks place = at, best = kQuarter / 4;
+        for (auto& o : onsets) if (o.voice == 0 && std::abs (o.start - at) < best) { best = std::abs (o.start - at); place = o.start; }
+        auto& lines = lyrics[place];
+        while (lines.size() <= pass) lines.add ({});
+        lines.set (pass, word);
+    }
 }
 
 //== Laying out ================================================================
-float ScoreEditor::widthOf (int bar, std::vector<std::pair<Ticks, float>>& columns) const
+float ScoreEditor::widthOf (int bar, const Column& all, std::vector<std::pair<Ticks, float>>& columns) const
 {
     const auto& b = bars[(size_t) bar];
     std::vector<Ticks> at { b.start };
-    for (auto& staff : staves)
-        for (auto& v : staff.bars[(size_t) bar].voices)
-            for (auto& s : v.symbols)
-                if (! s.wholeBar && ! s.hidden) at.push_back (s.start);
+    at.insert (at.end(), all.times[(size_t) bar].begin(), all.times[(size_t) bar].end());
     std::sort (at.begin(), at.end());
     at.erase (std::unique (at.begin(), at.end()), at.end());
 
     float x = space * 2.2f;
     for (size_t i = 0; i < at.size(); ++i)
     {
-        if (graces.count (at[i]) > 0) x += space * 1.8f;
+        if (all.graces.count (at[i]) > 0) x += space * 1.8f;
         columns.push_back ({ at[i], x });
         const Ticks to = i + 1 < at.size() ? at[i + 1] : b.end();
         const float quarters = (float) S::toBeats (to - at[i]);
-        x += space * juce::jmax (showsStaff() ? 2.7f : 2.4f, 5.6f + 1.9f * std::log2 (juce::jmax (0.05f, quarters)));
+        float w = space * juce::jmax (all.staff ? 2.7f : 2.4f, 5.6f + 1.9f * std::log2 (juce::jmax (0.05f, quarters)));
+        if (auto word = all.words.find (at[i]); word != all.words.end()) w = juce::jmax (w, word->second);
+        x += w;
     }
     return juce::jmax (x, space * 9.0f);
+}
+
+const S::FormBar* ScoreEditor::formBarOf (int bar) const
+{
+    const int i = formBars[(size_t) bar];
+    return i >= 0 && map->getForm() ? &map->getForm()->bars[(size_t) i] : nullptr;
 }
 
 void ScoreEditor::layOut()
 {
     laidOut = true;
-    systems.clear();
     boxes.assign (bars.size(), {});
+    rows.clear();
+    Column all;
+    all.times.resize (bars.size());
+    bool grand = false, keys = false;
+    int barsOf = 0;
+    const auto wordFont = Theme::uiSize (space * 1.35f);
+    eachPart ([&] (int)
+    {
+        systems.clear();
+        grand = grand || staves.size() > 1;
+        all.staff = all.staff || showsStaff();
+        keys = keys || (showsStaff() && ! instrument.drums);
+        all.graces.insert (graces.begin(), graces.end());
+        for (auto& staff : staves)
+            for (size_t b = 0; b < staff.bars.size() && b < bars.size(); ++b)
+                for (auto& v : staff.bars[b].voices)
+                    for (auto& s : v.symbols)
+                        if (! s.wholeBar && ! s.hidden) all.times[b].push_back (s.start);
+        for (auto& [at, lines] : lyrics)
+            for (auto& word : lines)
+                all.words[at] = juce::jmax (all.words[at], juce::GlyphArrangement::getStringWidth (wordFont, word) + space * 0.9f);
+        ++barsOf;
+    });
     if (bars.empty()) return;
+    if (showsDiagrams()) for (auto& c : chordNames) if (! c.shape.isEmpty()) all.words[c.at] = juce::jmax (all.words[c.at], space * 6.4f);
 
-    const float left = 16.0f + (staves.size() > 1 ? space : 0.0f), right = (float) scoreArea().getWidth() - 14.0f;
-    auto keyWidth = [&] (int bar) { return showsStaff() && ! instrument.drums ? std::abs (bars[(size_t) bar].fifths) * space * 1.0f + (bars[(size_t) bar].fifths != 0 ? space * 0.6f : 0.0f) : 0.0f; };
+    const float left = 16.0f + (grand || barsOf > 1 ? space : 0.0f), right = (float) scoreArea().getWidth() - 14.0f;
+    auto keyWidth = [&] (int bar) { return keys ? std::abs (bars[(size_t) bar].fifths) * space * 1.0f + (bars[(size_t) bar].fifths != 0 ? space * 0.6f : 0.0f) : 0.0f; };
     auto meterNew = [&] (int bar) { return bar == 0 || bars[(size_t) bar].numerator != bars[(size_t) bar - 1].numerator || bars[(size_t) bar].denominator != bars[(size_t) bar - 1].denominator; };
+    auto opens = [&] (int bar) { const auto* f = formBarOf (bar); return f != nullptr && f->opens; };
     const float clefWidth = space * 4.0f;
 
     std::vector<float> widths;
-    for (int i = 0; i < (int) bars.size(); ++i) widths.push_back (widthOf (i, boxes[(size_t) i].columns));
+    for (int i = 0; i < (int) bars.size(); ++i)
+    {
+        widths.push_back (widthOf (i, all, boxes[(size_t) i].columns));
+        if (const auto* f = formBarOf (i); f != nullptr && f->repeats > 0) widths.back() += space;
+    }
 
     float y = space * 1.5f;
     for (int first = 0; first < (int) bars.size();)
     {
-        System s;
-        s.first = s.last = first;
+        System line;
+        line.first = line.last = first;
         auto before = [&] (int bar)            // signs in front of a bar's notes
         {
             const bool start = bar == first;
             float w = start ? clefWidth + keyWidth (bar) : 0.0f;
             if (! start && bars[(size_t) bar].fifths != bars[(size_t) bar - 1].fifths) w += juce::jmax (keyWidth (bar), keyWidth (bar - 1));
             if (meterNew (bar)) w += space * 3.0f;
+            if (opens (bar)) w += space * 1.5f;
             return w;
         };
         float used = before (first) + widths[(size_t) first], signs = before (first);
@@ -547,14 +785,14 @@ void ScoreEditor::layOut()
             if (used + w > right - left) break;
             used += w;
             signs += before (next);
-            s.last = next;
+            line.last = next;
         }
         const float room = right - left - signs, natural = used - signs;
-        const bool full = s.last + 1 < (int) bars.size() || natural > room * 0.72f;
+        const bool full = line.last + 1 < (int) bars.size() || natural > room * 0.72f;
         const float stretch = full ? room / natural : 1.0f;
 
         float x = left;
-        for (int b = s.first; b <= s.last; ++b)
+        for (int b = line.first; b <= line.last; ++b)
         {
             auto& box = boxes[(size_t) b];
             const float lead = before (b);
@@ -565,11 +803,44 @@ void ScoreEditor::layOut()
             for (auto& c : box.columns) c.second = x + lead + c.second * juce::jmin (stretch, 1.6f) + (c.second - space * 2.2f) * juce::jmax (0.0f, stretch - 1.6f);
             x += box.width;
         }
-        s.y = y;
-        layOutSystem (s, chordNames.empty() ? 0.0f : space * 2.0f);
-        y += s.height;
-        first = s.last + 1;
-        systems.push_back (std::move (s));
+
+        // What stands over the line, from the top.
+        const Ticks from = bars[(size_t) line.first].start, to = bars[(size_t) line.last].end();
+        auto has = [&] (auto& list) { return std::any_of (list.begin(), list.end(), [&] (auto& m) { return m.at >= from && m.at < to; }); };
+        bool endings = false, signsHere = false;
+        for (int b = line.first; b <= line.last; ++b)
+            if (const auto* f = formBarOf (b))
+            {
+                endings = endings || f->endings != 0 || f->repeats > 1;
+                const auto& form = *map->getForm();
+                const int i = formBars[(size_t) b];
+                for (int s : form.signs) signsHere = signsHere || s == i;
+                for (int j : form.jumps) signsHere = signsHere || j == i;
+            }
+        float head = 0.0f;
+        if (has (sections) || has (tempos) || has (feels) || signsHere) { line.marksY = head; head += space * 2.5f; }
+        if (showsDiagrams() && std::any_of (chordNames.begin(), chordNames.end(), [&] (auto& c) { return c.at >= from && c.at < to && ! c.shape.isEmpty(); }))
+        {
+            line.chordY = head; head += space * 1.8f;
+            line.diagramY = head; head += space * 6.2f;
+        }
+        else if (has (chordNames)) { line.chordY = head; head += space * 2.0f; }
+        if (endings) { line.endingY = head; head += space * 1.9f; }
+        line.numberY = head;
+
+        line.lineTop = y;
+        eachPart ([&] (int k)
+        {
+            System s = line;
+            s.y = y;
+            layOutSystem (s, k == 0 ? head : space * 0.2f);
+            rows.push_back ({ y, y + s.height, k });
+            y += s.height;
+            systems.push_back (std::move (s));
+        });
+        eachPart ([&] (int) { systems.back().lineBottom = y; });
+        if (! others.empty()) y += space * 2.0f;
+        first = line.last + 1;
     }
     contentHeight = y + space * 2.0f;
     scroll.setRangeLimits (0.0, juce::jmax ((double) contentHeight, (double) scoreArea().getHeight()), juce::dontSendNotification);
@@ -580,6 +851,11 @@ void ScoreEditor::layOut()
 void ScoreEditor::layOutSystem (System& sys, float extraTop)
 {
     float y = extraTop + space * 2.0f;          // bar numbers and chords
+    if (! others.empty())                       // the part's name, clear of its notes
+    {
+        sys.nameY = extraTop > space ? y : extraTop;   // the first part has the header above it
+        y = sys.nameY + space * 2.0f;
+    }
     for (int k = 0; k < (int) staves.size() && showsStaff(); ++k)
     {
         auto& staff = staves[(size_t) k];
@@ -629,6 +905,8 @@ void ScoreEditor::layOutSystem (System& sys, float extraTop)
                         it.up = two ? voice == 0 : middle < (bottom + 4) * 2;
                         highest = juce::jmax (highest, it.heads.back().step + (it.up ? 7 : 0));
                         lowest  = juce::jmin (lowest, it.heads.front().step - (it.up ? 0 : 7));
+                        if (it.up && std::any_of (it.heads.begin(), it.heads.end(), [&] (auto& h) { return shown[(size_t) h.note].technique.accent != 0; }))
+                            lowest = juce::jmin (lowest, it.heads.front().step - 4);      // the accent stands under it
                     }
                     items.push_back ({ s.start, std::move (it) });
                 }
@@ -692,6 +970,10 @@ void ScoreEditor::layOutSystem (System& sys, float extraTop)
         y = sys.tabTop + stringGap() * (float) (open.size() - 1) + space * (showsStaff() ? 1.0f : 5.0f);
     }
     sys.bottom = showsTab() ? sys.tabTop + stringGap() * (float) (open.size() - 1) : sys.staffTop.back() + space * 4.0f;
+    for (auto& [at, lines] : lyrics)
+        if (at >= bars[(size_t) sys.first].start && at < bars[(size_t) sys.last].end()) sys.verses = juce::jmax (sys.verses, lines.size());
+    sys.lyricTop = y + (showsTab() ? space * 0.3f : 0.0f);
+    if (sys.verses > 0) y = sys.lyricTop + (float) sys.verses * space * 1.9f;
     sys.height = y + space * 1.5f;
 
     // The ends of the stems; those under a beam meet its line.
@@ -776,9 +1058,12 @@ void ScoreEditor::paint (juce::Graphics& g)
             const float top = (float) scroll.getCurrentRangeStart();
             g.addTransform (juce::AffineTransform::translation (0.0f, (float) area.getY() - top));
             const auto visible = g.getClipBounds().toFloat();
-            for (auto& s : systems)
-                if (s.y - space * 3.0f < visible.getBottom() && s.y + s.height + space * 3.0f > visible.getY())
-                    paintSystem (g, s);
+            eachPart ([&] (int k)
+            {
+                for (auto& s : systems)
+                    if (s.y - space * 3.0f < visible.getBottom() && s.y + s.height + space * 3.0f > visible.getY())
+                        paintSystem (g, s, k);
+            });
 
             if (shown.empty() && ! systems.empty())
             {
@@ -811,7 +1096,7 @@ void ScoreEditor::paintToolbar (juce::Graphics& g)
         text = juce::MidiMessage::getMidiNoteName (cursor.pitch, true, true, 4);
     else if (text.isEmpty() && instrument.drums)
         text = S::drumSign (cursor.pitch).name != nullptr ? juce::String (S::drumSign (cursor.pitch).name) : "Note " + juce::String (cursor.pitch);
-    const auto area = juce::Rectangle<int> (techniqueButton->getRight() + 10, 0, getWidth() - techniqueButton->getRight() - 16, kBarH);
+    const auto area = juce::Rectangle<int> (songButton->getRight() + 10, 0, getWidth() - songButton->getRight() - 16, kBarH);
     if (area.getWidth() > 40 && text.isNotEmpty())
     {
         g.setColour (message.isNotEmpty() ? Theme::meterYellow : Theme::textMuted);
@@ -820,7 +1105,7 @@ void ScoreEditor::paintToolbar (juce::Graphics& g)
     }
 }
 
-void ScoreEditor::paintSystem (juce::Graphics& g, const System& s)
+void ScoreEditor::paintSystem (juce::Graphics& g, const System& s, int part)
 {
     const float left = boxes[(size_t) s.first].x, right = boxes[(size_t) s.last].x + boxes[(size_t) s.last].width;
     const auto line = Theme::textMuted.withAlpha (0.55f);
@@ -832,8 +1117,8 @@ void ScoreEditor::paintSystem (juce::Graphics& g, const System& s)
         g.setColour (Theme::bgBase.withAlpha (0.6f));
         g.fillRect (from, s.y, to - from, s.height);
     };
-    if (bars[(size_t) s.first].start < clipStart - 8) shade (left, xOf (s, clipStart) - space * 1.3f);
-    if (bars[(size_t) s.last].end() > clipEnd + 8) shade (clipEnd <= bars[(size_t) s.first].start ? left : xOf (s, clipEnd) - space * 1.3f, right);
+    if (! allTracks && bars[(size_t) s.first].start < clipStart - 8) shade (left, xOf (s, clipStart) - space * 1.3f);
+    if (! allTracks && bars[(size_t) s.last].end() > clipEnd + 8) shade (clipEnd <= bars[(size_t) s.first].start ? left : xOf (s, clipEnd) - space * 1.3f, right);
 
     // Lines and bar lines.
     g.setColour (line);
@@ -850,34 +1135,29 @@ void ScoreEditor::paintSystem (juce::Graphics& g, const System& s)
         {
             const float x = boxes[(size_t) b].x + boxes[(size_t) b].width;
             const bool last = b + 1 == (int) bars.size();
+            if (const auto* f = formBarOf (b); f != nullptr && f->repeats > 0) continue;
             g.fillRect (x - 1.0f, from, 1.2f, to - from);
             if (last) { g.fillRect (x - space * 0.55f, from, 1.2f, to - from); g.fillRect (x - space * 0.3f, from, space * 0.3f, to - from); }
         }
+    for (auto [from, to] : blocks) paintRepeats (g, s, from, to, true);
 
-    // Bar numbers, simplified bars, chords, tempo.
-    const float headline = s.y + space * 0.2f;
-    g.setFont (Theme::uiSize (juce::jlimit (7.0f, 11.0f, 8.0f * zoom)));
+    if (! others.empty())                          // all parts of a line belong together
+    {
+        g.setColour (line);
+        if (part == 0) g.fillRect (left, blocks.front().first, 1.2f, s.lineBottom - blocks.front().first - space * 1.5f);
+        const bool edited = part == myPlace;
+        g.setColour (edited ? Theme::inkOf (Theme::active) : Theme::textMuted);
+        g.setFont (Theme::uiSize (juce::jlimit (7.0f, 12.0f, 8.5f * zoom)).withStyle (edited ? juce::Font::bold : juce::Font::plain));
+        g.drawText (name, juce::Rectangle<float> (left + space * 0.6f, s.y + s.nameY, 260.0f, space * 1.8f), juce::Justification::centredLeft, true);
+        if (edited) { g.setColour (Theme::active); g.fillRoundedRectangle (left - space * 1.3f, blocks.front().first, 3.0f, blocks.back().second - blocks.front().first, 1.5f); }
+    }
+    if (part == 0) paintHeader (g, s);
+    // A yellow dot: the bar is written more simply than it plays.
+    g.setColour (Theme::meterYellow.withAlpha (0.8f));
     for (int b = s.first; b <= s.last; ++b)
-    {
-        bool simplified = false;
-        for (auto& staff : staves) simplified = simplified || staff.bars[(size_t) b].simplified;
-        const float x = boxes[(size_t) b].x;
-        g.setColour (Theme::textMuted);
-        g.drawText (juce::String (firstBarNumber + b), juce::Rectangle<float> (x + 1.0f, headline + (chordNames.empty() ? 0.0f : space * 1.6f), 40.0f, space * 1.8f), juce::Justification::centredLeft, false);
-        if (simplified)
-        {
-            g.setColour (Theme::meterYellow.withAlpha (0.8f));
-            g.fillEllipse (x + 5.0f + (float) juce::String (firstBarNumber + b).length() * 7.0f * juce::jmax (1.0f, zoom * 0.9f), headline + (chordNames.empty() ? 0.0f : space * 1.6f) + space * 0.7f, 4.0f, 4.0f);
-        }
-    }
-    if (! chordNames.empty())
-    {
-        g.setColour (Theme::textMain);
-        g.setFont (Theme::uiSize (juce::jlimit (8.0f, 15.0f, 10.0f * zoom)).withStyle (juce::Font::bold));
-        for (auto& c : chordNames)
-            if (c.at >= bars[(size_t) s.first].start && c.at < bars[(size_t) s.last].end())
-                g.drawText (c.name, juce::Rectangle<float> (xOf (s, c.at) - space, headline - space * 0.2f, 120.0f, space * 2.0f), juce::Justification::centredLeft, false);
-    }
+        if (std::any_of (staves.begin(), staves.end(), [&] (auto& staff) { return staff.bars[(size_t) b].simplified; }))
+            g.fillEllipse (part == 0 ? boxes[(size_t) b].x + 5.0f + (float) juce::String (firstBarNumber + b).length() * 7.0f * juce::jmax (1.0f, zoom * 0.9f) : boxes[(size_t) b].x + 3.0f,
+                           part == 0 ? s.y + s.numberY + space * 0.9f : blocks.front().first - space * 1.2f, 4.0f, 4.0f);
 
     for (int k = 0; k < (int) s.staffTop.size(); ++k) paintStaff (g, s, k);
     if (showsStaff()) for (int k = 0; k < (int) s.staffTop.size(); ++k) paintStaffTechniques (g, s, k);
@@ -887,8 +1167,10 @@ void ScoreEditor::paintSystem (juce::Graphics& g, const System& s)
         paintTab (g, s);
         paintTabTechniques (g, s);
     }
+    paintLyrics (g, s);
 
     // The cursor.
+    if (part != myPlace) return;
     if (cursor.at >= bars[(size_t) s.first].start && cursor.at < bars[(size_t) s.last].end())
     {
         const float x = xOf (s, cursor.at);
@@ -1191,7 +1473,7 @@ juce::Point<float> ScoreEditor::toContent (juce::Point<float> p) const
 const ScoreEditor::System* ScoreEditor::systemAt (float y) const
 {
     for (auto& s : systems)
-        if (y < s.y + s.height) return &s;
+        if (y < juce::jmax (s.y + s.height, s.lineBottom)) return &s;
     return systems.empty() ? nullptr : &systems.back();
 }
 
@@ -1270,6 +1552,14 @@ int ScoreEditor::noteAt (juce::Point<float> p, bool& onTab) const
     return -1;
 }
 
+/** Only notes of the clip that is edited can be selected. */
+void ScoreEditor::choose (const juce::Array<te::MidiNote*>& notes)
+{
+    juce::Array<te::MidiNote*> own;
+    for (auto& n : shown) if (n.mine && notes.contains (n.note)) own.add (n.note);
+    host.setScoreSelection (own);
+}
+
 double ScoreEditor::clipBeat (Ticks t) const              { return map->toBeat (t) - clip.getContentStartBeat().inBeats(); }
 double ScoreEditor::getCursorBeat()                       { update(); return juce::jmax (0.0, clipBeat (cursor.at)); }
 
@@ -1297,14 +1587,14 @@ void ScoreEditor::moveCursor (Ticks to, bool extend)
     const Ticks from = cursor.at;
     cursor.at = juce::jmax (clipStart, to);
     typedFret = -1;
-    if (cursor.at >= bars.back().end() || (cursor.at < bars.back().start && bars.back().start >= clipEnd - 8)) collect();   // a bar more, or fewer, is shown
+    if (cursor.at >= bars.back().end() || (! allTracks && cursor.at < bars.back().start && bars.back().start >= clipEnd - 8)) collect();   // a bar more, or fewer, is shown
     if (extend)
     {
         if (selectionAnchor < 0) selectionAnchor = from;
         const Ticks a = juce::jmin (selectionAnchor, cursor.at), z = juce::jmax (selectionAnchor, cursor.at);
         juce::Array<te::MidiNote*> chosen;
         for (auto& o : onsets) if (o.start >= a && o.start <= z) for (int n : o.notes) chosen.add (shown[(size_t) n].note);
-        host.setScoreSelection (chosen);
+        choose (chosen);
     }
     else
     {
@@ -1322,7 +1612,7 @@ void ScoreEditor::selectUnderCursor()
         for (int n : o->notes)
             if (cursor.tab ? shown[(size_t) n].string == cursor.string : shown[(size_t) n].note->getNoteNumber() == cursor.pitch)
                 chosen.add (shown[(size_t) n].note);
-    host.setScoreSelection (chosen);
+    choose (chosen);
 }
 
 void ScoreEditor::stepCursor (int direction, bool extend)
@@ -1431,7 +1721,7 @@ bool ScoreEditor::reach (Ticks end)
     if (clip.isLooping()) { say ("The clip loops here. Make it longer in the Timeline first."); return false; }
     auto& ts = clip.edit.tempoSequence;
     const auto last = map->bars (end - 1, end).front();
-    const auto to = ts.toTime (te::BeatPosition::fromBeats (map->toBeat (last.end())));
+    const auto to = ts.toTime (te::BeatPosition::fromBeats (map->toBeat (last.start) + map->beatsFor (last.start, last.length)));
     if (auto* track = clip.getClipTrack())
         for (auto* c : track->getClips())
             if (c != &clip && c->getPosition().getStart() < to - te::TimeDuration::fromSeconds (0.001) && c->getPosition().getStart() >= clip.getPosition().getEnd() - te::TimeDuration::fromSeconds (0.001))
@@ -1498,9 +1788,9 @@ void ScoreEditor::enterNote (int pitch, int string, bool toggle)
             for (auto& o : onsets)
                 if (o.voice == cursor.voice && o.start < cursor.at)
                     for (int i : o.notes)
-                        if (auto& n = *shown[(size_t) i].note; n.getEndBeat().inBeats() > from + 1.0e-4 && n.getStartBeat().inBeats() < from - 1.0e-3)
+                        if (auto& n = *shown[(size_t) i].note; n.getEndBeat().inBeats() > from + 1.0e-4 && n.getStartBeat().inBeats() < from - 1.0e-3 && shown[(size_t) i].mine)
                             n.setStartAndLength (n.getStartBeat(), te::BeatDuration::fromBeats (from - n.getStartBeat().inBeats()), um);
-        target = seq.addNote (pitch, te::BeatPosition::fromBeats (juce::jmax (0.0, from)), te::BeatDuration::fromBeats (clipBeat (end) - from), 100, 0, um);
+        target = seq.addNote (pitch, te::BeatPosition::fromBeats (juce::jmax (0.0, from)), te::BeatDuration::fromBeats (map->beatsFor (cursor.at, end - cursor.at)), 100, 0, um);
     }
     if (target == nullptr) return;
     mark (*target);
@@ -1580,7 +1870,7 @@ void ScoreEditor::applyLength()
         for (int i : o.notes)
             if (auto* n = shown[(size_t) i].note; chosen.count (n) > 0)
             {
-                const double length = map->toBeat (end) - map->toBeat (o.start);
+                const double length = map->beatsFor (o.start, end - o.start);
                 if (std::abs (n->getLengthBeats().inBeats() - length) < 1.0e-6) continue;
                 if (! begun) host.beginScoreUndo ("Note Length");
                 begun = true;
@@ -1606,8 +1896,9 @@ void ScoreEditor::tieHere()
     if (! reach (end)) return;
     for (int i : before->notes)
     {
+        if (! shown[(size_t) i].mine) continue;
         auto& n = *shown[(size_t) i].note;
-        n.setStartAndLength (n.getStartBeat(), te::BeatDuration::fromBeats (clipBeat (end) - n.getStartBeat().inBeats()), &clip.edit.getUndoManager());
+        n.setStartAndLength (n.getStartBeat(), te::BeatDuration::fromBeats (n.getLengthBeats().inBeats() + map->beatsFor (cursor.at, end - cursor.at)), &clip.edit.getUndoManager());
     }
     changed();
 }
@@ -1617,13 +1908,14 @@ void ScoreEditor::shiftTime (bool insert)
 {
     update();
     if (! host.canEditScore()) return;
+    if (map->isFolded()) return say ("Time cannot be moved while repeated bars are shown once. Turn that off under VIEW first.");
     const Ticks length = inputLength();
     juce::Array<te::MidiNote*> gone, moved;
     Ticks last = 0;
     for (auto& o : onsets)
         for (int i : o.notes)
         {
-            if (o.start < cursor.at) continue;
+            if (o.start < cursor.at || ! shown[(size_t) i].mine) continue;
             if (! insert && o.start < cursor.at + length) { gone.add (shown[(size_t) i].note); continue; }
             moved.add (shown[(size_t) i].note);
             last = juce::jmax (last, o.end);
@@ -1753,14 +2045,50 @@ int ScoreEditor::pitchOfLine (int step) const
     return S::pitchOf (step, fifths);
 }
 
+int ScoreEditor::partAt (float y) const
+{
+    for (auto& r : rows) if (y < r.bottom) return r.part;
+    return rows.empty() ? 0 : rows.back().part;
+}
+
+/** Edits the clip that lies there, when it is not this one. */
+bool ScoreEditor::openClipAt (int part, juce::Point<float> p)
+{
+    if (! allTracks || systems.empty()) return false;
+    const double beat = map->toBeat (ticksAt (*systemAt (p.y), p.x, true));
+    auto& ts = clip.edit.tempoSequence;
+    auto* t = part == myPlace ? clip.getClipTrack() : dynamic_cast<te::ClipTrack*> (others[(size_t) (part < myPlace ? part : part - 1)]->part.track);
+    if (t == nullptr) return false;
+    te::MidiClip* best = nullptr;
+    double nearest = 1.0e12;
+    for (auto* c : t->getClips())
+        if (auto* m = dynamic_cast<te::MidiClip*> (c))
+        {
+            const double from = ts.toBeats (c->getPosition().getStart()).inBeats(), to = ts.toBeats (c->getPosition().getEnd()).inBeats();
+            const double away = beat < from ? from - beat : beat >= to - 1.0e-6 ? beat - to + 1.0e-3 : 0.0;
+            if (away < nearest || (away == nearest && m == &clip)) { nearest = away; best = m; }
+        }
+    if (best == nullptr || best == &clip) return false;
+    arriving = Arrival { best->itemID, scroll.getCurrentRangeStart(), p };
+    host.openScoreClip (*best);
+    return true;
+}
+
 void ScoreEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     if (e.y < kBarH) return;
     update();
-    const auto p = toContent (e.position);
+    press (toContent (e.position), e.mods);
+}
+
+void ScoreEditor::press (juce::Point<float> p, juce::ModifierKeys mods)
+{
     const auto* s = systemAt (p.y);
     if (s == nullptr) return;
+    drag = Drag::none;
+    dragNote = -1;
+    if (openClipAt (partAt (p.y), p)) return;
     dragFrom = p;
     dragStarted = false;
     typedFret = -1;
@@ -1771,7 +2099,7 @@ void ScoreEditor::mouseDown (const juce::MouseEvent& e)
     {
         auto* n = shown[(size_t) dragNote].note;
         auto chosen = host.scoreSelection();
-        if (e.mods.isShiftDown() || e.mods.isCommandDown())
+        if (mods.isShiftDown() || mods.isCommandDown())
         {
             if (chosen.contains (n)) chosen.removeFirstMatchingValue (n); else chosen.add (n);
             host.setScoreSelection (chosen);
@@ -1784,7 +2112,7 @@ void ScoreEditor::mouseDown (const juce::MouseEvent& e)
         cursor.string = juce::jmax (0, shown[(size_t) dragNote].string);
         cursor.pitch = n->getNoteNumber();
         if (! chosen.contains (n)) host.setScoreSelection ({ n });
-        if (e.mods.isPopupMenu())
+        if (mods.isPopupMenu())
         {
             dirty = true;
             repaint();
@@ -1813,9 +2141,9 @@ void ScoreEditor::mouseDown (const juce::MouseEvent& e)
         }
         else { cursor.at = at; cursor.pitch = juce::jlimit (0, 127, pitchOfLine (step) - staves[k].shift()); }
     }
-    boxBase = e.mods.isShiftDown() ? host.scoreSelection() : juce::Array<te::MidiNote*>();
+    boxBase = mods.isShiftDown() ? host.scoreSelection() : juce::Array<te::MidiNote*>();
     moveCursor (juce::jlimit (clipStart, juce::jmax (clipStart, clipEnd), at));
-    if (e.mods.isShiftDown()) host.setScoreSelection (boxBase);
+    if (mods.isShiftDown()) host.setScoreSelection (boxBase);
     drag = Drag::box;
     box = {};
 }
@@ -1833,7 +2161,7 @@ void ScoreEditor::mouseDrag (const juce::MouseEvent& e)
                 for (auto& h : it.heads)
                     if ((showsTab() && boundsOf (s, it, h, true).intersects (box)) || (showsStaff() && boundsOf (s, it, h, false).intersects (box)))
                         chosen.addIfNotAlreadyThere (shown[(size_t) h.note].note);
-        host.setScoreSelection (chosen);
+        choose (chosen);
         return repaint();
     }
     if (drag != Drag::notes || dragNote < 0 || ! host.canEditScore()) return;
@@ -1853,7 +2181,7 @@ void ScoreEditor::mouseDrag (const juce::MouseEvent& e)
     const float rows = (dragFrom.y - p.y) / (dragOnTab ? stringGap() : space * 0.5f);
     const bool sideways = std::abs (p.x - dragFrom.x) > space * 2.0f;
     const Ticks to = sideways ? ticksAt (*s, p.x, true) : dragTicks;
-    const double shift = map->toBeat (to) - map->toBeat (dragTicks), end = clipBeat (clipEnd);
+    const double shift = map->toBeat (to) - map->toBeat (dragTicks), end = clipBeat (clipStart) + (map->isFolded() ? map->playedTo() : map->toBeat (clipEnd) - map->toBeat (clipStart));
 
     double earliest = 0.0, latest = 0.0;
     for (auto& o : originals) { earliest = juce::jmin (earliest, o.start + shift); latest = juce::jmax (latest, o.start + shift - end + 0.01); }
@@ -1928,18 +2256,19 @@ void ScoreEditor::updatePlayhead (double seconds, bool playing)
     const auto t = map->toTicks (clip.edit.tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats());
     playhead = t;
     juce::Rectangle<int> now;
-    if (const auto* s = systemOf (t); s != nullptr && t >= clipStart && t <= clipEnd)
+    if (const auto* s = systemOf (t); s != nullptr && (allTracks || (t >= clipStart && t <= clipEnd)))
     {
         const int index = (int) (s - systems.data());
         if (follow && playing && (index != followedSystem || ! wasPlaying))
         {
             const double top = scroll.getCurrentRangeStart(), h = scoreArea().getHeight();
-            if (s->y < top || s->y + s->height > top + h)
-                scroll.setCurrentRangeStart (juce::jlimit (0.0, juce::jmax (0.0, (double) contentHeight - h), (double) s->y - 6.0));
+            const bool tall = s->lineBottom - s->lineTop > h;      // more parts than fit: the edited one stays in view
+            if (const double a = tall ? s->y : s->lineTop, z = tall ? s->y + s->height : s->lineBottom; a < top || z > top + h)
+                scroll.setCurrentRangeStart (juce::jlimit (0.0, juce::jmax (0.0, (double) contentHeight - h), a - 6.0));
         }
         followedSystem = index;
-        const float y = (float) kBarH - (float) scroll.getCurrentRangeStart() + s->y;
-        now = juce::Rectangle<float> (xOf (*s, t) - 1.0f, y + space, 2.0f, s->bottom).getSmallestIntegerContainer().expanded (1);
+        const float y = (float) kBarH - (float) scroll.getCurrentRangeStart() + (others.empty() ? s->y : s->lineTop);
+        now = juce::Rectangle<float> (xOf (*s, t) - 1.0f, y + space, 2.0f, others.empty() ? s->bottom : s->lineBottom - s->lineTop - space * 2.0f).getSmallestIntegerContainer().expanded (1);
     }
     wasPlaying = playing;
     if (now == playheadBounds) return;
@@ -1970,11 +2299,22 @@ void ScoreEditor::resized()
     x += 6;
     instrumentButton->setBounds (x, 3, 112, kBarH - 7); x += 116;
     viewButton->setBounds (x, 3, 52, kBarH - 7); x += 56;
-    techniqueButton->setBounds (x, 3, 86, kBarH - 7);
+    techniqueButton->setBounds (x, 3, 86, kBarH - 7); x += 90;
+    songButton->setBounds (x, 3, 48, kBarH - 7);
     scroll.setBounds (getWidth() - 14, kBarH, 14, getHeight() - kBarH);
     laidOut = false;
+    if (arrival && getHeight() > kBarH + 20)       // where the user clicked in the last clip's editor
+    {
+        const auto here = *arrival;
+        arrival.reset();
+        update();
+        scroll.setCurrentRangeStart (here.scroll);
+        press (here.at, juce::ModifierKeys::leftButtonModifier);
+        drag = Drag::none;
+    }
 }
 
+juce::Rectangle<int> ScoreEditor::songButtonBounds() const        { return songButton->getBounds(); }
 juce::Rectangle<int> ScoreEditor::techniqueButtonBounds() const   { return techniqueButton->getBounds(); }
 
 //== For tests =================================================================

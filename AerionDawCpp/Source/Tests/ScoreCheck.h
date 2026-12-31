@@ -1,12 +1,15 @@
 #pragma once
 #include "../Views/PianoRoll.h"
 #include "../Views/BendEditor.h"
+#include "../Views/ChordFinder.h"
+#include "MessagePump.h"
 
 /** The Score as a user works in it: typing, moving and undoing notes. Returns how
     many checks failed. Leaves the project as it was; `snapshot` is optional. */
 inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std::function<void (juce::Component&, const juce::String&)> snapshot, const juce::File& guitarPro = {})
 {
     namespace te = tracktion;
+    namespace S = Aerion::Score;
     int failures = 0;
     auto check = [&] (const juce::String& name, bool ok, const juce::String& detail)
     {
@@ -98,6 +101,18 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
                     std::cout << "  " << tracks[i]->getName() << ": " << clip->getSequence().getNumNotes() << " notes in " << systems << " lines, "
                               << juce::String (juce::Time::getMillisecondCounterHiRes() - start, 1) << " ms" << std::endl;
                     if (snapshot) snapshot (roll, "guitarpro_" + juce::String (i - before));
+                    if (i == before && settings != nullptr)
+                    {
+                        const auto whole = juce::Time::getMillisecondCounterHiRes();
+                        roll.getScore()->setAllTracks (true);
+                        const int parts = roll.getScore()->getNumParts();
+                        const double first = juce::Time::getMillisecondCounterHiRes() - whole;
+                        roll.getScore()->refresh();
+                        roll.getScore()->getNumSystems();
+                        std::cout << "  all " << parts << " tracks, " << roll.getScore()->getNumBars() << " bars: " << juce::String (first, 1) << " ms, then " << juce::String (juce::Time::getMillisecondCounterHiRes() - whole - first, 1) << " ms" << std::endl;
+                        if (snapshot) snapshot (roll, "guitarpro_all");
+                        roll.getScore()->setAllTracks (false);
+                    }
                 }
         }
         undo.undo();
@@ -264,6 +279,144 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         snapshot (bend, "score_bend");
         BendEditor whammy (Aerion::Score::Technique::fromText ("bar:0/0,30/-250,60/0").whammy, true, {});
         snapshot (whammy, "score_whammy");
+    }
+
+    //== Whole songs. Repeats move everything behind them, which Aerion does not do to audio.
+    bool audioThere = false;
+    for (auto* t : te::getAudioTracks (edit))
+        for (auto* c : t->getClips()) audioThere = audioThere || dynamic_cast<te::MidiClip*> (c) == nullptr;
+    if (audioThere)
+    {
+        Scene s (engine, project, "40 45 50 55 59 64", bar * 4, 600);
+        s.type ("home ctrl+right");
+        const auto said = s.roll->getScore()->repeatBars (2);
+        check ("bars with audio are not repeated", said.contains ("has audio there") && ! S::Form::of (edit), said);
+    }
+    else
+    {
+        const bool allBefore = settings != nullptr && settings->getBoolValue ("score.allTracks", false);
+        if (settings != nullptr) settings->setValue ("score.allTracks", false);
+        const auto chordsBefore = engine.getChords().size();
+        Scene s (engine, project, "40 45 50 55 59 64", bar * 4, 760);
+        for (int i = 0; i < 16; ++i) s.clip->getSequence().addNote (52 + i, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (1), 90, 0, nullptr);
+        auto& score = *s.roll->getScore();
+        auto pitches = [&] { juce::StringArray out; std::vector<std::pair<double, int>> n; for (auto* x : s.clip->getSequence().getNotes()) n.push_back ({ x->getStartBeat().inBeats(), x->getNoteNumber() }); std::sort (n.begin(), n.end()); for (auto& x : n) out.add (juce::String (x.second)); return out.joinIntoString (" "); };
+        auto pick = [&] (double at, int hidden = 0) { for (auto* x : s.clip->getSequence().getNotes()) if (std::abs (x->getStartBeat().inBeats() - at) < 0.01) { int i = -hidden; for (auto* y : s.clip->getSequence().getNotes()) if (y->getStartBeat() < x->getStartBeat()) ++i;
+                                                 const auto p = score.getNoteBounds (i, true).getCentre(); score.mouseDown (s.at (p, p, false)); score.mouseUp (s.at (p, p, false)); } };
+        s.type ("home ctrl+right shift+ctrl+right");                    // bars 2 and 3
+        const auto problem = score.repeatBars (2);
+        const auto twice = pitches();
+        check ("two bars are repeated, and shown once", problem.isEmpty() && twice == "52 53 54 55 56 57 58 59 60 61 62 63 56 57 58 59 60 61 62 63 64 65 66 67" && score.getNumBars() == 4, problem + twice + ", " + juce::String (score.getNumBars()) + " bars");
+        pick (4.0);
+        s.type ("shift+up");
+        check ("a change is made every time the bar is played", pitches() == juce::String (twice).replace (" 55 56 57", " 55 57 57").replace (" 63 56 57", " 63 57 57"), pitches());
+        undo.undo();
+        check ("and one Undo takes all of it back", pitches() == twice, pitches());
+        s.type ("home ctrl+right ctrl+right");
+        const auto ending = score.addEnding();
+        check ("a second ending is a bar of its own", ending.isEmpty() && score.getNumBars() == 5 && pitches() == twice, ending + juce::String (score.getNumBars()) + " bars, " + pitches());
+        pick (16.0, 4);
+        s.type ("shift+up");
+        const auto second = pitches();
+        check ("and changes alone", second == juce::String (twice).replace (" 59 60 61 62 63 64", " 59 61 61 62 63 64"), second);
+        s.type ("home");
+        score.nameSection ("Verse");
+        score.writeLyrics ("Hel-lo from the first bar, and on it goes a-gain with an-oth-er verse to sing all");
+        const auto words = score.getLyrics();
+        check ("lyrics go to the notes, one syllable each", words.startsWith ("Hel-lo from the first bar, and on") && words.endsWith ("verse to sing all"), words);
+        s.type ("ctrl+right");
+        score.setFeel (8, true);
+        check ("triplet feel is the song's", S::feelAt (S::feelsOf (edit), 3.0) == 8, edit.state[IDs::scoreFeel].toString());
+        undo.undo();
+        check ("and can be undone", S::feelsOf (edit).empty(), "straight");
+        undo.redo();
+        const double b4 = beat * 4.0;
+        engine.addChord (0.0, b4, "Em"); engine.addChord (b4, 2 * b4, "Cadd9"); engine.addChord (2 * b4, 3 * b4, "B7/F#");
+        shot (s, "score_song");
+
+        // Written again behind the end, everything on one step.
+        s.type ("end");
+        const int notes = s.clip->getSequence().getNumNotes();
+        s.type ("ctrl+right");
+        const auto chordShapes = S::findShapes (*Aerion::AI::Analysis::parseChord ("G"), { 40, 45, 50, 55, 59, 64 });
+        score.writeChord (chordShapes.front());
+        check ("a chord is written from its diagram", s.clip->getSequence().getNumNotes() == notes + 6 && s.tab().endsWith ("6:3 5:2 4:0 3:0 2:0 1:3"), chordShapes.front().toText() + " -> " + s.tab().getLastCharacters (30));
+        undo.undo();
+        check ("with one Undo", s.clip->getSequence().getNumNotes() == notes, juce::String (s.clip->getSequence().getNumNotes()) + " notes");
+
+        // All tracks.
+        auto* bass = engine.addMidiTrack();
+        bass->setName ("Bass");
+        bass->state.setProperty (IDs::scoreTuning, "28 33 38 43", nullptr);
+        te::MidiClip::Ptr low = bass->insertMIDIClip ({ te::TimePosition(), s.clip->getPosition().getEnd() }, nullptr);
+        for (int i = 0; i < 12; ++i) low->getSequence().addNote (28 + i, te::BeatPosition::fromBeats (i * 2), te::BeatDuration::fromBeats (2), 90, 0, nullptr);
+        auto* kit = engine.addMidiTrack();
+        kit->setName ("Kit");
+        kit->state.setProperty (IDs::scoreTuning, "drums", nullptr);
+        te::MidiClip::Ptr hits = kit->insertMIDIClip ({ te::TimePosition(), te::TimePosition::fromSeconds (b4 * 2) }, nullptr);
+        for (int i = 0; i < 16; ++i) hits->getSequence().addNote (i % 4 == 2 ? 38 : i % 4 == 0 ? 36 : 42, te::BeatPosition::fromBeats (i * 0.5), te::BeatDuration::fromBeats (0.5), 90, 0, nullptr);
+        score.setAllTracks (true);
+        check ("all tracks are in one score", score.getNumParts() >= 3 && score.getNumBars() >= 5, juce::String (score.getNumParts()) + " parts");
+        shot (s, "score_all_tracks");
+        te::MidiClip* opened = nullptr;
+        s.roll->onOpenClip = [&] (te::MidiClip& c) { opened = &c; };
+        const auto place = score.getNoteBounds (0, true).getCentre().translated (0, 0);
+        for (int y = place.y; y < 740 && opened == nullptr; y += 12)
+        {
+            score.mouseDown (s.at ({ place.x, y }, { place.x, y }, false));
+            score.mouseUp (s.at ({ place.x, y }, { place.x, y }, false));
+            pumpMessages (15);
+        }
+        check ("a click on another part opens its clip", opened == low.get() || opened == hits.get(), opened != nullptr ? opened->getName() : juce::String ("nothing"));
+        if (opened != nullptr)
+        {
+            juce::Component host;
+            PianoRollEditor roll (*opened, edit, project, engine);
+            host.setBounds (0, 0, 1100, 760); roll.setBounds (0, 0, 1100, 760);
+            host.addAndMakeVisible (roll);
+            roll.showScore (true, false);
+            roll.setBounds (0, 0, 1100, 761);
+            check ("where the click was", roll.getScore()->getNumParts() == score.getNumParts(), juce::String (roll.getScore()->getNumParts()) + " parts");
+            if (snapshot) snapshot (roll, "score_other_part");
+        }
+        s.type ("0");                                                    // typing still works among the others
+        score.setAllTracks (false);
+        if (snapshot)
+        {
+            ChordFinder finder ({ 40, 45, 50, 55, 59, 64 }, *Aerion::AI::Analysis::parseChord ("Am7"));
+            snapshot (finder, "score_chord_finder");
+        }
+        low = nullptr; hits = nullptr;
+        engine.deleteTrack (bass); engine.deleteTrack (kit);
+        const auto chords = engine.getChords();
+        for (size_t i = 0; i < chords.size(); ++i) if (chords.size() > chordsBefore) chords[i]->removeFromParent();
+        if (auto* mt = edit.getMarkerTrack())
+            for (auto* c : juce::Array<te::Clip*> (mt->getClips())) if (c->getName() == "Verse") c->removeFromParent();
+        edit.state.removeProperty (IDs::scoreForm, nullptr);
+        edit.state.removeProperty (IDs::scoreFeel, nullptr);
+        if (settings != nullptr) settings->setValue ("score.allTracks", allBefore);
+    }
+
+    if (! audioThere)
+    {
+        Scene s (engine, project, "40 45 50 55 59 64", bar * 4, 600);
+        for (int i = 0; i < 16; ++i) s.clip->getSequence().addNote (52 + i, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (1), 90, 0, nullptr);
+        auto& score = *s.roll->getScore();
+        s.type ("home ctrl+right ctrl+right");
+        const auto refused = score.toggleJump (5);
+        s.type ("home ctrl+right");
+        auto said = score.toggleSign (S::Form::segno) + score.toggleJump (12);
+        s.type ("ctrl+right ctrl+right");
+        said << score.toggleSign (0);
+        s.type ("home ctrl+right ctrl+right");
+        said << score.toggleJump (5);
+        const auto form = S::Form::of (edit);
+        const auto order = form ? form->order() : std::vector<int>();
+        juce::String text; for (int b : order) text << b << " ";
+        check ("Dal Segno al Coda is played, and shown once", refused.isNotEmpty() && said.isEmpty() && order == std::vector<int> { 0, 1, 2, 1, 3 } && s.clip->getSequence().getNumNotes() == 20 && score.getNumBars() == 4, text + said);
+        score.updatePlayhead (beat * 13.5, true);
+        shot (s, "score_segno");
+        edit.state.removeProperty (IDs::scoreForm, nullptr);
     }
 
     //== A played part, loose in time, with everything on it

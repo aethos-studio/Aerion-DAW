@@ -63,6 +63,11 @@ namespace IDs
     DECLARE_ID (scoreVoice);          // int on a NOTE: 1 = the second voice
     DECLARE_ID (scoreTechnique);      // String on a NOTE: how it is played, "pm vib:1 bend:0/0,30/200" (Score/Technique.h); absent: plainly
     DECLARE_ID (scoreDynamics);       // bool on a track: loudness is written under the staff
+    DECLARE_ID (scoreLyric);          // String on a NOTE: the syllable sung on it, "Hel-"
+    DECLARE_ID (scoreShape);          // String on a chord's MarkerClip: its frets, "x 3 2 0 1 0", lowest string first
+    DECLARE_ID (scoreDiagrams);       // bool on a track: chord diagrams stand over its score; absent: on a guitar's
+    DECLARE_ID (scoreForm);           // String on the project: its repeats and jumps (Score/Form.h)
+    DECLARE_ID (scoreFeel);           // String on the project: triplet feel from these beats on, "0:8 16:0"
     DECLARE_ID (scoreDead);           // bool on a NOTE: a muted string, an x in the tab
     DECLARE_ID (chordMarker);         // bool: on a MarkerClip that Detect Chords wrote
 

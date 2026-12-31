@@ -404,6 +404,8 @@ target_sources(AerionDaw PRIVATE
     Source/Workspace/Profile.cpp
     Source/Score/Notation.cpp
     Source/Score/Technique.cpp
+    Source/Score/Form.cpp
+    Source/Score/ChordShapes.cpp
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
     Source/Score/GuitarProImport.cpp
@@ -467,6 +469,7 @@ target_sources(AerionDaw PRIVATE
     Source/Views/ScoreEditor.h
     Source/Views/ScoreEditor.cpp
     Source/Views/ScoreTechniques.cpp
+    Source/Views/ScoreSong.cpp
     Source/Assistant/AssistantTools.h
     Source/Assistant/AssistantTools.cpp
     Source/Assistant/MixMeasurement.cpp
@@ -702,6 +705,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/PluginFaultTests.cpp
         Source/Tests/ScoreTests.cpp
         Source/Tests/TechniqueTests.cpp
+        Source/Tests/SongTests.cpp
         Source/Tests/CrashReporterTests.cpp
         Source/Tests/UpdateTests.cpp
         Source/Updates/UpdateChecker.h
@@ -717,6 +721,8 @@ if (AERION_BUILD_TESTS)
     Source/Workspace/Profile.cpp
     Source/Score/Notation.cpp
     Source/Score/Technique.cpp
+    Source/Score/Form.cpp
+    Source/Score/ChordShapes.cpp
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
     Source/Score/GuitarProImport.cpp
@@ -845,6 +851,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/Tests/PaintBenchmark.cpp
         Source/Views/ScoreEditor.cpp
         Source/Views/ScoreTechniques.cpp
+        Source/Views/ScoreSong.cpp
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp
@@ -869,6 +876,8 @@ target_link_libraries(AerionTests PRIVATE
     Source/Workspace/Profile.cpp
     Source/Score/Notation.cpp
     Source/Score/Technique.cpp
+    Source/Score/Form.cpp
+    Source/Score/ChordShapes.cpp
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
     Source/Score/GuitarProImport.cpp

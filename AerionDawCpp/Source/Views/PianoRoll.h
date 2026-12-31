@@ -42,6 +42,8 @@ public:
     };
 
     std::function<void()> onDetachRequested;
+    /** The Score wants another clip here; this editor goes. Called later, not from inside it. */
+    std::function<void (tracktion::MidiClip&)> onOpenClip;
     /** In a window of its own, the same button docks the editor again. */
     void showsDockButton()   { detachBtn.setButtonText ("DOCK"); }
     /** The DOCK / DETACH button only shows when something handles it. */
@@ -546,6 +548,17 @@ private:
     void scoreEdited() override                                                    { updateRows(); updateScrollRanges(); notifyMidiContentChanged(); }
     bool runPianoRollAction (const juce::String& id) override                      { return performAction (id); }
     void transposeScore (int semitones) override                                   { transposeSelectedNotes (semitones); }
+    void openScoreClip (tracktion::MidiClip& other) override
+    {
+        juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<PianoRollEditor> (this), clip = tracktion::Clip::Ptr (&other)]
+        {
+            if (auto* midi = dynamic_cast<tracktion::MidiClip*> (clip.get()); safe != nullptr && midi != nullptr && midi->getTrack() != nullptr && safe->onOpenClip != nullptr)
+            {
+                const auto open = safe->onOpenClip;    // it outlives the editor it is part of
+                open (*midi);
+            }
+        });
+    }
 
     void registerActions()
     {
@@ -861,6 +874,7 @@ public:
 
     void notifyMidiContentChanged()
     {
+        if (isScoreShown()) score->mirrorRepeats();
         audioEngine.notifyEditContentChanged();
     }
 
@@ -997,7 +1011,7 @@ public:
     static juce::NamedValueSet scoreOf (const tracktion::MidiNote& n)
     {
         juce::NamedValueSet out;
-        for (auto& id : { IDs::scoreString, IDs::scoreVoice, IDs::scoreDead, IDs::scoreTechnique })
+        for (auto& id : { IDs::scoreString, IDs::scoreVoice, IDs::scoreDead, IDs::scoreTechnique, IDs::scoreLyric })
             if (n.state.hasProperty (id)) out.set (id, n.state[id]);
         return out;
     }

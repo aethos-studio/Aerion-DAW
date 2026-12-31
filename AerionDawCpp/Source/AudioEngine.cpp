@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 #include "Score/GuitarPro.h"
 #include "Score/Performance.h"
+#include "Score/Form.h"
 #include "Behaviour.h"
 #include "PluginListCleanup.h"
 #include "PluginLists.h"
@@ -165,8 +166,10 @@ namespace
         // Notes with playing techniques from the Score: bends, slides, mutes...
         juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase base, bool mpe) override
         {
-            if (auto played = Aerion::Score::performClip (list, clip, base, mpe)) return std::move (*played);
-            return te::EngineBehaviour::createPlaybackMidiSequence (list, clip, base, mpe);
+            auto played = Aerion::Score::performClip (list, clip, base, mpe);
+            auto sequence = played ? std::move (*played) : te::EngineBehaviour::createPlaybackMidiSequence (list, clip, base, mpe);
+            Aerion::Score::swingSequence (sequence, clip, base == te::MidiList::TimeBase::beatsRaw);
+            return sequence;
         }
 
         void processExternalPluginBlock (te::ExternalPlugin& plugin, juce::AudioPluginInstance& instance,
@@ -1225,10 +1228,12 @@ namespace
         {
             if (t == state && (id == kTimecodeRateID || id == kTimecodeStartID))
                 changed();
+            if (t == state && id == IDs::scoreFeel)
+                feelChanged();
         }
 
         juce::ValueTree state;
-        std::function<void()> changed;
+        std::function<void()> changed, feelChanged = [] {};
     };
 }
 
@@ -1250,6 +1255,7 @@ void AudioEngineManager::attachEditListenerToCurrentEdit()
     applyClickOutputToEdit();
 
     timecodeStateListener = std::make_unique<TimecodeStateListener> (edit->state, [this] { applySyncToEdit(); });
+    static_cast<TimecodeStateListener*> (timecodeStateListener.get())->feelChanged = [this] { edit->restartPlayback(); broadcastChange(); };   // notes are played at other times now
     applySyncToEdit();
 }
 

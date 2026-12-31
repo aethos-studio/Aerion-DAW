@@ -1202,6 +1202,9 @@ int main (int argc, char* argv[])
         }
     }
 
+    if (args.contains ("--verify"))      // here too: whole songs need a project without audio
+        startupFailures += runScoreChecks (audioEngine, projectData, nullptr);
+
     auto sourceFile = createScratchAudioFile (2.0);
     if (! sourceFile.existsAsFile())
     {

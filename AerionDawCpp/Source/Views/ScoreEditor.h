@@ -7,6 +7,8 @@
 #include "ViewShared.h"
 #include "../Score/ScoreTrack.h"
 #include "../Score/Technique.h"
+#include "../Score/ChordShapes.h"
+#include "../Score/Form.h"
 
 /** What the Score needs from the Piano Roll around it. */
 struct ScoreHost
@@ -20,49 +22,13 @@ struct ScoreHost
     virtual void scoreEdited() = 0;
     virtual bool runPianoRollAction (const juce::String& id) = 0;
     virtual void transposeScore (int semitones) = 0;
+    /** Shows another clip in this one's place. */
+    virtual void openScoreClip (tracktion::MidiClip&) = 0;
 };
 
-class ScoreEditor : public juce::Component,
-                    public juce::SettableTooltipClient,
-                    private juce::ScrollBar::Listener,
-                    private juce::ValueTree::Listener,
-                    private juce::Timer
+/** One track of the Score, written and laid out. */
+struct ScorePart
 {
-public:
-    ScoreEditor (ScoreHost&, tracktion::MidiClip&, AudioEngineManager&);
-    ~ScoreEditor() override;
-
-    /** The project, the clip or a setting changed: the music is written anew before the next paint. */
-    void refresh();
-    void selectionChanged()                    { repaint(); }
-    void updatePlayhead (double seconds, bool playing);
-    void setFollowPlayback (bool shouldFollow) { follow = shouldFollow; }
-
-    /** Where Paste goes, in the clip's beats. */
-    double getCursorBeat();
-    /** Makes the clip long enough for notes up to this beat, as when pasting. */
-    void reachBeat (double clipBeat);
-    bool keyPressed (const juce::KeyPress&) override;
-
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    void mouseDown (const juce::MouseEvent&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override;
-    void mouseDoubleClick (const juce::MouseEvent&) override;
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override   { setZoom (zoom * scaleFactor); }
-
-    //== For tests ============================================================
-    /** The strings and frets shown, in time order: "6:3 5:2". */
-    juce::String getTabText();
-    /** Where a note is drawn, in this component: in the tab, or else on the staff. */
-    juce::Rectangle<int> getNoteBounds (int noteIndex, bool tab);
-    /** The notes with techniques, in time order: "57[pm h] 59[vib:1]". */
-    juce::String getTechniqueText();
-    int getNumSystems()                        { update(); return (int) systems.size(); }
-
-private:
     using Ticks = Aerion::Score::Ticks;
     enum class Clef { treble, treble8, bass, bass8, drums };
 
@@ -74,6 +40,7 @@ private:
         Aerion::Score::Technique technique;
         int next = -1;                         // the note after it on its string
         Ticks written = -1;                    // where it stands in the score
+        bool mine = true;                      // in the clip being edited, not in another one of its track
     };
     struct Staff
     {
@@ -114,8 +81,89 @@ private:
         std::vector<int> rows;                 // of technique signs, from rowTop down
         float rowTop = 0.0f;
         std::vector<Item> items;
+        int verses = 0;                        // lines of lyrics, from lyricTop down
+        float lyricTop = 0.0f;
+        // The same for all parts: where the line of music begins and ends in the content, and what stands over it.
+        float lineTop = 0.0f, lineBottom = 0.0f;
+        float marksY = -1.0f, diagramY = -1.0f, chordY = -1.0f, endingY = -1.0f, numberY = 0.0f, nameY = 0.0f;
     };
     struct Onset { Ticks start = 0, end = 0; int voice = 0; std::vector<int> notes; };
+    enum class View { both, tab, staff };
+
+    juce::ValueTree trackState;
+    tracktion::Track* track = nullptr;         // only for the parts that are not being edited, while they are fresh
+    juce::String name;
+    Aerion::Score::Instrument instrument;
+    View view = View::both;
+    std::vector<int> open;                     // with the capo on
+    std::vector<Shown> shown;
+    std::vector<Staff> staves;
+    std::vector<Onset> onsets;
+    std::map<Ticks, int> loudness;             // where a sign for it stands: 0 = ppp .. 7 = fff
+    std::set<Ticks> graces;                    // chords with a small note in front
+    std::map<Ticks, juce::StringArray> lyrics; // by the time the bar is played
+    std::vector<System> systems;
+};
+
+class ScoreEditor : public juce::Component,
+                    public juce::SettableTooltipClient,
+                    private juce::ScrollBar::Listener,
+                    private juce::ValueTree::Listener,
+                    private juce::Timer,
+                    private ScorePart
+{
+public:
+    ScoreEditor (ScoreHost&, tracktion::MidiClip&, AudioEngineManager&);
+    ~ScoreEditor() override;
+
+    /** The project, the clip or a setting changed: the music is written anew before the next paint. */
+    void refresh();
+    void selectionChanged()                    { repaint(); }
+    void updatePlayhead (double seconds, bool playing);
+    void setFollowPlayback (bool shouldFollow) { follow = shouldFollow; }
+
+    /** Where Paste goes, in the clip's beats. */
+    double getCursorBeat();
+    /** Makes the clip long enough for notes up to this beat, as when pasting. */
+    void reachBeat (double clipBeat);
+    bool keyPressed (const juce::KeyPress&) override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scaleFactor) override   { setZoom (zoom * scaleFactor); }
+
+    //== For tests ============================================================
+    /** The strings and frets shown, in time order: "6:3 5:2". */
+    juce::String getTabText();
+    /** Where a note is drawn, in this component: in the tab, or else on the staff. */
+    juce::Rectangle<int> getNoteBounds (int noteIndex, bool tab);
+    /** The notes with techniques, in time order: "57[pm h] 59[vib:1]". */
+    juce::String getTechniqueText();
+    int getNumSystems()                        { update(); return (int) systems.size(); }
+    int getNumBars()                           { update(); return (int) bars.size(); }
+    int getNumParts()                          { update(); return (int) others.size() + 1; }
+    /** What the SONG menu does, on the selected bars or the one at the cursor. */
+    juce::String repeatBars (int times);
+    juce::String addEnding();
+    void writeLyrics (const juce::String& text);
+    juce::String getLyrics();
+    void setFeel (int kind, bool wholeSong);
+    void nameSection (const juce::String& name);
+    void setAllTracks (bool);
+    juce::String toggleSign (int sign);
+    juce::String toggleJump (int jump);
+    void writeChord (const Aerion::Score::ChordFrets&);
+
+    /** Bars that are played again follow a change made to them the first time. The
+        Piano Roll calls this after each change, within its undo step. */
+    void mirrorRepeats();
+
+private:
     struct Cursor { Ticks at = 0; int string = 0; int pitch = 60; int voice = 0; bool tab = true; };
 
     //== Writing and laying out
@@ -123,7 +171,13 @@ private:
     void collect();
     void layOut();
     void layOutSystem (System&, float extraTop);
-    float widthOf (int bar, std::vector<std::pair<Ticks, float>>& columns) const;
+    struct Column { std::set<Ticks> graces; std::map<Ticks, float> words; std::vector<std::vector<Ticks>> times; bool staff = false; };
+    float widthOf (int bar, const Column&, std::vector<std::pair<Ticks, float>>& columns) const;
+    void collectSong();
+    void collectPart (const std::vector<tracktion::MidiClip*>&);
+    void collectOthers();
+    template <typename Function> void eachPart (Function&&);
+    std::map<Ticks, std::vector<juce::String>> passTexts() const;
     Clef clefFor (const std::vector<int>& notes) const;
     bool showsTab() const                      { return view != View::staff && ! instrument.strings.empty(); }
     bool showsStaff() const                    { return view != View::tab || instrument.strings.empty(); }
@@ -131,7 +185,11 @@ private:
 
     //== Drawing
     void paintToolbar (juce::Graphics&);
-    void paintSystem (juce::Graphics&, const System&);
+    void paintSystem (juce::Graphics&, const System&, int part);
+    void paintHeader (juce::Graphics&, const System&);
+    void paintRepeats (juce::Graphics&, const System&, float top, float bottom, bool dots);
+    void paintLyrics (juce::Graphics&, const System&);
+    const Aerion::Score::FormBar* formBarOf (int bar) const;
     void paintStaff (juce::Graphics&, const System&, int staff);
     void paintTab (juce::Graphics&, const System&);
     void paintBeams (juce::Graphics&, const System&, const std::vector<const Item*>&);
@@ -154,6 +212,10 @@ private:
     int noteAt (juce::Point<float> content, bool& onTab) const;
     juce::Rectangle<float> boundsOf (const System&, const Item&, const Head&, bool tab) const;
     void showCursor();
+    void press (juce::Point<float> content, juce::ModifierKeys);
+    bool openClipAt (int part, juce::Point<float> content);
+    int partAt (float y) const;
+    void choose (const juce::Array<tracktion::MidiNote*>&);
     juce::Rectangle<int> scoreArea() const;
 
     //== The cursor and editing
@@ -192,10 +254,22 @@ private:
     bool allSelected (const std::function<bool (const Aerion::Score::Technique&)>& has);
     void toggleDead();
     void findLoudness();
-    juce::Rectangle<int> techniqueButtonBounds() const;
+    juce::Rectangle<int> techniqueButtonBounds() const, songButtonBounds() const;
+
+    //== The song (ScoreSong.cpp)
+    void showSongMenu();
+    void askForLyrics();
+    void askForSection();
+    void openChordFinder();
+    std::pair<int, int> chosenBars();
+    Aerion::Score::Form currentForm();
+    int formIndexOf (const Aerion::Score::Form&, int bar) const;
+    juce::String changeForm (const juce::String& undoName, const Aerion::Score::Form& from, const Aerion::Score::Form& to, std::vector<int> sources);
+    void report (const juce::String& problem);
+    bool showsDiagrams() const;
+    bool setting (const char* key, bool otherwise) const;
 
     //== Settings
-    enum class View { both, tab, staff };
     void showInstrumentMenu();
     void showViewMenu();
     void askForTuning();
@@ -211,24 +285,32 @@ private:
     ScoreHost& host;
     tracktion::MidiClip& clip;
     AudioEngineManager& engine;
-    juce::ValueTree trackState;
+    juce::ValueTree watched;                   // the edited clip's track
 
     bool dirty = true, laidOut = false;
-    std::unique_ptr<Aerion::Score::BeatMap> map;
-    Aerion::Score::Instrument instrument;
-    View view = View::both;
-    std::vector<int> open;                     // with the capo on
+    std::unique_ptr<Aerion::Score::SongMap> map;
+    // The other tracks, when all are shown: each is written anew only when it changed.
+    struct Watch;
+    struct Other { ScorePart part; std::unique_ptr<Watch> watch; };
+    std::vector<std::unique_ptr<Other>> others;
+    std::vector<Aerion::Score::Bar> songBefore;   // what the other parts were written for
+    bool foldBefore = false;
+    int myPlace = 0;                           // of the edited track among the parts
+    bool allTracks = false;
+    struct Row { float top, bottom; int part; };
+    std::vector<Row> rows;                     // the parts down the page
+    std::map<Ticks, std::vector<juce::String>> passes;   // what repeated bars held before a change
+    std::vector<int> formBars;                 // of `bars`; -1: outside the form
+    struct Mark { Ticks at; juce::String text; };
+    std::vector<Mark> sections, tempos, feels;
+    struct Arrival { tracktion::EditItemID clip; double scroll = 0.0; juce::Point<float> at; };
+    static std::optional<Arrival> arriving;    // from one clip's editor to the next one's
+    std::optional<Arrival> arrival;
     std::vector<Aerion::Score::Bar> bars;
     int firstBarNumber = 1;
     Ticks clipStart = 0, clipEnd = 0;
-    std::vector<Shown> shown;
-    std::vector<Staff> staves;
-    std::vector<Onset> onsets;
-    std::map<Ticks, int> loudness;             // where a sign for it stands: 0 = ppp .. 7 = fff
-    std::set<Ticks> graces;                    // chords with a small note in front
     std::vector<BarBox> boxes;
-    std::vector<System> systems;
-    struct ChordName { Ticks at; juce::String name; };
+    struct ChordName { Ticks at; juce::String name; Aerion::Score::ChordFrets shape; };
     std::vector<ChordName> chordNames;
     float contentHeight = 0.0f;
     float zoom = 1.0f, space = 7.0f;
@@ -262,7 +344,7 @@ private:
 
     class ToolButton;
     std::vector<std::unique_ptr<ToolButton>> values;
-    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton;
+    std::unique_ptr<ToolButton> dotButton, tripletButton, voice1, voice2, instrumentButton, viewButton, techniqueButton, songButton;
     juce::ScrollBar scroll { true };
     static constexpr int kBarH = 28;
 

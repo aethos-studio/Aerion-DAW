@@ -1,5 +1,6 @@
 #include "GuitarPro.h"
 #include "ScoreTrack.h"
+#include "ChordShapes.h"
 #include "../UndoStep.h"
 #include "../Devices/Device.h"
 
@@ -108,21 +109,43 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
     const double firstBeat = beatAt (0.0);
     const te::TimeRange range (tempo.toTime (te::BeatPosition::fromBeats (firstBeat)), tempo.toTime (te::BeatPosition::fromBeats (beatAt (total))));
 
+    // The words, each line from its own bar on, one syllable a beat: by bar, beat and line.
+    std::map<std::pair<int, int>, juce::StringArray> words;
+    if (juce::isPositiveAndBelow (song->lyricTrack, (int) song->tracks.size()))
+        for (auto& line : song->lyrics)
+        {
+            const auto parts = Score::syllables (line.text);
+            int next = 0;
+            const auto& bars = song->tracks[(size_t) song->lyricTrack].bars;
+            for (int b = line.bar; b < (int) bars.size() && next < parts.size(); ++b)
+                for (int k = 0; k < (int) bars[(size_t) b][0].size() && next < parts.size(); ++k)
+                    if (const auto& notes = bars[(size_t) b][0][(size_t) k].notes; std::any_of (notes.begin(), notes.end(), [] (auto& n) { return ! n.tied; }))
+                        words[{ b, k }].add (parts[next++]);
+        }
+
     te::MidiClip* first = nullptr;
     int number = 0;
     for (auto& t : song->tracks)
     {
         ++number;
-        struct Sounding { double start = 0, end = -1; int pitch = 0, velocity = 95, string = 0, voice = 0; bool dead = false; Score::Technique technique; };
+        struct Sounding { double start = 0, end = -1; int pitch = 0, velocity = 95, string = 0, voice = 0; bool dead = false; Score::Technique technique; juce::String lyric; };
         std::vector<Sounding> notes;
         std::map<int, size_t> last;       // by voice and string
         std::map<int, int> lastFret;
+        std::map<int, int> times;         // how often each bar has been played
         for (size_t i = 0; i < order.size(); ++i)
         {
             const double length = song->bars[(size_t) order[i]].length();
+            const int pass = times[order[i]]++;
             for (int voice = 0; voice < 2; ++voice)
+            {
+                int index = -1;
                 for (auto& beat : t.bars[(size_t) order[i]][(size_t) voice])
                 {
+                    ++index;
+                    juce::String lyric;       // the first line the first time, the second line the second
+                    if (voice == 0 && number - 1 == song->lyricTrack)
+                        if (auto w = words.find ({ order[i], index }); w != words.end()) lyric = w->second[pass];
                     if (beat.start > length - 1.0e-6) continue;   // more notes than the bar holds
                     const double start = barStarts[i] + beat.start, end = barStarts[i] + juce::jmin (length, beat.start + beat.length);
                     for (auto& n : beat.notes)
@@ -141,9 +164,11 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                         if (pitch < 0 || pitch > 127) continue;
                         lastFret[key] = fret;
                         last[key] = notes.size();
-                        notes.push_back ({ start, end, pitch, n.dead ? juce::jmin (45, n.velocity) : n.velocity, n.string, voice, n.dead, n.technique });
+                        notes.push_back ({ start, end, pitch, n.dead ? juce::jmin (45, n.velocity) : n.velocity, n.string, voice, n.dead, n.technique, lyric });
+                        lyric.clear();
                     }
                 }
+            }
         }
 
         auto* track = engine.addMidiTrack();
@@ -170,6 +195,7 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                 if (added == nullptr) continue;
                 if (! t.drums) added->state.setProperty (IDs::scoreString, n.string, um);
                 if (n.voice == 1) added->state.setProperty (IDs::scoreVoice, 1, um);
+                if (n.lyric.isNotEmpty()) added->state.setProperty (IDs::scoreLyric, n.lyric, um);
                 if (n.dead) added->state.setProperty (IDs::scoreDead, true, um);
                 if (! t.drums)
                     if (const auto text = n.technique.toText(); text.isNotEmpty()) added->state.setProperty (IDs::scoreTechnique, text, um);
@@ -177,6 +203,39 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
             if (first == nullptr && ! notes.empty()) first = clip.get();
         }
     }
+
+    // Its repeats and its triplet feel.
+    if (! edit.state.hasProperty (IDs::scoreForm))
+    {
+        auto form = song->form();
+        form.start = firstBeat;
+        form.store (edit);
+    }
+    if (takeMap)
+    {
+        std::vector<Score::Feel> feels;
+        for (size_t i = 0; i < order.size(); ++i) feels.push_back ({ beatAt (barStarts[i]), song->bars[(size_t) order[i]].feel });
+        Score::storeFeels (edit, feels);
+    }
+
+    // Chords, from the first track that names some.
+    if (engine.getChords().empty())
+        for (auto& t : song->tracks)
+        {
+            struct Named { double at; juce::String name; std::vector<int> frets; };
+            std::vector<Named> chords;
+            for (size_t i = 0; i < order.size(); ++i)
+                for (auto& beat : t.bars[(size_t) order[i]][0])
+                    if (beat.chord.isNotEmpty() && beat.start < song->bars[(size_t) order[i]].length() - 1.0e-6)
+                        chords.push_back ({ barStarts[i] + beat.start, beat.chord, beat.frets });
+            if (chords.empty()) continue;
+            auto seconds = [&] (double quarters) { return tempo.toTime (te::BeatPosition::fromBeats (beatAt (quarters))).inSeconds(); };
+            for (size_t i = 0; i < chords.size(); ++i)
+                if (auto* chord = engine.addChord (seconds (chords[i].at), seconds (i + 1 < chords.size() ? chords[i + 1].at : total), chords[i].name))
+                    if (const Score::ChordFrets shape { chords[i].frets }; ! t.drums && ! shape.isEmpty())
+                        chord->state.setProperty (IDs::scoreShape, shape.toText(), um);
+            break;
+        }
 
     // The song's parts, as markers.
     edit.ensureMarkerTrack();

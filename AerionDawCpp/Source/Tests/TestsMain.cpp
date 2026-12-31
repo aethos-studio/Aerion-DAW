@@ -792,8 +792,15 @@ static int readGuitarProFiles (const juce::File& folder)
         std::cout << f.getFileName() << ": ";
         if (! song) { ++bad; std::cout << "NOT READ: " << problem << std::endl; continue; }
         std::cout << "\"" << song->title << "\", " << song->bars.size() << " bars, " << song->order().size() << " played, " << song->tempos.front().bpm << " BPM, " << song->unread << " bytes left" << std::endl;
+        std::cout << "    form " << song->form().toText() << ", feel " << (song->bars.empty() ? 0 : song->bars[0].feel) << ", lyrics on " << song->lyricTrack << ":";
+        for (auto& l : song->lyrics) std::cout << " [" << l.bar << "] " << l.text.replaceCharacters ("\r\n", "  ").substring (0, 60);
+        std::cout << std::endl;
         for (auto& t : song->tracks)
         {
+            juce::StringArray chords;
+            for (auto& bar : t.bars) for (auto& v : bar) for (auto& beat : v)
+                if (beat.chord.isNotEmpty()) { auto c = beat.chord; for (int f : beat.frets) c << " " << (f < 0 ? juce::String ("x") : juce::String (f)); chords.addIfNotAlreadyThere (c); }
+            if (! chords.isEmpty()) std::cout << "    chords: " << chords.joinIntoString (" | ") << std::endl;
             int notes = 0, overfull = 0;
             for (size_t b = 0; b < t.bars.size(); ++b)
                 for (auto& v : t.bars[b])

@@ -1045,9 +1045,24 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     </tbody>
   </table></div>
 
+  <h3 id="score-song">Whole songs: repeats, sections, lyrics and chords</h3>
+  <p><span class="ui">SONG</span> in the Score's toolbar holds what belongs to the whole song. Most commands work on the selected bars, or on the bar at the cursor.</p>
+  <ul>
+    <li><strong>All tracks:</strong> <span class="ui">VIEW › All Tracks</span> puts every MIDI track in one score. You write in the part with the blue line beside it; click another part to move there.</li>
+    <li><strong>Repeats:</strong> select bars and choose <span class="ui">Repeat</span>. Aerion writes them out along the Timeline, on all tracks, and the Score shows them once between repeat signs. <span class="ui">Remove Repeat</span> takes the extra bars out again.</li>
+    <li><strong>Endings:</strong> <span class="ui">Add a Second Ending</span> gives the last repeated bars a version of their own for the next time round.</li>
+    <li><strong>Signs and jumps:</strong> <span class="ui">Sign at This Bar</span> places Segno, Coda and Fine; <span class="ui">Jump after This Bar</span> places Da Capo, Dal Segno and To Coda. Place the signs first, then the jump.</li>
+    <li><strong>Editing a repeated bar</strong> changes it every time it is played. A pass that already differs, for example after an edit in the Piano Roll, stays as it is. To see every pass written out, turn off <span class="ui">VIEW › Show Repeated Bars Once</span>.</li>
+    <li><strong>Sections:</strong> <span class="ui">Section Name…</span> writes a name such as Verse above the bar. It is a marker on the Timeline too.</li>
+    <li><strong>Triplet feel</strong> plays eighths or sixteenths long and short, in the whole song or only in the bars you selected. The notes stay written as they are.</li>
+    <li><strong>Lyrics:</strong> type the words with a hyphen between syllables, such as <code>Hel-lo</code>. Each syllable goes to the next note. In a repeat, each pass has its own verse.</li>
+    <li><strong>Chords:</strong> the chords of the Chord Track stand above the score, with diagrams for the track's tuning (<span class="ui">VIEW › Chord Diagrams</span>). <span class="ui">Find Chord…</span> lists ways to play a chord: click one to hear it, then write its notes or add it above the score.</li>
+  </ul>
+  <p>Repeats change the length of the song, so Aerion refuses them where bars hold audio clips, looping clips or frozen tracks, and says why.</p>
+
   <h3 id="guitar-pro">Opening Guitar Pro files</h3>
   <p>Aerion opens the files of Guitar Pro 3, 4 and 5 (<code>.gp3</code>, <code>.gp4</code>, <code>.gp5</code>). Drag one onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span>. Each part gets its own track with its tuning, capo and frets, and an instrument of the Aetheris Suite. In a project without clips, the song's tempo, time signatures and keys come along too. One Undo takes it all back.</p>
-  <p>Repeats and alternate endings are written out along the Timeline. Bends, slides and the other <a href="#score-techniques">playing techniques</a> come along. A file's triplet feel is not read yet.</p>
+  <p>Repeats, alternate endings and jumps are written out along the Timeline. Bends, slides and the other <a href="#score-techniques">playing techniques</a> come along, and so do chords with their diagrams, lyrics and triplet feel. In a project without clips, the Score shows the repeated bars once, as the file does.</p>
 
   <h3>Velocity and controller lanes</h3>
   <p>Below the notes are two lanes. Drag their dividing line to give either more room.</p>
@@ -2457,7 +2472,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
     <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
-    <li><strong>The Score</strong> shows one clip at a time. It can't be printed or exported, and files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>) can't be opened.</li>
+    <li><strong>The Score</strong> can't be printed or exported, and files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>) can't be opened.</li>
     <li><strong>No CLAP or VST2 plugins.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
     <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only. The Refract chat can work in the windows of other makers' plugins on Windows only.</li>

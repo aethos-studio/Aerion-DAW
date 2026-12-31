@@ -793,6 +793,7 @@ MainComponent::MainComponent()
         });
         embeddedPianoRoll = std::make_unique<PianoRollEditor> (clip, audioEngine.getEdit(), projectData, audioEngine);
         embeddedPianoRoll->setFollowPlayback (timeline.isFollowingPlayback());
+        embeddedPianoRoll->onOpenClip = [this] (tracktion::MidiClip& other) { if (timeline.onMidiClipDoubleClicked) timeline.onMidiClipDoubleClicked (other); };
         addAndMakeVisible (*embeddedPianoRoll);
 
         // Set up detach callback.
@@ -3671,6 +3672,11 @@ void MainComponent::openPianoRollWindow (tracktion::MidiClip& clip)
                 safe->closePianoRollWindow (safeWindow.getComponent(), true);
         });
     });
+    w->getEditor()->onOpenClip = [this, safeWindow = juce::Component::SafePointer<PianoRollWindow> (w)] (tracktion::MidiClip& other)
+    {
+        openPianoRollWindow (other);
+        if (safeWindow != nullptr) closePianoRollWindow (safeWindow.getComponent(), false);
+    };
     pianoRollWindows.push_back (std::move (window));
 }
 

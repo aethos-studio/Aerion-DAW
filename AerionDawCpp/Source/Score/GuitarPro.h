@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include "Technique.h"
+#include "Form.h"
 
 class AudioEngineManager;
 
@@ -18,6 +19,8 @@ namespace Aerion::GuitarPro
     {
         double start = 0.0, length = 1.0; // quarter notes from the start of the bar
         std::vector<Note> notes;
+        juce::String chord;               // its name, when a chord diagram stands here
+        std::vector<int> frets;           // of the diagram, lowest string first; -1: not played
     };
     struct Bar
     {
@@ -25,6 +28,7 @@ namespace Aerion::GuitarPro
         bool minor = false, opens = false;
         int repeats = 0;                  // at its end: how many more times
         int endings = 0;                  // bit n: played the (n + 1)th time
+        int feel = 0;                     // 8 or 16: played long and short
         juce::String marker;
         double length() const             { return numerator * 4.0 / denominator; }
     };
@@ -38,15 +42,19 @@ namespace Aerion::GuitarPro
         std::vector<std::array<std::vector<Beat>, 2>> bars;   // by bar and voice
     };
     struct Tempo { int bar; double beat; int bpm; };
+    struct Lyrics { int bar = 0; juce::String text; };   // from this bar on
     struct Song
     {
         juce::String title, artist;
         std::vector<Bar> bars;
         std::vector<Track> tracks;
         std::vector<Tempo> tempos;        // in order; the first is the song's
+        int lyricTrack = -1;
+        std::vector<Lyrics> lyrics;       // up to five lines
         size_t unread = 0;                // bytes behind the last bar: some programs write a few
         std::array<int, 5> signs { -1, -1, -1, -1, -1 };   // Coda, Double Coda, Segno, Segno Segno, Fine: bars from 0
         std::array<int, 14> jumps { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+        Score::Form form() const;
         std::vector<int> order() const;   // the bars as they are played, repeats written out
     };
 
