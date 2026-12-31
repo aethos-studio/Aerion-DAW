@@ -565,7 +565,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td>Save Project As…</td><td>&nbsp;</td><td class="wrap">Saves under a new name or location.</td></tr>
       <tr><td>Collect &amp; Save As…</td><td>&nbsp;</td><td class="wrap">Saves the project and copies every audio file it uses into the project's folder, so the folder can be moved or shared on its own.</td></tr>
       <tr><td>Save as Template…</td><td>&nbsp;</td><td class="wrap">Saves the project's setup as a template for new projects.</td></tr>
-      <tr><td>Import Audio File…</td><td>&nbsp;</td><td class="wrap">Adds an audio file to the project.</td></tr>
+      <tr><td>Import Audio, MIDI or Guitar Pro File…</td><td>&nbsp;</td><td class="wrap">Adds an audio, MIDI or Guitar Pro file to the project.</td></tr>
       <tr><td>Export Mixdown…</td><td>&nbsp;</td><td class="wrap">Renders the song to an audio file. See <a href="#export">Exporting</a>.</td></tr>
     </tbody>
   </table></div>
@@ -725,7 +725,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>Drag files</strong> from Explorer or Finder, or from the Browser's Files tab, onto the timeline. A shaded preview shows where the clip will land before you let go, snapped to the grid.</li>
     <li><strong>Drag several files</strong> at once and Aerion asks how to place them: on separate tracks at the same position, one after another on one track, or stacked in lanes on one track.</li>
-    <li><span class="menu">File › Import Audio File…</span> adds a file through a file chooser. It also takes MIDI files (see <a href="#midi">MIDI &amp; the Piano Roll</a>).</li>
+    <li><span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span> adds a file through a file chooser. It also takes MIDI and Guitar Pro files (see <a href="#midi">MIDI &amp; the Piano Roll</a>).</li>
   </ul>
 
   <h3>Your own folders in Files</h3>
@@ -942,7 +942,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>Record</strong> from a MIDI keyboard on an armed MIDI track (see <a href="#recording">Recording</a>).</li>
     <li><strong>Double-click</strong> an empty spot on a MIDI track to create a 2-bar MIDI clip there.</li>
-    <li><strong>Import a MIDI file</strong> (<code>.mid</code>): drag it onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio File…</span>. Dropped on a MIDI track, its notes land there; otherwise Aerion adds a MIDI track. A file with several parts gets one track per part, named after them. The notes follow the project's tempo, not the file's.</li>
+    <li><strong>Import a MIDI file</strong> (<code>.mid</code>): drag it onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span>. Dropped on a MIDI track, its notes land there; otherwise Aerion adds a MIDI track. A file with several parts gets one track per part, named after them. The notes follow the project's tempo, not the file's.</li>
     <li><strong>Convert an audio clip</strong> into notes with <span class="menu">Analyse › Convert to MIDI…</span> (see <a href="#analysis">Analysis &amp; Refract</a>).</li>
   </ul>
   <p><strong>Double-click a MIDI clip</strong> to open it in the Piano Roll, in the bottom panel, or select a track and click the <span class="ui">PIANO ROLL</span> tab: it opens the clip under the playhead, or the track's first clip. On a MIDI track with no clip yet, <span class="ui">NEW MIDI CLIP</span> makes a one-bar clip at the playhead. The Piano Roll's <span class="ui">DETACH</span> button moves the Piano Roll into its own window. A white line shows the playhead, and with Follow Playback on the Piano Roll keeps it in view (see <a href="#transport">Transport &amp; navigation</a>).</p>
@@ -987,6 +987,40 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <tr><td><kbd>Esc</kbd></td><td class="wrap">Clear the selection.</td></tr>
     </tbody>
   </table></div>
+
+  <h3 id="score">The Score: notation and tablature</h3>
+  <p><span class="ui">SCORE</span> at the left of the Piano Roll's toolbar (or <kbd>Tab</kbd>) shows the same clip as sheet music and guitar tablature. Both views share their notes, selection, clipboard and Undo. The Score only decides how notes are <em>written</em>: it never changes the timing of what you played.</p>
+  <ul>
+    <li><strong>Tuning:</strong> the button with the tuning's name sets the strings and the capo, or a custom tuning of up to 12 strings. Aerion picks a playable string for each note until you choose one yourself.</li>
+    <li><strong><span class="ui">VIEW</span></strong> shows notation, tablature or both, sets the clef, and sets how fine played notes are written (<span class="ui">Finest Value</span>, <span class="ui">Triplets</span>).</li>
+    <li><strong>Two voices:</strong> <span class="ui">1</span> and <span class="ui">2</span> choose the voice you write in. Until you do, a held bass or melody gets a voice of its own.</li>
+    <li><strong>Drum tracks</strong> are written on a drum staff, with the feet in the second voice.</li>
+    <li><strong>Bars are always full:</strong> rests fill the gaps, and a note that is too long is tied into the next bar. A yellow dot beside a bar's number means the bar is written more simply than it plays.</li>
+    <li><strong>With the mouse:</strong> click to place the cursor, double-click the staff to add a note, and drag notes to another time, pitch or string. <kbd>Ctrl</kbd> and the mouse wheel zoom.</li>
+  </ul>
+  <p>While you work in the Score, these keys write music instead of doing their usual job:</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Key</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>0</kbd>–<kbd>9</kbd></td><td class="wrap">Write a fret on the string at the cursor; two digits typed quickly make one fret, such as 12. On a drum track, type the General MIDI number of the drum, such as 38 for the snare.</td></tr>
+      <tr><td><kbd>A</kbd>–<kbd>G</kbd></td><td class="wrap">On the staff, write the nearest note with that name.</td></tr>
+      <tr><td><kbd>Enter</kbd></td><td class="wrap">On the staff, add a note at the cursor or take it out.</td></tr>
+      <tr><td><kbd>←</kbd> / <kbd>→</kbd></td><td class="wrap">Move the cursor. With <kbd>Ctrl</kbd>, by a bar; with <kbd>Shift</kbd>, select along the way. <kbd>Home</kbd> and <kbd>End</kbd> go to the start and the end.</td></tr>
+      <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td class="wrap">Go to the next string or line.</td></tr>
+      <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td class="wrap">Longer or shorter: whole notes to 64ths.</td></tr>
+      <tr><td><kbd>.</kbd> / <kbd>/</kbd></td><td class="wrap">Dotted; triplet.</td></tr>
+      <tr><td><kbd>L</kbd></td><td class="wrap">Tie: let the note before ring on to here.</td></tr>
+      <tr><td><kbd>Shift</kbd> <kbd>↑</kbd> / <kbd>↓</kbd></td><td class="wrap">Up or down a semitone. With <kbd>Ctrl</kbd> instead, an octave.</td></tr>
+      <tr><td><kbd>Alt</kbd> <kbd>↑</kbd> / <kbd>↓</kbd></td><td class="wrap">Play the same note on another string.</td></tr>
+      <tr><td><kbd>Insert</kbd> / <kbd>Shift</kbd> <kbd>Delete</kbd></td><td class="wrap">Make room at the cursor, or close it.</td></tr>
+      <tr><td><kbd>Ctrl</kbd> <kbd>1</kbd> / <kbd>2</kbd></td><td class="wrap">Write in the first or second voice.</td></tr>
+      <tr><td><kbd>Delete</kbd></td><td class="wrap">Delete the selected notes, or the one at the cursor.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3 id="guitar-pro">Opening Guitar Pro files</h3>
+  <p>Aerion opens the files of Guitar Pro 3, 4 and 5 (<code>.gp3</code>, <code>.gp4</code>, <code>.gp5</code>). Drag one onto the Timeline, double-click it in the Browser, or use <span class="menu">File › Import Audio, MIDI or Guitar Pro File…</span>. Each part gets its own track with its tuning, capo and frets, and an instrument of the Aetheris Suite. In a project without clips, the song's tempo, time signatures and keys come along too. One Undo takes it all back.</p>
+  <p>Repeats and alternate endings are written out along the Timeline. Bends, slides and other playing techniques are not read yet, nor is a file's triplet feel.</p>
 
   <h3>Velocity and controller lanes</h3>
   <p>Below the notes are two lanes. Drag their dividing line to give either more room.</p>
@@ -2356,6 +2390,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
 
   <h4>Piano Roll</h4>
   <div class="table-wrap"><table><tbody>
+    <tr><td><kbd>Tab</kbd></td><td class="wrap">Show Score on / off (its own keys: <a href="#score">The Score</a>)</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>A</kbd></td><td class="wrap">Select All Notes</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd></td><td class="wrap">Copy / Cut / Paste Notes</td></tr>
     <tr><td><kbd>Ctrl</kbd> <kbd>D</kbd></td><td class="wrap">Duplicate Notes</td></tr>
@@ -2395,6 +2430,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
     <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
+    <li><strong>The Score</strong> shows one clip at a time and has no signs for playing techniques such as bends and slides yet. It can't be printed or exported, and files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>) can't be opened.</li>
     <li><strong>No CLAP or VST2 plugins.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>
     <li><strong>Accessibility</strong> doesn't reach clips on the Timeline or notes in the Piano Roll yet.</li>
     <li><strong>Refract</strong> runs on the processor only; it doesn't use the graphics card yet. On Macs it needs Apple silicon. Keys reach Aerion from plugin windows on Windows only. The Refract chat can work in the windows of other makers' plugins on Windows only.</li>
@@ -2492,7 +2528,9 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><a href="https://github.com/NDISCOVER/Cinzel">Cinzel</a>, by the Cinzel Project Authors: Aerion and the manual</li>
     <li><a href="https://github.com/erikdkennedy/figtree">Figtree</a>, by the Figtree Project Authors: the manual</li>
-    <li><a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a>, by the JetBrains Mono Project Authors: the manual</li>
+    <li><a href="https://github.com/JetBrains/JetBrainsMono">JetBrains Mono</a>, by the JetBrains Mono Project Authors: Aerion on Linux and the manual</li>
+    <li><a href="https://github.com/rsms/inter">Inter</a>, by the Inter Project Authors: Aerion on Linux</li>
+    <li><a href="https://github.com/steinbergmedia/bravura">Bravura</a>, by Steinberg Media Technologies: the notes and signs of the Score</li>
   </ul>
   <h3>Tools we build with</h3>
   <p>These are not part of what you install:</p>

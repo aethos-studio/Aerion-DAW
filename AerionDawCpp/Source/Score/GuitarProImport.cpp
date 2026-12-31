@@ -1,0 +1,168 @@
+#include "GuitarPro.h"
+#include "ScoreTrack.h"
+#include "../UndoStep.h"
+#include "../Devices/Device.h"
+
+namespace Aerion::GuitarPro
+{
+namespace te = tracktion;
+
+static AudioEngineManager::PluginChoice instrumentFor (const Track& t)
+{
+    juce::String device = "synth", preset;
+    if (t.drums) device = "drums";
+    else if (t.program >= 32 && t.program < 40) device = "bass";
+    else if ((t.program >= 24 && t.program < 32) || (t.strings.size() >= 6 && t.program < 24 && t.program > 7) || t.program == 105)
+    {
+        device = "guitar";
+        preset = t.program == 24 ? "Nylon Lullaby" : t.program == 25 || t.program == 105 ? "Campfire"
+               : t.program == 28 ? "Chug Machine"  : t.program == 29 || t.program == 30 ? "Tremolo Storm" : "Glass Morning";
+    }
+    for (auto& info : Devices::all())
+        if (device == info.id)
+            return { Devices::describe (info), preset };
+    return {};
+}
+
+te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double startSeconds, juce::String& problem)
+{
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data)) { problem = "The file could not be read."; return nullptr; }
+    const auto song = read (data, problem);
+    if (! song) return nullptr;
+
+    const auto order = song->order();
+    bool anyNotes = false;
+    for (auto& t : song->tracks)
+        for (auto& bar : t.bars)
+            anyNotes = anyNotes || ! bar[0].empty() || ! bar[1].empty();
+    if (order.empty() || ! anyNotes) { problem = "The Guitar Pro file has no notes."; return nullptr; }
+
+    auto& edit = engine.getEdit();
+    auto& tempo = edit.tempoSequence;
+    auto* um = &edit.getUndoManager();
+    Aerion::UndoStep::begin (*um, "Import Guitar Pro File");
+    const Aerion::UndoStep::Hold oneStep;
+
+    bool empty = true;
+    for (auto* t : te::getAudioTracks (edit)) empty = empty && t->getClips().isEmpty();
+    const bool takeMap = empty && startSeconds < 0.001;
+
+    if (takeMap)
+    {
+        // The file's own bars: a beat is the lower number of the time signature, so a bar has as many as the upper one says.
+        double beat = 0.0, bpm = 0.0;
+        const Bar* before = nullptr;
+        for (int index : order)
+        {
+            const auto& b = song->bars[(size_t) index];
+            if (before == nullptr || before->numerator != b.numerator || before->denominator != b.denominator)
+                engine.setTimeSigAtBeat (beat, b.numerator, b.denominator);
+            if (before == nullptr || before->key != b.key || before->minor != b.minor)
+                engine.addKeyChange (beat, { ((b.key * 7) % 12 + 12 + (b.minor ? 9 : 0)) % 12, b.minor });
+            for (auto& t : song->tempos)
+                if (t.bar == index && t.bpm != bpm && t.beat < b.length() - 1.0e-6)
+                {
+                    engine.setTempoChange (beat + t.beat * b.denominator / 4.0, t.bpm, false);
+                    bpm = t.bpm;
+                }
+            beat += b.numerator;
+            before = &b;
+        }
+    }
+
+    const Score::BeatMap map (edit);
+    Score::Ticks origin = 0;
+    if (! takeMap)
+    {
+        const auto at = map.toTicks (tempo.toBeats (te::TimePosition::fromSeconds (juce::jmax (0.0, startSeconds))).inBeats());
+        const auto near = map.bars (at, at + 1).front();
+        origin = at - near.start > near.length / 2 ? near.end() : near.start;
+    }
+
+    std::vector<double> barStarts;        // quarter notes from the origin
+    double total = 0.0;
+    for (int index : order) { barStarts.push_back (total); total += song->bars[(size_t) index].length(); }
+    auto beatAt = [&] (double quarters) { return map.toBeat (origin + Score::toTicks (quarters)); };
+    const double firstBeat = beatAt (0.0);
+    const te::TimeRange range (tempo.toTime (te::BeatPosition::fromBeats (firstBeat)), tempo.toTime (te::BeatPosition::fromBeats (beatAt (total))));
+
+    te::MidiClip* first = nullptr;
+    int number = 0;
+    for (auto& t : song->tracks)
+    {
+        ++number;
+        struct Sounding { double start = 0, end = -1; int pitch = 0, velocity = 95, string = 0, voice = 0; bool dead = false; };
+        std::vector<Sounding> notes;
+        std::map<int, size_t> last;       // by voice and string
+        std::map<int, int> lastFret;
+        for (size_t i = 0; i < order.size(); ++i)
+        {
+            const double length = song->bars[(size_t) order[i]].length();
+            for (int voice = 0; voice < 2; ++voice)
+                for (auto& beat : t.bars[(size_t) order[i]][(size_t) voice])
+                {
+                    if (beat.start > length - 1.0e-6) continue;   // more notes than the bar holds
+                    const double start = barStarts[i] + beat.start, end = barStarts[i] + juce::jmin (length, beat.start + beat.length);
+                    for (auto& n : beat.notes)
+                    {
+                        const int key = voice * 16 + n.string;
+                        if (n.tied)
+                            if (auto it = last.find (key); it != last.end() && std::abs (notes[it->second].end - start) < 1.0e-6)
+                            {
+                                notes[it->second].end = end;
+                                continue;
+                            }
+                        const int fret = n.tied && lastFret.count (key) > 0 ? lastFret[key] : n.fret;
+                        const int pitch = t.drums ? n.fret : t.strings[(size_t) n.string - 1] + t.capo + fret;
+                        if (pitch < 0 || pitch > 127) continue;
+                        lastFret[key] = fret;
+                        last[key] = notes.size();
+                        notes.push_back ({ start, end, pitch, n.dead ? juce::jmin (45, n.velocity) : n.velocity, n.string, voice, n.dead });
+                    }
+                }
+        }
+
+        auto* track = engine.addMidiTrack();
+        if (track == nullptr) continue;
+        const auto name = t.name.isNotEmpty() ? t.name : "Track " + juce::String (number);
+        track->setName (name);
+        auto open = t.strings;
+        std::reverse (open.begin(), open.end());
+        juce::StringArray numbers;
+        for (int s : open) numbers.add (juce::String (s));
+        track->state.setProperty (IDs::scoreTuning, t.drums ? juce::String ("drums") : open.empty() ? juce::String ("none") : numbers.joinIntoString (" "), um);
+        if (t.capo > 0 && ! t.drums) track->state.setProperty (IDs::scoreCapo, t.capo, um);
+        if (const auto choice = instrumentFor (t); choice.device.name.isNotEmpty())
+            engine.addPluginToTrack (track, choice);
+
+        if (auto clip = track->insertMIDIClip (name, range, nullptr))
+        {
+            auto& seq = clip->getSequence();
+            for (auto& n : notes)
+            {
+                const double from = beatAt (n.start);
+                auto* added = seq.addNote (n.pitch, te::BeatPosition::fromBeats (from - firstBeat), te::BeatDuration::fromBeats (beatAt (n.end) - from), n.velocity, 0, um);
+                if (added == nullptr) continue;
+                if (! t.drums) added->state.setProperty (IDs::scoreString, n.string, um);
+                if (n.voice == 1) added->state.setProperty (IDs::scoreVoice, 1, um);
+                if (n.dead) added->state.setProperty (IDs::scoreDead, true, um);
+            }
+            if (first == nullptr && ! notes.empty()) first = clip.get();
+        }
+    }
+
+    // The song's parts, as markers.
+    edit.ensureMarkerTrack();
+    if (auto* markers = edit.getMarkerTrack())
+        for (size_t i = 0; i < order.size(); ++i)
+            if (const auto& name = song->bars[(size_t) order[i]].marker; name.isNotEmpty())
+            {
+                const auto at = tempo.toTime (te::BeatPosition::fromBeats (beatAt (barStarts[i])));
+                markers->insertNewClip (te::TrackItem::Type::marker, name, { at, at + te::TimeDuration::fromSeconds (1.0) }, nullptr);
+            }
+
+    engine.notifyEditContentChanged();
+    return first;
+}
+}

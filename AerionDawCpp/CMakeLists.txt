@@ -349,6 +349,8 @@ juce_add_binary_data(AerionDawResources
         Resources/asio_compatible_logo.svg
         Resources/Cinzel-Regular.ttf
         Resources/Cinzel-Bold.ttf
+        # The signs of written music (Views/ScoreEditor.cpp).
+        Resources/Fonts/Bravura.otf
         Resources/Icons/aerion_inspector.svg
         Resources/Icons/aerion_browser.svg
         Resources/Icons/aerion_select.svg
@@ -400,6 +402,9 @@ target_sources(AerionDaw PRIVATE
     Source/Actions/Macros.cpp
     Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
+    Source/Score/Notation.cpp
+    Source/Score/GuitarPro.cpp
+    Source/Score/GuitarProImport.cpp
     Source/Devices/Device.cpp
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
@@ -457,6 +462,8 @@ target_sources(AerionDaw PRIVATE
     Source/AI/PitchTracker.cpp
     Source/AI/ClipPitch.cpp
     Source/Views/ModelManagerWindow.h
+    Source/Views/ScoreEditor.h
+    Source/Views/ScoreEditor.cpp
     Source/Assistant/AssistantTools.h
     Source/Assistant/AssistantTools.cpp
     Source/Assistant/MixMeasurement.cpp
@@ -690,6 +697,7 @@ if (AERION_BUILD_TESTS)
         Source/UI/GlobalKeys.cpp
         Source/UI/ThemeTypefaces.cpp
         Source/Tests/PluginFaultTests.cpp
+        Source/Tests/ScoreTests.cpp
         Source/Tests/CrashReporterTests.cpp
         Source/Tests/UpdateTests.cpp
         Source/Updates/UpdateChecker.h
@@ -703,6 +711,9 @@ if (AERION_BUILD_TESTS)
         Source/Actions/Macros.cpp
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
+    Source/Score/Notation.cpp
+    Source/Score/GuitarPro.cpp
+    Source/Score/GuitarProImport.cpp
     Source/Devices/Device.cpp
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp
@@ -826,6 +837,7 @@ target_link_libraries(AerionTests PRIVATE
 
     target_sources(AerionBench PRIVATE
         Source/Tests/PaintBenchmark.cpp
+        Source/Views/ScoreEditor.cpp
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp
@@ -848,6 +860,9 @@ target_link_libraries(AerionTests PRIVATE
         Source/AI/AudioAnalysis.cpp
         Source/Workspace/LayoutModel.cpp
     Source/Workspace/Profile.cpp
+    Source/Score/Notation.cpp
+    Source/Score/GuitarPro.cpp
+    Source/Score/GuitarProImport.cpp
     Source/Devices/Device.cpp
     Source/Devices/Capture.cpp
     Source/Devices/DeviceEditor.cpp

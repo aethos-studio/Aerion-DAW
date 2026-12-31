@@ -673,8 +673,8 @@ private:
             r.name = isFolder ? f.getFileName() : f.getFileNameWithoutExtension();
             r.detail = isFolder ? juce::String() : f.getFileExtension().substring (1).toUpperCase();
             r.tooltip = f.getFullPathName();
-            r.sign = isFolder ? "folder" : f.hasFileExtension ("mid;midi") ? "midi" : "audio";
-            r.colour = isFolder ? Theme::textMuted : f.hasFileExtension ("mid;midi") ? BrowserUI::colourOf (BrowserUI::Group::instruments) : Theme::accent;
+            r.sign = isFolder ? "folder" : f.hasFileExtension ("mid;midi;gp3;gp4;gp5") ? "midi" : "audio";
+            r.colour = isFolder ? Theme::textMuted : f.hasFileExtension ("mid;midi;gp3;gp4;gp5") ? BrowserUI::colourOf (BrowserUI::Group::instruments) : Theme::accent;
             r.file = f;
             r.opens = isFolder;
             r.open = isFolder && isOpen (r.key);
@@ -768,7 +768,7 @@ private:
         if (f == selectedFile) return;
         const bool was = ! previewArea.isEmpty();
         selectedFile = f;
-        if (selectedFile == juce::File() || f.hasFileExtension ("mid;midi")) thumb.clear();
+        if (selectedFile == juce::File() || f.hasFileExtension ("mid;midi;gp3;gp4;gp5")) thumb.clear();
         else if (! isOwn (r.key))                                            thumb.setSource (new juce::FileInputSource (f));
         else
         {
@@ -983,7 +983,7 @@ private:
         area.reduce (10, 6);
 
         auto text = area.removeFromBottom (16);
-        const bool midi = selectedFile.hasFileExtension ("mid;midi"), ready = thumb.isFullyLoaded() && thumb.getTotalLength() > 0.0;
+        const bool midi = selectedFile.hasFileExtension ("mid;midi;gp3;gp4;gp5"), ready = thumb.isFullyLoaded() && thumb.getTotalLength() > 0.0;
         g.setFont (Theme::uiSize (9.0f));
         g.setColour (Theme::textMuted);
         if (ready)
@@ -1002,7 +1002,7 @@ private:
         else
         {
             g.setFont (Theme::uiSize (10.0f));
-            g.drawText (midi ? "MIDI file: drag it to the timeline" : "Loading preview...", area, juce::Justification::centred);
+            g.drawText (midi ? (selectedFile.hasFileExtension ("mid;midi") ? "MIDI file: drag it to the timeline" : "Guitar Pro file: drag it to the timeline") : "Loading preview...", area, juce::Justification::centred);
         }
     }
 

@@ -2272,8 +2272,8 @@ void MainComponent::collectAndSaveAs()
 
 void MainComponent::importAudioFile()
 {
-    fileChooser = std::make_unique<juce::FileChooser> ("Import Audio or MIDI...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"),
-                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.mid;*.midi");
+    fileChooser = std::make_unique<juce::FileChooser> ("Import Audio, MIDI or Guitar Pro...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"),
+                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.mid;*.midi;*.gp3;*.gp4;*.gp5");
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {
@@ -2370,10 +2370,10 @@ juce::Array<juce::File> MainComponent::importMidiAndKeepAudio (const juce::Array
         juce::String message;
         if (! refused.isEmpty())
             message << "Aerion cannot read " << refused.joinIntoString (", ")
-                    << ". It imports audio (WAV, AIFF, FLAC, MP3, OGG) and MIDI files.";
+                    << ". It imports audio (WAV, AIFF, FLAC, MP3, OGG), MIDI and Guitar Pro 3 to 5 files.";
         if (! noNotes.isEmpty())
             message << (message.isEmpty() ? "" : "\n\n") << noNotes.joinIntoString (", ")
-                    << (noNotes.size() == 1 ? " has" : " have") << " no notes, or could not be read as a MIDI file.";
+                    << (noNotes.size() == 1 ? " has" : " have") << " no notes, or could not be read.";
         juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Not Imported", message);
     }
     return audio;

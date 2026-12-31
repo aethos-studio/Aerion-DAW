@@ -99,6 +99,7 @@ All under the SIL Open Font License 1.1.
 - [Figtree](https://github.com/erikdkennedy/figtree), by the Figtree Project Authors: the manual
 - [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), by the JetBrains Mono Project Authors: Aerion on Linux and the manual
 - [Inter](https://github.com/rsms/inter), by the Inter Project Authors: Aerion on Linux
+- [Bravura](https://github.com/steinbergmedia/bravura), by Steinberg Media Technologies: the notes and signs of the Score
 
 ## Tools we build with
 

@@ -145,7 +145,7 @@ namespace BrowserFolders
         if (! l.available)
             return l;
         for (const auto& e : juce::RangedDirectoryIterator (folder, false, "*", juce::File::findFilesAndDirectories | juce::File::ignoreHiddenFiles))
-            if (e.isDirectory() || e.getFile().hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi"))
+            if (e.isDirectory() || e.getFile().hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi;gp3;gp4;gp5"))
                 l.entries.push_back ({ e.getFile(), e.isDirectory() });
         std::sort (l.entries.begin(), l.entries.end(), [] (auto& a, auto& b)
         {

@@ -18,6 +18,7 @@
 #include "../AI/ClipAnalysis.h"
 #include "../AI/ClipToMidi.h"
 #include "../AI/ClipStems.h"
+#include "../Score/GuitarPro.h"
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
   #define NOMINMAX
@@ -778,6 +779,32 @@ static int checkUpdatesAs (const juce::String& versionText)
     return error.isEmpty() ? 0 : 1;
 }
 
+/** What Aerion reads in each Guitar Pro file of a folder, for comparing by eye. */
+static int readGuitarProFiles (const juce::File& folder)
+{
+    int bad = 0;
+    for (auto& f : folder.findChildFiles (juce::File::findFiles, true, "*.gp3;*.gp4;*.gp5"))
+    {
+        juce::MemoryBlock data;
+        f.loadFileAsData (data);
+        juce::String problem;
+        const auto song = Aerion::GuitarPro::read (data, problem);
+        std::cout << f.getFileName() << ": ";
+        if (! song) { ++bad; std::cout << "NOT READ: " << problem << std::endl; continue; }
+        std::cout << "\"" << song->title << "\", " << song->bars.size() << " bars, " << song->order().size() << " played, " << song->tempos.front().bpm << " BPM, " << song->unread << " bytes left" << std::endl;
+        for (auto& t : song->tracks)
+        {
+            int notes = 0, overfull = 0;
+            for (size_t b = 0; b < t.bars.size(); ++b)
+                for (auto& v : t.bars[b])
+                    for (auto& beat : v) { notes += (int) beat.notes.size(); overfull += beat.start + beat.length > song->bars[b].length() + 1.0e-6 ? 1 : 0; }
+            std::cout << "    " << t.name << ": " << t.strings.size() << " strings, capo " << t.capo << ", program " << t.program << (t.drums ? ", drums, " : ", ")
+                      << notes << " notes, " << overfull << " beats past their bar" << std::endl;
+        }
+    }
+    return bad;
+}
+
 int main (int argc, char* argv[])
 {
    #if JUCE_MSVC
@@ -814,6 +841,9 @@ int main (int argc, char* argv[])
     if ((argc == 3 || argc == 4) && juce::String (argv[1]) == "--convert-midi")
         return convertFileToMidi (juce::File (juce::String::fromUTF8 (argv[2])),
                                   argc == 4 ? juce::File (juce::String::fromUTF8 (argv[3])) : juce::File());
+
+    if (argc == 3 && juce::String (argv[1]) == "--read-guitar-pro")
+        return readGuitarProFiles (juce::File (juce::String::fromUTF8 (argv[2])));
 
     if (argc == 3 && juce::String (argv[1]) == "--check-updates")
         return checkUpdatesAs (juce::String::fromUTF8 (argv[2]));

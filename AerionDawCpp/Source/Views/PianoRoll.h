@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include "ChordLane.h"
 #include "KeyMenu.h"
+#include "ScoreEditor.h"
 
 //==============================================================================
 // Piano Roll editor  -  opens when the user double-clicks an existing MIDI clip.
@@ -16,7 +17,8 @@ class PianoRollEditor : public juce::Component,
                         public juce::ScrollBar::Listener,
                         public juce::ComboBox::Listener,
                         public juce::ValueTree::Listener,
-                        private AudioEngineManager::Listener
+                        private AudioEngineManager::Listener,
+                        private ScoreHost
 {
 public:
     enum class PRDragMode { none, notes, velocity, ccLane, laneSplitter, marquee };
@@ -36,6 +38,7 @@ public:
         double length = 0.0;
         int velocity = 100;
         int colour = 0;
+        juce::NamedValueSet score = {};   // its string, voice and so on, for the Score
     };
 
     std::function<void()> onDetachRequested;
@@ -49,6 +52,7 @@ public:
     {
         followPlayback = shouldFollow;
         followPlayheadInView = true;
+        if (score != nullptr) score->setFollowPlayback (shouldFollow);
     }
 
     /** Called every display frame. Moves the playhead line and, with Follow
@@ -59,6 +63,12 @@ public:
         const double beat = midiClip.getContentBeatAtTime (tracktion::TimePosition::fromSeconds (seconds)).inBeats();
 
         updateTransportButtons (playing);
+        if (isScoreShown())
+        {
+            playheadBeat = beat;
+            score->updatePlayhead (seconds, playing);
+            return;
+        }
 
         const bool jumped = ! followWasPlaying
                          || seconds < followLastSeconds - 0.001
@@ -140,6 +150,7 @@ public:
 
     void paintPlayhead (juce::Graphics& g)
     {
+        if (isScoreShown()) return;
         const auto ga = gridArea();
         const auto va = velocityArea();
         playheadX = juce::roundToInt (beatToX (playheadBeat));
@@ -224,6 +235,15 @@ public:
         scaleBtn.onClick = [this] { showScaleMenu(); };
         addAndMakeVisible (scaleBtn);
         updateKeys();
+
+        scoreBtn.setColour (juce::TextButton::buttonColourId,   Theme::surface);
+        scoreBtn.setColour (juce::TextButton::buttonOnColourId, Theme::active);
+        scoreBtn.setColour (juce::TextButton::textColourOffId,  Theme::textMuted);
+        scoreBtn.setTooltip ("Show the notes as notation and tablature, and write them there");
+        scoreBtn.onClick = [this] { showScore (! isScoreShown()); };
+        addAndMakeVisible (scoreBtn);
+        if (auto* s = audioEngine.getUserSettings(); s != nullptr && s->getBoolValue (kScoreKey, false))
+            showScore (true, false);
 
         setWantsKeyboardFocus (true);
         setMouseCursor (juce::MouseCursor::NormalCursor);
@@ -372,6 +392,11 @@ public:
         prepareSelectionForPaint();
 
         g.fillAll (Theme::bgBase);
+        if (isScoreShown())
+        {
+            drawToolbar (g);
+            return;
+        }
         auto ga = gridArea();
         auto ca = ccLaneArea();
         auto va = velocityArea();
@@ -396,12 +421,14 @@ public:
     {
         hScroll.setBounds (getLocalBounds().removeFromBottom (kBottomScrollH).withTrimmedLeft (kKeyW));
         vScroll.setBounds (getLocalBounds().removeFromRight (14).withTrimmedTop (kGridTop).withTrimmedBottom (bottomStackH()));
-        noteDurationCombo.setBounds (kKeyW + 4, 4, 120, kToolbarH - 8);
+        scoreBtn.setBounds (4, 4, 52, kToolbarH - 8);
+        if (score != nullptr) score->setBounds (getLocalBounds().withTrimmedTop (kToolbarH));
+        noteDurationCombo.setBounds (kKeyW + 16, 4, 108, kToolbarH - 8);
         zoomSlider.setBounds (kKeyW + 128, 4, 150, kToolbarH - 8);
         detachBtn.setBounds (getWidth() - 70, 4, 64, kToolbarH - 8);
         detachBtn.setVisible (onDetachRequested != nullptr);
         scaleBtn.setBounds (kKeyW + 420, 4, 96, kToolbarH - 8);
-        scaleBtn.setVisible (scaleBtn.getRight() < (detachBtn.isVisible() ? detachBtn.getX() : getWidth()));
+        scaleBtn.setVisible (! isScoreShown() && scaleBtn.getRight() < (detachBtn.isVisible() ? detachBtn.getX() : getWidth()));
         ccTypeCombo.setBounds (kKeyW + 2, ccLaneArea().getY() + 2, 118, 18);
         if (! notesShown && getHeight() > 0)
             showNotes();
@@ -435,6 +462,7 @@ public:
     {
         const auto pos = getMouseXYRelative();
         auto ga = gridArea();
+        if (isScoreShown()) return juce::MouseCursor::NormalCursor;
 
         if (laneSplitterArea().contains (pos))
             return juce::MouseCursor::UpDownResizeCursor;
@@ -463,13 +491,62 @@ public:
     {
         using Scope = Aerion::ActionRegistry::Scope;
         auto& km = audioEngine.getKeymap();
-        return actions.performKey (km, key, Scope::pianoRoll) || actions.performKey (km, key, Scope::main);
+        if (isScoreShown() && score->keyPressed (key))
+            return true;
+        const juce::Component::SafePointer<PianoRollEditor> safe (this);   // an undo can take the clip away
+        const bool used = actions.performKey (km, key, Scope::pianoRoll) || actions.performKey (km, key, Scope::main);
+        if (safe != nullptr && isScoreShown()) score->selectionChanged();
+        return used;
+    }
+
+    //== The Score =============================================================
+    bool isScoreShown() const   { return score != nullptr && score->isVisible(); }
+    ScoreEditor* getScore()     { return score.get(); }
+
+    void showScore (bool show, bool remember = true)
+    {
+        if (show && score == nullptr)
+        {
+            score.reset (new ScoreEditor (*this, midiClip, audioEngine));
+            score->setFollowPlayback (followPlayback);
+            addChildComponent (*score);
+        }
+        const bool focused = hasKeyboardFocus (true);
+        if (score != nullptr) score->setVisible (show);
+        scoreBtn.setToggleState (show, juce::dontSendNotification);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &hScroll, &vScroll, &ccTypeCombo, &noteDurationCombo, &zoomSlider })
+            c->setVisible (! show);
+        if (remember)
+            if (auto* s = audioEngine.getUserSettings()) s->setValue (kScoreKey, show);
+        updateRows();
+        resized();
+        repaint();
+        if (focused) { if (show) score->grabKeyboardFocus(); else grabKeyboardFocus(); }
+    }
+
+    void focusGained (FocusChangeType) override
+    {
+        if (isScoreShown()) score->grabKeyboardFocus();
     }
 
     /** Runs a "pianoRoll." action, for the Command Palette and menus. */
-    bool performAction (const juce::String& id)   { return actions.perform (id); }
+    bool performAction (const juce::String& id)
+    {
+        const juce::Component::SafePointer<PianoRollEditor> safe (this);
+        const bool ran = actions.perform (id);
+        if (safe != nullptr && isScoreShown()) score->selectionChanged();
+        return ran;
+    }
 
 private:
+    juce::Array<tracktion::MidiNote*> scoreSelection() override                    { return getSelectedNotes(); }
+    void setScoreSelection (const juce::Array<tracktion::MidiNote*>& n) override   { selectedNotes = n; if (score != nullptr) score->selectionChanged(); }
+    bool canEditScore() override                                                   { return canEditMidiClip(); }
+    void beginScoreUndo (const juce::String& name) override                        { beginUndo (name); }
+    void scoreEdited() override                                                    { updateRows(); updateScrollRanges(); notifyMidiContentChanged(); }
+    bool runPianoRollAction (const juce::String& id) override                      { return performAction (id); }
+    void transposeScore (int semitones) override                                   { transposeSelectedNotes (semitones); }
+
     void registerActions()
     {
         // Changes the notes, unless the track is frozen; the key stays used either way.
@@ -479,6 +556,7 @@ private:
         };
         auto nudge = [this] (double direction) { nudgeSelectedNotes (direction * snapInterval * (snapEnabled ? 1.0 : 0.1)); };
 
+        actions.add ("pianoRoll.score", [this] { showScore (! isScoreShown()); }, {}, [this] { return isScoreShown(); });
         actions.add ("pianoRoll.selectAll", [this] { selectAllNotes(); });
         actions.add ("pianoRoll.copy",      [this] { copySelection(); });
         actions.add ("pianoRoll.clearSel",  [this] { clearSelection(); });
@@ -532,7 +610,7 @@ private:
     std::vector<int> rows;              // the notes shown, from the top
     std::array<int, 128> rowOf {};      // a hidden note has the row it would be next to
 
-    void editStateChanged() override   { updateKeys(); repaint(); }
+    void editStateChanged() override   { updateKeys(); if (score != nullptr) score->refresh(); repaint(); }
 
     void loadScaleView()
     {
@@ -842,9 +920,15 @@ public:
         if (notes.isEmpty())
             return;
 
+        // An octave stays one in any scale, and moves all the notes or none.
+        const bool octave = std::abs (delta) == 12;
+        if (octave)
+            for (auto* n : notes)
+                if (! juce::isPositiveAndBelow (n->getNoteNumber() + delta, 128)) return;
+
         beginUndo ("Transpose MIDI notes");
         for (auto* n : notes)
-            n->setNoteNumber (staysInScale() ? keyAt (n->getStartBeat().inBeats()).step (n->getNoteNumber(), delta)
+            n->setNoteNumber (staysInScale() && ! octave ? keyAt (n->getStartBeat().inBeats()).step (n->getNoteNumber(), delta)
                                              : juce::jlimit (0, 127, n->getNoteNumber() + delta), &edit.getUndoManager());
         updateRows();
 
@@ -897,7 +981,7 @@ public:
                                  n->getStartBeat().inBeats() - earliest,
                                  n->getLengthBeats().inBeats(),
                                  (int) n->getVelocity(),
-                                 0 });
+                                 0, scoreOf (*n) });
         }
     }
 
@@ -910,26 +994,29 @@ public:
         deleteSelectedNotes ("Cut MIDI notes");
     }
 
+    static juce::NamedValueSet scoreOf (const tracktion::MidiNote& n)
+    {
+        juce::NamedValueSet out;
+        for (auto& id : { IDs::scoreString, IDs::scoreVoice, IDs::scoreDead })
+            if (n.state.hasProperty (id)) out.set (id, n.state[id]);
+        return out;
+    }
+
     tracktion::MidiNote* insertCopiedNote (const CopiedNote& copied, double baseBeat)
     {
         if (! canEditMidiClip())
             return nullptr;
 
-        auto before = midiClip.getSequence().getNotes();
         const double start = juce::jmax (0.0, baseBeat + copied.start);
 
-        midiClip.getSequence().addNote (juce::jlimit (0, 127, copied.note),
+        auto* added = midiClip.getSequence().addNote (juce::jlimit (0, 127, copied.note),
             tracktion::BeatPosition::fromBeats (start),
             tracktion::BeatDuration::fromBeats (juce::jmax (0.03125, copied.length)),
             juce::jlimit (1, 127, copied.velocity), copied.colour, &edit.getUndoManager());
-
-        for (auto* n : midiClip.getSequence().getNotes())
-            if (! before.contains (n)
-                && n->getNoteNumber() == copied.note
-                && std::abs (n->getStartBeat().inBeats() - start) < 0.0001)
-                return n;
-
-        return findRecentlyAddedNote (copied.note, start, copied.length);
+        if (added != nullptr)
+            for (auto& p : copied.score)
+                added->state.setProperty (p.name, p.value, &edit.getUndoManager());
+        return added;
     }
 
     void pasteClipboard()
@@ -943,10 +1030,16 @@ public:
         beginUndo ("Paste MIDI notes");
         selectedNotes.clearQuick();
 
-        const double pasteBeat = snapBeat (viewBeat);
+        const double pasteBeat = isScoreShown() ? score->getCursorBeat() : snapBeat (viewBeat);
         for (auto& copied : noteClipboard)
             if (auto* inserted = insertCopiedNote (copied, pasteBeat))
                 selectedNotes.addIfNotAlreadyThere (inserted);
+        if (isScoreShown())
+        {
+            double end = 0.0;
+            for (auto& copied : noteClipboard) end = juce::jmax (end, pasteBeat + copied.start + copied.length);
+            score->reachBeat (end);
+        }
 
         updateScrollRanges();
         notifyMidiContentChanged();
@@ -979,7 +1072,7 @@ public:
                                   n->getStartBeat().inBeats() - earliest,
                                   n->getLengthBeats().inBeats(),
                                   (int) n->getVelocity(),
-                                  0 });
+                                  0, scoreOf (*n) });
 
         beginUndo ("Duplicate MIDI notes");
         selectedNotes.clearQuick();
@@ -1309,7 +1402,9 @@ private:
     ProjectData&         projectData;
     AudioEngineManager&  audioEngine;
 
-    juce::TextButton detachBtn { "DETACH" }, scaleBtn;
+    juce::TextButton detachBtn { "DETACH" }, scaleBtn, scoreBtn { "SCORE" };
+    std::unique_ptr<ScoreEditor> score;   // made when it is first shown
+    static constexpr const char* kScoreKey = "pianoRoll.score";
     juce::Rectangle<int> prPlayBounds, prStopBounds, prRecBounds;
 
     juce::ScrollBar hScroll { false }, vScroll { true };
@@ -1829,9 +1924,8 @@ private:
         vScroll.setCurrentRange (scrollY, visH, juce::dontSendNotification);
     }
 
-    void drawGrid (juce::Graphics& g, juce::Rectangle<int> ga)
+    void drawToolbar (juce::Graphics& g)
     {
-        // Toolbar background
         g.setColour (Theme::bgPanel.darker (0.05f));
         g.fillRect (0, 0, getWidth(), kToolbarH);
         g.setColour (Theme::border.withAlpha (0.3f));
@@ -1851,6 +1945,11 @@ private:
         ::drawPill (g, prStopBounds, "STOP", isStopLit(), Theme::active);
         ::drawPill (g, prPlayBounds, "PLAY", playing,   Theme::active);
         ::drawPill (g, prRecBounds,  "REC",  recording, Theme::recordRed);
+    }
+
+    void drawGrid (juce::Graphics& g, juce::Rectangle<int> ga)
+    {
+        drawToolbar (g);
 
         // Row backgrounds
         for (int note : rows)

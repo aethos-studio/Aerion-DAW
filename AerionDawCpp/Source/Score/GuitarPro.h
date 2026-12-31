@@ -1,0 +1,61 @@
+#pragma once
+#include <JuceHeader.h>
+
+class AudioEngineManager;
+
+// Reads Guitar Pro 3, 4 and 5 files.
+namespace Aerion::GuitarPro
+{
+    struct Note
+    {
+        int string = 1;                   // 1 is the highest
+        int fret = 0, velocity = 95;
+        bool tied = false, dead = false;
+    };
+    struct Beat
+    {
+        double start = 0.0, length = 1.0; // quarter notes from the start of the bar
+        std::vector<Note> notes;
+    };
+    struct Bar
+    {
+        int numerator = 4, denominator = 4, key = 0;   // sharps, or flats below 0
+        bool minor = false, opens = false;
+        int repeats = 0;                  // at its end: how many more times
+        int endings = 0;                  // bit n: played the (n + 1)th time
+        juce::String marker;
+        double length() const             { return numerator * 4.0 / denominator; }
+    };
+    struct Track
+    {
+        juce::String name;
+        std::vector<int> strings;         // open strings, highest first
+        int capo = 0, program = 24;
+        bool drums = false;
+        juce::Colour colour;
+        std::vector<std::array<std::vector<Beat>, 2>> bars;   // by bar and voice
+    };
+    struct Tempo { int bar; double beat; int bpm; };
+    struct Song
+    {
+        juce::String title, artist;
+        std::vector<Bar> bars;
+        std::vector<Track> tracks;
+        std::vector<Tempo> tempos;        // in order; the first is the song's
+        size_t unread = 0;                // bytes behind the last bar: some programs write a few
+        bool hasTechniques = false;       // bends, slides and others, which are not read yet
+        std::array<int, 5> signs { -1, -1, -1, -1, -1 };   // Coda, Double Coda, Segno, Segno Segno, Fine: bars from 0
+        std::array<int, 14> jumps { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+        std::vector<int> order() const;   // the bars as they are played, repeats written out
+    };
+
+    bool isFile (const juce::File&);
+    /** Nothing when the data is not a Guitar Pro file of a version Aerion reads, or
+        is damaged; `problem` then says so in words for the user. */
+    std::optional<Song> read (const juce::MemoryBlock&, juce::String& problem);
+
+    /** Adds the file's tracks, as one undo step. In a project without clips the song's
+        tempo, time signatures and keys are taken over too; otherwise the notes start
+        at the bar nearest to `start`, in seconds. Returns the first clip. */
+    tracktion::MidiClip* import (AudioEngineManager&, const juce::File&, double start, juce::String& problem);
+}

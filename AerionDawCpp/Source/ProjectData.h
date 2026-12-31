@@ -53,6 +53,15 @@ namespace IDs
     DECLARE_ID (aerionScale);         // String: on a key (PITCH), a scale Tracktion does not know (Audio/Scales.h)
     DECLARE_ID (clipKey);             // String: "9 dorian" on a MIDI clip that has its own key
     DECLARE_ID (scaleOnDrums);        // bool: on a drum clip whose Piano Roll uses the scale anyway
+    DECLARE_ID (scoreTuning);         // String on a track: "40 45 50 55 59 64" (open strings, lowest first), "drums" or "none"; absent: from its instrument
+    DECLARE_ID (scoreCapo);           // int on a track: the fret of its capo
+    DECLARE_ID (scoreView);           // String on a track: "tab" or "staff"; absent: both
+    DECLARE_ID (scoreClef);           // String on a track: "treble", "bass" or "grand"; absent: by its notes
+    DECLARE_ID (scoreFinest);         // int on a track: played notes are written in values down to this many per quarter note
+    DECLARE_ID (scoreTriplets);       // bool on a track: played notes can become triplets
+    DECLARE_ID (scoreString);         // int on a NOTE: the string it is played on, 1 = the highest
+    DECLARE_ID (scoreVoice);          // int on a NOTE: 1 = the second voice
+    DECLARE_ID (scoreDead);           // bool on a NOTE: a muted string, an x in the tab
     DECLARE_ID (chordMarker);         // bool: on a MarkerClip that Detect Chords wrote
 
     DECLARE_ID (frozen);              // bool: whether track is frozen

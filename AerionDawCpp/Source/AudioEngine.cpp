@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "Score/GuitarPro.h"
 #include "Behaviour.h"
 #include "PluginListCleanup.h"
 #include "PluginLists.h"
@@ -1740,7 +1741,7 @@ te::AudioTrack* AudioEngineManager::addMidiTrack()
 
 bool AudioEngineManager::isMidiFile (const juce::File& file)
 {
-    return file.hasFileExtension ("mid;midi;smf");
+    return file.hasFileExtension ("mid;midi;smf") || Aerion::GuitarPro::isFile (file);
 }
 
 bool AudioEngineManager::canReadAudioFile (const juce::File& file)
@@ -1782,6 +1783,15 @@ te::MidiClip* AudioEngineManager::importMidiFile (const juce::File& file, te::Au
 {
     if (edit == nullptr || ! file.existsAsFile())
         return nullptr;
+
+    if (Aerion::GuitarPro::isFile (file))
+    {
+        juce::String problem;
+        auto* clip = Aerion::GuitarPro::import (*this, file, startTimeSecs, problem);
+        if (clip == nullptr)
+            juce::Logger::writeToLog ("Guitar Pro import: " + problem);
+        return clip;
+    }
 
     juce::OwnedArray<te::MidiList> lists;
     juce::Array<te::BeatPosition> tempoBeats;

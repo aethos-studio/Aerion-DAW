@@ -64,7 +64,7 @@ struct AerionActionCatalog
         add ("file.collect",           "File",       "Collect & Save As",    "");
         add ("file.saveTemplate",      "File",       "Save as Template",     "");
         add ("file.showTemplates",     "File",       "Show Templates Folder", "");
-        add ("file.import",            "File",       "Import Audio File",    "");
+        add ("file.import",            "File",       "Import Audio, MIDI or Guitar Pro File", "");
         add ("file.export",            "File",       "Export Mixdown",       "");
         add ("file.clearRecent",       "File",       "Clear Recent Projects", "");
 
@@ -198,6 +198,7 @@ struct AerionActionCatalog
         add ("track.saveTemplate",     "Track",      "Save Track as Template", "");
         add ("track.showTemplates",    "Track",      "Show Track Templates Folder", "");
 
+        add ("pianoRoll.score",        "Piano Roll", "Show Score On / Off",  "tab");
         add ("pianoRoll.selectAll",    "Piano Roll", "Select All Notes",     "command + A");
         add ("pianoRoll.copy",         "Piano Roll", "Copy Notes",           "command + C");
         add ("pianoRoll.cut",          "Piano Roll", "Cut Notes",            "command + X");

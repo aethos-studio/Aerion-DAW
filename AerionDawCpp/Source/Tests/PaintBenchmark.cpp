@@ -10,6 +10,7 @@
 #include "AssistantCheck.h"
 #include "BrowserCheck.h"
 #include "ClipCheck.h"
+#include "ScoreCheck.h"
 #include "ThemeCheck.h"
 #include "CustomiseCheck.h"
 #include "PitchCheck.h"
@@ -1259,12 +1260,22 @@ int main (int argc, char* argv[])
     // Same region Mixer::repaintStripMetersArea() invalidates on each playback tick.
     const auto mixerMeters = mixer.getPlaybackRepaintRegion();
 
+    // Only the Score: its checks, with pictures into a folder, and of a Guitar Pro file if one is given.
+    if (auto what = juce::StringArray::fromTokens (stringArg (args, "--score"), ",", {}); ! what.isEmpty())
+    {
+        const auto folder = juce::File::getCurrentWorkingDirectory().getChildFile (what[0]);
+        folder.createDirectory();
+        return runScoreChecks (audioEngine, projectData, [&] (juce::Component& c, const juce::String& name) { writeSnapshot (c, 1.25f, folder.getChildFile (name + ".png")); },
+                               what.size() > 1 ? juce::File::getCurrentWorkingDirectory().getChildFile (what[1]) : juce::File());
+    }
+
     if (args.contains ("--verify"))
     {
         std::cout << "[verify the assistant]" << std::endl;
         startupFailures += runAssistantChecks (audioEngine, nullptr);
         startupFailures += runBrowserChecks (audioEngine, nullptr);
         startupFailures += runClipChecks (audioEngine);
+        startupFailures += runScoreChecks (audioEngine, projectData, nullptr);
         startupFailures += runThemeChecks();
         startupFailures += runCustomiseChecks();
         startupFailures += runUpdaterChecks();
@@ -1767,6 +1778,7 @@ int main (int argc, char* argv[])
                 runBrowserChecks (audioEngine, shot);
                 runPitchChecks (audioEngine, shot);
                 runMacroChecks (shot);
+                runScoreChecks (audioEngine, projectData, shot);
 
                 // Panels as a user might arrange them.
                 {

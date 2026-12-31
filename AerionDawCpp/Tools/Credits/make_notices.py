@@ -4,7 +4,8 @@ THIRD-PARTY-LICENSES.txt at the root of the repository.
     python make_notices.py <tracktion_engine source> <nam_core source> <onnxruntime package> <folder with the other texts>
 
 The last folder holds the texts that are not in those trees, by the names used
-below: cinzel, figtree, jetbrains and inter (github.com/google/fonts, OFL.txt), lgpl
+below: cinzel, figtree, jetbrains and inter (github.com/google/fonts, OFL.txt), bravura
+(github.com/steinbergmedia/bravura, redist/OFL.txt), lgpl
 and agpl (github.com/spdx/license-list-data), demucs and basicpitch with
 basicpitch-notice (their repositories) and vcsl (the CC0 text).
 Run it again when a library is updated."""
@@ -68,6 +69,7 @@ parts = [
     ("Figtree (font, manual)", "", text(other / "figtree.txt")),
     ("JetBrains Mono (font)", "", text(other / "jetbrains.txt")),
     ("Inter (font)", "", text(other / "inter.txt")),
+    ("Bravura (font)", "", text(other / "bravura.txt")),
 ]
 
 line = "=" * 78
