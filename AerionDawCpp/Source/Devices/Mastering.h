@@ -1,8 +1,9 @@
 #pragma once
 #include "Effects.h"
 #include "../Audio/LoudnessMeter.h"
+#include "MasteringModel.h"
 
-// Crownforge: finishes a song. It listens to it, compares it with a style or
+// Stormcrest: finishes a song. It listens to it, compares it with a style or
 // with a song the user likes, and works out tone, width, dynamics and level.
 namespace Devices
 {
@@ -14,6 +15,11 @@ namespace Master
     /** Between the bands that Width and Dynamics work on. */
     inline constexpr float kSplits[kBands - 1] = { 120, 1000, 6000 };
 
+    /** What a style is recognised by besides the tone: how rough three ranges
+        are (distortion, cymbals), how much they change from moment to moment, how
+        far each range's level swings, and how steady and how fast the beat is. */
+    constexpr int kTraits = 14;
+
     /** How a piece of music sounds, in numbers. */
     struct Profile
     {
@@ -21,6 +27,8 @@ namespace Master
         std::array<float, kTone>  tone {};      // energy of each octave, dB, against the middle of the range
         std::array<float, kBands> width {};     // side against mid, dB
         std::array<float, kBands> punch {};     // how far loud moments stand out, dB
+        std::array<float, kTone>  spread {};    // only of a style: how far its songs differ, dB; 0 for one song
+        std::array<float, kTraits> traits {};   // only while the style is found: not saved
         float lufs = -14;
     };
 
@@ -33,14 +41,19 @@ namespace Master
         float heard = -14;                                    // the loudness it has before Loudness raises it
     };
 
-    struct Amounts { float tone = 0, width = 0, dynamics = 0, stable = 0, vocal = 0, low = 0, high = 0; };
+    struct Amounts { float tone = 0, width = 0, dynamics = 0, stable = 0, vocal = 0, low = 0, high = 0, impact = 0, clarity = 0; };
 
     enum Style { automatic, allPurpose, rock, metal, pop, hipHop, electronic, acoustic, cinematic, reference, kStyles };
     inline juce::StringArray styleNames()   { return { "Auto", "All-Purpose", "Rock", "Metal", "Pop", "Hip-Hop", "Electronic", "Acoustic", "Cinematic", "Reference" }; }
     /** What music of a style is like; not for automatic and reference. */
     Profile targetFor (int style);
-    /** The style that sounds most like this. */
-    int guess (const Profile&);
+    /** How likely each style is, from rock to cinematic; together 1. */
+    using Chances = std::array<float, Model::kKnown>;
+    Chances chances (const Profile&);
+    /** Between the styles, as likely as each is: a song is rarely just one. */
+    Profile targetFor (const Chances&);
+    /** The style with the best chance. */
+    int guess (const Chances&);
     Profile measure (const juce::AudioBuffer<float>&, double sampleRate);
     /** The loudest half minute of a file, measured. */
     Profile measure (const juce::File&, juce::String& error);
@@ -129,6 +142,9 @@ namespace Master
         {
             for (auto& s : splitter) s.clear();
             for (auto& f : follower) f.prepare (rate);
+            hit.fill (1);
+            for (auto& f : quick) { f.prepare (rate); f.up = onePole (1.0f, rate); f.down = onePole (50.0f, rate); }
+            for (auto& f : slow)  { f.prepare (rate); f.up = onePole (60.0f, rate); f.down = onePole (200.0f, rate); }
             for (auto& c : toneFilter) for (auto& f : c) f.reset();
             for (auto& c : stableFilter) for (auto& f : c) f.reset();
             for (auto& c : tasteFilter) for (auto& f : c) f.reset();
@@ -144,7 +160,8 @@ namespace Master
             const float move = juce::jmin (1.0f, (float) n * onePole (20.0f, rate));
 
             // Dynamics and width, in four bands of mid and side.
-            std::array<float, kBands> midStep {}, sideStep {};
+            std::array<float, kBands> midStep {}, sideStep {}, hitStep {};
+            const float jump = juce::jmin (1.0f, (float) n * onePole (3.0f, rate));
             for (size_t b = 0; b < kBands; ++b)
             {
                 const float over = juce::jmax (0.0f, follower[b].db() - p.threshold[b]);
@@ -152,6 +169,10 @@ namespace Master
                 const float mid = dbToGain (db), side = dbToGain (db + a.width * p.width[b]);
                 midStep[b]  = move * (mid - midGain[b]) / (float) n;
                 sideStep[b] = move * (side - sideGain[b]) / (float) n;
+
+                // Impact: the first moment of a hit, before the band's level follows.
+                const float starts = quick[b].db() < -50.0f ? 0.0f : juce::jlimit (0.0f, 8.0f, quick[b].db() - slow[b].db() - 3.0f);
+                hitStep[b] = jump * (dbToGain (a.impact * 0.5f * starts) - hit[b]) / (float) n;
             }
             for (int i = 0; i < n; ++i)
             {
@@ -160,9 +181,10 @@ namespace Master
                 splitter[1].process (0.5f * (l[i] - r[i]), s);
                 for (size_t b = 0; b < kBands; ++b)
                 {
-                    follower[b].add (m[b] * m[b] + s[b] * s[b]);
-                    midGain[b] += midStep[b]; sideGain[b] += sideStep[b];
-                    mid += m[b] * midGain[b]; side += s[b] * sideGain[b];
+                    const float power = m[b] * m[b] + s[b] * s[b];
+                    follower[b].add (power); quick[b].add (power); slow[b].add (power);
+                    midGain[b] += midStep[b]; sideGain[b] += sideStep[b]; hit[b] += hitStep[b];
+                    mid += m[b] * midGain[b] * hit[b]; side += s[b] * sideGain[b] * hit[b];
                 }
                 l[i] = mid; r[i] = side;   // mid and side until the end
             }
@@ -188,14 +210,15 @@ namespace Master
                 else        for (int i = 0; i < n; ++i) { l[i] = tasteFilter[0][k].process (l[i], tasteBands[k]); r[i] = tasteFilter[1][k].process (r[i], tasteBands[k]); }
             }
 
-            if (a.stable > 0.0f || highestCut > 0.02f) stabilise (l, r, n, a.stable, move);
+            if (a.stable > 0.0f || a.clarity > 0.0f || highestCut > 0.02f) stabilise (l, r, n, a.stable, a.clarity, move);
 
             for (int i = 0; i < n; ++i) { const float mid = l[i], side = r[i]; l[i] = mid + side; r[i] = mid - side; }
         }
 
     private:
-        /** Turns down what sticks out from its neighbours, only while it does. */
-        void stabilise (float* mid, float* side, int n, float amount, float move) noexcept
+        /** Turns down what sticks out from its neighbours, only while it does.
+            Clarity fills the holes between them, where voices and guitars speak. */
+        void stabilise (float* mid, float* side, int n, float amount, float clarity, float move) noexcept
         {
             std::array<float, kStable> db;
             for (size_t k = 0; k < kStable; ++k)
@@ -209,12 +232,14 @@ namespace Master
                 if (at[(size_t) k] > rate * 0.4) break;
                 float around = 0; int count = 0;
                 for (int d : { -2, -1, 1, 2 }) if (juce::isPositiveAndBelow (k + d, kStable)) { around += db[(size_t) (k + d)]; ++count; }
-                const float over = db[(size_t) k] < -65.0f ? 0.0f : db[(size_t) k] - around / (float) count - 3.0f;
+                const float apart = db[(size_t) k] < -65.0f ? 0.0f : db[(size_t) k] - around / (float) count;
+                const bool speaks = k >= 4 && k <= 10 && db[(size_t) k] > -60.0f;   // 720 Hz to 5.8 kHz
+                const float fill = speaks ? clarity * juce::jlimit (0.0f, 3.0f, (-apart - 0.5f) * 0.8f) : 0.0f;
                 auto& c = cut[(size_t) k];
-                c += move * (amount * juce::jlimit (0.0f, 6.0f, over * 0.8f) - c);
-                highestCut = juce::jmax (highestCut, c);
+                c += move * (amount * juce::jlimit (0.0f, 6.0f, (apart - 3.0f) * 0.8f) - fill - c);
+                highestCut = juce::jmax (highestCut, std::abs (c));
                 auto& last = lastCut[(size_t) k];
-                if (c < 0.02f && last < 0.05f) continue;
+                if (std::abs (c) < 0.02f && std::abs (last) < 0.05f) continue;
                 if (std::abs (c - last) > 0.03f) stableBands[(size_t) k] = Svf::Coefficients::make (Svf::Type::bell, rate, at[(size_t) k], 2.9, -(last = c));
                 for (int i = 0; i < n; ++i) { mid[i] = stableFilter[0][(size_t) k].process (mid[i], stableBands[(size_t) k]); side[i] = stableFilter[1][(size_t) k].process (side[i], stableBands[(size_t) k]); }
             }
@@ -222,8 +247,8 @@ namespace Master
 
         double rate = 44100;
         Splitter splitter[2];
-        std::array<Follower, kBands> follower;
-        std::array<float, kBands> midGain {}, sideGain {};
+        std::array<Follower, kBands> follower, quick, slow;
+        std::array<float, kBands> midGain {}, sideGain {}, hit {};
         std::array<float, kTone> tone {}, lastTone {};
         std::array<Svf::Coefficients, kTone> toneBands;
         std::array<std::array<Svf, kTone>, 2> toneFilter;
@@ -333,7 +358,7 @@ namespace Master
 class Mastering final : public Device, private juce::Thread, private juce::AsyncUpdater
 {
 public:
-    static Info describeDevice()   { return { "mastering", "Crownforge", "Mastering", "Mastering", "Listens to your song and finishes it" }; }
+    static Info describeDevice()   { return { "mastering", "Stormcrest", "Mastering", "Mastering", "Listens to your song and finishes it" }; }
 
     Mastering();
     ~Mastering() override;
@@ -356,6 +381,8 @@ public:
     Master::Profile getTarget() const;
     Master::Plan    getPlan() const        { const juce::ScopedLock sl (lock); return plans[(size_t) style->getIndex()]; }
     int  getGuess() const                  { const juce::ScopedLock sl (lock); return guessed; }
+    /** What Auto takes the song for, such as "Rock 48 %, Metal 30 %". */
+    juce::String getGuessText() const;
 
     /** Listening aids. Never saved and never in an export, which plays a copy. */
     std::atomic<bool> hearOriginal { false }, sameLoudness { false };
@@ -375,13 +402,14 @@ private:
     Master::Amounts amounts() const;
 
     juce::AudioParameterChoice* style;
-    juce::AudioParameterFloat *tone, *width, *dynamics, *stable, *vocal, *low, *high, *loudness, *ceiling;
+    juce::AudioParameterFloat *tone, *width, *dynamics, *stable, *impact, *clarity, *vocal, *low, *high, *loudness, *ceiling;
 
     // Written under `lock` by the worker, read by the window.
     juce::CriticalSection lock;
     Master::Profile song, reference;
     std::array<Master::Plan, Master::kStyles> plans;
-    int guessed = Master::allPurpose;
+    int guessed = Master::rock;
+    Master::Chances likely {};                // all 0 in projects from before it was known
     juce::String referenceName, error;
     juce::File referenceFile;                 // waiting to be measured
     bool solveAgain = false;

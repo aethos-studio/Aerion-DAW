@@ -969,6 +969,96 @@ int main (int argc, char* argv[])
     if (auto folder = stringArg (args, "--demo"); folder.isNotEmpty())
         return SuiteDemo::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 
+    // --measure-music=<folder>: every song in it, a folder for each style, as the
+    // mastering plugin hears it. Tools/Mastering/train_styles.py learns from this.
+    if (auto folder = stringArg (args, "--measure-music"); folder.isNotEmpty())
+    {
+        const auto files = juce::File::getCurrentWorkingDirectory().getChildFile (folder).findChildFiles (juce::File::findFiles, true, "*.flac;*.wav;*.mp3");
+        std::vector<juce::String> lines ((size_t) files.size());
+        std::atomic<int> next { 0 };
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 8; ++t)
+            threads.emplace_back ([&]
+            {
+                for (int i; (i = next++) < files.size();)
+                {
+                    juce::String error;
+                    const auto p = Devices::Master::measure (files[i], error);
+                    if (! p.known) continue;
+                    juce::StringArray n { files[i].getParentDirectory().getFileName(), files[i].getFileNameWithoutExtension(), juce::String (p.lufs, 3) };
+                    auto add = [&n] (const auto& values) { for (auto v : values) n.add (juce::String (v, 4)); };
+                    add (p.tone); add (p.width); add (p.punch); add (p.traits);
+                    lines[(size_t) i] = n.joinIntoString (",");
+                }
+            });
+        for (auto& t : threads) t.join();
+        for (auto& l : lines) if (l.isNotEmpty()) std::cout << l << std::endl;
+        return 0;
+    }
+    // --check-mastering=<folder>,<part>,<parts>: finished songs through the whole
+    // mastering plugin, as they are and with their tone spoilt. How close to the
+    // finished song does it come?
+    if (const auto what = juce::StringArray::fromTokens (stringArg (args, "--check-mastering"), ",", {}); what.size() == 3)
+    {
+        using namespace Devices;
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        auto files = juce::File::getCurrentWorkingDirectory().getChildFile (what[0]).findChildFiles (juce::File::findFiles, true, "*.flac;*.wav;*.mp3");
+        files.sort();
+        for (int i = what[1].getIntValue(); i < files.size(); i += juce::jmax (1, what[2].getIntValue()))
+        {
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (files[i]));
+            if (reader == nullptr) continue;
+            const double rate = reader->sampleRate;
+            juce::AudioBuffer<float> song (2, (int) juce::jmin (reader->lengthInSamples, (juce::int64) (rate * 20)));
+            reader->read (&song, 0, song.getNumSamples(), 0, true, true);
+            song.applyGain (0.4f);
+            const auto finished = Master::measure (song, rate);
+            if (! finished.known) continue;
+            juce::Random random (i);
+            for (const bool spoilt : { false, true })
+            {
+                auto in = song;
+                if (spoilt)
+                {
+                    const float tilt = (random.nextBool() ? 1.0f : -1.0f) * (2.0f + 3.0f * random.nextFloat());
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        Svf a, b;
+                        const auto low = Svf::Coefficients::make (Svf::Type::lowShelf, rate, 200, 0.5, tilt), high = Svf::Coefficients::make (Svf::Type::highShelf, rate, 3000, 0.5, -tilt);
+                        for (int n = 0; n < in.getNumSamples(); ++n) in.setSample (c, n, b.process (a.process (in.getSample (c, n), low), high));
+                    }
+                }
+                const auto before = Master::measure (in, rate);
+                Mastering m;
+                m.setRateAndBufferSizeDetails (rate, 512);
+                m.prepareToPlay (rate, 512);
+                auto play = [&] (juce::AudioBuffer<float>& audio)
+                {
+                    juce::MidiBuffer none;
+                    for (int at = 0; at + 512 <= audio.getNumSamples(); at += 512) { juce::AudioBuffer<float> part (audio.getArrayOfWritePointers(), 2, at, 512); m.processBlock (part, none); }
+                };
+                m.startListening();
+                auto heard = in;
+                play (heard);
+                m.stopListening();
+                while (m.getPhase() != Mastering::Phase::idle) pumpMessages (20);
+                m.reset();
+                auto out = in;
+                play (out);
+                const auto after = Master::measure (out, rate);
+                float was = 0, is = 0, punchWas = 0, punchIs = 0;
+                for (size_t t = 1; t <= 8; ++t) { was += std::abs (before.tone[t] - finished.tone[t]) / 8; is += std::abs (after.tone[t] - finished.tone[t]) / 8; }
+                for (size_t b = 0; b < Master::kBands; ++b) { punchWas += before.punch[b] / 4; punchIs += after.punch[b] / 4; }
+                Aerion::LoudnessAnalyser peaks;
+                peaks.prepare (rate, 2);
+                peaks.process (out.getArrayOfReadPointers(), 2, out.getNumSamples());
+                std::cout << (spoilt ? "spoilt," : "finished,") << files[i].getParentDirectory().getFileName() << "," << Master::styleNames()[m.getGuess()] << "," << was << "," << is << ","
+                          << punchWas << "," << punchIs << "," << after.lufs << "," << gainToDb (peaks.getAndResetTruePeak()) << std::endl;
+            }
+        }
+        return 0;
+    }
     if (auto folder = stringArg (args, "--suite-plugins"); folder.isNotEmpty())
         return SuitePluginCheck::run (juce::File::getCurrentWorkingDirectory().getChildFile (folder), {});
     if (auto what = juce::StringArray::fromTokens (stringArg (args, "--plugin-window"), ",", {}); what.size() >= 2)
@@ -1238,7 +1328,7 @@ int main (int argc, char* argv[])
     }
 
     // --write-song=<file.aerion>: eight stems of three minutes, so quiet that nobody
-    // hears them, with Crownforge on the master; to watch the app itself play them.
+    // hears them, with Stormcrest on the master; to watch the app itself play them.
     if (auto song = stringArg (args, "--write-song"); song.isNotEmpty())
     {
         const auto file = juce::File::getCurrentWorkingDirectory().getChildFile (song);

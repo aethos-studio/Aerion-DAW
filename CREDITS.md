@@ -90,6 +90,7 @@ No code was copied for these, but the ideas are other people's:
 - **The filters** in the suite use the trapezoidal state variable form described by Andrew Simper (Cytomic).
 - **The reverbs** are feedback delay networks, an idea that goes back to Manfred Schroeder, Michael Gerzon and Jean-Marc Jot.
 - **Loudness** is measured as the recommendations ITU-R BS.1770 and EBU R 128 describe.
+- **Stormcrest** learned what styles of music sound like from about 700 openly licensed songs of the [Free Music Archive dataset](https://github.com/mdeff/fma) by Michaël Defferrard, Kirell Benzi, Pierre Vandergheynst and Xavier Bresson (2017). Aerion holds only numbers measured from them, no music. [The songs and their artists](AerionDawCpp/Tools/Mastering/songs.csv)
 
 ## Fonts
 

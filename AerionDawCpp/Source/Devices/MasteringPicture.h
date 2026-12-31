@@ -4,7 +4,7 @@
 
 namespace Devices
 {
-/** Crownforge's picture: how the song differs from what it is measured against,
+/** Stormcrest's picture: how the song differs from what it is measured against,
     before and after, how loud it is, and the buttons that listen to it. */
 class MasteringPicture final : public Picture, public juce::FileDragAndDropTarget
 {
@@ -16,7 +16,7 @@ public:
         listen.onClick = [this] { if (master.getPhase() == Mastering::Phase::listening) master.stopListening(); else master.startListening(); };
         song.setTooltip ("Choose a finished song you like, to match yours to it. You can also drop the file here.");
         song.onClick = [this] { choose(); };
-        original.setTooltip ("Hear the song without Crownforge. Not saved, and never in an export.");
+        original.setTooltip ("Hear the song without Stormcrest. Not saved, and never in an export.");
         original.onClick = [this] { master.hearOriginal = original.getToggleState(); };
         same.setTooltip ("Turns the finished song down to the loudness of the original, for a fair comparison. Not saved, and never in an export.");
         same.onClick = [this] { master.sameLoudness = same.getToggleState(); };
@@ -71,7 +71,8 @@ private:
         if (const auto e = master.getError(); e.isNotEmpty()) return e;
         if (index ("style") == Master::reference && master.getReferenceName().isEmpty()) return "Choose a song to match with Match a Song, or drop its file here.";
         if (! master.getSong().known) return "Play the loudest part of your song and press Listen.";
-        return "The dashed line is the style, the grey one your song, the bright one your song now.";
+        return index ("style") == Master::reference ? "The dashed line is the song you chose, the grey one your song, the bright one your song now."
+                                                    : "Most songs of the style lie in the light band. The grey line is your song, the bright one your song now.";
     }
 
     void draw (juce::Graphics& g, juce::Rectangle<float> r) override
@@ -91,10 +92,22 @@ private:
             g.drawText ((db > 0 ? "+" : "") + juce::String ((int) db) + " dB", juce::Rectangle<float> (r.getRight() - 46, y (db) + 1, 40, 11), juce::Justification::right);
         }
         const float dashes[] = { 6, 5 };
-        g.setColour (juce::Colours::white.withAlpha (0.55f)); g.drawDashedLine ({ 0, y (0), r.getRight(), y (0) }, dashes, 2, 1.2f);
-
         const auto song_ = master.getSong();
         const auto target = master.getTarget();
+        if (target.known && target.spread[5] > 0)   // where most songs of the style lie
+        {
+            juce::Path range;
+            for (int px = 0; px <= (int) r.getWidth(); px += 6)
+            {
+                const float up = y (between (target.spread, Spectrum::hzAt ((float) px, r.getWidth())));
+                if (px == 0) range.startNewSubPath (0, up); else range.lineTo ((float) px, up);
+            }
+            for (int px = (int) r.getWidth(); px >= 0; px -= 6) range.lineTo ((float) px, y (-between (target.spread, Spectrum::hzAt ((float) px, r.getWidth()))));
+            range.closeSubPath();
+            g.setColour (juce::Colours::white.withAlpha (0.07f)); g.fillPath (range);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.55f)); g.drawDashedLine ({ 0, y (0), r.getRight(), y (0) }, dashes, 2, 1.2f);
+
         if (song_.known && target.known)
         {
             const auto plan = master.getPlan();
@@ -138,7 +151,8 @@ private:
         const int s = index ("style");
         const auto names = Master::styleNames();
         if (s == Master::reference && target.known) line ("Matched to " + juce::String (target.lufs, 1) + " LUFS", master.getReferenceName(), 11.0f, tint.brighter (0.2f));
-        else if (song_.known)                       line (s == Master::automatic ? "Sounds most like" : "Matched to", names[s == Master::automatic ? master.getGuess() : s], 13.0f, tint.brighter (0.2f));
+        else if (song_.known)                       line (s == Master::automatic ? "Sounds most like" : "Matched to", s == Master::automatic ? master.getGuessText() : names[s], 13.0f, tint.brighter (0.2f));
+        if (s != Master::reference && song_.known) line ("Finished songs like it", juce::String (juce::roundToInt (target.lufs)) + " LUFS", 11.0f, Theme::textMuted);
         if (song_.known) line ("Your song was", juce::String (song_.lufs, 1) + " LUFS", 11.0f, Theme::textMuted);
 
         hint (g, status());

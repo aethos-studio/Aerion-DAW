@@ -58,12 +58,13 @@ static const std::map<juce::String, Help>& pages()
     { "mastering", {
         "Finishes a song: it listens to your mix, compares it with a style or a song you like, and sets tone, width, dynamics and loudness for you.",
         { "Put it last on the Master, with no limiter after it.", "Play the loudest part of the song and press Listen. After 20 seconds it works out the settings.",
-          "Auto takes the style your song is closest to. Choose another at the top to compare: each one is ready at once.", "Set Loudness, then turn the Match knobs down if it changes your mix too much.",
+          "Auto finds the styles your song is closest to and aims between them. Choose one at the top to compare: each is ready at once.", "Set Loudness, then turn the Match knobs down if it changes your mix too much.",
           "Switch Same Loudness and Original on and off to hear whether it is really better, and not only louder." },
         { { "Streaming", "Loudness at -14 LUFS and Ceiling at -1 dB. Louder songs are turned down by the services." }, { "Rock and metal", "Loudness from -10 to -8 LUFS. If Peaks turned down by goes above 6 dB, control the drums in the mix first." },
           { "Match a song", "Press Match a Song or drop a file on the picture. It copies the tone, width and dynamics, not the loudness: that is shown at the right, for you to set." } },
-        { { "style", "What your song is measured against. Auto picks the closest, Reference is the song you chose." }, { "tone", "How far the balance of bass, middle and treble moves towards the style." }, { "width", "How far the stereo width moves towards the style, in four bands. A mono song stays mono." },
+        { { "style", "What your song is measured against. Auto picks the closest, Reference is the song you chose." }, { "tone", "How much of the tone correction is used. A style corrects only what seems wrong, as good songs differ; Reference copies the tone of the song you chose." }, { "width", "How far the stereo width moves towards the style, in four bands. A mono song stays mono." },
           { "dyn", "How much loud moments are evened out, in four bands, where they stand out more than the style's." }, { "stab", "Turns down frequencies that stick out harshly, only while they do." },
+          { "impact", "Brings out the first moment of drums and picked notes. Too much makes the limiter work harder." }, { "clarity", "Fills holes between 700 Hz and 6 kHz, where voices and guitars are understood, only while they are there." },
           { "vocal", "Raises or lowers the range of the voice in the middle of the stereo picture. Other sounds there move with it." }, { "low", "More or less bass, to taste." }, { "high", "More or less treble, to taste." },
           { "loud", "How loud the part it listened to comes out. The whole song measures a little quieter, as it has softer parts." }, { "ceil", "The highest peak that comes out, also between the samples. -1 dB is safe for streaming." } } } },
 

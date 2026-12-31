@@ -37,7 +37,7 @@ namespace
         if (id == "reverb")     return { 0xff9f7aea, 700, 240, nullptr, nullptr, { "decay", "size", "pre", "damp", "mix" } };
         if (id == "ambience")   return { 0xff8fb4ff, 900, 298, "space", nullptr, { "decay", "size", "bloom", "shim", "mot", "pre", "duck", "freeze", "mix" }, false, false, true };
         if (id == "voidtide")   return { 0xffd58bf5, 900, 298, "tide", nullptr, { "sync", "note", "time", "fb", "scat", "blur", "sink", "hold", "duck", "mix" }, false, false, true };
-        if (id == "mastering")  return { 0xffe8b84a, 900, 300, "style", nullptr, { "tone", "width", "dyn", "stab", "vocal", "low", "high", "loud", "ceil" } };
+        if (id == "mastering")  return { 0xffe8b84a, 900, 300, "style", nullptr, { "tone", "width", "dyn", "stab", "impact", "clarity", "vocal", "low", "high", "loud", "ceil" } };
         if (id == "modulation") return { 0xffb794f4, 680, 200, "type", nullptr, { "sync", "note", "rate", "depth", "fb", "spread", "mix" } };
         if (id == "pump")       return { 0xffd53f8c, 640, 220, nullptr, nullptr, { "note", "depth", "hold", "curve", "off" } };
         if (id == "utility")    return { 0xff90cdf4, 640, 230, nullptr, nullptr, { "gain", "pan", "width", "bass", "mono" } };

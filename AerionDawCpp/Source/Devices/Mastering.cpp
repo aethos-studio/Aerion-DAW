@@ -58,6 +58,73 @@ namespace
         return t;
     }
 
+    std::array<float, kTraits> traitsOf (const juce::AudioBuffer<float>& audio, double rate)
+    {
+        constexpr int kRanges = 4;
+        static constexpr double edges[kRanges + 1] = { 40, 200, 1000, 4000, 12000 };
+        const int order = 11 + (rate > 50000 ? 1 : 0) + (rate > 100000 ? 1 : 0), size = 1 << order, hop = size / 4;
+        const int frames = (audio.getNumSamples() - size) / hop + 1;
+        std::array<float, kTraits> t {};
+        if (frames < 64) return t;
+
+        juce::dsp::FFT fft (order);
+        juce::dsp::WindowingFunction<float> window ((size_t) size, juce::dsp::WindowingFunction<float>::hann, false);
+        std::vector<float> data ((size_t) size * 2), last ((size_t) size / 2, 0.0f), onsets ((size_t) frames, 0.0f);
+        std::array<std::vector<float>, kRanges> level;
+        std::array<double, kRanges> rough {}, change {};
+        int counted = 0;
+        for (int f = 0; f < frames; ++f)
+        {
+            std::fill (data.begin(), data.end(), 0.0f);
+            for (int i = 0; i < size; ++i) data[(size_t) i] = 0.5f * (audio.getSample (0, f * hop + i) + audio.getSample (1, f * hop + i));
+            window.multiplyWithWindowingTable (data.data(), (size_t) size);
+            fft.performFrequencyOnlyForwardTransform (data.data(), true);
+            for (int r = 0; r < kRanges; ++r)
+            {
+                const int from = juce::jmax (1, (int) (edges[r] * size / rate)), to = juce::jlimit (from + 1, size / 2, (int) (edges[r + 1] * size / rate));
+                double sum = 0, logs = 0, rise = 0;
+                for (int b = from; b < to; ++b)
+                {
+                    const double e = (double) data[(size_t) b] * data[(size_t) b] + 1.0e-7;
+                    const auto l = (float) (10.0 * std::log10 (e));
+                    sum += e; logs += l;
+                    rise += juce::jlimit (0.0f, 20.0f, l - last[(size_t) b]);
+                    last[(size_t) b] = l;
+                }
+                const double count = to - from, mean = 10.0 * std::log10 (sum / count);
+                level[(size_t) r].push_back ((float) mean);
+                if (f == 0) continue;
+                rough[(size_t) r] += logs / count - mean; change[(size_t) r] += rise / count;
+                onsets[(size_t) f] += (float) (rise / count);
+            }
+            if (f > 0) ++counted;
+        }
+        for (size_t r = 0; r < kRanges; ++r)
+        {
+            t[r] = (float) (rough[r] / counted);
+            t[4 + r] = (float) (change[r] / counted);
+            auto& v = level[r];
+            std::sort (v.begin(), v.end());
+            t[8 + r] = juce::jmin (40.0f, v[(size_t) ((double) (v.size() - 1) * 0.9)] - v[(size_t) ((double) (v.size() - 1) * 0.2)]);
+        }
+
+        // The beat: how alike the onsets are a beat later, for 70 to 180 a minute.
+        double mean = 0, all = 0;
+        for (auto o : onsets) mean += o / frames;
+        for (auto& o : onsets) { o -= (float) mean; all += (double) o * o; }
+        const double second = rate / hop;
+        double best = 0;
+        for (int lag = (int) (second / 3.0); lag <= (int) (second * 60.0 / 70.0) && lag < frames / 2; ++lag)
+        {
+            double sum = 0;
+            for (int f = 0; f + lag < frames; ++f) sum += (double) onsets[(size_t) f] * onsets[(size_t) (f + lag)];
+            sum *= (double) frames / (frames - lag) / juce::jmax (1.0e-9, all);
+            if (sum > best) { best = sum; t[13] = (float) std::log2 (second * 60.0 / lag / 120.0); }
+        }
+        t[12] = (float) best;
+        return t;
+    }
+
     /** Moves the gains until the bands, which overlap, together give `want`. */
     void fit (std::array<float, kTone>& gains, const std::array<float, kTone>& want, double rate)
     {
@@ -68,41 +135,76 @@ namespace
     }
 }
 
-Profile targetFor (int style)
+namespace
 {
-    // Written by ear and habit for each style, not measured from anyone's records.
-    struct Row { std::array<float, kTone> tone; std::array<float, kBands> width, punch; };
-    static const Row rows[] = {
-        /* All-Purpose */ { { -9, -1, -1, -3, -5, -7, -9, -11, -14, -21 },           { -22, -12, -9, -7 }, { 5, 5, 5, 5 } },
-        /* Rock        */ { { -12, -2, -1, -2.5f, -4, -5.5f, -7, -9.5f, -13, -21 },  { -24, -11, -8, -6 }, { 4, 4, 4, 5 } },
-        /* Metal       */ { { -12, -1, -0.5f, -3, -5, -6.5f, -7, -8.5f, -12, -20 },  { -24, -9, -7, -6 },  { 3.5f, 3.5f, 3.5f, 4.5f } },
-        /* Pop         */ { { -8, 0, -1.5f, -3.5f, -5.5f, -7.5f, -9, -10.5f, -13, -19 }, { -24, -12, -8, -5 }, { 4.5f, 4.5f, 4.5f, 5 } },
-        /* Hip-Hop     */ { { -4, 2, 0, -4, -7, -9, -10.5f, -12, -14.5f, -21 },      { -25, -14, -10, -7 }, { 5, 5, 5, 5.5f } },
-        /* Electronic  */ { { -5, 2, 0, -4.5f, -7, -8, -9.5f, -11, -12.5f, -18 },    { -24, -11, -7, -4.5f }, { 4.5f, 4, 4, 5 } },
-        /* Acoustic    */ { { -18, -6, -1, -1.5f, -4, -7, -10, -13, -17, -25 },      { -18, -11, -9, -8 }, { 6.5f, 6.5f, 6.5f, 7 } },
-        /* Cinematic   */ { { -10, -3, -1, -2, -4.5f, -8, -12, -16, -21, -30 },      { -14, -7, -6, -5 },  { 8, 8, 8, 8 } } };
-    const auto& row = rows[juce::jlimit (0, (int) std::size (rows) - 1, style - allPurpose)];
-    Profile p;
-    p.known = true; p.tone = row.tone; p.width = row.width; p.punch = row.punch;
-    centre (p.tone);
+    constexpr int kFirst = rock;   // of the styles the model knows, in its order
+    static_assert (reference - kFirst == Model::kKnown);
+
+    /** What the model hears of a song; Tools/Mastering/train_styles.py does the same. */
+    std::array<float, Model::kHeard> heard (const Profile& song)
+    {
+        static_assert (Model::kHeard == kTone + kBands + kTraits);
+        std::array<float, Model::kHeard> x {};
+        size_t at = 0;
+        for (auto v : song.tone)   x[at++] = juce::jmax (-40.0f, v);
+        for (auto v : song.width)  x[at++] = juce::jlimit (-30.0f, 6.0f, v);
+        for (auto v : song.traits) x[at++] = v;
+        return x;
+    }
+
+    /** The tone correction for a song this far from its style. Songs of a style
+        differ, so only a part of the distance is a fault; the model knows which. */
+    std::array<float, kTone> correctionFor (const Profile& song, const Profile& target)
+    {
+        std::array<float, kTone> want {};
+        for (size_t to = 0; to < kTone; ++to)
+        {
+            want[to] = Model::correct[kTone][to];
+            for (size_t from = 0; from < kTone; ++from)
+                want[to] += Model::correct[from][to] * juce::jlimit (-12.0f, 12.0f, target.tone[from] - song.tone[from]);
+        }
+        return want;
+    }
+}
+
+Chances chances (const Profile& song)
+{
+    const auto x = heard (song);
+    Chances p {};
+    float most = -1.0e9f, sum = 0;
+    for (size_t s = 0; s < p.size(); ++s)
+    {
+        p[s] = Model::weights[s][Model::kHeard];
+        for (size_t i = 0; i < x.size(); ++i) p[s] += Model::weights[s][i] * juce::jlimit (-4.0f, 4.0f, (x[i] - Model::mean[i]) / Model::scale[i]);
+        most = juce::jmax (most, p[s]);
+    }
+    for (auto& v : p) sum += v = std::exp (v - most);
+    for (auto& v : p) v /= sum;
     return p;
 }
 
-int guess (const Profile& song)
+Profile targetFor (const Chances& c)
 {
-    int best = allPurpose;
-    float least = 1.0e9f;
-    for (int s = allPurpose; s < reference; ++s)
+    Profile p;
+    p.known = true; p.lufs = 0;
+    for (size_t s = 0; s < c.size(); ++s)
     {
-        const auto t = targetFor (s);
-        float far = 0;
-        for (size_t i = 1; i <= 8; ++i) far += juce::square (song.tone[i] - t.tone[i]);
-        for (size_t b = 1; b < kBands; ++b)
-            far += 0.3f * juce::square (juce::jlimit (-30.0f, 6.0f, song.width[b]) - t.width[b]) + 0.5f * juce::square (song.punch[b] - t.punch[b]);
-        if (far < least) { least = far; best = s; }
+        for (size_t i = 0; i < kTone; ++i)  { p.tone[i] += c[s] * Model::tone[s][i]; p.spread[i] += c[s] * Model::spread[s][i]; }
+        for (size_t b = 0; b < kBands; ++b) { p.width[b] += c[s] * Model::width[s][b]; p.punch[b] += c[s] * Model::punch[s][b]; }
+        p.lufs += c[s] * Model::lufs[s];
     }
-    return best;
+    return p;
 }
+
+Profile targetFor (int style)
+{
+    Chances c {};
+    if (style >= kFirst && style < reference) c[(size_t) (style - kFirst)] = 1;
+    else c.fill (1.0f / Model::kKnown);   // All-Purpose: a little of each
+    return targetFor (c);
+}
+
+int guess (const Chances& c)   { return kFirst + (int) (std::max_element (c.begin(), c.end()) - c.begin()); }
 
 Profile measure (const juce::AudioBuffer<float>& audio, double rate)
 {
@@ -112,6 +214,7 @@ Profile measure (const juce::AudioBuffer<float>& audio, double rate)
         return p;
 
     p.tone = toneOf (audio, rate);
+    p.traits = traitsOf (audio, rate);
 
     // Width and punch: the bands as the plugin itself hears them.
     Splitter mid, side;
@@ -193,12 +296,14 @@ Plan plan (const Profile& song, const Profile& target, const Amounts& amounts, f
     Plan p;
 
     // Tone: gains whose sum, bands overlapping, comes closest to the difference.
-    std::array<float, kTone> want {};
+    // One song is matched as it is, a style only as far as the song seems off.
+    const bool isStyle = target.spread[5] > 0.0f;
+    auto want = correctionFor (song, target);
     for (size_t i = 0; i < kTone; ++i)
     {
         const float apart = target.tone[i] - song.tone[i];
         const float most = i == 0 || i == kTone - 1 ? 3.0f : 6.0f;
-        want[i] = apart > 18.0f ? 0.0f : juce::jlimit (-6.0f, most, apart);   // nothing is there: do not raise noise
+        want[i] = apart > 18.0f ? 0.0f : juce::jlimit (-6.0f, most, isStyle ? want[i] : apart);   // nothing is there: do not raise noise
     }
     fit (p.tone, want, rate);
 
@@ -302,24 +407,26 @@ Mastering::Mastering() : Device (describeDevice()), juce::Thread ("Mastering")
 {
     showsGainReduction = true;
     section ("Style");      style    = &choice ("style", "Style", Master::styleNames(), Master::automatic);
-    section ("Match");      tone     = &knob ("tone", "Tone", 0, 100, 60, Unit::percent);
+    section ("Match");      tone     = &knob ("tone", "Tone", 0, 100, 100, Unit::percent);
                             width    = &knob ("width", "Width", 0, 100, 50, Unit::percent);
                             dynamics = &knob ("dyn", "Dynamics", 0, 100, 50, Unit::percent);
                             stable   = &knob ("stab", "Stabilizer", 0, 100, 25, Unit::percent);
+                            impact   = &knob ("impact", "Impact", 0, 100, 20, Unit::percent);
+                            clarity  = &knob ("clarity", "Clarity", 0, 100, 25, Unit::percent);
     section ("Taste");      vocal    = &knob ("vocal", "Vocals", -4, 4, 0, Unit::dB);
                             low      = &knob ("low", "Low", -6, 6, 0, Unit::dB);
                             high     = &knob ("high", "High", -6, 6, 0, Unit::dB);
     section ("Level");      loudness = &knob ("loud", "Loudness", -24, -6, -14, Unit::lufs);
                             ceiling  = &knob ("ceil", "Ceiling", -3, 0, -1, Unit::dB);
 
-    presets = { { "Gentle Finish",    { { "tone", 35 }, { "width", 25 }, { "dyn", 25 }, { "stab", 15 } } },
-                { "Rock Record",      { { "style", Master::rock }, { "tone", 65 }, { "dyn", 60 }, { "loud", -10 } } },
-                { "Modern Metal",     { { "style", Master::metal }, { "tone", 70 }, { "width", 60 }, { "dyn", 70 }, { "stab", 40 }, { "loud", -8 } } },
-                { "Pop Shine",        { { "style", Master::pop }, { "tone", 70 }, { "width", 60 }, { "high", 1 }, { "loud", -10 } } },
-                { "Club",             { { "style", Master::electronic }, { "tone", 70 }, { "width", 60 }, { "low", 1 }, { "loud", -8 } } },
-                { "Natural Acoustic", { { "style", Master::acoustic }, { "tone", 45 }, { "width", 30 }, { "dyn", 20 }, { "loud", -16 } } },
-                { "Film Score",       { { "style", Master::cinematic }, { "tone", 40 }, { "dyn", 10 }, { "stab", 10 }, { "loud", -20 } } },
-                { "Loudness Only",    { { "tone", 0 }, { "width", 0 }, { "dyn", 0 }, { "stab", 0 } } } };
+    presets = { { "Gentle Finish",    { { "tone", 60 }, { "width", 25 }, { "dyn", 25 }, { "stab", 15 }, { "impact", 0 }, { "clarity", 15 } } },
+                { "Rock Record",      { { "style", Master::rock }, { "dyn", 60 }, { "impact", 30 }, { "loud", -10 } } },
+                { "Modern Metal",     { { "style", Master::metal }, { "width", 60 }, { "dyn", 70 }, { "stab", 40 }, { "impact", 40 }, { "clarity", 35 }, { "loud", -8 } } },
+                { "Pop Shine",        { { "style", Master::pop }, { "width", 60 }, { "clarity", 45 }, { "high", 1 }, { "loud", -10 } } },
+                { "Club",             { { "style", Master::electronic }, { "width", 60 }, { "impact", 35 }, { "low", 1 }, { "loud", -8 } } },
+                { "Natural Acoustic", { { "style", Master::acoustic }, { "tone", 75 }, { "width", 30 }, { "dyn", 20 }, { "impact", 0 }, { "loud", -16 } } },
+                { "Film Score",       { { "style", Master::cinematic }, { "tone", 70 }, { "dyn", 10 }, { "stab", 10 }, { "impact", 0 }, { "clarity", 10 }, { "loud", -20 } } },
+                { "Loudness Only",    { { "tone", 0 }, { "width", 0 }, { "dyn", 0 }, { "stab", 0 }, { "impact", 0 }, { "clarity", 0 } } } };
 }
 
 Mastering::~Mastering()
@@ -330,14 +437,28 @@ Mastering::~Mastering()
 
 Master::Amounts Mastering::amounts() const
 {
-    return { tone->get() * 0.01f, width->get() * 0.01f, dynamics->get() * 0.01f, stable->get() * 0.01f, vocal->get(), low->get(), high->get() };
+    return { tone->get() * 0.01f, width->get() * 0.01f, dynamics->get() * 0.01f, stable->get() * 0.01f, vocal->get(), low->get(), high->get(), impact->get() * 0.01f, clarity->get() * 0.01f };
 }
 
 Master::Profile Mastering::getTarget() const
 {
     const juce::ScopedLock sl (lock);
-    const int s = style->getIndex() == Master::automatic ? guessed : style->getIndex();
-    return s == Master::reference ? reference : Master::targetFor (s);
+    const int s = style->getIndex();
+    if (s == Master::reference) return reference;
+    if (s != Master::automatic) return Master::targetFor (s);
+    return likely[(size_t) guessed - Master::rock] > 0 ? Master::targetFor (likely) : Master::targetFor (guessed);
+}
+
+juce::String Mastering::getGuessText() const
+{
+    const juce::ScopedLock sl (lock);
+    const auto names = Master::styleNames();
+    const int first = juce::jlimit (0, Master::Model::kKnown - 1, guessed - Master::rock);
+    if (likely[(size_t) first] <= 0) return names[guessed];
+    int second = first == 0 ? 1 : 0;
+    for (int i = 0; i < Master::Model::kKnown; ++i) if (i != first && likely[(size_t) i] > likely[(size_t) second]) second = i;
+    auto text = [&] (int i) { return names[i + Master::rock] + " " + juce::String (juce::roundToInt (likely[(size_t) i] * 100)) + " %"; };
+    return text (first) + (likely[(size_t) second] >= 0.15f ? ", " + text (second) : juce::String());
 }
 
 //== listening =================================================================
@@ -406,7 +527,7 @@ void Mastering::run()
                 capture.setSize (2, captured.load(), true);
                 const auto p = Master::measure (capture, captureRate);
                 const juce::ScopedLock sl (lock);
-                if (p.known) { song = p; guessed = Master::guess (p); solveAgain = true; }
+                if (p.known) { song = p; likely = Master::chances (p); guessed = Master::guess (likely); solveAgain = true; }
                 error = p.known ? juce::String() : juce::String ("That was too quiet to work with. Play the song and listen again.");
             }
         }
@@ -424,8 +545,8 @@ void Mastering::run()
 void Mastering::think()
 {
     Master::Profile s, ref;
-    int best;
-    { const juce::ScopedLock sl (lock); s = song; ref = reference; best = guessed; }
+    Master::Chances mix;
+    { const juce::ScopedLock sl (lock); s = song; ref = reference; mix = likely; if (*std::max_element (mix.begin(), mix.end()) <= 0) mix[(size_t) (guessed - Master::rock)] = 1; }
 
     // The loudest ten seconds decide the level. After reopening a project there
     // is nothing to play, only what was measured.
@@ -454,14 +575,13 @@ void Mastering::think()
     }
 
     std::array<Master::Plan, Master::kStyles> made;
-    for (int i = Master::allPurpose; i < Master::kStyles && ! threadShouldExit(); ++i)
+    for (int i = 0; i < Master::kStyles && ! threadShouldExit(); ++i)
     {
-        const auto target = i < Master::reference ? Master::targetFor (i) : ref.known ? ref : s;
+        const auto target = i == Master::automatic ? Master::targetFor (mix) : i < Master::reference ? Master::targetFor (i) : ref.known ? ref : s;
         made[(size_t) i] = Master::plan (s, target, amounts(), loudness->get(), ceiling->get(), partRate > 0 ? &part : nullptr,
                                          partRate > 0 ? partRate : juce::jmax (8000.0, rate), [this] { return threadShouldExit(); });
     }
     if (threadShouldExit()) return;
-    made[Master::automatic] = made[(size_t) best];
     {
         const juce::ScopedLock sl (lock);
         plans = made;
@@ -589,7 +709,8 @@ void Mastering::saveSong (juce::XmlElement& xml) const
     if (! song.known) return;
     xml.setAttribute ("song", textOf (song));
     xml.setAttribute ("guess", guessed);
-    for (int i = Master::allPurpose; i < Master::kStyles; ++i)
+    if (likely[(size_t) (guessed - Master::rock)] > 0) { juce::StringArray c; put (c, likely); xml.setAttribute ("chances", c.joinIntoString (" ")); }
+    for (int i = 0; i < Master::kStyles; ++i)
     {
         auto& p = plans[(size_t) i];
         juce::StringArray s;
@@ -605,16 +726,19 @@ void Mastering::loadSong (const juce::XmlElement& xml)
         song = profileFrom (xml.getStringAttribute ("song"));
         reference = profileFrom (xml.getStringAttribute ("reference"));
         referenceName = reference.known ? xml.getStringAttribute ("referenceName") : juce::String();
-        guessed = juce::jlimit ((int) Master::allPurpose, (int) Master::cinematic, xml.getIntAttribute ("guess", Master::allPurpose));
+        guessed = juce::jlimit ((int) Master::rock, (int) Master::cinematic, xml.getIntAttribute ("guess", Master::rock));
+        likely = {};
+        if (Numbers c (xml.getStringAttribute ("chances")); c.list.size() == Master::Model::kKnown) c.get (likely, 0, 1);
         plans = {};
-        for (int i = Master::allPurpose; song.known && i < Master::kStyles; ++i)
+        for (int i = 0; song.known && i < Master::kStyles; ++i)
         {
             Numbers n (xml.getStringAttribute ("plan" + juce::String (i)));
             auto& p = plans[(size_t) i];
             if (n.list.size() != kPlanNumbers) { p.heard = song.lufs; continue; }
             n.get (p.tone, -8, 8); n.get (p.width, -6, 4); n.get (p.makeup, 0, 6); n.get (p.threshold, -120, 20); p.heard = n.next (-60, 24);
         }
-        plans[Master::automatic] = plans[(size_t) guessed];
+        // Before chances were kept, Auto was the style it had found.
+        if (! xml.hasAttribute ("plan0")) plans[Master::automatic] = plans[(size_t) guessed];
     }
     publish();
 }

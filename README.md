@@ -63,7 +63,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Veilwalker**: hold a chord and hear a cinematic landscape, deep in the low octaves and light in the high ones; **Nightspire** (synth) and **Shardkeeper** (sampler)
 - **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
 - **Everdeep** (very long, swelling reverb), **Voidtide** (echoes that dissolve into clouds), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
-- **Crownforge**: a mastering tool that listens to your song, matches its tone, width and dynamics to a style or to a song you like, and brings it to the loudness you choose
+- **Stormcrest**: a mastering tool that listens to your song, matches its tone, width and dynamics to a style or to a song you like, and brings it to the loudness you choose
 - **Beats & Riffs**: ready-made MIDI patterns by style, to drag onto a track
 - **As VST3 plugins** too, for other music programs: a component of the Windows installer, a folder in the macOS disk image
 

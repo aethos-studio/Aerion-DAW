@@ -323,6 +323,8 @@ endif()
 # Linux: Aerion shows no web pages, and WebKit would be a large thing to depend on.
 if (NOT WIN32 AND NOT APPLE)
     add_compile_definitions(JUCE_WEB_BROWSER=0)
+    # Windows and macOS read MP3 files with their own decoders; here JUCE does.
+    add_compile_definitions(JUCE_USE_MP3AUDIOFORMAT=1)
     # libcurl is loaded when it is needed: one built on Ubuntu does not match Fedora's when linked.
     add_compile_definitions(JUCE_LOAD_CURL_SYMBOLS_LAZILY=1)
 endif()
