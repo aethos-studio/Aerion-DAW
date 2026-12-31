@@ -947,6 +947,12 @@ int main (int argc, char* argv[])
         const juce::ScopedValueSetter<juce::File> elsewhere (Devices::UserPresets::otherFolder, juce::File (what[1]).getChildFile ("presets"));
         return PluginWindowCheck::run (juce::File (what[0]), juce::File (what[1]), what.size() > 2 ? juce::File (what[2]) : juce::File());
     }
+   #if JUCE_LINUX
+    if (auto file = stringArg (args, "--plugin-lost"); file.isNotEmpty())
+        return PluginWindowCheck::runLost (file);
+   #endif
+    if (auto file = stringArg (args, "--plugin-editor"); file.isNotEmpty())
+        return PluginWindowCheck::runEditor (file);
     if (auto project = stringArg (args, "--memory"); project.isNotEmpty())
         return MemoryCheck::run (project);
     if (auto project = stringArg (args, "--previews"); project.isNotEmpty())

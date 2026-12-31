@@ -5,14 +5,15 @@
   #define NOMINMAX
  #endif
  #include <windows.h>
+#elif JUCE_LINUX
+ #include <cxxabi.h>
 #endif
 
 namespace
 {
-   #if JUCE_WINDOWS
-    // Code of an escaped Microsoft C++ exception ('msc').
+    // Code of an escaped Microsoft C++ exception ('msc'); used for any C++
+    // exception on the other systems.
     constexpr unsigned int cppExceptionCode = 0xE06D7363u;
-   #endif
 
     struct PluginCall
     {
@@ -88,7 +89,21 @@ unsigned int PluginFaultMonitor::callGuarded (void (*fn) (void*), void* context)
 
     return 0;
    #else
-    fn (context);
+    try
+    {
+        fn (context);
+    }
+   #if JUCE_LINUX
+    catch (abi::__forced_unwind&)   // the thread is being cancelled
+    {
+        throw;
+    }
+   #endif
+    catch (...)
+    {
+        return cppExceptionCode;
+    }
+
     return 0;
    #endif
 }
@@ -103,10 +118,12 @@ juce::String PluginFaultMonitor::describeFault (unsigned int code)
         case EXCEPTION_FLT_DIVIDE_BY_ZERO:    return "division by zero";
         case EXCEPTION_ILLEGAL_INSTRUCTION:
         case EXCEPTION_PRIV_INSTRUCTION:      return "invalid instruction";
-        case cppExceptionCode:                return "unhandled C++ exception";
         default: break;
     }
    #endif
+
+    if (code == cppExceptionCode)
+        return "unhandled C++ exception";
 
     return "exception 0x" + juce::String::toHexString ((juce::int64) code).paddedLeft ('0', 8).toUpperCase();
 }
@@ -120,6 +137,7 @@ juce::String PluginFaultMonitor::describeStage (Stage stage)
         case Stage::savingState:    return "saving its settings";
         case Stage::restoringState: return "restoring its settings";
         case Stage::openingEditor:  return "opening its editor";
+        case Stage::processEnded:   return "running";
     }
 
     return {};
@@ -166,23 +184,32 @@ bool PluginFaultMonitor::call (const void* key, Stage stage, const std::function
     {
         // A plugin that faulted in processBlock and crashes again here is
         // already in the table: mark that slot broken.
-        if (auto* slot = findSlot (key))
-        {
-            slot->code.store (code);
-            slot->stage.store ((int) stage);
-            slot->reported.store (false);
-            slot->state.store (broken, std::memory_order_release);
-            triggerAsyncUpdate();
-        }
-        else
-        {
-            recordFault (key, code, stage);
-        }
-
+        markBroken (key, stage, code);
         return false;
     }
 
     return true;
+}
+
+void PluginFaultMonitor::markBroken (const void* key, Stage stage)
+{
+    markBroken (key, stage, cppExceptionCode);
+}
+
+void PluginFaultMonitor::markBroken (const void* key, Stage stage, unsigned int code)
+{
+    if (auto* slot = findSlot (key))
+    {
+        slot->code.store (code);
+        slot->stage.store ((int) stage);
+        slot->reported.store (false);
+        slot->state.store (broken, std::memory_order_release);
+        triggerAsyncUpdate();
+    }
+    else
+    {
+        recordFault (key, code, stage);
+    }
 }
 
 bool PluginFaultMonitor::isBroken (const void* key) const

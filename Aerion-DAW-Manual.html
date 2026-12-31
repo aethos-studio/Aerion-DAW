@@ -1144,7 +1144,8 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
       <li>A plugin that crashed <strong>at any other point</strong> is switched off until you restart Aerion. Saving keeps the settings it had when you last saved.</li>
     </ul>
   </div></div>
-  <p>On macOS, and inside a plugin window that is already open, a crashing plugin still closes Aerion. Your auto-saved session is offered on the next start.</p>
+  <p>On Linux, Windows plugins that you use through yabridge each run in a process of their own. If that process ends, Aerion switches the plugin off and says so, the song keeps playing, and saving keeps the settings the plugin had when you last saved. Restart Aerion to use it again. Aerion also auto-saves just before it opens the window of such a plugin. A Windows plugin that freezes, rather than ends, can still freeze Aerion.</p>
+  <p>Other plugins on Linux and macOS, and on Windows a plugin window that is already open, can still close Aerion when they crash. Your auto-saved session is offered on the next start.</p>
 </section>
 
 <!-- 13 -->
@@ -2493,7 +2494,7 @@ footer .fm { font-family: var(--display); letter-spacing: .2em; color: var(--fg)
   <ul>
     <li><strong>The guitar amps, the electronic drum kit and the high voices of the choir are calculated, not recorded.</strong> For a finished record you may prefer to put your own drum samples on the pads of <a href="#plugin-drums">Thunderhide</a>, or your own cabinet recording in <a href="#plugin-amp">Ironmaw</a>.</li>
     <li><strong>Automation recording:</strong> switching a track to Read during playback stops recording on every track until its next move.</li>
-    <li><strong>Plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open.</li>
+    <li><strong>Full plugin crash protection</strong> is Windows-only, and doesn't yet cover a crash inside a plugin window that is already open. On Linux it covers Windows plugins used through yabridge, unless they freeze.</li>
     <li><strong>Control surfaces:</strong> Mackie Control Universal (MCU and XT extenders) is supported; HUI is not supported.</li>
     <li><strong>The Score</strong> can't open files of Guitar Pro 6 and later (<code>.gpx</code>, <code>.gp</code>). Export them as MusicXML there first.</li>
     <li><strong>No CLAP or VST2 plugins.</strong> CLAP support depends on the libraries Aerion is built on and is not planned for now.</li>

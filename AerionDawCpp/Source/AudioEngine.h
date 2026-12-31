@@ -733,6 +733,9 @@ public:
         none, or it failed to open. A plugin has one editor at a time: just
         before its own window opens, PluginWindowListeners must drop theirs. */
     std::unique_ptr<juce::Component> createEmbeddedEditor (tracktion::Plugin& plugin);
+    /** Every plugin window passes here first: a bridged Windows plugin gets an auto-save. */
+    void beforeOpeningEditor (tracktion::ExternalPlugin& plugin);
+    std::function<void()> onAutoSaveNeeded;
     /** Fits an editor from createEmbeddedEditor() to `maxHeight`: resized if the
         plugin allows it, else scaled (VST3 plugins that support scaling);
         a plugin that supports neither keeps its own size. */

@@ -1,6 +1,12 @@
 #pragma once
 #include "../AudioEngine.h"
 #include "../ProcessExit.h"
+#include "../BridgedPluginWatch.h"
+#include "../ProjectData.h"
+#if JUCE_LINUX
+ #include <dlfcn.h>
+ #include <signal.h>
+#endif
 #include "MessagePump.h"
 #include "../Assistant/AssistantTools.h"
 #include "../Assistant/PluginWindowUse.h"
@@ -57,6 +63,146 @@ namespace PluginWindowCheck
         std::cout << "asked " << asked << " times" << std::endl;
         std::cout.flush();
         ProcessExit::endNow (got.isError ? 1 : 0);   // some plugins never let go
+        return 0;
+    }
+
+   #if JUCE_LINUX
+    /** AerionBench --plugin-lost=<plugin made by yabridge>[,window]: ends the process of a Windows
+        plugin while the song plays. Aerion must keep running, playing and saving. */
+    inline int runLost (const juce::String& arg)
+    {
+        namespace te = tracktion;
+        const juce::File file (arg.upToFirstOccurrenceOf (",", false, false));
+        int failures = 0;
+
+        // As in Aerion, where JUCE sees to it: an X error about a window that is gone is no reason to exit.
+        using Handler = int (*) (void*, void*);
+        if (auto* x11 = ::dlopen ("libX11.so.6", RTLD_NOW))
+            if (auto* set = reinterpret_cast<Handler (*) (Handler)> (::dlsym (x11, "XSetErrorHandler")))
+                set ([] (void*, void*) { return 0; });
+
+        const auto check = [&] (bool ok, const juce::String& what) { std::cout << (ok ? "ok      " : "FAILED  ") << what << std::endl; failures += ok ? 0 : 1; };
+
+        AudioEngineManager engine;
+        struct Told : AudioEngineManager::Listener
+        {
+            void editStateChanged() override {}
+            void pluginFaulted (const juce::String&, PluginFaultMonitor::Stage s, const juce::String&) override { ++count; stage = s; }
+            int count = 0; PluginFaultMonitor::Stage stage {};
+        } told;
+        engine.addListener (&told);
+        int autoSaves = 0;
+        engine.onAutoSaveNeeded = [&] { ++autoSaves; };
+        pumpMessages (1500);
+
+        auto& pm = engine.getEngine().getPluginManager();
+        juce::OwnedArray<juce::PluginDescription> found;
+        for (auto* f : pm.pluginFormatManager.getFormats())
+            if (f->fileMightContainThisPluginType (file.getFullPathName())) f->findAllTypesForFile (found, file.getFullPathName());
+        if (found.isEmpty()) { std::cout << "no plugin in " << file.getFullPathName() << std::endl; return 1; }
+        pm.knownPluginList.addType (*found[0]);
+
+        auto& edit = engine.getEdit();
+        auto* track = te::getAudioTracks (edit)[0];
+        if (track == nullptr) { edit.ensureNumberOfAudioTracks (1); track = te::getAudioTracks (edit)[0]; }
+        const auto add = [&]
+        {
+            auto p = edit.getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, *found[0]);
+            track->pluginList.insertPlugin (p, 0, nullptr);
+            return dynamic_cast<te::ExternalPlugin*> (p.get());
+        };
+        te::Plugin::Ptr first = add(), second = add();
+        auto* ext = dynamic_cast<te::ExternalPlugin*> (first.get());
+        pumpMessages (500);
+        check (ext != nullptr && ext->getAudioPluginInstance() != nullptr, "the plugin is loaded, twice");
+        if (ext == nullptr || ext->getAudioPluginInstance() == nullptr) return 1;
+        ext->flushPluginStateToValueTree();
+        const auto settings = ext->state.getProperty (te::IDs::state).toString();
+        check (settings.isNotEmpty(), "it has settings");
+
+        if (arg.endsWith (",window"))
+        {
+            ext->showWindowExplicitly();
+            pumpMessages (3000);
+            check (ext->windowState->isWindowShowing(), "its window is open");
+            check (autoSaves == 1, "an auto-save came first");
+        }
+        engine.play();
+        pumpMessages (1000);
+        check (engine.isPlaying(), "the song plays");
+
+        const int pid = BridgedPluginWatch::processOf (file.getFullPathName());
+        check (pid > 0, "its process is " + juce::String (pid));
+        if (pid <= 0) return 1;
+        ::kill (pid, SIGKILL);
+        pumpMessages (2500);
+
+        check (engine.hasPluginFaulted (first.get()) && engine.hasPluginFaulted (second.get()), "both copies are disconnected");
+        check (told.count == 2 && told.stage == PluginFaultMonitor::Stage::processEnded, "and reported once each");
+        check (engine.isPlaying(), "the song still plays");
+        check (! ext->isEnabled() && ! ext->windowState->isWindowShowing(), "it is switched off, its window closed");
+        ext->flushPluginStateToValueTree();
+        check (ext->state.getProperty (te::IDs::state).toString() == settings, "its settings are kept");
+        for (auto* p : ext->getAutomatableParameters()) { p->getCurrentValueAsString(); p->setParameter (0.3f, juce::sendNotification); }
+        ext->setEnabled (true);
+        pumpMessages (500);
+        const juce::TemporaryFile project (".aerion");
+        ProjectData data;
+        engine.saveProject (project.getFile(), &data);
+        check (project.getFile().loadFileAsString().contains (settings.substring (0, 60)), "the project saves");
+        te::Plugin::Ptr third = add();
+        auto* again = dynamic_cast<te::ExternalPlugin*> (third.get());
+        check (again != nullptr && again->getAudioPluginInstance() == nullptr, "a new copy does not load, and does no harm");
+        for (auto& p : { first, second, third }) p->deleteFromParent();
+        first = second = third = nullptr;
+        pumpMessages (1500);
+        engine.stop();
+        engine.createNewProject();
+        pumpMessages (500);
+        check (true, "removed, and the project closed");
+        engine.removeListener (&told);
+        std::cout << (failures == 0 ? "all ok" : "FAILED") << std::endl;
+        ProcessExit::endNow (failures == 0 ? 0 : 1);
+        return 0;
+    }
+   #endif
+
+    /** AerionBench --plugin-editor=<plugin file>[,<seconds>]: opens a plugin's window as Aerion does and
+        leaves it open, to be looked at from outside. Then closes it, and opens and closes it once more. */
+    inline int runEditor (const juce::String& arg)
+    {
+        const juce::File file (arg.upToLastOccurrenceOf (",", false, false).isNotEmpty() && arg.contains (",") ? arg.upToLastOccurrenceOf (",", false, false) : arg);
+        const int seconds = juce::jlimit (1, 600, arg.contains (",") ? arg.fromLastOccurrenceOf (",", false, false).getIntValue() : 15);
+        AudioEngineManager engine;
+        auto& pm = engine.getEngine().getPluginManager();
+        juce::OwnedArray<juce::PluginDescription> found;
+        for (auto* f : pm.pluginFormatManager.getFormats())
+            if (f->fileMightContainThisPluginType (file.getFullPathName())) f->findAllTypesForFile (found, file.getFullPathName());
+        if (found.isEmpty()) { std::cout << "no plugin in " << file.getFullPathName() << std::endl; return 1; }
+
+        pumpMessages (500);
+        juce::String error;
+        auto instance = pm.pluginFormatManager.createPluginInstance (*found[0], 44100.0, 512, error);
+        if (instance == nullptr) { std::cout << "not loaded: " << error << std::endl; return 1; }
+        instance->prepareToPlay (44100.0, 512);
+        for (int round = 0; round < 2; ++round)
+        {
+            juce::DocumentWindow window (found[0]->name, juce::Colours::black, juce::DocumentWindow::closeButton, true);
+            window.setUsingNativeTitleBar (false);
+            std::unique_ptr<juce::AudioProcessorEditor> editor (instance->createEditorIfNeeded());
+            if (editor == nullptr) { std::cout << "no editor" << std::endl; return 1; }
+            window.setContentNonOwned (editor.get(), true);
+            window.centreWithSize (window.getWidth(), window.getHeight());
+            window.setVisible (true);
+            std::cout << "editor open " << editor->getWidth() << " x " << editor->getHeight() << std::endl;
+            pumpMessages (round == 0 ? seconds * 1000 : 3000);
+            window.clearContentComponent();
+            editor.reset();
+            std::cout << "editor closed" << std::endl;
+            pumpMessages (500);
+        }
+        std::cout.flush();
+        ProcessExit::endNow (0);
         return 0;
     }
 }

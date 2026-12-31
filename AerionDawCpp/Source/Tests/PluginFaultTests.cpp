@@ -1,20 +1,36 @@
 #include <JuceHeader.h>
 #include "../PluginFaultGuard.h"
 #include "../AudioEngine.h"
+#include "../BridgedPluginWatch.h"
 #include <stdexcept>
 
 //==============================================================================
 // PluginFaultMonitor: a hosted plugin that crashes in processBlock must be
 // caught, silenced and skipped, not take the app down.
 //
-// The crash cases only run on Windows, the one platform where the guard can
-// catch a fault. Under a debugger they show up as first-chance exceptions;
+// Memory faults can be caught on Windows only; elsewhere the plugin fails with
+// a C++ exception instead, as yabridge's do on Linux. Under a debugger they show up as first-chance exceptions;
 // continue past them.
 //==============================================================================
 
 namespace
 {
     enum class Failure { none, accessViolation, cppException };
+   #if JUCE_WINDOWS
+    constexpr auto crash = Failure::accessViolation;
+    const juce::String crashReason ("invalid memory access");
+   #else
+    constexpr auto crash = Failure::cppException;
+    const juce::String crashReason ("unhandled C++ exception");
+   #endif
+
+    void failNow()
+    {
+        if (crash == Failure::cppException)
+            throw std::runtime_error ("plugin bug");
+        volatile int* volatile nowhere = nullptr;
+        *nowhere = 1;
+    }
 
     // A minimal plugin that halves its input, or fails the way it is told to.
     class TestPlugin final : public juce::AudioPluginInstance
@@ -101,12 +117,11 @@ public:
             expect (! engine.getPluginFaultMonitor().onFault (&notAPlugin, PluginFaultMonitor::Stage::processing, "test"));
         }
 
-       #if JUCE_WINDOWS
         beginTest ("a crash is caught, silenced and unwinds the plugin's lock");
         {
             PluginFaultMonitor monitor;
             TestPlugin plugin;
-            plugin.failure = Failure::accessViolation;
+            plugin.failure = crash;
             juce::MidiBuffer midi;
             auto buffer = makeBuffer (1.0f);
 
@@ -138,7 +153,7 @@ public:
             monitor.onFault = [&] (const void*, PluginFaultMonitor::Stage, const juce::String& r) { ++reports; reason = r; return true; };
 
             TestPlugin plugin;
-            plugin.failure = Failure::accessViolation;
+            plugin.failure = crash;
             juce::MidiBuffer midi;
             auto buffer = makeBuffer (1.0f);
             monitor.process (&plugin, true, plugin, buffer, midi, false);
@@ -152,7 +167,7 @@ public:
             monitor.deliverPendingFaults();
             monitor.deliverPendingFaults();
             expectEquals (reports, 1);
-            expectEquals (reason, juce::String ("invalid memory access"));
+            expectEquals (reason, crashReason);
 
             // Bypassed by the app: skipped while disabled...
             monitor.process (&plugin, false, plugin, next, midi, true);
@@ -171,7 +186,7 @@ public:
             monitor.onFault = [] (const void*, PluginFaultMonitor::Stage, const juce::String&) { return false; };
 
             TestPlugin plugin;
-            plugin.failure = Failure::accessViolation;
+            plugin.failure = crash;
             juce::MidiBuffer midi;
             auto buffer = makeBuffer (1.0f);
             monitor.process (&plugin, true, plugin, buffer, midi, false);
@@ -192,7 +207,7 @@ public:
         {
             PluginFaultMonitor monitor;
             TestPlugin crashing, healthy;
-            crashing.failure = Failure::accessViolation;
+            crashing.failure = crash;
             juce::MidiBuffer midi;
             auto buffer = makeBuffer (1.0f);
 
@@ -221,8 +236,7 @@ public:
             const bool ok = monitor.call (&plugin, PluginFaultMonitor::Stage::savingState, [&]
             {
                 ++calls;
-                volatile int* volatile nowhere = nullptr;
-                *nowhere = 1;
+                failNow();
             });
 
             expect (! ok);
@@ -252,7 +266,7 @@ public:
             monitor.onFault = [] (const void*, PluginFaultMonitor::Stage, const juce::String&) { return true; };
 
             TestPlugin plugin;
-            plugin.failure = Failure::accessViolation;
+            plugin.failure = crash;
             juce::MidiBuffer midi;
             auto buffer = makeBuffer (1.0f);
             monitor.process (&plugin, true, plugin, buffer, midi, false);
@@ -267,6 +281,55 @@ public:
             plugin.failure = Failure::none;
             monitor.process (&plugin, true, plugin, buffer, midi, false);
             expectEquals (plugin.processCalls, 1);
+        }
+        beginTest ("a plugin marked broken is never called, and reported once, as that");
+        {
+            PluginFaultMonitor monitor;
+            int reports = 0;
+            PluginFaultMonitor::Stage reportedStage {};
+            monitor.onFault = [&] (const void*, PluginFaultMonitor::Stage s, const juce::String&) { ++reports; reportedStage = s; return true; };
+
+            TestPlugin plugin;
+            plugin.failure = crash;
+            juce::MidiBuffer midi;
+            auto buffer = makeBuffer (1.0f);
+            monitor.process (&plugin, true, plugin, buffer, midi, false);
+            monitor.markBroken (&plugin, PluginFaultMonitor::Stage::processEnded);   // before the first was reported
+            monitor.deliverPendingFaults();
+            expectEquals (reports, 1);
+            expect (reportedStage == PluginFaultMonitor::Stage::processEnded);
+
+            plugin.failure = Failure::none;
+            monitor.process (&plugin, true, plugin, buffer, midi, false);
+            expectEquals (plugin.processCalls, 1);
+            expect (! monitor.call (&plugin, PluginFaultMonitor::Stage::savingState, [] {}));
+        }
+
+       #if JUCE_LINUX
+        beginTest ("the end of a bridged plugin's process is noticed once");
+        {
+            juce::ChildProcess child;
+            expect (child.start (juce::StringArray { "sleep", "30" }, 0));
+            int pid = 0;
+            for (auto& dir : juce::File ("/proc").findChildFiles (juce::File::findDirectories, false, "*"))
+            {
+                juce::FileInputStream in (dir.getChildFile ("stat"));
+                const auto stat = in.openedOk() ? in.readEntireStreamAsString() : juce::String();
+                if (stat.contains ("(sleep)") && stat.fromLastOccurrenceOf (")", false, false).trim().fromFirstOccurrenceOf (" ", false, false).getIntValue() == (int) getpid())
+                    pid = dir.getFileName().getIntValue();
+            }
+            expect (pid > 0);
+
+            BridgedPluginWatch watch;
+            watch.watch ("/x.vst3", pid);
+            expect (watch.isWatching ("/x.vst3") && ! watch.hasEnded ("/x.vst3") && watch.takeEnded().isEmpty());
+            expect (! watch.hasEnded ("/other.vst3"));
+            expect (watch.isWatching ("/x.vst3/Contents/x86_64-linux/x.so"), "a loaded plugin gives another path");
+            child.kill();
+            expect (watch.hasEnded ("/x.vst3", 2000));
+            expectEquals (watch.takeEnded().size(), 1);
+            expect (watch.takeEnded().isEmpty());
+            expect (BridgedPluginWatch::windowsPluginOf ("/x.vst3").isEmpty());
         }
        #endif
 

@@ -641,6 +641,7 @@ MainComponent::MainComponent()
 
     // Initialize auto-save interval from settings
     autoSaveIntervalMs = audioEngine.getAutoSaveIntervalMins() * 60 * 1000;
+    audioEngine.onAutoSaveNeeded = [this] { audioEngine.autoSave (&projectData); };
 
     // After a crash: point to the crash report, then offer the auto-saved session.
     auto offerCrashRecovery = [this]
@@ -876,6 +877,7 @@ MainComponent::~MainComponent()
     rememberWorkspace();
     stopTimer();
     audioEngine.onMidiLearnChanged = nullptr;
+    audioEngine.onAutoSaveNeeded = nullptr;
     midiMappingsWindow = nullptr;
     controlSurfacesWindow = nullptr;
     syncWindow = nullptr;
@@ -3491,6 +3493,23 @@ void MainComponent::focusNextPane()
 void MainComponent::pluginFaulted (const juce::String& pluginName, PluginFaultMonitor::Stage stage,
                                    const juce::String& reason)
 {
+    if (stage == PluginFaultMonitor::Stage::processEnded)
+    {
+        // Every copy of the plugin ran in that process: one message for all.
+        const auto now = juce::Time::getMillisecondCounter();
+        if (pluginName == lastEndedPlugin && now - lastEndedPluginTime < 2000)
+            return;
+        lastEndedPlugin = pluginName;
+        lastEndedPluginTime = now;
+
+        juce::AlertWindow::showMessageBoxAsync (juce::AlertWindow::WarningIcon, "Plugin Stopped",
+            pluginName + " is a Windows plugin, and the program it runs in has ended.\n\n"
+            "Aerion switched the plugin off, so the rest of your session keeps playing. "
+            "Your project still saves, with the settings this plugin had when it was last saved. "
+            "To use the plugin again, save, restart Aerion and turn it back on.");
+        return;
+    }
+
     const auto what = pluginName + " crashed while " + PluginFaultMonitor::describeStage (stage)
                     + " (" + reason + ").\n\n";
 

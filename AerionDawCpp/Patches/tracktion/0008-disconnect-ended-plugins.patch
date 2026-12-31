@@ -1,0 +1,185 @@
+diff --git a/modules/juce/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp b/modules/juce/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
+--- a/modules/juce/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
++++ b/modules/juce/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
+@@ -151,6 +151,8 @@
+         startTimerHz (60);
+     }
+ 
++    void setController (Vst::IEditController& controllerIn)   { controller = &controllerIn; }   // Aerion patch
++
+     void flush()
+     {
+         cache.ifSet ([this] (Steinberg::int32 index, float value)
+@@ -1557,6 +1559,93 @@
+ }
+ 
+ //==============================================================================
++/*  Stand in for a plugin whose process has ended; see AudioPluginInstance::disconnectFromPlugin().
++    They live forever and answer every call with a failure. (Aerion patch.) */
++namespace DisconnectedVST3
++{
++    template <typename Interface>
++    struct Base : public Interface
++    {
++        tresult PLUGIN_API queryInterface (const TUID, void** obj) override  { if (obj != nullptr) *obj = nullptr; return kNoInterface; }
++        Steinberg::uint32 PLUGIN_API addRef() override                       { return 1; }
++        Steinberg::uint32 PLUGIN_API release() override                      { return 1; }
++    };
++
++    struct Component final : public Base<Vst::IComponent>
++    {
++        tresult PLUGIN_API initialize (FUnknown*) override                                                    { return kResultFalse; }
++        tresult PLUGIN_API terminate() override                                                               { return kResultOk; }
++        tresult PLUGIN_API getControllerClassId (TUID) override                                               { return kResultFalse; }
++        tresult PLUGIN_API setIoMode (Vst::IoMode) override                                                   { return kResultFalse; }
++        Steinberg::int32 PLUGIN_API getBusCount (Vst::MediaType, Vst::BusDirection) override                  { return 0; }
++        tresult PLUGIN_API getBusInfo (Vst::MediaType, Vst::BusDirection, Steinberg::int32, Vst::BusInfo&) override  { return kResultFalse; }
++        tresult PLUGIN_API getRoutingInfo (Vst::RoutingInfo&, Vst::RoutingInfo&) override                     { return kResultFalse; }
++        tresult PLUGIN_API activateBus (Vst::MediaType, Vst::BusDirection, Steinberg::int32, TBool) override  { return kResultFalse; }
++        tresult PLUGIN_API setActive (TBool) override                                                         { return kResultFalse; }
++        tresult PLUGIN_API setState (IBStream*) override                                                      { return kResultFalse; }
++        tresult PLUGIN_API getState (IBStream*) override                                                      { return kResultFalse; }
++    };
++
++    struct Processor final : public Base<Vst::IAudioProcessor>
++    {
++        tresult PLUGIN_API setBusArrangements (Vst::SpeakerArrangement*, Steinberg::int32, Vst::SpeakerArrangement*, Steinberg::int32) override  { return kResultFalse; }
++        tresult PLUGIN_API getBusArrangement (Vst::BusDirection, Steinberg::int32, Vst::SpeakerArrangement&) override  { return kResultFalse; }
++        tresult PLUGIN_API canProcessSampleSize (Steinberg::int32) override  { return kResultFalse; }
++        Steinberg::uint32 PLUGIN_API getLatencySamples() override            { return 0; }
++        tresult PLUGIN_API setupProcessing (Vst::ProcessSetup&) override     { return kResultFalse; }
++        tresult PLUGIN_API setProcessing (TBool) override                    { return kResultFalse; }
++        tresult PLUGIN_API process (Vst::ProcessData&) override              { return kResultFalse; }
++        Steinberg::uint32 PLUGIN_API getTailSamples() override               { return 0; }
++    };
++
++    struct Controller final : public Base<Vst::IEditController>
++    {
++        tresult PLUGIN_API initialize (FUnknown*) override                                                       { return kResultFalse; }
++        tresult PLUGIN_API terminate() override                                                                  { return kResultOk; }
++        tresult PLUGIN_API setComponentState (IBStream*) override                                                { return kResultFalse; }
++        tresult PLUGIN_API setState (IBStream*) override                                                         { return kResultFalse; }
++        tresult PLUGIN_API getState (IBStream*) override                                                         { return kResultFalse; }
++        Steinberg::int32 PLUGIN_API getParameterCount() override                                                 { return 0; }
++        tresult PLUGIN_API getParameterInfo (Steinberg::int32, Vst::ParameterInfo&) override                     { return kResultFalse; }
++        tresult PLUGIN_API getParamStringByValue (Vst::ParamID, Vst::ParamValue, Vst::String128) override        { return kResultFalse; }
++        tresult PLUGIN_API getParamValueByString (Vst::ParamID, Vst::TChar*, Vst::ParamValue&) override          { return kResultFalse; }
++        Vst::ParamValue PLUGIN_API normalizedParamToPlain (Vst::ParamID, Vst::ParamValue v) override             { return v; }
++        Vst::ParamValue PLUGIN_API plainParamToNormalized (Vst::ParamID, Vst::ParamValue v) override             { return v; }
++        Vst::ParamValue PLUGIN_API getParamNormalized (Vst::ParamID) override                                    { return 0; }
++        tresult PLUGIN_API setParamNormalized (Vst::ParamID, Vst::ParamValue) override                           { return kResultFalse; }
++        tresult PLUGIN_API setComponentHandler (Vst::IComponentHandler*) override                                { return kResultFalse; }
++        IPlugView* PLUGIN_API createView (FIDString) override                                                    { return nullptr; }
++    };
++
++    struct View final : public Base<IPlugView>
++    {
++        tresult PLUGIN_API isPlatformTypeSupported (FIDString) override                          { return kResultFalse; }
++        tresult PLUGIN_API attached (void*, FIDString) override                                  { return kResultFalse; }
++        tresult PLUGIN_API removed() override                                                    { return kResultOk; }
++        tresult PLUGIN_API onWheel (float) override                                              { return kResultFalse; }
++        tresult PLUGIN_API onKeyDown (char16, Steinberg::int16, Steinberg::int16) override       { return kResultFalse; }
++        tresult PLUGIN_API onKeyUp (char16, Steinberg::int16, Steinberg::int16) override         { return kResultFalse; }
++        tresult PLUGIN_API getSize (ViewRect* r) override                                        { if (r != nullptr) *r = { 0, 0, 400, 300 }; return kResultOk; }
++        tresult PLUGIN_API onSize (ViewRect*) override                                           { return kResultFalse; }
++        tresult PLUGIN_API onFocus (TBool) override                                              { return kResultFalse; }
++        tresult PLUGIN_API setFrame (IPlugFrame*) override                                       { return kResultOk; }
++        tresult PLUGIN_API canResize() override                                                  { return kResultFalse; }
++        tresult PLUGIN_API checkSizeConstraint (ViewRect*) override                              { return kResultFalse; }
++    };
++
++    template <typename Type>
++    Type& get()  { static auto* object = new Type(); return *object; }
++
++    /** Points `pointer` at `replacement` without the plugin being told. */
++    template <typename Interface>
++    void replace (VSTComSmartPtr<Interface>& pointer, Interface* replacement)
++    {
++        [[maybe_unused]] auto* leaked = new VSTComSmartPtr<Interface> (pointer);   // so its last release never comes
++        pointer = addVSTComSmartPtrOwner (replacement);
++    }
++}
++
++//==============================================================================
+ struct VST3PluginWindow final : public AudioProcessorEditor,
+                                 public RunLoop,
+                                 public IPlugFrame,
+@@ -1608,6 +1697,14 @@
+         view = nullptr;
+     }
+ 
++    // Aerion patch: see AudioPluginInstance::disconnectFromPlugin()
++    void disconnectFromPlugin()
++    {
++        scaleInterface = nullptr;
++        DisconnectedVST3::replace (view, static_cast<IPlugView*> (&DisconnectedVST3::get<DisconnectedVST3::View>()));
++        repaint();
++    }
++
+     tresult PLUGIN_API queryInterface (const TUID queryIid, void** obj) override
+     {
+         return testForMultiple (*this,
+@@ -2624,6 +2721,45 @@
+         callOnMessageThread ([this] { cleanup(); });
+     }
+ 
++    // Aerion patch
++    void disconnectFromPlugin() override
++    {
++        JUCE_ASSERT_MESSAGE_THREAD
++        namespace Gone = DisconnectedVST3;
++
++        if (editController.get() == &Gone::get<Gone::Controller>())
++            return;
++
++        if (auto* window = dynamic_cast<VST3PluginWindow*> (getActiveEditor()))
++            window->disconnectFromPlugin();
++
++        [[maybe_unused]] auto* leakedModule = new VST3ModuleHandle (holder->module);   // unloading it is a call too
++
++        const SpinLock::ScopedLockType processLock (processMutex);
++
++        Gone::replace (holder->component, static_cast<Vst::IComponent*> (&Gone::get<Gone::Component>()));
++        Gone::replace (processor,         static_cast<Vst::IAudioProcessor*> (&Gone::get<Gone::Processor>()));
++        Gone::replace (editController,    static_cast<Vst::IEditController*> (&Gone::get<Gone::Controller>()));
++        parameterDispatcher.setController (*editController);
++
++        const auto drop = [] (auto& pointer)
++        {
++            if (pointer != nullptr)
++                Gone::replace (pointer, static_cast<decltype (pointer.get())> (nullptr));
++        };
++
++        drop (editController2);
++        drop (midiMapping);
++        drop (componentHandler);
++        drop (componentHandler2);
++        drop (unitInfo);
++        drop (unitData);
++        drop (programListData);
++        drop (componentConnection);
++        drop (editControllerConnection);
++        drop (trackInfoListener);
++    }
++
+     void cleanup()
+     {
+         jassert (getActiveEditor() == nullptr); // You must delete any editors before deleting the plugin instance!
+diff --git a/modules/juce/modules/juce_audio_processors/processors/juce_AudioPluginInstance.h b/modules/juce/modules/juce_audio_processors/processors/juce_AudioPluginInstance.h
+--- a/modules/juce/modules/juce_audio_processors/processors/juce_AudioPluginInstance.h
++++ b/modules/juce/modules/juce_audio_processors/processors/juce_AudioPluginInstance.h
+@@ -93,6 +93,14 @@
+     */
+     void addHostedParameter (std::unique_ptr<HostedParameter>);
+ 
++    /** Cuts this instance off from its plugin for good, for a plugin that is bridged from a
++        process of its own which has ended: calls into it would then throw or never return.
++        The instance stays valid, and so does its editor; both can be used and deleted, but
++        do nothing. What belongs to the plugin is leaked, as releasing it is a call as well.
++        Message thread only. (Aerion patch.)
++    */
++    virtual void disconnectFromPlugin() {}
++
+     /** Adds multiple parameters to this instance.
+ 
+         In debug mode, this will also check that all added parameters derive from

@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "BridgedPluginWatch.h"
 #include "Score/GuitarPro.h"
 #include "Score/Performance.h"
 #include "Score/Form.h"
@@ -190,7 +191,52 @@ namespace
             const auto stage = kind == ExternalPluginCall::createInstance ? Stage::loading
                              : kind == ExternalPluginCall::saveState      ? Stage::savingState
                                                                           : Stage::restoringState;
-            return pluginFaults.call (&plugin, stage, call);
+            const auto file = plugin.desc.fileOrIdentifier;
+            if (bridgedPlugins.hasEnded (file))
+            {
+                disconnectEndedPlugins();
+                return false;
+            }
+
+            const bool ok = pluginFaults.call (&plugin, stage, call);
+            if (! ok)
+                processOfPluginHasEnded (plugin);
+            else if (kind == ExternalPluginCall::createInstance)
+            {
+                bridgedPlugins.instanceCreated (file);
+                if (bridgedPlugins.isWatching (file))
+                    watchedPlugins.emplace_back (plugin);
+            }
+            return ok;
+        }
+
+        // Windows plugins on Linux, each in a process of its own.
+        BridgedPluginWatch bridgedPlugins;
+        std::vector<te::SafeSelectable<te::ExternalPlugin>> watchedPlugins;
+
+        /** Message thread, often: no call may reach a plugin whose process has ended. */
+        void disconnectEndedPlugins()
+        {
+            for (auto& file : bridgedPlugins.takeEnded())
+                for (auto& ref : watchedPlugins)
+                    if (auto* plugin = ref.get(); plugin != nullptr && BridgedPluginWatch::folderOf (plugin->desc.fileOrIdentifier) == file)
+                    {
+                        if (auto* instance = plugin->getAudioPluginInstance())
+                            instance->disconnectFromPlugin();
+                        pluginFaults.markBroken (plugin, PluginFaultMonitor::Stage::processEnded);
+                    }
+
+            std::erase_if (watchedPlugins, [] (auto& ref) { return ref.get() == nullptr; });
+        }
+
+        /** After a call failed: was it because the process has ended? A process
+            that is ending closes its connections a moment before it is gone. */
+        bool processOfPluginHasEnded (te::ExternalPlugin& plugin)
+        {
+            if (! bridgedPlugins.hasEnded (plugin.desc.fileOrIdentifier, 500))
+                return false;
+            disconnectEndedPlugins();
+            return true;
         }
 
         // A plugin that crashes while being scanned takes down a child process
@@ -227,10 +273,8 @@ namespace
         }
     };
 
-    PluginFaultMonitor& faultMonitorFor (te::Engine& e)
-    {
-        return static_cast<AerionEngineBehaviour&> (e.getEngineBehaviour()).pluginFaults;
-    }
+    AerionEngineBehaviour& behaviourOf (te::Engine& e)     { return static_cast<AerionEngineBehaviour&> (e.getEngineBehaviour()); }
+    PluginFaultMonitor& faultMonitorFor (te::Engine& e)    { return behaviourOf (e).pluginFaults; }
 
     // A window's keys and pads must sound before the song was ever played: until
     // then a new project has no audio running.
@@ -376,6 +420,8 @@ namespace
 
                 // The rack hands over its copy of the editor first.
                 manager.notifyPluginWindowOpening (ws->plugin);
+                if (ext != nullptr) manager.beforeOpeningEditor (*ext);
+                if (ext != nullptr && faultMonitorFor (ext->engine).isBroken (ext)) return {};
 
                 auto w = std::make_unique<AerionPluginWindow> (ws->plugin);
                 if (w->getEditor() == nullptr) return {};
@@ -453,6 +499,17 @@ void AudioEngineManager::fitEmbeddedEditor (juce::Component& embedded, int maxHe
     }
 }
 
+void AudioEngineManager::beforeOpeningEditor (te::ExternalPlugin& plugin)
+{
+    auto& behaviour = behaviourOf (engine);
+    behaviour.disconnectEndedPlugins();
+
+    // Its window is where a bridged Windows plugin is most likely to fail, and if
+    // it does while Aerion waits for it, nothing can save the session.
+    if (onAutoSaveNeeded != nullptr && behaviour.bridgedPlugins.isWatching (plugin.desc.fileOrIdentifier))
+        onAutoSaveNeeded();
+}
+
 std::unique_ptr<juce::Component> AudioEngineManager::createEmbeddedEditor (te::Plugin& plugin)
 {
     if (! hasOwnEditor (plugin) || hasPluginFaulted (&plugin))
@@ -460,6 +517,10 @@ std::unique_ptr<juce::Component> AudioEngineManager::createEmbeddedEditor (te::P
 
     // A plugin has one editor: not while its own window shows it.
     if (plugin.windowState != nullptr && plugin.windowState->isWindowShowing())
+        return {};
+
+    beforeOpeningEditor (static_cast<te::ExternalPlugin&> (plugin));
+    if (hasPluginFaulted (&plugin))
         return {};
 
     auto content = std::make_unique<AerionPluginEditorContent> (static_cast<te::ExternalPlugin&> (plugin));
@@ -500,10 +561,17 @@ bool AudioEngineManager::handlePluginFault (const void* key, PluginFaultMonitor:
         if (external == nullptr || static_cast<const void*> (external) != key)
             continue;
 
+        const bool ended = stage == PluginFaultMonitor::Stage::processEnded;
+        if (! ended && behaviourOf (engine).processOfPluginHasEnded (*external))
+            return false;   // comes again, as that
+
         const auto name = external->getName();
-        juce::Logger::writeToLog ("Plugin fault: " + name + " crashed while "
-                                  + PluginFaultMonitor::describeStage (stage)
-                                  + " (" + reason + "); bypassing it.");
+        juce::Logger::writeToLog ("Plugin fault: " + name
+                                  + (ended ? juce::String (": its Windows process has ended; disconnected it.")
+                                           : " crashed while " + PluginFaultMonitor::describeStage (stage)
+                                               + " (" + reason + "); bypassing it."));
+        if (ended && external->windowState != nullptr)
+            external->windowState->closeWindowExplicitly();
 
         external->setEnabled (false);
         edit->pluginChanged (*external);
@@ -7324,6 +7392,8 @@ void AudioEngineManager::resetLoudness()
 
 void AudioEngineManager::timerCallback()
 {
+    behaviourOf (engine).disconnectEndedPlugins();
+
     if (edit != nullptr)
     {
         loudnessMeter.update (loudnessAnalyser, isPlaying());

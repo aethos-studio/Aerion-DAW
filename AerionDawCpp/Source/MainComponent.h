@@ -52,6 +52,8 @@ public:
     void editStateChanged() override;
     void engineStatusChanged() override;
     void pluginFaulted (const juce::String& pluginName, PluginFaultMonitor::Stage, const juce::String& reason) override;
+    juce::String lastEndedPlugin;
+    juce::uint32 lastEndedPluginTime = 0;
 
     AudioEngineManager& getAudioEngine() { return audioEngine; }
     void requestQuit();

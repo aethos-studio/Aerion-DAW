@@ -435,6 +435,7 @@ target_sources(AerionDaw PRIVATE
     Source/Audio/TapTempo.h
     Source/Audio/Timecode.h
     Source/PluginFaultGuard.h
+    Source/BridgedPluginWatch.h
     Source/UserManual.h
     Source/PluginFaultGuard.cpp
     Source/CrashReporter.h
@@ -755,6 +756,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/LoudnessTests.cpp
         Source/Tests/OutputAnalyserTests.cpp
         Source/PluginFaultGuard.h
+        Source/BridgedPluginWatch.h
         Source/PluginFaultGuard.cpp
         Source/Export/MixdownExportJob.h
         Source/Export/MixdownExportJob.cpp

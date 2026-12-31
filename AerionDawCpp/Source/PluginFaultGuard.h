@@ -13,10 +13,12 @@
     thread so the app can bypass the plugin and tell the user. Once the app
     has bypassed it, re-enabling the plugin lets it process again.
 
-    Catching a fault works on Windows only (structured exceptions). The build
-    uses /EHa, so catching one also runs the destructors of the frames in
-    between, which releases the lock JUCE's plugin wrapper holds while the
-    plugin runs. Elsewhere process() just calls the plugin.
+    Memory faults and the like are caught on Windows only (structured
+    exceptions). The build uses /EHa there, so catching one also runs the
+    destructors of the frames in between, which releases the lock JUCE's plugin
+    wrapper holds while the plugin runs. C++ exceptions are caught everywhere:
+    on Linux, yabridge throws one when a Windows plugin's process has ended
+    (see BridgedPluginWatch.h).
 
     call() guards the other calls into a plugin: loading it, saving and
     restoring its settings, creating its editor. A crash there leaves the
@@ -27,7 +29,7 @@
 class PluginFaultMonitor : private juce::AsyncUpdater
 {
 public:
-    enum class Stage { processing, loading, savingState, restoringState, openingEditor };
+    enum class Stage { processing, loading, savingState, restoringState, openingEditor, processEnded };
 
     PluginFaultMonitor() = default;
     ~PluginFaultMonitor() override;
@@ -40,6 +42,10 @@ public:
         processing. Returns false if fn crashed, or if the plugin is already
         broken, in which case fn is not called. */
     bool call (const void* key, Stage, const std::function<void()>& fn);
+
+    /** Message thread: the plugin is gone and must not be called again until
+        clear(). Reported to onFault, instead of a fault not reported yet. */
+    void markBroken (const void* key, Stage);
 
     bool hasFaulted (const void* key) const;
 
@@ -59,8 +65,8 @@ public:
         next message loop pass (for tests). */
     void deliverPendingFaults() { handleUpdateNowIfNeeded(); }
 
-    /** Calls fn (context). On Windows a crash inside it is caught and its
-        exception code returned; returns 0 when fn returned normally. */
+    /** Calls fn (context). A C++ exception, and on Windows a crash, inside it is
+        caught and its code returned; returns 0 when fn returned normally. */
     static unsigned int callGuarded (void (*fn) (void*), void* context);
     static juce::String describeFault (unsigned int code);
 
@@ -85,6 +91,7 @@ private:
 
     Slot* findSlot (const void* key);
     void recordFault (const void* key, unsigned int code, Stage);
+    void markBroken (const void* key, Stage, unsigned int code);
     void release (Slot&);
     void handleAsyncUpdate() override;
 
