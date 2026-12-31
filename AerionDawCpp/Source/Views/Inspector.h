@@ -2,6 +2,7 @@
 
 // Left-hand Inspector panel.
 
+#include "../UI/HashMix.h"
 #include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
 #include "DAWPanel.h"
@@ -848,14 +849,14 @@ private:
     juce::int64 layoutSignature() const
     {
         juce::int64 h = (juce::int64) (juce::pointer_sized_int) selectedTrack;
-        h = h * 1000003 + trackName.hashCode();
+        h = Aerion::hashMix (h, (juce::int64) trackName.hashCode());
 
         for (auto r : { faderArea, muteBounds, soloBounds, armBounds, phaseBounds, monoBounds,
                         monBounds, freezeBounds, inputRoutingBounds, hpfBounds, lpfBounds,
                         clipGainBounds, clipPitchBounds, clipSpeedBounds,
                         clipReverseBounds, clipNormaliseBounds, clipFollowBounds,
                         clipGainEnvBounds, clipWarpBounds, clipDetectTempoBounds, clipDetectKeyBounds })
-            h = ((((h * 1000003 + r.getX()) * 1000003 + r.getY()) * 1000003 + r.getWidth()) * 1000003) + r.getHeight();
+            h = Aerion::hashMix (h, r);
 
         return h;
     }

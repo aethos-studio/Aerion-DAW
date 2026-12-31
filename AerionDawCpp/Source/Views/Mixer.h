@@ -2,6 +2,7 @@
 
 // Mixer console.
 
+#include "../UI/HashMix.h"
 #include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
 #include "TargetCommands.h"
@@ -1167,7 +1168,7 @@ private:
 
     juce::int64 layoutSignature() const
     {
-        auto mix = [] (juce::int64 h, juce::int64 v) { return h * 1000003 + v; };
+        auto mix = [] (juce::int64 h, juce::int64 v) { return Aerion::hashMix (h, v); };
         auto mixRect = [&] (juce::int64 h, juce::Rectangle<int> r)
         {
             return mix (mix (mix (mix (h, r.getX()), r.getY()), r.getWidth()), r.getHeight());

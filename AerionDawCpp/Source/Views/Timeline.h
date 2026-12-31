@@ -2,6 +2,7 @@
 
 // Arranger Timeline and its playhead overlay.
 
+#include "../UI/HashMix.h"
 #include "../Workspace/Arrangement.h"
 #include "../Behaviour.h"
 #include "ViewShared.h"
@@ -314,6 +315,7 @@ public:
         number of beats and rows. Those on frozen tracks stay behind. */
     struct MovingClip { tracktion::Clip::Ptr clip; tracktion::TimeRange from; tracktion::Track::Ptr track; };
     std::vector<MovingClip> movingClips;   // the first is the one under the mouse
+    int previewRows = 0;                   // how many tracks up or down they would land if dropped now
     bool clipsMoved = false;
     bool copyOnMove = false;               // Alt was held: copies move, the clips stay
     std::vector<tracktion::Clip::Ptr> copiedFrom;   // the clips that stayed, once there are copies
@@ -323,6 +325,7 @@ public:
         movingClips.clear();
         copiedFrom.clear();
         clipsMoved = copyOnMove = false;
+        previewRows = 0;
         for (auto* c : getSelectedClips())
             if (! isClipTrackFrozenOrFreezing (audioEngine, c))
                 movingClips.push_back ({ c, c->getPosition().time, c->getTrack() });
@@ -370,8 +373,121 @@ public:
             m.clip->setStart (ts.toTime (tracktion::BeatPosition::fromBeats (juce::jmax (0.0, ts.toBeats (m.from.getStart()).inBeats() + beats))), false, true);
     }
 
-    /** The end of a move: `rows` tracks up or down (fewer when there are none left,
-        and none at all onto a frozen track), then automation, Ripple Edit and crossfades. */
+    /** The visible tracks that hold clips, from the top. */
+    juce::Array<tracktion::AudioTrack*> clipLanes()
+    {
+        juce::Array<tracktion::AudioTrack*> lanes;
+        for (auto& row : getVisibleRows())
+            if (auto* t = dynamic_cast<tracktion::AudioTrack*> (row.track))
+                lanes.add (t);
+        return lanes;
+    }
+
+    static int laneOf (const juce::Array<tracktion::AudioTrack*>& lanes, const MovingClip& m)
+    {
+        return lanes.indexOf (dynamic_cast<tracktion::AudioTrack*> (m.track.get()));
+    }
+
+    /** How far the clips can go of `rows` tracks up or down: fewer when there are
+        none left, and none at all onto a frozen track. */
+    int rowsAllowed (const std::vector<MovingClip>& moving, int rows)
+    {
+        const auto lanes = clipLanes();
+        for (auto& m : moving)
+            if (const int lane = laneOf (lanes, m); lane >= 0)
+                rows = juce::jlimit (-lane, lanes.size() - 1 - lane, rows);
+        for (auto& m : moving)
+            if (const int lane = laneOf (lanes, m); lane >= 0 && rows != 0)
+                if (auto* to = lanes[lane + rows]; audioEngine.isTrackFrozen (to) || audioEngine.isTrackFreezing (to))
+                    rows = 0;
+        return rows;
+    }
+
+    /** As many tracks up or down as the mouse is from the clip it took. */
+    int rowsTo (juce::Point<int> p)
+    {
+        if (movingClips.empty() || p.x < kHeaderWidth || p.y < rulerH() || p.y >= laneBottom())
+            return 0;
+        const int targetY = p.y - rulerH() + scrollY;
+        int index = 0, from = -1, to = -1;
+        for (auto& row : getVisibleRows())
+            if (dynamic_cast<tracktion::AudioTrack*> (row.track) != nullptr)
+            {
+                if (row.track == movingClips.front().track.get()) from = index;
+                if (targetY >= row.y && targetY < row.y + row.height) to = index;
+                ++index;
+            }
+        return from >= 0 && to >= 0 ? to - from : 0;
+    }
+
+    /** Where a moving clip lands on the other track, while the mouse is over one. */
+    juce::Rectangle<float> previewBodyOf (const MovingClip& m, int* sourceY = nullptr)
+    {
+        if (previewRows == 0)
+            return {};
+        const auto lanes = clipLanes();
+        const int lane = laneOf (lanes, m);
+        if (lane < 0 || ! juce::isPositiveAndBelow (lane + previewRows, lanes.size()))
+            return {};
+        const auto pos = m.clip->getPosition();
+        juce::Rectangle<float> body;
+        for (auto& row : getVisibleRows())
+        {
+            const int y = laneTop() + row.y - scrollY;
+            if (row.track == lanes[lane] && sourceY != nullptr)
+                *sourceY = y;
+            if (row.track == lanes[lane + previewRows])
+                body = clipBodyArea (y, getLaneHeight (row.track), timeToX (pos.getStart().inSeconds()), (float) (pos.getLength().inSeconds() * pxPerSec));
+        }
+        return body;
+    }
+
+    juce::Rectangle<int> previewPaintBounds()
+    {
+        juce::Rectangle<int> area;
+        for (auto& m : movingClips)
+            if (const auto body = previewBodyOf (m); ! body.isEmpty())
+                area = area.getUnion (body.expanded (kClipPaintMargin).getSmallestIntegerContainer());
+        return area.getIntersection ({ kHeaderWidth, laneTop(), getWidth() - kHeaderWidth, laneBottom() - laneTop() });
+    }
+
+    /** The clips see-through on the track they would be dropped on, waveform and all. */
+    void paintMovePreview (juce::Graphics& g)
+    {
+        if (dragMode != DragMode::move || previewRows == 0)
+            return;
+        juce::Graphics::ScopedSaveState lanesOnly (g);
+        g.reduceClipRegion (kHeaderWidth, laneTop(), getWidth() - kHeaderWidth - kVScrollW, laneBottom() - laneTop());
+        for (auto& m : movingClips)
+        {
+            int sourceY = 0;
+            const auto body = previewBodyOf (m, &sourceY);
+            auto* track = m.clip->getTrack();
+            if (track == nullptr || body.isEmpty() || ! g.clipRegionIntersects (body.expanded (kClipPaintMargin).getSmallestIntegerContainer()))
+                continue;
+            {
+                // Its own row, drawn again where it would land and cut to the clip.
+                // The header buttons' places are noted while a row is drawn: they stay.
+                const auto buttons = trackButtonCache[track->itemID.toString()];
+                juce::Graphics::ScopedSaveState s (g);
+                juce::Path shape;
+                shape.addRoundedRectangle (body.withHeight (juce::jmin (body.getHeight(), (float) getLaneHeight (track) + 1.0f)), 6.0f);
+                g.reduceClipRegion (shape);
+                g.beginTransparencyLayer (0.55f);
+                g.addTransform (juce::AffineTransform::translation (0.0f, body.getY() - (float) (sourceY - 1)));
+                drawTrackRow (g, track, 0, 0, sourceY);
+                g.endTransparencyLayer();
+                trackButtonCache[track->itemID.toString()] = buttons;
+            }
+            g.setColour (Theme::active.withAlpha (0.10f));
+            g.fillRoundedRectangle (body, 6.0f);
+            g.setColour (Theme::active.withAlpha (0.85f));
+            g.drawRoundedRectangle (body.reduced (0.75f), 6.0f, 1.5f);
+        }
+    }
+
+    /** The end of a move: `rows` tracks up or down, as far as they can go, then
+        automation, Ripple Edit and crossfades. */
     void finishMovingClips (int rows)
     {
         const juce::ScopedValueSetter<bool> copying (copyOnMove, copyOnMove, false);
@@ -380,18 +496,8 @@ public:
             return;
         auto moving = movingClips;
 
-        juce::Array<tracktion::AudioTrack*> lanes;
-        for (auto& row : getVisibleRows())
-            if (auto* t = dynamic_cast<tracktion::AudioTrack*> (row.track))
-                lanes.add (t);
-        auto laneOf = [&] (const MovingClip& m) { return lanes.indexOf (dynamic_cast<tracktion::AudioTrack*> (m.track.get())); };
-        for (auto& m : moving)
-            if (const int lane = laneOf (m); lane >= 0)
-                rows = juce::jlimit (-lane, lanes.size() - 1 - lane, rows);
-        for (auto& m : moving)
-            if (const int lane = laneOf (m); lane >= 0 && rows != 0)
-                if (auto* to = lanes[lane + rows]; audioEngine.isTrackFrozen (to) || audioEngine.isTrackFreezing (to))
-                    rows = 0;
+        const auto lanes = clipLanes();
+        rows = rowsAllowed (moving, rows);
         if (rows == 0 && ! clipsMoved)
         {
             movingClips.clear();
@@ -429,7 +535,7 @@ public:
         if (rows != 0)
         {
             for (auto& m : moving)
-                if (const int lane = laneOf (m); lane >= 0)
+                if (const int lane = laneOf (lanes, m); lane >= 0)
                     m.clip->moveTo (*lanes[lane + rows]);
             setSelectedClips (selection);
         }
@@ -438,8 +544,8 @@ public:
         const bool later = moving.front().clip->getPosition().getStart() > moving.front().from.getStart();
         std::stable_sort (moving.begin(), moving.end(), [&] (auto& a, auto& b)
         {
-            if (rows != 0 && laneOf (a) != laneOf (b))
-                return rows > 0 ? laneOf (a) > laneOf (b) : laneOf (a) < laneOf (b);
+            if (rows != 0 && laneOf (lanes, a) != laneOf (lanes, b))
+                return rows > 0 ? laneOf (lanes, a) > laneOf (lanes, b) : laneOf (lanes, a) < laneOf (lanes, b);
             return later ? a.from.getStart() > b.from.getStart() : a.from.getStart() < b.from.getStart();
         });
 
@@ -2400,6 +2506,8 @@ public:
                 for (int i = 0; i < top.size(); ++i)
                     y = drawTrackRow (g, top[i], i, /*indent*/ 0, y);
             }
+
+            paintMovePreview (g);
 
             if (top.isEmpty()) {
                 g.setColour (Theme::textMuted);
@@ -6239,6 +6347,8 @@ public:
                 if (dragMode == DragMode::move && movingClips.size() > 1)
                     for (auto& m : movingClips)
                         area = area.getUnion (getClipPaintBounds (*m.clip));
+                if (dragMode == DragMode::move)
+                    area = area.getUnion (previewPaintBounds());
                 return area;
             };
             const auto oldClipArea    = partialRepaint ? clipArea() : juce::Rectangle<int>();
@@ -6256,6 +6366,7 @@ public:
                     newStart = ts.toTime (tracktion::BeatPosition::fromBeats (snappedBeats)).inSeconds();
                 }
                 shiftMovingClips (beatsBetween (clipMoveStartRange.getStart(), tracktion::TimePosition::fromSeconds (newStart)));
+                previewRows = rowsAllowed (movingClips, rowsTo (e.getPosition()));
             }
             else if (dragMode == DragMode::fadeLeft)
             {
@@ -6499,22 +6610,8 @@ public:
         else if (dragMode == DragMode::move)
         {
             // Dropped on another track: up or down by as many as the clip under the mouse.
-            int rows = 0;
-            if (! movingClips.empty() && e.x >= kHeaderWidth && e.y >= rulerH() && e.y < laneBottom())
-            {
-                const int targetY = e.y - rulerH() + scrollY;
-                int index = 0, from = -1, to = -1;
-                for (auto& row : getVisibleRows())
-                    if (dynamic_cast<tracktion::AudioTrack*> (row.track) != nullptr)
-                    {
-                        if (row.track == movingClips.front().track.get()) from = index;
-                        if (targetY >= row.y && targetY < row.y + row.height) to = index;
-                        ++index;
-                    }
-                if (from >= 0 && to >= 0)
-                    rows = to - from;
-            }
-            finishMovingClips (rows);
+            previewRows = 0;
+            finishMovingClips (rowsTo (e.getPosition()));
             repaint();
         }
         else if (selectedClip && drawingClip)
@@ -7045,7 +7142,7 @@ private:
     {
         auto mixRect = [] (juce::int64 h, juce::Rectangle<int> r)
         {
-            return (((h * 1000003 + r.getX()) * 1000003 + r.getY()) * 1000003 + r.getWidth()) * 1000003 + r.getHeight();
+            return Aerion::hashMix (h, r);
         };
 
         juce::int64 h = mixRect (mixRect (mixRect (7, addTrackBtn), addMidiTrackBtn), addFolderBtn);
@@ -7053,12 +7150,12 @@ private:
 
         for (auto& [id, b] : trackButtonCache)
         {
-            h = h * 1000003 + id.hashCode();
-            h = h * 1000003 + (b.track != nullptr ? b.track->getName().hashCode() : 0);
+            h = Aerion::hashMix (h, (juce::int64) id.hashCode());
+            h = Aerion::hashMix (h, (juce::int64) (b.track != nullptr ? b.track->getName().hashCode() : 0));
             h = mixRect (h, b.m);
 
             for (auto& lane : b.lanes)
-                h = mixRect (h * 1000003 + lane.paramKey.hashCode(), lane.param);
+                h = mixRect (Aerion::hashMix (h, (juce::int64) lane.paramKey.hashCode()), lane.param);
         }
 
         return h;

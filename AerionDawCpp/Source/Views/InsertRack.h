@@ -18,6 +18,7 @@
 // there instead. A plugin window is a native window that cannot be partly
 // shown, so a slot is either shown whole or not at all.
 
+#include "../UI/HashMix.h"
 #include "ViewShared.h"
 #include "../UI/PanelWindow.h"
 #include <map>
@@ -1251,7 +1252,7 @@ private:
     juce::int64 structureSignature (tracktion::Track* track, const juce::Array<tracktion::Plugin*>& plugins) const
     {
         juce::int64 h = (juce::int64) trackID.getRawID() * 31;
-        auto mix = [&h] (juce::int64 v) { h = h * 1000003 + v; };
+        auto mix = [&h] (juce::int64 v) { h = Aerion::hashMix (h, v); };
         mix (frozen (track) ? 1 : 0);
         mix (isShowing() ? 1 : 0);
 
@@ -1788,7 +1789,7 @@ private:
     juce::int64 signatureFor (tracktion::Track* track, const juce::Array<tracktion::Plugin*>& plugins) const
     {
         juce::int64 h = (juce::int64) trackID.getRawID() * 31;
-        auto mix = [&h] (juce::int64 v) { h = h * 1000003 + v; };
+        auto mix = [&h] (juce::int64 v) { h = Aerion::hashMix (h, v); };
 
         if (track == nullptr)
             return h;
@@ -1833,7 +1834,7 @@ private:
     juce::int64 layoutSignature() const
     {
         juce::int64 h = (juce::int64) trackID.getRawID();
-        auto mix = [&h] (juce::Rectangle<int> r) { h = (((h * 1000003 + r.getX()) * 1000003 + r.getY()) * 1000003 + r.getWidth()) * 1000003 + r.getHeight(); };
+        auto mix = [&h] (juce::Rectangle<int> r) { h = Aerion::hashMix (h, r); };
         mix (addSlotBounds);
         mix (overviewBtn);
         for (auto& c : hits)

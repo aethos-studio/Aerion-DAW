@@ -2374,6 +2374,51 @@ int main (int argc, char* argv[])
                 check ("select several tracks", result == "0 | 0 2 | 2 | 1 | 1 2 3 | 0 1 | 2", result);
             }
 
+            // A clip dragged over another track: see-through where it would land, and gone again elsewhere.
+            {
+                const auto rows = timeline.getVisibleRows();
+                auto* track = rows.isEmpty() ? nullptr : dynamic_cast<tracktion::AudioTrack*> (rows[0].track);
+                if (track != nullptr && rows.size() > 2 && ! track->getClips().isEmpty())
+                {
+                    tracktion::Clip::Ptr clip = track->getClips().getFirst();
+                    const auto was = clip->getPosition().getStart();
+                    timeline.zoomToTimeRange (0.0, juce::jmax (4.0, clip->getPosition().getEnd().inSeconds() * 1.5));
+                    timeline.scrollTo (0.0, 0);
+                    const float x = timeline.timeToX ((was + clip->getPosition().getLength() * 0.5).inSeconds());
+                    auto place = [&] (int row, float dx = 0.0f) { return juce::Point<float> (x + dx, (float) (timeline.rulerH() + rows[row].y + rows[row].height / 2)); };
+                    const auto now = juce::Time::getCurrentTime();
+                    auto event = [&] (juce::Point<float> at, bool moved)
+                    {
+                        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                                 juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &timeline, &timeline, now, place (0), now, 1, moved);
+                    };
+                    auto laneOf = [&] (int row) { return timeline.createComponentSnapshot ({ timeline.kHeaderWidth, timeline.rulerH() + rows[row].y + 2, timeline.getWidth() - timeline.kHeaderWidth - 20, rows[row].height - 4 }); };
+                    auto differs = [] (const juce::Image& a, const juce::Image& b)
+                    {
+                        int n = 0;
+                        for (int py = 0; py < a.getHeight(); ++py) for (int px = 0; px < a.getWidth(); ++px) n += a.getPixelAt (px, py) != b.getPixelAt (px, py);
+                        return n;
+                    };
+                    timeline.mouseDown (event (place (0), false));
+                    const auto empty = laneOf (2);
+                    timeline.mouseDrag (event (place (2), true));
+                    const int shown = differs (empty, laneOf (2));
+                    if (auto dir = stringArg (args, "--drag-picture"); dir.isNotEmpty())
+                        writeSnapshot (timeline, 1.25f, juce::File::getCurrentWorkingDirectory().getChildFile (dir).getChildFile ("timeline_drag.png"));
+                    timeline.mouseDrag (event (place (0), true));
+                    const int gone = differs (empty, laneOf (2));
+                    timeline.mouseDrag (event (place (2), true));
+                    timeline.mouseUp (event (place (2), true));
+                    const bool landed = clip->getTrack() == rows[2].track;
+                    audioEngine.getUndoManager().undo();
+                    const bool back = ! track->getClips().isEmpty() && std::abs ((track->getClips().getFirst()->getPosition().getStart() - was).inSeconds()) < 1.0e-6;
+                    timeline.repaint();
+                    check ("a clip shows on the track it is dragged to", shown > 500 && gone == 0 && landed && back,
+                           juce::String (shown) + " pixels, then " + juce::String (gone) + (landed ? ", landed" : ", not landed") + (back ? ", undone" : ", not undone"));
+                }
+            }
+
             // All automation: shown on every track, hidden again.
             const bool before = timeline.isAnyAutomationShown();
             timeline.toggleAllAutomation();
