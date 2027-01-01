@@ -344,7 +344,7 @@ namespace
     {
     public:
         AerionPluginWindow (te::Plugin& p, AudioEngineManager& m)
-            : DocumentWindow (p.getName(), Theme::bgBase, DocumentWindow::closeButton, true),
+            : DocumentWindow (p.getName(), Theme::bgBase, DocumentWindow::closeButton, false),
               plugin (p), manager (m)
         {
             setUsingNativeTitleBar (Theme::nativeTitleBars);
@@ -354,6 +354,9 @@ namespace
             setResizeLimits (100, 50, 4000, 4000);
             recreateEditor();
             centreWithSize (juce::jmax (200, getWidth()), juce::jmax (100, getHeight()));
+            // On the desktop only now: on Linux, a window that changes its size
+            // as it appears could stay at the first one, a few pixels in a corner.
+            addToDesktop();
         }
 
         ~AerionPluginWindow() override { setEditor (nullptr); }
