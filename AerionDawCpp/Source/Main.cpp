@@ -247,6 +247,15 @@ public:
             JUCEApplication::getInstance()->systemRequestedQuit();
         }
 
+        /** Until something inside is clicked, and after a dialog closes, the
+            window itself can have the keyboard: the shortcuts work then too. */
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            auto* content = dynamic_cast<MainComponent*> (getContentComponent());
+            return (content != nullptr && ! content->hasKeyboardFocus (true) && content->keyPressed (key, this))
+                || DocumentWindow::keyPressed (key);
+        }
+
         // Windows 11's own window border: none when maximised (it would show
         // as light lines on the screen's edges), Aerion's border colour otherwise.
         void resized() override
