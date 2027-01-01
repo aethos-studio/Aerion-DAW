@@ -1281,6 +1281,24 @@ public:
             arm.punchOut (false);
             expect (pan->getCurve().getNumPoints() > 0, "Write wrote nothing");
 
+            // Read ends the pass of its own track; another track's goes on.
+            transport.stop (false, true);
+            auto* other = engine.addAudioTrack();
+            auto* otherPan = engine.getAutomationParam (other, Kind::Pan);
+            AutomationLanes::add (*other, AudioEngineManager::kPanParamKey);
+            engine.setTrackAutomationMode (other, Mode::write);
+            startPlaying();
+            engine.startWriteModePasses();
+            process (20);
+            expect (arm.isParameterRecording (pan) && arm.isParameterRecording (otherPan), "both tracks write");
+            engine.setTrackAutomationMode (track, Mode::read);
+            expect (! arm.isParameterRecording (pan), "Read did not end its track's pass");
+            expect (arm.isParameterRecording (otherPan), "Read ended another track's pass");
+            process (20);
+            expect (arm.isParameterRecording (otherPan));
+            arm.punchOut (false);
+            expect (otherPan->getCurve().getNumPoints() > 0, "the other track wrote nothing");
+
             transport.stop (false, true);
             transport.freePlaybackContext();
             removeHostedAudio (edit.engine.getDeviceManager());
@@ -1846,6 +1864,21 @@ public:
             expect (Grid::same (Grid::adaptiveStep (1.0), 4.0), "far out: bars");
         }
 
+        beginTest ("swing moves every second step late, and straight is as before");
+        {
+            namespace Grid = Aerion::Grid;
+            const Grid::Feel straight, swung { 1.0, 0.75 };
+            for (double b = 0.0; b < 8.0; b += 0.037)
+                for (double step : { 0.25, 1.0 / 3.0, 1.0, 4.0 })
+                    expectWithinAbsoluteError (Grid::quantized (b, step, straight), std::round (b / step) * step, 1.0e-12);
+            expectWithinAbsoluteError (Grid::quantized (0.24, 0.25, swung), 0.375, 1.0e-9);
+            expectWithinAbsoluteError (Grid::quantized (0.10, 0.25, swung), 0.0, 1.0e-9);
+            expectWithinAbsoluteError (Grid::quantized (0.48, 0.25, swung), 0.5, 1.0e-9);
+            expectWithinAbsoluteError (Grid::quantized (2.9, 1.0, swung), 3.0, 1.0e-9, "quarters do not swing");
+            for (double b = 0.0; b < 4.0; b += 0.01)
+                expectWithinAbsoluteError (Grid::quantized (Grid::quantized (b, 0.25, swung), 0.25, swung), Grid::quantized (b, 0.25, swung), 1.0e-9, "twice is as once");
+        }
+
         beginTest ("Quantize moves notes to the song's grid and keeps their lengths");
         {
             auto secs = [] (double t) { return tracktion::TimePosition::fromSeconds (t); };
@@ -1867,6 +1900,31 @@ public:
             engine.undo();
             expectWithinAbsoluteError (seq.getNote (0)->getStartBeat().inBeats(), 0.10, 1.0e-6);
             expectEquals (engine.quantizeMidiClips ({}, 0.25), 0);
+
+            // Half strength: half of the way. 0.225 and 1.125 in the song.
+            engine.quantizeMidiClips ({ clip.get() }, 0.25, { 0.5, 0.5 });
+            for (auto* n : seq.getNotes())
+                expectWithinAbsoluteError (0.125 + n->getStartBeat().inBeats(), n->getNoteNumber() == 60 ? 0.2375 : 1.1875, 1.0e-6);
+            engine.undo();
+
+            // Humanize stays within its limits, and is one undo step.
+            const auto most = Aerion::Grid::looseness[2];
+            expectEquals (engine.humanizeMidiClips ({ clip.get() }, most), 2);
+            bool changed = false;
+            for (auto* n : seq.getNotes())
+            {
+                const double was = n->getNoteNumber() == 60 ? 0.10 : 1.00, moved = n->getStartBeat().inBeats() - was;
+                changed = changed || std::abs (moved) > 1.0e-9;
+                expect (std::abs (moved) <= most.milliseconds * 0.002 + 1.0e-9, "moved too far at 120 BPM");
+                expect (std::abs (n->getVelocity() - 100) <= most.velocity);
+            }
+            expect (changed, "Humanize changed nothing");
+            engine.undo();
+            for (auto* n : seq.getNotes())
+            {
+                expectWithinAbsoluteError (n->getStartBeat().inBeats(), n->getNoteNumber() == 60 ? 0.10 : 1.00, 1.0e-6);
+                expectEquals (n->getVelocity(), 100);
+            }
             engine.deleteTrack (track);
         }
 

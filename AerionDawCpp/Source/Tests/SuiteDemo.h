@@ -181,6 +181,32 @@ inline int runGuitar (const juce::File& dir)
     return 0;
 }
 
+/** --demo-piano: every preset of Ivorygrave with the same piece, then every one of its patterns. */
+inline int runPiano (const juce::File& dir)
+{
+    std::vector<Note> piece;
+    const int chords[4][4] = { { 45, 60, 64, 69 }, { 41, 57, 60, 65 }, { 48, 55, 64, 67 }, { 43, 59, 62, 67 } };
+    for (int bar = 0; bar < 8; ++bar)
+        for (int i = 0; i < 8; ++i)   // soft to loud and back, a melody on top
+        {
+            const float v = 0.35f + 0.55f * (1.0f - std::abs ((float) bar - 4.0f) / 4.0f);
+            if (i == 0) piece.push_back ({ bar * 4.0, chords[bar % 4][0], v, 3.9 });
+            piece.push_back ({ bar * 4.0 + i * 0.5, chords[bar % 4][1 + i % 3], v * 0.85f, 0.9 });
+            if (i % 4 == 0) piece.push_back ({ bar * 4.0 + i * 0.5, chords[bar % 4][1 + (bar + i / 4) % 3] + 12, juce::jmin (1.0f, v * 1.1f), 1.8 });
+        }
+    const auto device = Devices::create ("piano");
+    auto file = [] (const juce::String& n) { return n.toLowerCase().replaceCharacter (' ', '-').removeCharacters ("'"); };
+    for (auto& p : device->getPresets()) render (dir, file (p.name), "piano", p.name, 84, 32, piece);
+    for (auto& r : Devices::Riffs::all())
+        if (r.instrument == "piano")
+        {
+            std::vector<Note> notes;
+            for (auto& n : r.notes) notes.push_back ({ n.beat, n.note, n.velocity, n.length });
+            render (dir.getChildFile ("patterns"), file (r.title()), "piano", Devices::Riffs::presetFor ("piano", r.style).toRawUTF8(), r.bpm, r.beats(), notes);
+        }
+    return 0;
+}
+
 /** Every preset of Feywind: a tune, with a held chord under its second half. */
 inline int runFolkTunes (const juce::File& dir)
 {

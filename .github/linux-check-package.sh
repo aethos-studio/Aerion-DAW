@@ -13,6 +13,15 @@ else
   dnf install -y -q ./*.rpm xorg-x11-server-Xvfb xorg-x11-xauth dejavu-sans-fonts > /dev/null
 fi
 
+# What an update from inside Aerion runs, here without the password window.
+update=/opt/aerion-daw/install-update
+package="$(ls "$PWD"/AerionDAW-*."$(command -v apt-get > /dev/null && echo deb || echo rpm)")"
+suite="$(ls "$PWD"/AetherisSuite-*."${package##*.}")"
+sum() { sha256sum < "$1" | cut -d ' ' -f 1; }
+test -f /usr/share/polkit-1/actions/studio.aethos.aerion-daw.policy && test -x /usr/bin/pkexec
+if "$update" "$(sum "$suite")" "$package" 2> /dev/null; then echo "The updater took a package with the wrong checksum"; exit 1; fi
+"$update" "$(sum "$package")" "$package" "$(sum "$suite")" "$suite" > /dev/null
+
 missing=0
 while IFS= read -r -d '' f; do
   if ldd "$f" 2>/dev/null | grep 'not found'; then echo "  needed by $f"; missing=1; fi

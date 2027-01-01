@@ -92,6 +92,8 @@ public:
     std::function<void()> onUndo, onRedo, onQuantize, onToggleRipple, onToggleAutomation, onZoomToProject, onZoomToLoop;
     std::function<void()> onAdaptiveGridChosen;
     std::function<void(double)> onQuantizeIntervalChanged;   // 0: the grid
+    std::function<void (const juce::Identifier&, int)> onQuantizeSettingChanged;   // strength, swing, humanizeAmount
+    std::function<void()> onHumanize;
 
     /** What Undo and Redo would do now; repaints only on a change. */
     void setUndoState (bool undo, bool redo, const juce::String& undoText, const juce::String& redoText)
@@ -145,6 +147,7 @@ public:
     double snapInterval = 1.0;
     bool   snapAdaptive = false;
     double quantizeInterval = 0.0;   // 0: the grid
+    int quantizeStrength = 100, quantizeSwing = 50, humanizeAmount = 1;
     bool   rippleEdit = false, automationShown = false;
     bool   canUndo = false, canRedo = false;
     juce::String undoName, redoName;
@@ -750,10 +753,38 @@ public:
         m.addSeparator();
         Aerion::Grid::addTo (m, 10, quantizeInterval, false);
 
+        namespace Grid = Aerion::Grid;
+        juce::PopupMenu strength, swing, amount;
+        for (int i = 0; i < (int) std::size (Grid::strengths); ++i)
+            strength.addItem (40 + i, juce::String (Grid::strengths[i]) + " %", true, Grid::strengths[i] == quantizeStrength);
+        for (int i = 0; i < (int) std::size (Grid::swings); ++i)
+            swing.addItem (50 + i, Grid::swings[i] == 50 ? juce::String ("Off") : juce::String (Grid::swings[i]) + " %" + (Grid::swings[i] == 67 ? " (Triplets)" : ""),
+                           true, Grid::swings[i] == quantizeSwing);
+        for (int i = 0; i < (int) std::size (Grid::looseness); ++i)
+            amount.addItem (60 + i, Grid::looseness[i].name, true, i == humanizeAmount);
+        m.addSectionHeader ("Feel");
+        m.addSubMenu ("Strength: " + juce::String (quantizeStrength) + " %", strength);
+        m.addSubMenu ("Swing: " + (quantizeSwing > 50 ? juce::String (quantizeSwing) + " %" : juce::String ("Off")), swing);
+        m.addSeparator();
+        m.addItem (70, "Humanize Notes");
+        m.addSubMenu ("Humanize Amount", amount);
+
         m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (quantizeListBtn)),
             [safe = juce::Component::SafePointer<DAWToolbar> (this)] (int result)
             {
                 if (result == 0 || safe == nullptr) return;
+                if (result == 70)
+                {
+                    if (safe->onHumanize) safe->onHumanize();
+                    return;
+                }
+                if (result >= 40)
+                {
+                    const auto& id  = result < 50 ? IDs::quantizeStrength : result < 60 ? IDs::quantizeSwing : IDs::humanizeAmount;
+                    const int value = result < 50 ? Aerion::Grid::strengths[result - 40] : result < 60 ? Aerion::Grid::swings[result - 50] : result - 60;
+                    if (safe->onQuantizeSettingChanged) safe->onQuantizeSettingChanged (id, value);
+                    return;
+                }
                 safe->quantizeInterval = Aerion::Grid::stepForId (result, 10);
                 if (safe->onQuantizeIntervalChanged) safe->onQuantizeIntervalChanged (safe->quantizeInterval);
                 safe->repaint();

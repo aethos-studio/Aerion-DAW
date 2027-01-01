@@ -69,7 +69,12 @@ public:
             failureReportDueMs = juce::Time::getMillisecondCounter() + 4000;
 
         if (! Updates::getPendingUpdate().has_value())
+        {
+            // What the script that installed the update wrote goes with the folder.
+            if (const auto log = Updates::getDownloadFolder().getChildFile ("update.log"); log.existsAsFile())
+                juce::Logger::writeToLog ("Updates: the last update said:\n" + log.loadFileAsString().getLastCharacters (4000).trim());
             Updates::getDownloadFolder().deleteRecursively();
+        }
 
         if (isAutoCheckEnabled())
             startupCheckDueMs = juce::Time::getMillisecondCounter() + (juce::uint32) delayMs;
@@ -163,7 +168,7 @@ private:
     {
         BackgroundDownload (Updates::Release r, Updates::InstallMethod m)
             : release (std::move (r)), method (m),
-              thread (Updates::assetFor (release, method), UpdateDownloadThread::targetFor (Updates::assetFor (release, method)))
+              thread (Updates::assetsFor (release, method, Updates::currentInstallation()))
         {
             thread.startThread (juce::Thread::Priority::low);
         }
@@ -341,6 +346,7 @@ private:
     {
         Updates::PendingUpdate pending;
         pending.file     = file;
+        pending.assets   = Updates::assetsFor (release, method, Updates::currentInstallation());
         pending.version  = release.version;
         pending.method   = method;
         pending.pageUrl  = release.pageUrl;
@@ -349,14 +355,19 @@ private:
 
         readyRelease = release;
         setNotice ("UPDATE READY",
-                   "Aerion DAW " + release.version.toString() + " is downloaded and installs when Aerion closes. "
-                   "Click to see what's new or restart now.");
+                   "Aerion DAW " + release.version.toString() + " is downloaded and installs when Aerion closes"
+                   + (method == Updates::InstallMethod::systemPackage ? ", after your system asks for your password. " : ". ")
+                   + "Click to see what's new or restart now.");
     }
 
     void dropPending()
     {
         if (const auto pending = Updates::getPendingUpdate())
+        {
+            for (const auto& a : pending->assets)
+                Updates::downloadTargetFor (a, pending->file.getParentDirectory()).deleteFile();
             pending->file.deleteFile();
+        }
         Updates::setPendingUpdate (std::nullopt);
         readyRelease.reset();
         setNotice ({}, {});

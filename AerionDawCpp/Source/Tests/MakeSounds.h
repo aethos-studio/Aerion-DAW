@@ -150,6 +150,7 @@ inline double pitchOf (const juce::AudioBuffer<float>& b, double low, double hig
 
 inline bool folk (const juce::File& sources, const juce::File& out, juce::DynamicObject& index, const juce::String& only = {});   // MakeFolkSounds.h
 inline bool played (const juce::File& sources, const juce::File& out, juce::DynamicObject& index, const juce::String& only);   // MakePlayedSounds.h
+inline bool pianos (const juce::File& sources, const juce::File& out, juce::DynamicObject& index, const juce::String& only);   // MakePianoSounds.h
 
 /** The guitar, straight from its pickup: two strengths; three takes of the harder one, so that two guitarists never play the same. */
 inline bool guitar (const juce::File& sources, const juce::File& out, juce::DynamicObject& index)
@@ -379,7 +380,7 @@ inline int run (const juce::File& sources, const juce::File& out)
     for (auto& [note, s] : measured) std::cout << "  bass " << note << ": " << s << std::endl;
     if (v.empty() || ! write (out, "bass-fingered", v, *index)) return 1;
 
-    if (! guitar (sources, out, *index) || ! folk (sources, out, *index) || ! played (sources, out, *index, {})) return 1;
+    if (! guitar (sources, out, *index) || ! folk (sources, out, *index) || ! played (sources, out, *index, {}) || ! pianos (sources, out, *index, {})) return 1;
     out.getChildFile ("sounds.json").replaceWithText (juce::JSON::toString (juce::var (index.release()), true));
     out.getChildFile ("LICENSE.txt").replaceWithText ("You owe nobody a credit for using the recordings in this folder. All are in the public domain (CC0 1.0), but for the fiddle,\nwhich its maker lets everybody use \"for any projects, without restrictions\".\n"
         "They were made from Big Rusty Drums, Unruly Drums, Growlybass, Cithara Barbarica, Shinyguitar, Pastabass and Legato Vocal by Karoryfer Samples:\nhttps://github.com/sfzinstruments\n"

@@ -544,7 +544,7 @@ private:
     void addBeatRows (std::vector<Row>& rows, const juce::String& search)
     {
         using BrowserUI::Group;
-        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "guitar", Group::tone }, { "synth", Group::instruments }, { "celtic", Group::space }, { "soundscape", Group::space } })
+        for (auto [instrument, group] : { std::pair { "drums", Group::dynamics }, { "bass", Group::tone }, { "guitar", Group::tone }, { "piano", Group::instruments }, { "synth", Group::instruments }, { "celtic", Group::space }, { "soundscape", Group::space } })
         {
             std::vector<std::pair<juce::String, std::vector<int>>> styles;   // in the order they are written
             int total = 0;
@@ -673,8 +673,8 @@ private:
             r.name = isFolder ? f.getFileName() : f.getFileNameWithoutExtension();
             r.detail = isFolder ? juce::String() : f.getFileExtension().substring (1).toUpperCase();
             r.tooltip = f.getFullPathName();
-            r.sign = isFolder ? "folder" : f.hasFileExtension ("mid;midi;gp3;gp4;gp5;musicxml;mxl;tab") ? "midi" : "audio";
-            r.colour = isFolder ? Theme::textMuted : f.hasFileExtension ("mid;midi;gp3;gp4;gp5;musicxml;mxl;tab") ? BrowserUI::colourOf (BrowserUI::Group::instruments) : Theme::accent;
+            r.sign = isFolder ? "folder" : f.hasFileExtension (Aerion::GuitarPro::kNoteFiles) ? "midi" : "audio";
+            r.colour = isFolder ? Theme::textMuted : f.hasFileExtension (Aerion::GuitarPro::kNoteFiles) ? BrowserUI::colourOf (BrowserUI::Group::instruments) : Theme::accent;
             r.file = f;
             r.opens = isFolder;
             r.open = isFolder && isOpen (r.key);
@@ -768,7 +768,7 @@ private:
         if (f == selectedFile) return;
         const bool was = ! previewArea.isEmpty();
         selectedFile = f;
-        if (selectedFile == juce::File() || f.hasFileExtension ("mid;midi;gp3;gp4;gp5;musicxml;mxl;tab")) thumb.clear();
+        if (selectedFile == juce::File() || f.hasFileExtension (Aerion::GuitarPro::kNoteFiles)) thumb.clear();
         else if (! isOwn (r.key))                                            thumb.setSource (new juce::FileInputSource (f));
         else
         {
@@ -983,7 +983,7 @@ private:
         area.reduce (10, 6);
 
         auto text = area.removeFromBottom (16);
-        const bool midi = selectedFile.hasFileExtension ("mid;midi;gp3;gp4;gp5;musicxml;mxl;tab"), ready = thumb.isFullyLoaded() && thumb.getTotalLength() > 0.0;
+        const bool midi = selectedFile.hasFileExtension (Aerion::GuitarPro::kNoteFiles), ready = thumb.isFullyLoaded() && thumb.getTotalLength() > 0.0;
         g.setFont (Theme::uiSize (9.0f));
         g.setColour (Theme::textMuted);
         if (ready)

@@ -269,6 +269,30 @@ namespace
         { "celtic", "Frame Drum", "Heartbeat",        66, -1, "0! 0' . . . . 4' . / 0! 0' . . . . 5' ." },
 
         // ---- Soundscapes. Held chords, one to a bar; the world does the rest.
+        { "piano", "Ballads", "Letter Never Sent",     68, 9, "-12+7+12! . 15 . 12 . 7 . / -16+8+12! . 15 . 12 . 8 . / -9+7+10! . 15 . 10 . 7 . / -14+5+10! . 14 . 10 . 5 ." },
+        { "piano", "Ballads", "Last Light On",         72, 0, "-12+4+7! - 12 - 7 - 4 - / -17+5+9! - 12 - 9 - 5 - / -15+4+7! - 12 - 9 - 7 - / -17+2+7! - 11 - 7 - 2 -" },
+        { "piano", "Ballads", "Paper Boats",           64, 5, "-12+7! 12 16 12 19 16 12 7 / -15+7! 12 16 12 19 16 12 7 / -19+5! 9 12 9 17 12 9 5 / -17+7! 11 14 11 19 14 11 7" },
+        { "piano", "Ballads", "Slow Waltz Home",       84, 2, "-12! 7+12 7+12 / -17! 5+9 5+9 / -15! 7+12 7+12 / -17! 7+11 7+11", 3, 0, 8 },
+        { "piano", "Pop", "Morning Train",            112, 7, "-12+0+4+7! . 0+4+7 . 0+4+7 . 0+4+7 . / -17+0+5+9! . 0+5+9 . 0+5+9 . 0+5+9 . / -15+0+4+9! . 0+4+9 . 0+4+9 . 0+4+9 . / -17+2+7+11! . 2+7+11 . 2+7+11 . 2+7+11 ." },
+        { "piano", "Pop", "Skipping Stones",          104, 0, "-12+4+7+12! . . 4+7+12 . . 4+7+12! . . . 4+7+12 . . . 4+7+12 . / -15+4+9+12! . . 4+9+12 . . 4+9+12! . . . 4+9+12 . . . 4+9+12 ." },
+        { "piano", "Pop", "Four on the Keys",         122, 9, "-12+0+3+7! 0+3+7 0+3+7 0+3+7 / -16+0+3+8! 0+3+8 0+3+8 0+3+8 / -9+3+7+10! 3+7+10 3+7+10 3+7+10 / -14+2+5+10! 2+5+10 2+5+10 2+5+10" },
+        { "piano", "Pop", "Held Breath",               96, 4, "-12+3+7+12! - - - - - -12 . -12 . - . / -16+3+8+12! - - - - - -16 . -16 . - . / -9+3+7+10! - - - - - -9 . -9 . - . / -14+2+5+10! - - - - - -14 . -14 . - ." },
+        { "piano", "Cinematic", "Snow over Ruins",     60, 2, "-24+-12! - 7 12 14 15 14 12 / -28+-16! - 8 12 15 19 15 12 / -21+-9! - 7 10 15 19 15 10 / -26+-14! - 5 10 14 17 14 10" },
+        { "piano", "Cinematic", "The Empty Throne",    56, 0, "-24+-12+0! - - - / -16+-4+3! - - - / -19+-7+0! - - - / -17+-5+2! - - -" },
+        { "piano", "Cinematic", "Clockwork Heart",    100, 9, "12! 7 15 7 12 7 14 7 / 12! 8 15 8 12 8 14 8 / 12! 5 15 5 12 5 14 5 / 11! 7 14 7 11 7 17 7" },
+        { "piano", "Cinematic", "Rising Tide",         80, 4, "-12! 0 3 7 12 7 3 0 -12 0 3 7 12 7 3 0 / -16! -4 3 8 12 8 3 -4 -16 -4 3 8 12 8 3 -4 / -9! 3 7 10 15 10 7 3 -9 3 7 10 15 10 7 3 / -14! -2 5 10 14 10 5 -2 -14 -2 5 10 14 10 5 -2" },
+        { "piano", "Blues", "Back Room Shuffle",       92, 0, "-12+4! -5 -3+4 -5 -2+4! -5 -3+4 -5 / -7+5! 0 2+5 0 3+5! 0 2+5 0 / -12+4! -5 -3+4 -5 -2+4! -5 -3+4 -5 / -5+5! 2 4+5 2 -7+3! 0 -5+2 2", 4, 0.3f },
+        { "piano", "Blues", "Smoke at Closing",        66, 7, "-12+4+10! - - . . 12 15 - 16 . 12 - / -7+3+9! - - . . 12 15 - 12 . 10 - / -12+4+10! - - . . 12 16 - 15 . 12 - / -5+5+11! - - 10 - 7 3 - 4 . 0 -" },
+        { "piano", "Blues", "Left Hand Walks",        120, 5, "-12! -8 -5 -3 / -2! -3 -5 -8 / -7! -3 0 2 / -5! -3 -2 -1" },
+        { "piano", "Ostinatos", "Needle and Thread",  126, 9, "0! 7 12 7 15 7 12 7 0! 7 12 7 14 7 12 7" },
+        { "piano", "Ostinatos", "Seven Lanterns",     138, 2, "0! 7 12 15 12 7 10 / 0! 7 12 14 12 7 8", 3.5 },
+        { "piano", "Ostinatos", "Falling Inwards",    110, 4, "19! 15 12 7 19 15 12 7 / 20! 15 12 8 20 15 12 8 / 19! 15 10 7 19 15 10 7 / 17! 14 10 5 17 14 10 5" },
+        { "piano", "Ostinatos", "Glass Engine",       140, 0, "0+12! 7 0+12 7 0+14! 7 0+15 7 0+12! 7 0+12 7 0+10! 7 0+7 7" },
+        { "piano", "Heavy Intros", "Before It Falls",  70, 0, "-24+-12! - - 12 13 - 12 - / -24+-12! - - 15 13 - 12 - / -16+-4! - - 12 15 - 12 - / -23+-11! - - 13 17 - 13 -" },
+        { "piano", "Heavy Intros", "Crows on the Wire", 82, 2, "0! . 1 . 0 . 7 . / 0! . 1 . 0 . 8 . / 0! . 1 . 0 . 7 . / 6! . 5 . 3 . 1 ." },
+        { "piano", "Heavy Intros", "Black Keys Only",  75, 6, "-24+0+7! - - - 12 - 15 - / -24+0+8! - - - 12 - 15 - / -28+-4+3! - - - 8 - 12 - / -26+-2+5! - - - 10 - 14 -" },
+        { "piano", "Electric", "Rain on Neon",         78, 5, "-12+4+7+11+14! - - . 4+7+11+14 - . . / -15+3+7+10+12! - - . 3+7+10+12 - . . / -10+5+9+12+16! - - . 5+9+12+16 - . . / -17+5+7+11+14! - - . 5+7+11+14 - . ." },
+        { "piano", "Electric", "Third Set",            94, 9, "-12+3+7+10! . . 3+7+10' . . 3+7+10 . . 3+7+10' . . 5+8+12! - . . / -7+0+3+9! . . 0+3+9' . . 0+3+9 . . 0+3+9' . . 0+3+7! - . ." },
         { "soundscape", "Journeys", "Homeward Sail",      76, 2, "0+7+15! - - - / -4+8+15 - - - / 3+10+15! - - - / -2+10+14 - - - / 0+7+15! - - - / -4+8+12 - - - / 5+8+12! - - - / 7+10+14 - - -", 4, 0, 8 },
         { "soundscape", "Journeys", "The King's Road",    84, 7, "0+7+16! - - - / 0+9+17 - - - / -3+7+16! - - - / -5+7+14 - - - / 0+7+16! - - - / 5+9+16 - - - / 5+9+12! - - - / 7+11+14 - - -", 4, 0, 8 },
         { "soundscape", "Journeys", "Across the Moor",    70, 9, "0+7+15! - - - / 0+7+15 - - - / -2+10+14! - - - / -2+10+14 - - - / -4+8+15! - - - / 3+7+10 - - - / -2+5+14! - - - / 0+7+12 - - -", 4, 0, 8 },
@@ -392,8 +416,8 @@ namespace
 }
 
 const std::vector<Riff>& all()                             { static const auto list = build(); return list; }
-juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "guitar" || id == "synth" || id == "celtic" || id == "soundscape" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
-juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "guitar" ? "Guitar" : instrument == "celtic" ? "Celtic" : instrument == "soundscape" ? "Soundscapes" : "Synth and Keys"; }
+juce::String listFor (const juce::String& id)              { return id == "drums" || id == "bass" || id == "guitar" || id == "synth" || id == "celtic" || id == "soundscape" || id == "piano" ? id : id == "sampler" ? juce::String ("synth") : juce::String(); }
+juce::String folderName (const juce::String& instrument)   { return instrument == "drums" ? "Drums" : instrument == "bass" ? "Bass" : instrument == "guitar" ? "Guitar" : instrument == "celtic" ? "Celtic" : instrument == "soundscape" ? "Soundscapes" : instrument == "piano" ? "Piano" : "Synth and Keys"; }
 
 juce::String Riff::title() const   { return style + " - " + name; }
 
@@ -405,6 +429,7 @@ Riff Riff::inKey (int newRoot) const
     int lowest = 127; for (auto& n : notes) lowest = juce::jmin (lowest, n.note);
     if (instrument == "bass" && lowest + by < 28) by += 12;
     if (instrument == "guitar" && lowest + by < 38) by += 12;   // drop D, and no lower
+    if (instrument == "piano" && lowest + by < 21) by += 12;    // its lowest key
     for (auto& n : r.notes) n.note += by;
     r.root = newRoot % 12;
     return r;
@@ -491,6 +516,7 @@ juce::String presetFor (const juce::String& instrument, const juce::String& styl
         { "synth", "Chords", "Warm Pad" }, { "synth", "Rhythm Chords", "Super Saw" }, { "synth", "Arpeggios", "Pluck" }, { "synth", "Piano", "Soft Keys" },
         { "celtic", "Reels", "Village Reel" }, { "celtic", "Jigs", "Shepherd's Whistle" }, { "celtic", "Airs", "Cliffs at Dawn" }, { "celtic", "Harp Patterns", "Harp in the Mist" }, { "celtic", "Marches", "Clan Gathering" }, { "celtic", "Breakdown Melodies", "Widow's Lament" }, { "celtic", "Frame Drum", "War Council" },
         { "soundscape", "Journeys", "Over the Glen" }, { "soundscape", "Laments", "Harbour Farewell" }, { "soundscape", "Battles", "Shield Wall" }, { "soundscape", "Wonders", "Through the Veil" }, { "soundscape", "Heavy Intros", "Breakdown from Beyond" },
+        { "piano", "Ballads", "Ballad" }, { "piano", "Pop", "Cut Through the Band" }, { "piano", "Cinematic", "Concert Hall" }, { "piano", "Blues", "Tavern Upright" }, { "piano", "Ostinatos", "Close Grand" }, { "piano", "Heavy Intros", "Breakdown Keys" }, { "piano", "Electric", "Suitcase" },
     };
     for (auto& [i, s, p] : table) if (instrument == i && style == s) return p;
     return "Init";
@@ -528,7 +554,7 @@ juce::StringArray mistakes()
 juce::String instrumentFor (const juce::File& f)
 {
     for (auto& root : { libraryFolder(), tempFolder() })
-        for (auto* i : { "drums", "bass", "guitar", "synth", "celtic", "soundscape" })
+        for (auto* i : { "drums", "bass", "guitar", "synth", "celtic", "soundscape", "piano" })
             if (f.isAChildOf (root.getChildFile (folderName (i)))) return i;
     return {};
 }

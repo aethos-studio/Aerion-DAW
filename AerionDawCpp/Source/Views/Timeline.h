@@ -85,7 +85,7 @@ public:
     /** The same, when the user wants it in a window (Behaviour "double.midi"). */
     std::function<void (tracktion::MidiClip&)> onOpenMidiClipInWindow;
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
-    // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
+    // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.breakDown", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
     std::function<void (const juce::Array<tracktion::Clip*>&)> onJoinClips;
     /** One of TargetCommands::isPitchCommand, on a clip. */
@@ -166,6 +166,7 @@ public:
         setTitle ("Timeline");
         setFocusContainerType (juce::Component::FocusContainerType::focusContainer);
         headerProxySync.onUpdate = [this] { syncHeaderProxies(); };
+        clipProxySync.onTimer = [this] { syncClipProxies(); };
     }
 
     ~Timeline() override
@@ -2708,18 +2709,22 @@ public:
 
         if (headerLayoutSignature() != syncedHeaderLayout)
             headerProxySync.triggerAsyncUpdate();
+        if (! clipProxySync.isTimerRunning())
+            clipProxySync.startTimer (kClipProxyDelayMs);
     }
 
     void paintOverChildren (juce::Graphics& g) override
     {
         paintMarquee (g);
         headerProxies.paintFocusRing (g);
+        clipProxies.paintFocusRing (g);
     }
 
     const Accessibility::ProxyPool& getAccessibleControls() const noexcept { return headerProxies; }
+    const Accessibility::ProxyPool& getAccessibleClips() const noexcept    { return clipProxies; }
 
     /** Brings the accessible controls up to date with the last paint now (for tests). */
-    void syncAccessibleControlsNow() { headerProxySync.cancelPendingUpdate(); syncHeaderProxies(); }
+    void syncAccessibleControlsNow() { headerProxySync.cancelPendingUpdate(); syncHeaderProxies(); syncClipProxies(); }
 
     /** Where the razor's hairline is drawn for a mouse x: on the grid when snap is on. */
     float razorLineX (int mouseX)
@@ -5558,6 +5563,7 @@ public:
             analyseMenu.addSeparator();
             analyseMenu.addItem (62, "Convert to MIDI..." + km.menuHint ("clip.convertToMidi"), onAnalyseClip != nullptr);
             analyseMenu.addItem (63, "Separate Stems..." + km.menuHint ("clip.separateStems"), onAnalyseClip != nullptr);
+            analyseMenu.addItem (65, "Break Down Song..." + km.menuHint ("clip.breakDown"), onAnalyseClip != nullptr);
         }
         m.addSeparator();
         m.addSubMenu ("Analyse", analyseMenu);
@@ -5574,11 +5580,12 @@ public:
                     return;
                 }
 
-                if (result >= 60 && result <= 64)
+                if (result >= 60 && result <= 65)
                 {
                     if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
                         safe->onAnalyseClip (*c, result == 60 ? "clip.detectTempo" : result == 61 ? "clip.detectKey"
                                                   : result == 62 ? "clip.convertToMidi" : result == 63 ? "clip.separateStems"
+                                                  : result == 65 ? "clip.breakDown"
                                                   : "clip.detectChords");
                     return;
                 }
@@ -6825,17 +6832,7 @@ public:
                 {
                     if (auto* midi = dynamic_cast<tracktion::MidiClip*>(existingClip))
                     {
-                        if (onOpenMidiClipInWindow && Aerion::Behaviour::is ("double.midi", "window"))
-                            onOpenMidiClipInWindow (*midi);
-                        // Notify MainComponent about MIDI clip double-click (for embedded editor)
-                        else if (onMidiClipDoubleClicked)
-                            onMidiClipDoubleClicked (*midi);
-                        else
-                        {
-                            // Fallback: open floating window if no callback set
-                            auto* win = new PianoRollWindow (*midi, audioEngine.getEdit(), projectData, audioEngine);
-                            (void) win;
-                        }
+                        openMidiClip (*midi);
                         return;
                     }
                     else if (isMidiTrack && dynamic_cast<tracktion::WaveAudioClip*>(existingClip))
@@ -7265,6 +7262,133 @@ private:
 
         std::erase_if (controls, [] (auto& control) { return control.bounds.isEmpty(); });   // taken away by the user
         headerProxies.sync (std::move (controls));
+    }
+
+    /** Opens a MIDI clip's notes, in the editor or a window of their own. */
+    void openMidiClip (tracktion::MidiClip& midi)
+    {
+        if (onOpenMidiClipInWindow && Aerion::Behaviour::is ("double.midi", "window"))
+            onOpenMidiClipInWindow (midi);
+        // Notify MainComponent about MIDI clip double-click (for embedded editor)
+        else if (onMidiClipDoubleClicked)
+            onMidiClipDoubleClicked (midi);
+        else
+        {
+            // Fallback: open floating window if no callback set
+            auto* win = new PianoRollWindow (midi, audioEngine.getEdit(), projectData, audioEngine);
+            (void) win;
+        }
+    }
+
+    // The clips on screen, for the keyboard and screen readers, after the
+    // header's controls in the Tab order. They follow a little behind a scroll
+    // or zoom, which would otherwise move hundreds of components every frame.
+    static constexpr int kClipProxyDelayMs = 100;
+    static constexpr int kMaxClipProxies   = 300;
+    static constexpr int kClipFocusOrder   = 100000;
+    Accessibility::ProxyPool clipProxies { *this };
+
+    struct ClipProxySync final : juce::Timer
+    {
+        std::function<void()> onTimer;
+        void timerCallback() override { stopTimer(); if (onTimer) onTimer(); }
+    };
+    ClipProxySync clipProxySync;
+
+    /** "1 bar 2 beats": how long a clip is in the song's bars. */
+    juce::String describeLength (tracktion::TimeRange range) const
+    {
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        const auto from = ts.toBarsAndBeats (range.getStart());
+        const auto to   = ts.toBarsAndBeats (range.getEnd());
+        int bars = to.bars - from.bars;
+        double beats = std::round ((to.beats.inBeats() - from.beats.inBeats()) * 100.0) / 100.0;
+        if (beats < 0.0)
+        {
+            --bars;
+            beats += from.numerator;
+        }
+        juce::StringArray parts;
+        if (bars > 0)                     parts.add (juce::String (bars) + (bars == 1 ? " bar" : " bars"));
+        if (beats > 0.0 || bars <= 0)     parts.add (Aerion::Grid::beatsText (beats) + (beats == 1.0 ? " beat" : " beats"));
+        return parts.joinIntoString (" ");
+    }
+
+    juce::String describeClip (tracktion::Clip& clip) const
+    {
+        auto& ts = audioEngine.getEdit().tempoSequence;
+        const auto range = clip.getPosition().time;
+        const auto start = ts.toBarsAndBeats (range.getStart());
+        const double beat = start.beats.inBeats() + 1.0;
+        return (clip.getTrack() != nullptr ? clip.getTrack()->getName() + ", " : juce::String())
+             + "clip " + clip.getName() + ", bar " + juce::String (start.bars + 1)
+             + (beat > 1.005 ? " beat " + Aerion::Grid::beatsText (beat) : juce::String())
+             + ", " + describeLength (range) + (clip.isMuted() ? ", muted" : "");
+    }
+
+    void syncClipProxies()
+    {
+        std::vector<Accessibility::Control> controls;
+        const juce::Rectangle<int> lanes (kHeaderWidth, laneTop(), getWidth() - kHeaderWidth, laneBottom() - laneTop());
+
+        for (auto& row : getVisibleRows())
+        {
+            auto* track = dynamic_cast<tracktion::AudioTrack*> (row.track);
+            const int y = laneTop() + row.y - scrollY;
+            if (track == nullptr || y >= lanes.getBottom() || y + getLaneHeight (track) <= lanes.getY())
+                continue;
+
+            std::vector<std::pair<double, Accessibility::Control>> inRow;
+            for (auto* clip : track->getClips())
+            {
+                const auto pos = clip->getPosition();
+                const auto bounds = clipBodyArea (y, getLaneHeight (track), timeToX (pos.getStart().inSeconds()),
+                                                  (float) (pos.getLength().inSeconds() * pxPerSec))
+                                        .getSmallestIntegerContainer().getIntersection (lanes);
+                if (bounds.isEmpty())
+                    continue;
+
+                // Found again by its id each time: an undo can replace the clip.
+                const auto itemID = clip->itemID;
+                auto find = [this, itemID] { return tracktion::findClipForID (audioEngine.getEdit(), itemID); };
+                Accessibility::Control c;
+                c.id       = itemID.toString();
+                c.title    = describeClip (*clip);
+                c.role     = Accessibility::Role::item;
+                c.bounds   = bounds;
+                c.isOn     = [this, find] { return isClipSelected (find()); };
+                c.select   = [this, find] { if (auto* found = find()) { setSelectedClip (found); repaint(); } };
+                c.showMenu = [this, find, centre = bounds.getCentre()]
+                {
+                    auto* found = find();
+                    if (found == nullptr)
+                        return;
+                    if (! isClipSelected (found))
+                        setSelectedClip (found);
+                    repaint();
+                    if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (found))
+                        showAudioClipContextMenu (*wave, localPointToGlobal (centre));
+                    else
+                        showClipContextMenu (*found, localPointToGlobal (centre));
+                };
+                c.press = [this, find, menu = c.showMenu]
+                {
+                    auto* midi = dynamic_cast<tracktion::MidiClip*> (find());
+                    if (midi == nullptr)
+                        menu();
+                    else if (! isClipTrackFrozenOrFreezing (audioEngine, midi))
+                        openMidiClip (*midi);
+                };
+                inRow.emplace_back (pos.getStart().inSeconds(), std::move (c));
+            }
+
+            std::stable_sort (inRow.begin(), inRow.end(), [] (auto& a, auto& b) { return a.first < b.first; });
+            for (auto& [start, c] : inRow)
+                if ((int) controls.size() < kMaxClipProxies)
+                    controls.push_back (std::move (c));
+        }
+
+        clipProxies.sync (std::move (controls), kClipFocusOrder);
     }
 
     // Horizontal scroll position in whole pixels at the current zoom: the time

@@ -261,7 +261,7 @@ public:
     {
         const auto sha = juce::String::repeatedString ("ab", 32);
 
-        beginTest ("the embedded manifest bundles Basic Pitch and HTDemucs, with checksums and licences");
+        beginTest ("the embedded manifest bundles Basic Pitch, HTDemucs and EfficientAT, with checksums and licences");
         {
             juce::String error;
             auto models = Aerion::AI::ModelRegistry::parseManifest (Aerion::AI::ModelRegistry::embeddedManifest(), &error);
@@ -270,16 +270,16 @@ public:
             int found = 0;
             for (auto& m : models)
             {
-                if (m.id != "basic-pitch" && m.id != "htdemucs")
+                if (m.id != "basic-pitch" && m.id != "htdemucs" && m.id != "efficientat")
                     continue;
                 ++found;
                 expectEquals (m.sha256.length(), 64);
                 expect (m.size > 0);
                 expect (m.bundled, m.id + " ships with Aerion");
                 expect (m.url.isEmpty(), m.id + " is never downloaded at run time");
-                expectEquals (m.weightsLicence, juce::String (m.id == "htdemucs" ? "MIT" : "Apache-2.0"));
+                expectEquals (m.weightsLicence, juce::String (m.id == "basic-pitch" ? "Apache-2.0" : "MIT"));
             }
-            expectEquals (found, 2);
+            expectEquals (found, 3);
         }
 
         beginTest ("incomplete or unsafe manifest entries are left out");

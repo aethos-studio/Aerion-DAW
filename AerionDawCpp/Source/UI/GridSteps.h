@@ -35,6 +35,12 @@ inline juce::String nameOf (double beats)
     return name.isNotEmpty() ? name : juce::String (beats, 3);
 }
 
+/** "3", "2.5": a number of beats to read out, to a hundredth. */
+inline juce::String beatsText (double beats)
+{
+    return juce::String (beats, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+}
+
 /** The step for a menu id made by addTo, or 0. */
 inline double stepForId (int id, int baseId)
 {
@@ -70,4 +76,40 @@ inline double adaptiveStep (double pixelsPerBeat, double minPixels = 14.0)
             step = s.beats;
     return step;
 }
+
+/** How strictly Quantize works. As it starts out, notes land exactly on the lines. */
+struct Feel
+{
+    double strength = 1.0;    // how much of the way to the line a note goes, 0 to 1
+    double swing    = 0.5;    // where the second step of a pair falls: 0.5 straight, 0.667 as triplets
+
+    bool swings (double step) const   { return swing > 0.5 && step < 1.0 - 1.0e-4; }   // finer than a quarter
+};
+
+inline constexpr int strengths[] = { 100, 90, 75, 50, 25 };
+inline constexpr int swings[]    = { 50, 54, 58, 62, 67, 75 };
+
+/** The line nearest to a position in the song, with swing. */
+inline double nearestLine (double beat, double step, const Feel& feel)
+{
+    if (! feel.swings (step))
+        return std::round (beat / step) * step;
+    const double pair = 2.0 * step, start = std::floor (beat / pair) * pair, late = start + pair * feel.swing;
+    const double next = start + pair;
+    if (beat - start < late - beat) return start;
+    return beat - late < next - beat ? late : next;
+}
+
+inline double quantized (double beat, double step, const Feel& feel)
+{
+    const double line = nearestLine (beat, step, feel);
+    return feel.strength >= 1.0 ? line : beat + feel.strength * (line - beat);
+}
+
+/** What Humanize may change, at most, to either side. */
+struct Looseness { const char* name; double milliseconds; int velocity; };
+inline constexpr Looseness looseness[] = { { "Light", 6.0, 5 }, { "Medium", 12.0, 10 }, { "Strong", 22.0, 18 } };
+
+/** -1 to 1, small changes more often than large ones. */
+inline double drift (juce::Random& random)   { return random.nextDouble() - random.nextDouble(); }
 }

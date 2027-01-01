@@ -30,6 +30,20 @@ inline bool isFollowPlaybackOn (AudioEngineManager& audioEngine)
     return s == nullptr || s->getBoolValue (kFollowPlaybackSettingKey, true);
 }
 
+// The project's settings for Quantize and Humanize (the toolbar's Quantize menu).
+inline Aerion::Grid::Feel quantizeFeelOf (const ProjectData& project)
+{
+    const auto& tree = project.getProjectTree();
+    return { juce::jlimit (0, 100, (int) tree.getProperty (IDs::quantizeStrength, 100)) / 100.0,
+             juce::jlimit (50, 75, (int) tree.getProperty (IDs::quantizeSwing, 50)) / 100.0 };
+}
+
+inline Aerion::Grid::Looseness loosenessOf (const ProjectData& project)
+{
+    const int chosen = project.getProjectTree().getProperty (IDs::humanizeAmount, 1);
+    return Aerion::Grid::looseness[juce::jlimit (0, (int) std::size (Aerion::Grid::looseness) - 1, chosen)];
+}
+
 //==============================================================================
 // (Fader primitives + LookAndFeel extracted to UI/)
 

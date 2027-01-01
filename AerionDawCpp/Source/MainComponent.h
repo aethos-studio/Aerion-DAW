@@ -10,11 +10,13 @@
 #include "AI/ClipAnalysis.h"
 #include "AI/ClipToMidi.h"
 #include "AI/ClipStems.h"
+#include "AI/SongBreakdown.h"
 #include "AerionTooltipWindow.h"
 #include "UIComponents.h"
 #include "Export/MixdownExportDialog.h"
 #include "UI/GraphicsEngine.h"
 #include "UI/UiScale.h"
+#include "UI/KeyboardPlaying.h"
 #include "UI/Themes.h"
 #include "Updates/Updater.h"
 #include "Views/ConvertToMidiDialog.h"
@@ -158,6 +160,9 @@ private:
     void toggleRippleEdit();
     void nudgeOrTrimClip (bool trim, double direction);
     void quantizeSelection();
+    void humanizeSelection();
+    PianoRollEditor* editorWithSelectedNotes();
+    juce::Array<tracktion::Clip*> selectedClipsToEdit();
     void showHintFor (const juce::String& text, const juce::String& tooltip);
     void copySelectedClips();
     void cutSelectedClips();
@@ -188,6 +193,7 @@ private:
     Aerion::AI::ClipAnalysis  clipAnalysis { localAI, analysisCache };
     Aerion::AI::ClipToMidi    clipToMidi { localAI, analysisCache };
     Aerion::AI::ClipStems     clipStems { localAI, analysisCache };
+    Aerion::AI::SongListener  songListener { localAI, analysisCache };
     Aerion::AI::ClipPitch     clipPitch { localAI, analysisCache };
     Aerion::AI::InferenceService localAI;   // Local AI jobs; no thread until the first one
     Aerion::AI::ModelRegistry localModels;  // installed with Aerion (Audio > Local AI Models...)
@@ -195,6 +201,7 @@ private:
     Aerion::StartupMark markLocalAI { "Local AI" };
 
     Aerion::ActionRegistry actions;
+    Aerion::KeyboardPlaying keyboardPlaying;
     CommandPalette commandPalette { actions, audioEngine.getKeymap() };
     DAWMenuBar menuBar;
     std::unique_ptr<DAWMenuBar::SystemMenuBar> systemMenuBar;   // macOS: the menus at the top of the screen
@@ -351,6 +358,14 @@ private:
     void showConvertToMidi (const Aerion::AI::MidiConversion& conversion);
     void separateClipStems (tracktion::EditItemID clipID);
     void insertSeparatedStems (const Aerion::AI::StemResult& result);
+    // Runs `then`, on computers with little memory only once the user agrees.
+    // `refused` is called when they do not.
+    void confirmStemMemory (const juce::String& title, std::function<void()> then, std::function<void()> refused = {});
+    // Analyse > Break Down Song, and the assistant's tool of that name. `done`
+    // gets the breakdown, with an error when there is none.
+    void breakDownClip (tracktion::EditItemID clipID, std::function<void (const Aerion::AI::SongBreakdown&)> done);
+    void showSongBreakdown (const Aerion::AI::SongBreakdown&);
+    std::unique_ptr<juce::DocumentWindow> songBreakdownWindow;
     std::unique_ptr<ConvertToMidiDialog> convertToMidiDialog;
     Aerion::AI::BasicPitch::Settings midiConversionSettings;   // the dialog's last settings
     // While a Local AI job runs, the toolbar shows its name and progress;

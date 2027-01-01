@@ -78,6 +78,7 @@ struct AerionActionCatalog
         add ("transport.playStop",     "Transport",  "Play / Stop",          "spacebar");
         add ("transport.record",       "Transport",  "Record",               "command + R");
         add ("transport.captureMidi",  "Transport",  "Capture MIDI",         "shift + R");
+        add ("transport.keyboardPlaying", "Transport", "Play with Computer Keyboard On / Off", "command + shift + K");
         add ("transport.goToStart",    "Transport",  "Go to Start",          "home");
         add ("transport.goToEnd",      "Transport",  "Go to End",            "end");
         add ("transport.previousMarker", "Transport", "Go to Previous Marker", "shift + B");
@@ -116,11 +117,13 @@ struct AerionActionCatalog
         add ("clip.delete",            "Clip",       "Delete Clip / Track",  "delete", true, "backspace");
         // Local AI analysis: no default keys, bind them in Keyboard Shortcuts.
         add ("clip.quantize",          "Clip",       "Quantize MIDI Clips",  "");
+        add ("clip.humanize",          "Clip",       "Humanize Notes",       "");
         add ("clip.detectTempo",       "Clip",       "Detect Tempo",         "");
         add ("clip.detectKey",         "Clip",       "Detect Key",           "");
         add ("clip.detectChords",      "Clip",       "Detect Chords",        "");
         add ("clip.convertToMidi",     "Clip",       "Convert to MIDI",      "");
         add ("clip.separateStems",     "Clip",       "Separate Stems",       "");
+        add ("clip.breakDown",         "Clip",       "Break Down Song",      "");
         add ("chord.toMidi",           "Clip",       "Chords to MIDI",       "");
         add ("chord.transposeUp",      "Clip",       "Transpose Chords Up",  "");
         add ("chord.transposeDown",    "Clip",       "Transpose Chords Down", "");
@@ -210,6 +213,12 @@ struct AerionActionCatalog
         add ("pianoRoll.nudgeRight",   "Piano Roll", "Nudge Notes Right",    "cursor right");
         add ("pianoRoll.transposeUp",  "Piano Roll", "Transpose Up",         "cursor up");
         add ("pianoRoll.transposeDown","Piano Roll", "Transpose Down",       "cursor down");
+        add ("pianoRoll.previousNote", "Piano Roll", "Go to Previous Note",  "alt + cursor left");
+        add ("pianoRoll.nextNote",     "Piano Roll", "Go to Next Note",      "alt + cursor right");
+        add ("pianoRoll.chordUp",      "Piano Roll", "Go to Chord Note Above", "alt + cursor up");
+        add ("pianoRoll.chordDown",    "Piano Roll", "Go to Chord Note Below", "alt + cursor down");
+        add ("pianoRoll.addPrevious",  "Piano Roll", "Select Previous Note Too", "alt + shift + cursor left");
+        add ("pianoRoll.addNext",      "Piano Roll", "Select Next Note Too",  "alt + shift + cursor right");
         add ("pianoRoll.quantize",     "Piano Roll", "Quantize Notes",       "Q");
         add ("pianoRoll.snapToScale",    "Piano Roll", "Snap Notes to Scale",  "");
         add ("pianoRoll.highlightScale", "Piano Roll", "Highlight Scale On / Off", "");

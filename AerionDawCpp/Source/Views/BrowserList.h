@@ -73,7 +73,8 @@ namespace BrowserUI
             { "tuner", "Tune your guitar" },     { "synth", "Leads, pads, keys" },      { "sampler", "Play any sound" },
             { "drums", "Kits and pads" },        { "bass", "Electric bass" },         { "celtic", "Harp, pipes, whistles" },
             { "soundscape", "Cinematic worlds" }, { "ambience", "Vast, slow spaces" },
-            { "guitar", "Electric guitar" },     { "voidtide", "Echoes into clouds" },
+            { "guitar", "Electric guitar" },     { "piano", "Grand, upright, tines" },
+                { "voidtide", "Echoes into clouds" },
             { "mastering", "Finish your song" } };
         const auto it = texts.find (deviceId);
         return it != texts.end() ? it->second : "";
@@ -155,6 +156,12 @@ namespace BrowserUI
             // A body with two horns, and the neck.
             p.startNewSubPath (9.5f, 6.5f); p.cubicTo (7, 4.5f, 5.5f, 7, 6, 8); p.cubicTo (2.5f, 7.5f, 0.5f, 12, 2.5f, 13.7f); p.cubicTo (4.5f, 15.5f, 8.5f, 13.5f, 8, 10); p.cubicTo (9, 10.5f, 11.5f, 9, 9.5f, 6.5f);
             line ({ { 7, 9 }, { 14.5f, 1.5f } });
+        }
+        else if (id == "piano")
+        {
+            // A grand from above, and its keys.
+            line ({ { 2, 10.5f }, { 2, 3 } }); p.startNewSubPath (2, 3); p.cubicTo (2, 0.8f, 6.5f, 0.8f, 7, 3.5f); p.cubicTo (7.5f, 6.5f, 14, 5, 14, 9); p.lineTo (14, 14); p.lineTo (2, 14); p.lineTo (2, 10.5f); p.lineTo (14, 10.5f);
+            for (float x : { 5.0f, 8.0f, 11.0f }) line ({ { x, 10.5f }, { x, 14 } });
         }
         else if (id == "mastering")
         {

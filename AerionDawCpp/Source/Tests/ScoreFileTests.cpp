@@ -4,6 +4,7 @@
 #include "../AudioEngine.h"
 #include "../Score/Sheet.h"
 #include "../Score/PdfPages.h"
+#include "../Score/Pedal.h"
 
 namespace
 {
@@ -225,6 +226,8 @@ public:
 
         writtenAndRead();
         midi();
+        pedal();
+        guitarPro7();
 
         beginTest ("PDF: pages, a title and shapes");
         {
@@ -329,6 +332,177 @@ private:
             expectEquals (a->bars[1].marker, juce::String ("Chorus"));
             expectEquals (a->tempos.front().bpm, 133);
         }
+    }
+
+    //== Guitar Pro 6 to 8 =====================================================
+    static juce::String gpif()
+    {
+        auto prop = [] (const char* name, const juce::String& what) { return "<Property name=\"" + juce::String (name) + "\">" + what + "</Property>"; };
+        auto note = [&] (int id, int string, int fret, const juce::String& more = {}, const juce::String& props = {})
+        {
+            return "<Note id=\"" + juce::String (id) + "\">" + more + "<Properties>" + prop ("String", "<String>" + juce::String (string) + "</String>") + prop ("Fret", "<Fret>" + juce::String (fret) + "</Fret>") + props + "</Properties></Note>";
+        };
+        auto beat = [] (int id, int rhythm, const juce::String& notes, const juce::String& more = {})
+        {
+            return "<Beat id=\"" + juce::String (id) + "\"><Dynamic>MF</Dynamic><Rhythm ref=\"" + juce::String (rhythm) + "\"/>" + (notes.isEmpty() ? juce::String() : "<Notes>" + notes + "</Notes>") + more + "</Beat>";
+        };
+        const juce::String on ("<Enable/>");
+        juce::String x ("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<GPIF><GPVersion>7</GPVersion><Score><Title><![CDATA[A <b> & B]]></Title><Artist><![CDATA[Nobody]]></Artist></Score>"
+            "<MasterTrack><Tracks>0 1 2</Tracks><Automations><Automation><Type>Tempo</Type><Bar>0</Bar><Position>0</Position><Value>80 3</Value></Automation>"
+            "<Automation><Type>Tempo</Type><Bar>1</Bar><Position>0.5</Position><Value>90 2</Value></Automation></Automations></MasterTrack><Tracks>"
+            "<Track id=\"0\"><Name><![CDATA[Lead]]></Name><Color>10 20 30</Color><Sounds><Sound><MIDI><Program>30</Program></MIDI></Sound></Sounds><Staves><Staff><Properties>"
+            "<Property name=\"CapoFret\"><Fret>2</Fret></Property><Property name=\"Tuning\"><Pitches>38 45 50 55 59 64</Pitches></Property>"
+            "<Property name=\"DiagramCollection\"><Items><Item id=\"4\" name=\"D5\"><Diagram baseFret=\"0\"><Fret string=\"0\" fret=\"0\"/><Fret string=\"1\" fret=\"0\"/><Fret string=\"2\" fret=\"0\"/></Diagram></Item></Items></Property>"
+            "</Properties></Staff></Staves></Track>"
+            "<Track id=\"1\"><Name>Keys</Name><GeneralMidi table=\"Instrument\"><Program>0</Program></GeneralMidi><Staves><Staff/><Staff/></Staves></Track>"
+            "<Track id=\"2\"><Name>Kit</Name><InstrumentSet><Type>drumKit</Type><Elements><Element><Articulations><Articulation><OutputMidiNumber>38</OutputMidiNumber></Articulation>"
+            "<Articulation><OutputMidiNumber>36</OutputMidiNumber></Articulation></Articulations></Element></Elements></InstrumentSet></Track></Tracks>"
+            "<MasterBars><MasterBar><Key><AccidentalCount>-1</AccidentalCount><Mode>Minor</Mode></Key><Time>4/4</Time><Repeat start=\"true\" end=\"false\" count=\"0\"/><Section><Letter>A</Letter><Text><![CDATA[Verse]]></Text></Section><Bars>0 10 11 20</Bars></MasterBar>"
+            "<MasterBar><Time>3/4</Time><TripletFeel>Triplet8th</TripletFeel><Repeat start=\"false\" end=\"true\" count=\"3\"/><AlternateEndings>1 2</AlternateEndings><Bars>1 10 11 21</Bars><Directions><Jump>DaCapoAlFine</Jump><Target>Fine</Target></Directions></MasterBar></MasterBars>"
+            "<Bars><Bar id=\"0\"><Clef>G2</Clef><Voices>0 -1 -1 -1</Voices></Bar><Bar id=\"1\"><Clef>G2</Clef><Voices>1 2 -1 -1</Voices></Bar><Bar id=\"10\"><Clef>G2</Clef><Voices>10 -1 -1 -1</Voices></Bar>"
+            "<Bar id=\"11\"><Clef>F4</Clef><Voices>11 -1 -1 -1</Voices></Bar><Bar id=\"20\"><Clef>Neutral</Clef><Voices>20 -1 -1 -1</Voices></Bar><Bar id=\"21\"><Clef>Neutral</Clef><SimileMark>Simple</SimileMark></Bar></Bars>"
+            "<Voices><Voice id=\"0\"><Beats>0 1 2 3 4 5</Beats></Voice><Voice id=\"1\"><Beats>6 7</Beats></Voice><Voice id=\"2\"><Beats>8</Beats></Voice><Voice id=\"10\"><Beats>10</Beats></Voice><Voice id=\"11\"><Beats>11</Beats></Voice><Voice id=\"20\"><Beats>20 21</Beats></Voice></Voices><Beats>");
+        x << beat (0, 0, "0", "<Chord>4</Chord><Lyrics><Line>Hel-</Line><Line>Good</Line></Lyrics>") << beat (1, 2, "1") << beat (2, 2, "2") << beat (3, 2, "3") << beat (4, 1, "4", "<GraceNotes>OnBeat</GraceNotes>") << beat (5, 3, "5 6")
+          << beat (6, 0, "7") << beat (7, 0, {}) << beat (8, 3, "8") << beat (10, 3, "10 11") << beat (11, 3, "12") << beat (20, 1, "20") << beat (21, 1, "21")
+          << "</Beats><Notes>"
+          << note (0, 0, 0, "<LetRing/>", prop ("PalmMuted", on)) << note (1, 3, 2, {}, prop ("HopoOrigin", on)) << note (2, 3, 4, "<Vibrato>Wide</Vibrato>") << note (3, 3, 5, "<Accent>9</Accent>", prop ("Slide", "<Flags>17</Flags>"))
+          << note (4, 4, 3, {}, prop ("HopoOrigin", on)) << note (5, 4, 5, "<Trill>68</Trill><Tie origin=\"true\" destination=\"false\"/>")
+          << note (6, 5, 7, "<AntiAccent>Normal</AntiAccent>", prop ("Bended", on) + prop ("BendOriginValue", "<Float>0</Float>") + prop ("BendDestinationValue", "<Float>100</Float>") + prop ("BendDestinationOffset", "<Float>50</Float>"))
+          << note (7, 4, 5, "<Tie origin=\"false\" destination=\"true\"/>") << note (8, 1, 12, {}, prop ("HarmonicType", "<HType>Artificial</HType>") + prop ("HarmonicFret", "<HFret>7</HFret>") + prop ("Muted", on))
+          << "<Note id=\"10\"><Properties>" << prop ("Midi", "<Number>64</Number>") << "</Properties></Note><Note id=\"11\"><Properties>" << prop ("Tone", "<Step>7</Step>") << prop ("Octave", "<Number>5</Number>") << "</Properties></Note>"
+          << "<Note id=\"12\"><Properties>" << prop ("Midi", "<Number>36</Number>") << "</Properties></Note>"
+          << "<Note id=\"20\"><InstrumentArticulation>1</InstrumentArticulation><Properties/></Note><Note id=\"21\"><InstrumentArticulation>0</InstrumentArticulation><Properties/></Note></Notes>"
+             "<Rhythms><Rhythm id=\"0\"><NoteValue>Quarter</NoteValue></Rhythm><Rhythm id=\"1\"><NoteValue>Eighth</NoteValue></Rhythm><Rhythm id=\"2\"><NoteValue>Eighth</NoteValue><PrimaryTuplet num=\"3\" den=\"2\"/></Rhythm>"
+             "<Rhythm id=\"3\"><NoteValue>Half</NoteValue><AugmentationDot count=\"1\"/></Rhythm></Rhythms></GPIF>";
+        return x.replace ("<Rhythm ref=\"3\"/><Notes>5 6", "<Rhythm ref=\"4\"/><Notes>5 6").replace ("</Rhythms>", "<Rhythm id=\"4\"><NoteValue>Half</NoteValue></Rhythm></Rhythms>");
+    }
+
+    /** Guitar Pro 6's own container, plain and packed. */
+    static juce::MemoryBlock sectors (const juce::MemoryBlock& file)
+    {
+        constexpr size_t sector = 0x1000;
+        const size_t count = (file.getSize() + sector - 1) / sector;
+        juce::MemoryBlock out (4 + sector * (2 + count), true);
+        out.copyFrom ("BCFS", 0, 4);
+        auto put = [&] (size_t at, size_t n) { const auto v = juce::ByteOrder::swapIfBigEndian ((juce::uint32) n); out.copyFrom (&v, (int) (4 + at), 4); };
+        put (sector, 2);
+        out.copyFrom ("score.gpif", (int) (4 + sector + 4), 10);
+        put (sector + 0x8c, file.getSize());
+        for (size_t i = 0; i < count; ++i) put (sector + 0x94 + i * 4, 2 + i);
+        out.copyFrom (file.getData(), (int) (4 + sector * 2), file.getSize());
+        return out;
+    }
+    static juce::MemoryBlock packed (const juce::MemoryBlock& plain)
+    {
+        std::vector<bool> bits;
+        auto high = [&] (size_t v, int n) { while (--n >= 0) bits.push_back ((v >> n & 1) != 0); };
+        auto low  = [&] (size_t v, int n) { for (int i = 0; i < n; ++i) bits.push_back ((v >> i & 1) != 0); };
+        const auto* d = static_cast<const juce::uint8*> (plain.getData());
+        for (size_t i = 0; i < plain.getSize();)
+        {
+            size_t back = 0, length = 0;
+            for (size_t b = 1; b <= juce::jmin ((size_t) 255, i); ++b)
+            {
+                size_t n = 0;
+                while (n < b && n < 255 && i + n < plain.getSize() && d[i + n] == d[i + n - b]) ++n;
+                if (n > length) { length = n; back = b; }
+            }
+            if (length > 3) { high (1, 1); high (8, 4); low (back, 8); low (length, 8); i += length; }
+            else            { high (0, 1); low (1, 2); high (d[i], 8); ++i; }
+        }
+        juce::MemoryBlock out (8 + (bits.size() + 7) / 8, true);
+        out.copyFrom ("BCFZ", 0, 4);
+        const auto size = juce::ByteOrder::swapIfBigEndian ((juce::uint32) plain.getSize());
+        out.copyFrom (&size, 4, 4);
+        for (size_t i = 0; i < bits.size(); ++i) if (bits[i]) out[8 + i / 8] = (char) ((juce::uint8) out[8 + i / 8] | 0x80 >> (i & 7));
+        return out;
+    }
+
+    void guitarPro7()
+    {
+        namespace GP = Aerion::GuitarPro;
+        beginTest ("Guitar Pro 6, 7 and 8: what the file says, in each container");
+        const auto plain = blockOf (gpif());
+        juce::MemoryBlock zipped;
+        {
+            juce::ZipFile::Builder zip;
+            zip.addEntry (new juce::MemoryInputStream (blockOf ("7"), true), 9, "VERSION", {});
+            zip.addEntry (new juce::MemoryInputStream (plain, true), 9, "Content/score.gpif", {});
+            juce::MemoryOutputStream out (zipped, false);
+            zip.writeToStream (out, nullptr);
+        }
+        juce::String problem;
+        for (auto& data : { zipped, sectors (plain), packed (sectors (plain)) })
+        {
+            const auto s = GP::read (data, problem);
+            expect (s.has_value(), problem);
+            if (! s) continue;
+            expectEquals (s->title, juce::String ("A <b> & B"));
+            expectEquals (s->artist, juce::String ("Nobody"));
+            expect (s->bars.size() == 2 && s->bars[0].key == -1 && s->bars[0].minor && s->bars[0].opens && s->bars[0].marker == "Verse");
+            expect (s->bars[1].numerator == 3 && s->bars[1].repeats == 2 && s->bars[1].endings == 3 && s->bars[1].feel == 8 && s->jumps[3] == 1 && s->signs[4] == 1);
+            expect (s->tempos.size() == 2 && s->tempos[0].bpm == 120 && s->tempos[1].bpm == 90 && s->tempos[1].bar == 1 && std::abs (s->tempos[1].beat - 1.5) < 1.0e-9);
+            expectEquals ((int) s->tracks.size(), 3);
+            const auto& t = s->tracks[0];
+            expect (t.strings == std::vector<int> { 64, 59, 55, 50, 45, 38 } && t.capo == 2 && t.program == 30 && t.colour == juce::Colour (10, 20, 30));
+            expect (t.bars[0][0][0].chord == "D5" && t.bars[0][0][0].frets == std::vector<int> { 0, 0, 0, -1, -1, -1 });
+            const auto text = told (t);
+            for (auto* p : { "0:0+1 40[6.0]{pm lr}\"Hel-\"\"Good\"", "0:1+0.333 59[3.2]{h}", "{vib:2}", "{st ac:1 sl:1 si:1}", "0:2+2 66[2.5]{gr:-2,3,0,1 tr:2,16}", "{gh bend:0/0,30/200,60/200}", "1:0+1 66[2.5]~", "1:0+3 59[5.12]'x{harm:2 lift:19}" })
+                expect (text.contains (p), juce::String (p) + " in " + text);
+            expectEquals (s->tracks[1].clef, juce::String ("grand"));
+            expect (s->tracks[1].strings.empty() && s->tracks[1].bars[0][0].size() == 2 && told (s->tracks[1]).startsWith ("0:0+3 64 0:0+3 67 0:0+3 36"), "both hands");
+            expect (s->tracks[2].drums && s->tracks[2].bars[1][0].size() == 2 && s->tracks[2].bars[1][0][0].notes[0].pitch == 36 && s->tracks[2].bars[1][0][1].notes[0].pitch == 38, "a bar like the one before");
+        }
+
+        // Damaged: read or refused, never worse.
+        juce::Random rng (7);
+        int refused = 0;
+        for (auto& data : { zipped, sectors (plain), packed (sectors (plain)) })
+            for (int run = 0; run < 150; ++run)
+            {
+                auto broken = data;
+                if (run % 3 == 0) broken.setSize ((size_t) rng.nextInt ((int) data.getSize()));
+                else for (int k = 0; k < 4; ++k) broken[4 + rng.nextInt ((int) data.getSize() - 4)] = (char) rng.nextInt (256);
+                if (const auto s = GP::read (broken, problem)) s->order(); else ++refused;
+            }
+        expect (refused > 100);
+        juce::String deep ("<GPIF>");
+        for (int i = 0; i < 100000; ++i) deep << "<a>";
+        expect (! GP::read (sectors (blockOf (deep)), problem).has_value() && problem.contains ("damaged"));
+    }
+
+    void pedal()
+    {
+        beginTest ("the sustain pedal: pressed and lifted, in MusicXML and MIDI");
+        auto s = sheetOf ({ { 0, 1, 60 }, { 1, 1, 64 }, { 2, 2, 67 }, { 4, 4, 72 } }, {}, 2, [] (auto&) {});
+        s.parts[0].pedals = { { 0, kQuarter * 2 }, { kQuarter * 2, kQuarter * 4 }, { kQuarter * 5, kQuarter * 8 } };
+        juce::String problem;
+        const auto x = readMusicXml (blockOf (toMusicXml (s)), problem);
+        expect (x.has_value(), problem);
+        juce::String feet;
+        if (x) for (auto& f : x->tracks[0].pedal) feet << f.bar << ":" << f.at << (f.down ? "+ " : "- ");
+        expectEquals (feet, juce::String ("0:0+ 0:2- 0:2+ 0:4- 1:1+ 1:4- "));
+
+        AudioEngineManager engine;
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("AerionPedal", ".musicxml");
+        file.replaceWithText (toMusicXml (s));
+        auto* clip = engine.importMidiFile (file, nullptr, 0.0);
+        file.deleteFile();
+        expect (clip != nullptr);
+        if (clip == nullptr) return;
+        auto& list = clip->getSequence();
+        auto told = [&] { juce::StringArray out; for (auto& p : pressesOf (list, 8.0)) out.add (juce::String (p.from, 2) + "-" + juce::String (p.to, 2)); return out.joinIntoString (" "); };
+        expectEquals (told(), juce::String ("0.00-2.00 2.08-4.00 5.00-7.98"));
+        bool down = false, up = false;
+        const auto midi = toMidiFile (engine);
+        for (int t = 0; t < midi.getNumTracks(); ++t)
+            for (auto* e : *midi.getTrack (t)) { down = down || e->message.isSustainPedalOn(); up = up || e->message.isSustainPedalOff(); }
+        expect (down && up, "the MIDI file has the pedal");
+
+        pressPedal (list, 1.0, 3.0, nullptr);                // over the change: what lies outside stays
+        expectEquals (told(), juce::String ("0.00-1.00 1.08-3.00 3.08-4.00 5.00-7.98"));
+        liftPedal (list, 2.0, 6.0, nullptr);
+        expectEquals (told(), juce::String ("0.00-1.00 1.08-2.00 6.08-7.98"));
     }
 
     void midi()

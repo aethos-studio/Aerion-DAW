@@ -37,6 +37,9 @@ namespace IDs
     DECLARE_ID (snapInterval);
     DECLARE_ID (snapAdaptive);        // bool: the grid follows the zoom; snapInterval is then the Timeline's current step
     DECLARE_ID (quantizeInterval);    // beats; 0 = the grid
+    DECLARE_ID (quantizeStrength);    // percent
+    DECLARE_ID (quantizeSwing);       // percent; 50 = straight
+    DECLARE_ID (humanizeAmount);      // index into Aerion::Grid::looseness
     DECLARE_ID (autoCrossfadeEnabled);
     DECLARE_ID (autoCrossfadeMaxMs);
 

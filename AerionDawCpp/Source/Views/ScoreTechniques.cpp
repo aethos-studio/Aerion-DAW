@@ -8,7 +8,7 @@ using S::Technique;
 
 namespace
 {
-    enum Row { rowDynamics, rowBar, rowWave, rowHand, rowRing, rowPalm };
+    enum Row { rowDynamics, rowBar, rowWave, rowHand, rowRing, rowPalm, rowPedal };
 
     juce::String tones (float semitones)               // "full", "1/2", "1 1/2"
     {
@@ -63,7 +63,13 @@ std::vector<int> ScoreEditor::techniqueRows (const System& sys, bool& bends) con
             if (t.palmMute) rows.insert (rowPalm);
         }
     }
+    for (auto& p : pedals) if (p.from < to && p.to > from) rows.insert (rowPedal);
     return { rows.begin(), rows.end() };
+}
+
+float ScoreEditor::pedalRowY (const System& s) const
+{
+    return s.rows.empty() || s.rows.back() != rowPedal ? -1.0f : s.y + s.rowTop + kRowSpaces * space * ((float) s.rows.size() - 0.5f);
 }
 
 //== Drawing ===================================================================
@@ -107,6 +113,7 @@ void ScoreEditor::paintTechniqueRows (juce::Graphics& g, const System& s)
         g.strokePath (p, juce::PathStrokeType (juce::jmax (1.0f, space * 0.16f)));
     };
 
+    if (const float y = pedalRowY (s); y >= 0.0f) paintPedals (g, s, y);
     std::vector<const Onset*> here;
     for (auto& o : onsets) if (o.start >= from && o.start < to) here.push_back (&o);
     auto endOf = [&] (const Onset& o) { return o.end >= to ? edge - space * 0.5f : xOf (s, o.end) - space * 1.2f; };
@@ -508,6 +515,7 @@ bool ScoreEditor::techniqueKey (juce::juce_wchar c, bool shift)
         toggleLink ("Slide", [kind] (const T& t) { return t.slideTo == kind; }, [kind] (T& t, bool on) { t.slideTo = on ? kind : S::SlideTo::none; if (on) t.hammer = false; });
         return true;
     }
+    if (key == 'p' && shift) { togglePedal(); return true; }
     if (shift) return false;
     if (cursor.tab && key == 'b') { openBendEditor (false); return true; }
     if (cursor.tab && key == 'g')
@@ -620,6 +628,8 @@ void ScoreEditor::showTechniqueMenu (bool atNote)
     choice (strokes, "Up, Slow", &T::stroke, -4, 0);
     menu.addSubMenu ("Strum Chord", strokes, any);
     menu.addSeparator();
+    const auto [from, to] = chosenSpan();
+    plain (menu, 5, "Sustain Pedal", to >= 0 && pedalCovers (from, to), "Shift+P");
     plain (menu, 4, "Remove All Techniques", false, "");
 
     auto options = juce::PopupMenu::Options();
@@ -629,6 +639,7 @@ void ScoreEditor::showTechniqueMenu (bool atNote)
         if (safe == nullptr || r == 0) return;
         if (r == 1 || r == 2) return safe->openBendEditor (r == 2);
         if (r == 3) return safe->toggleDead();
+        if (r == 5) return safe->togglePedal();
         if (r == 4) { safe->editTechniques ("Remove Techniques", [] (T& t, const Shown&) { t = {}; }); return; }
         const auto& e = (*entries)[(size_t) (r - 100)];
         if (e.leads) safe->toggleLink (e.name, e.has, e.set);

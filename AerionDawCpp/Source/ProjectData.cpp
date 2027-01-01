@@ -14,6 +14,9 @@ ProjectData::ProjectData()
     projectTree.setProperty (IDs::snapInterval, 1.0, nullptr);
     projectTree.setProperty (IDs::snapAdaptive, false, nullptr);
     projectTree.setProperty (IDs::quantizeInterval, 0.0, nullptr);
+    projectTree.setProperty (IDs::quantizeStrength, 100, nullptr);
+    projectTree.setProperty (IDs::quantizeSwing, 50, nullptr);
+    projectTree.setProperty (IDs::humanizeAmount, 1, nullptr);
     projectTree.setProperty (IDs::autoCrossfadeEnabled, true, nullptr);
     projectTree.setProperty (IDs::autoCrossfadeMaxMs, 120, nullptr);
 }
@@ -182,6 +185,9 @@ void ProjectData::createMockData()
     projectTree.setProperty (IDs::snapInterval, 1.0, nullptr);
     projectTree.setProperty (IDs::snapAdaptive, false, nullptr);
     projectTree.setProperty (IDs::quantizeInterval, 0.0, nullptr);
+    projectTree.setProperty (IDs::quantizeStrength, 100, nullptr);
+    projectTree.setProperty (IDs::quantizeSwing, 50, nullptr);
+    projectTree.setProperty (IDs::humanizeAmount, 1, nullptr);
     projectTree.setProperty (IDs::autoCrossfadeEnabled, true, nullptr);
     projectTree.setProperty (IDs::autoCrossfadeMaxMs, 120, nullptr);
 

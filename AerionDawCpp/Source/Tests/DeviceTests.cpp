@@ -12,6 +12,7 @@
 #include "../Devices/Mastering.h"
 #include <numeric>
 #include "../Devices/Ravenstring.h"
+#include "../Devices/Ivorygrave.h"
 #include "../Devices/Guitar.h"
 #include "../Devices/Help.h"
 #include "../Devices/Riffs.h"
@@ -190,7 +191,7 @@ public:
             auto unique = ids;
             unique.removeDuplicates (false);
             expectEquals (unique.size(), ids.size());
-            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic soundscape ambience guitar voidtide mastering"),
+            expectEquals (ids.joinIntoString (" "), juce::String ("eq compressor gate deesser limiter saturator delay reverb modulation pump utility synth sampler drums amp tuner bass celtic soundscape ambience guitar piano voidtide mastering"),
                           "saved in projects: ids may be added, never changed");
         }
 
@@ -1622,6 +1623,128 @@ public:
         }
         folder.deleteRecursively();
 
+        beginTest ("Ivorygrave: every key, repeated notes, three pedals");
+        {
+            using Buffer = juce::AudioBuffer<float>;
+            struct Event { double at; juce::MidiMessage m; };
+            auto render = [] (Device& d, double seconds, std::vector<Event> events)
+            {
+                constexpr int kBlock = 480;
+                d.setNonRealtime (true); d.setRateAndBufferSizeDetails (kRate, kBlock); d.prepareToPlay (kRate, kBlock);
+                Buffer all (2, (int) (seconds * kRate) / kBlock * kBlock); all.clear();
+                for (int at = 0; at < all.getNumSamples(); at += kBlock)
+                {
+                    juce::MidiBuffer midi;
+                    for (auto& e : events) if (const int i = juce::roundToInt (e.at * kRate) - at; i >= 0 && i < kBlock) midi.addEvent (e.m, i);
+                    Buffer part (all.getArrayOfWritePointers(), 2, at, kBlock); d.processBlock (part, midi);
+                }
+                return all;
+            };
+            auto on = [] (int n, float v) { return juce::MidiMessage::noteOn (1, n, v); };
+            auto off = [] (int n) { return juce::MidiMessage::noteOff (1, n); };
+            auto pedal = [] (int which, int value) { return juce::MidiMessage::controllerEvent (1, which, value); };
+            auto level = [] (const Buffer& b, double from, double to) { return gainToDb (b.getRMSLevel (0, (int) (from * kRate), (int) ((to - from) * kRate))); };
+            auto dry = [] (Device& d, int kind) { set (d, "kind", (float) kind); set (d, "room", 0); set (d, "mech", 0); set (d, "reso", 0); };
+
+            // Recordings without a piano among them, as an older Aerion has them: calculated strings, not silence.
+            {
+                const auto old = juce::File::createTempFile ({});
+                old.createDirectory(); old.getChildFile ("sounds.json").replaceWithText ("{}");
+                RecordingLibrary::otherFolder = old;
+                for (int kind : { Ivorygrave::grand, Ivorygrave::upright })
+                {
+                    Ivorygrave d; dry (d, kind);
+                    const float loud = level (render (d, 0.6, { { 0.0, on (60, 0.7f) } }), 0.0, 0.4);
+                    expect (loud > -50.0f, "no piano recordings: " + juce::String (loud, 1) + " dB");
+                }
+                RecordingLibrary::otherFolder = juce::File();
+                old.deleteRecursively();
+            }
+
+            // No preset leaps out when stepping through them.
+            {
+                float least = 100, most = -100;
+                for (int i = 0; i < Ivorygrave().getNumPrograms(); ++i)
+                {
+                    Ivorygrave d; d.setCurrentProgram (i);
+                    const float loud = level (render (d, 2.0, { { 0.0, on (45, 0.7f) }, { 0.0, on (57, 0.7f) }, { 0.5, on (60, 0.7f) }, { 1.0, on (64, 0.7f) }, { 1.5, on (69, 0.7f) } }), 0.0, 2.0);
+                    least = juce::jmin (least, loud); most = juce::jmax (most, loud);
+                }
+                expect (most - least < 9.0f, "presets from " + juce::String (least, 1) + " to " + juce::String (most, 1) + " dB");
+            }
+
+            for (int kind : { Ivorygrave::grand, Ivorygrave::upright, Ivorygrave::electric })
+            {
+                const juce::String name = "piano " + juce::String (kind) + " ";
+                float least = 100, most = -100;
+                for (int note = Ivorygrave::kLowest; note <= Ivorygrave::kHighest; note += 3)
+                {
+                    Ivorygrave d; dry (d, kind);
+                    const auto b = render (d, 0.6, { { 0.0, on (note, 0.7f) } });
+                    const float loud = level (b, 0.0, 0.4); least = juce::jmin (least, loud); most = juce::jmax (most, loud);
+                    expect (loud > -50.0f && b.getMagnitude (0, b.getNumSamples()) < 1.0f, name + juce::String (note) + ": " + juce::String (loud, 1) + " dB");
+                }
+                expect (most - least < 18.0f, name + "is uneven: " + juce::String (least, 1) + " to " + juce::String (most, 1) + " dB");
+
+                // In tune, and in the right octave: nothing sounds below the note.
+                for (int note = 45; note <= 93; note += 4)
+                {
+                    Ivorygrave d; dry (d, kind);
+                    const auto b = render (d, 1.1, { { 0.0, on (note, 0.6f) } });
+                    const double hz = 440.0 * std::pow (2.0, (note - 69) / 12.0);
+                    auto power = [&] (double f)
+                    {
+                        const int from = (int) (0.1 * kRate), n = (int) (0.9 * kRate);
+                        const double w = juce::MathConstants<double>::twoPi * f / kRate, k = 2.0 * std::cos (w);
+                        double a = 0, z = 0;
+                        for (int i = 0; i < n; ++i) { const double x = b.getSample (0, from + i) * (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / n)) + k * a - z; z = a; a = x; }
+                        return 10.0 * std::log10 (a * a + z * z - k * a * z + 1.0e-12);
+                    };
+                    int cents = 0; double best = -1000, below = -1000;
+                    for (int c = -60; c <= 60; c += 3)
+                    {
+                        if (const double p = power (hz * std::pow (2.0, c / 1200.0)); p > best) { best = p; cents = c; }
+                        below = juce::jmax (below, power (0.5 * hz * std::pow (2.0, c / 1200.0)));
+                    }
+                    expect (std::abs (cents) <= 18 && below < best - 15.0, name + juce::String (note) + " is " + juce::String (cents) + " cents off, " + juce::String (below - best, 1) + " dB an octave below");
+                }
+
+                // Harder is louder, at every step.
+                float before = -200;
+                for (float v : { 0.1f, 0.25f, 0.4f, 0.55f, 0.7f, 0.85f, 1.0f })
+                {
+                    Ivorygrave d; dry (d, kind);
+                    const float now = level (render (d, 0.5, { { 0.0, on (60, v) } }), 0.0, 0.4);
+                    expect (now > before + 0.5f, name + "velocity " + juce::String (v) + ": " + juce::String (now, 1) + " after " + juce::String (before, 1)); before = now;
+                }
+
+                // Let go, half pedal, pedal; the middle pedal keeps what was held.
+                auto after = [&] (std::vector<Event> first) { Ivorygrave d; dry (d, kind); first.push_back ({ 0.1, on (48, 0.8f) }); first.push_back ({ 0.5, off (48) }); return level (render (d, 1.6, first), 1.3, 1.6); };
+                const float let = after ({}), half = after ({ { 0.0, pedal (64, 52) } }), full = after ({ { 0.0, pedal (64, 127) } }), middle = after ({ { 0.3, pedal (66, 127) } });
+                expect (full > let + 20.0f && half > let + 3.0f && half < full - 1.0f, name + "pedal: " + juce::String (let, 1) + ", " + juce::String (half, 1) + ", " + juce::String (full, 1));
+                expectWithinAbsoluteError (middle, full, 1.5f, name + "middle pedal");
+                expect (after ({ { 0.0, pedal (64, 127) }, { 0.7, pedal (64, 0) } }) < let + 6.0f, name + "pedal up ends the note");
+
+                // The same note again under the pedal does not cut the first one off with a click.
+                {
+                    Ivorygrave d; dry (d, kind);
+                    std::vector<Event> many { { 0.0, pedal (64, 127) } };
+                    for (int i = 0; i < 12; ++i) { many.push_back ({ 0.1 + i * 0.1, on (60, 0.8f) }); many.push_back ({ 0.16 + i * 0.1, off (60) }); }
+                    const auto b = render (d, 1.6, many);
+                    expect (b.getMagnitude (0, b.getNumSamples()) < 1.0f && level (b, 1.2, 1.5) > -45.0f, name + "repeated");
+                }
+                // Far more notes than it has voices.
+                {
+                    Ivorygrave d; dry (d, kind);
+                    std::vector<Event> many { { 0.0, pedal (64, 127) } };
+                    for (int i = 0; i < 200; ++i) many.push_back ({ 0.01 * i, on (21 + (i * 7) % 88, 0.6f) });
+                    const auto b = render (d, 2.4, many); bool good = true;
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) good = good && std::isfinite (b.getSample (c, i)) && std::abs (b.getSample (c, i)) <= 1.01f;
+                    expect (good, name + "200 notes");
+                }
+            }
+        }
+
         beginTest ("Beats & Riffs: every pattern can be played");
         {
             expect (Riffs::mistakes().isEmpty(), Riffs::mistakes().joinIntoString ("\n"));
@@ -1636,13 +1759,13 @@ public:
                     for (auto& n : r.inKey (root).notes)
                     {
                         if (! (n.beat >= 0 && n.beat < r.beats() && n.beat + n.length <= r.beats() + 0.26 && n.velocity > 0 && n.velocity <= 1)) expect (false, r.title() + " at " + juce::String (n.beat));
-                        if (r.instrument == "drums" ? Drums::pieceFor (n.note) < 0 : r.instrument == "bass" ? n.note < 28 || n.note > 67 : r.instrument == "guitar" ? n.note < 38 || n.note > 88 : n.note < 20 || n.note > 100) expect (false, r.title() + " note " + juce::String (n.note));
+                        if (r.instrument == "drums" ? Drums::pieceFor (n.note) < 0 : r.instrument == "bass" ? n.note < 28 || n.note > 67 : r.instrument == "guitar" ? n.note < 38 || n.note > 88 : r.instrument == "piano" ? n.note < 21 || n.note > 108 : n.note < 20 || n.note > 100) expect (false, r.title() + " note " + juce::String (n.note));
                     }
                 auto d = create (r.instrument); const auto preset = Riffs::presetFor (r.instrument, r.style); bool found = preset == "Init";
                 for (int i = 0; i < d->getNumPrograms(); ++i) found = found || d->getProgramName (i) == preset;
                 expect (found, "no preset " + preset);
             }
-            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["guitar"] >= 25 && count["synth"] >= 25 && count["celtic"] >= 20 && count["soundscape"] >= 16, "enough of them");
+            expect (count["drums"] >= 100 && count["bass"] >= 25 && count["guitar"] >= 25 && count["synth"] >= 25 && count["celtic"] >= 20 && count["soundscape"] >= 16 && count["piano"] >= 20, "enough of them");
         }
 
         beginTest ("Beats & Riffs: listening, and adding to a track");

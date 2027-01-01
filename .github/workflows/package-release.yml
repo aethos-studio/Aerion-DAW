@@ -76,10 +76,11 @@ jobs:
             exit 1
           fi
 
-  # HTDemucs (Separate Stems) ships inside the installers. It is too large for
-  # the repository, so it is rebuilt here from Meta's published checkpoint with
+  # HTDemucs (Separate Stems) and EfficientAT (Break Down Song) ship inside the
+  # installers. They are too large for the repository, so they are rebuilt here
+  # from the published checkpoints with
   # the pinned environment in Tools/LocalAI/requirements-export.txt. The export
-  # is reproducible: the result must match the sha256 in models.json, or the
+  # is reproducible: the results must match the sha256 in models.json, or the
   # release stops. Cached between runs; Basic Pitch is fetched by CMake.
   models:
     name: Bundled Refract models
@@ -88,54 +89,57 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Expected checksum
+      - name: Expected checksums
         id: expected
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json
-          m = next(m for m in json.load(open("AerionDawCpp/Resources/LocalAI/models.json"))["models"] if m["id"] == "htdemucs")
-          print(f"sha256={m['sha256']}")
-          print(f"path=models/{m['id']}/{m['version']}/{m['file']}")
+          for m in json.load(open("AerionDawCpp/Resources/LocalAI/models.json"))["models"]:
+              if m["id"] in ("htdemucs", "efficientat"):
+                  print(f"{m['id']}={m['sha256']}")
+                  print(f"{m['id']}_path=models/{m['id']}/{m['version']}/{m['file']}")
           PY
 
-      - name: Restore the exported model
+      - name: Restore the exported models
         id: cache
         uses: actions/cache@v6
         with:
           path: models
-          key: htdemucs-${{ steps.expected.outputs.sha256 }}
+          key: models-${{ steps.expected.outputs.htdemucs }}-${{ steps.expected.outputs.efficientat }}
 
       - uses: actions/setup-python@v7
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         with:
           python-version: '3.14'
 
-      - name: Export HTDemucs to ONNX
+      - name: Export the models to ONNX
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:
-          MODEL_PATH: ${{ steps.expected.outputs.path }}
+          HTDEMUCS: ${{ steps.expected.outputs.htdemucs_path }}
+          EFFICIENTAT: ${{ steps.expected.outputs.efficientat_path }}
         run: |
           python -m venv export-venv
           export-venv/bin/python -m pip install --quiet -r AerionDawCpp/Tools/LocalAI/requirements-export.txt \
             --extra-index-url https://download.pytorch.org/whl/cpu
-          out="$(dirname "$MODEL_PATH")"
-          mkdir -p "$out"
+          out="$(dirname "$HTDEMUCS")"
           export-venv/bin/python AerionDawCpp/Tools/LocalAI/export_htdemucs.py "$out"
           rm -f "$out"/*.sha256
+          export-venv/bin/python AerionDawCpp/Tools/LocalAI/export_instruments.py "$(dirname "$EFFICIENTAT")"
 
-      - name: Check the model against the manifest
-        env:
-          MODEL_PATH: ${{ steps.expected.outputs.path }}
-          EXPECTED: ${{ steps.expected.outputs.sha256 }}
+      - name: Check the models against the manifest
         run: |
-          have="$(sha256sum "$MODEL_PATH" | cut -d' ' -f1)"
-          if [ "$have" != "$EXPECTED" ]; then
-            echo "::error::htdemucs.onnx has sha256 $have, models.json expects $EXPECTED. Check the pinned versions in requirements-export.txt."
-            exit 1
-          fi
-          ls -l "$MODEL_PATH"
+          check() {
+            have="$(sha256sum "$1" | cut -d' ' -f1)"
+            if [ "$have" != "$2" ]; then
+              echo "::error::$1 has sha256 $have, models.json expects $2. Check the pinned versions in requirements-export.txt."
+              exit 1
+            fi
+            ls -l "$1"
+          }
+          check "${{ steps.expected.outputs.htdemucs_path }}" "${{ steps.expected.outputs.htdemucs }}"
+          check "${{ steps.expected.outputs.efficientat_path }}" "${{ steps.expected.outputs.efficientat }}"
 
-      - name: Upload the model for the installer jobs
+      - name: Upload the models for the installer jobs
         uses: actions/upload-artifact@v7
         with:
           name: aerion-models
@@ -158,7 +162,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: sounds
-          key: sounds-${{ hashFiles('AerionDawCpp/Source/Tests/MakeSounds.h', 'AerionDawCpp/Source/Tests/MakeFolkSounds.h', 'AerionDawCpp/Source/Tests/MakePlayedSounds.h', 'AerionDawCpp/Tools/Sounds/fetch_sources.sh') }}
+          key: sounds-${{ hashFiles('AerionDawCpp/Source/Tests/MakeSounds.h', 'AerionDawCpp/Source/Tests/MakeFolkSounds.h', 'AerionDawCpp/Source/Tests/MakePlayedSounds.h', 'AerionDawCpp/Source/Tests/MakePianoSounds.h', 'AerionDawCpp/Tools/Sounds/fetch_sources.sh') }}
 
       - name: Set up MSVC (x64)
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}

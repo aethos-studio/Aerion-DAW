@@ -4,7 +4,7 @@
 
 **Aerion DAW** is a native digital audio workstation built in **C++20** with **JUCE 8** and the **Tracktion Engine v3.2**. It targets serious home and project-studio production on **Windows 11** first, with **macOS** builds supported through CI and release packaging.
 
-**Current version:** v0.7.3 Alpha · **Latest milestone:** M8 — Pro Composition & Audio Editing · **[User Manual](Aerion-DAW-Manual.html)**
+**Current version:** v0.7.4 Alpha · **Latest milestone:** M8 — Pro Composition & Audio Editing · **[User Manual](Aerion-DAW-Manual.html)**
 
 [![Build & Smoke Tests](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml/badge.svg)](https://github.com/aethos-studio/Aerion-DAW/actions/workflows/build-test.yml)
 
@@ -12,7 +12,7 @@
 
 ## About
 
-Aerion is a free, open-source DAW for writing, recording, mixing and finishing whole songs. It comes with the instruments and effects to do it: 23 plugins of its own, the **Aetheris Suite**, from war drums and Celtic instruments to guitar amps and long ambient reverbs. It also hosts your own VST3 plugins, and Audio Units on a Mac.
+Aerion is a free, open-source DAW for writing, recording, mixing and finishing whole songs. It comes with the instruments and effects to do it: 24 plugins of its own, the **Aetheris Suite**, from war drums and Celtic instruments to guitar amps and long ambient reverbs. It also hosts your own VST3 plugins, and Audio Units on a Mac.
 
 Three things guide it:
 
@@ -28,7 +28,7 @@ Aerion is made by Aethos Studio and licensed under the GNU GPL v3. It is an **al
 
 Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–8 are complete: editing, mixing, recording, project workflow, polish and stability, the complete core, local audio analysis and, since **v0.7.0 Alpha**, composition tools, a pitch editor, a workspace you can rearrange and the Aetheris Suite. **v0.7.1** and **v0.7.2** refine them, and **v0.7.3** adds the Score and Stormcrest.
 
-**Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
+**Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems, Break Down Song and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
 ---
 
@@ -42,15 +42,16 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - Select clips with a **box**, move or **Alt-drag to copy** them together, and mute, reverse, normalise, tune or change the gain of all of them at once
 - Non-destructive **clip gain**, **real-time clip gain envelope**, **normalise**, **reverse**, **Follow Tempo** time-stretching, per-clip **pitch** (±48 st) & **speed** (0.25×–4.0×), and **warp markers** with detected transient snap ticks
 - **Follow Playback** (on by default) in the timeline and piano roll
-- **Piano roll** with note editing, velocity lane, MIDI CC / pitch-bend lanes, quantize, and snap
+- **Piano roll** with note editing, velocity lane, MIDI CC / pitch-bend lanes, snap, **quantize** with strength and swing, and **Humanize**
+- **Play with the computer keyboard**: letters as piano keys, to play and record any instrument without a MIDI keyboard
 - **Tempo map** and **time signature** changes on the timeline ruler, and **tap tempo**
 - **MIDI file import** (`.mid`): drag in or import, one track per part
-- **Guitar Pro import** (`.gp3`, `.gp4`, `.gp5`): one track per part, with its tuning, frets, playing techniques, chords, lyrics, repeats and triplet feel
+- **Guitar Pro import** (`.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`): one track per part, with its tuning, frets, playing techniques, chords, lyrics, repeats and triplet feel
 - **Automation** of volume, pan, sends and any plugin parameter, in several lanes per track, drawn or recorded (Read / Touch / Latch / Write), following clips when they are moved, copied, cut, pasted or duplicated
 
 ### Compose
 - **Chord Track**: write, copy and transpose chords on their own lane, hear them, and turn them into MIDI with one command
-- **Score**: the clip in the Piano Roll as notation and guitar tablature, written with the keyboard or mouse, with two voices, any tuning, drum notation and playing techniques (bends, slides, hammer-ons, harmonics and more) that Ravenstring and Grimroot play string by string
+- **Score**: the clip in the Piano Roll as notation and guitar tablature, written with the keyboard or mouse, with two voices, any tuning, drum notation and playing techniques (bends, slides, hammer-ons, harmonics and more) that Ravenstring and Grimroot play string by string, and the sustain pedal
 - **Score files and paper**: print or save as PDF, export MusicXML, ASCII tab and MIDI, and open MusicXML and ASCII tabs
 - **Whole songs in the Score**: all tracks in one score, repeats, endings, segno and coda shown once and played in full, sections, lyrics, triplet feel, chord diagrams and a chord finder
 - **Practice tools in the Score**: a speed trainer that loops a passage and gets faster, playback at 25 to 150% with the pitch kept, a fretboard and keyboard, and a scale finder
@@ -58,9 +59,10 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Pitch Editor**: move, tune and stretch the single notes of a voice or instrument, or correct a selection to the key. The recording itself is never changed
 
 ### Aetheris Suite
-23 instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
+24 instruments and effects come with Aerion, each with presets, a page of help and full control by Refract:
 - **Thunderhide** (drums), **Grimroot** (bass), **Ravenstring** (electric guitar with its amps, steel-string and nylon-string acoustic guitars) and **Feywind** (Celtic instruments), played from recordings that are in the public domain or free for any use. Thunderhide has layered **war drums** for the biggest moments
 - **Veilwalker**: hold a chord and hear a cinematic landscape, deep in the low octaves and light in the high ones; **Nightspire** (synth) and **Shardkeeper** (sampler)
+- **Ivorygrave**: a concert grand and an upright piano, recorded key by key, with half pedal, soft pedal, string resonance and a felt tone, and an electric piano
 - **Ironmaw**: a guitar amp that also loads Neural Amp Modeler captures
 - **Everdeep** (very long, swelling reverb), **Voidtide** (echoes that dissolve into clouds), Stonehall, Echowraith, Tidewheel, Warpulse and Emberbite, plus EQ, Compressor, Gate, De-Esser, Limiter, Utility and Tuner
 - **Stormcrest**: a mastering tool that listens to your song, matches its tone, width and dynamics to a style or to a song you like, and brings it to the loudness you choose
@@ -77,8 +79,9 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Detect Chords**: every common chord type, inversions as slash chords, written as markers on the ruler
 - **Convert to MIDI** with Spotify's Basic Pitch: live preview, sensitivity and shortest-note controls, pitch bends
 - **Separate Stems** into vocals, drums, bass and other with HTDemucs, as time-aligned tracks in a folder, all undoable
+- **Break Down Song**: the instruments in a finished recording and when they play, how the arrangement is built, and the level, width and dynamics of each part
 - Runs on [ONNX Runtime](https://onnxruntime.ai) on the CPU, at low priority; results are cached per audio file
-- Convert to MIDI and Separate Stems come with **Refract**, opt-in on both systems: a component of the Windows installer, a switch in **Audio › Refract Models…** on macOS; tempo, key and chord detection are always there
+- Convert to MIDI, Separate Stems and Break Down Song come with **Refract**, opt-in on both systems: a component of the Windows installer, a switch in **Audio › Refract Models…** on macOS; tempo, key and chord detection are always there
 
 ### Refract chat (optional, online)
 
@@ -115,7 +118,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - Collect & save, auto-save, and crash recovery
 - **Project templates** (with or without clips)
 - **Plugin crash protection** (Windows): a plugin that crashes while processing audio, loading, saving or restoring its settings, or opening its editor is caught and switched off, and the session keeps going; plugin scanning runs in a separate process
-- **Accessibility**: screen-reader labels and keyboard control for the Mixer, Transport, Toolbar, Inspector and track headers (F6 moves between panes)
+- **Accessibility**: screen-reader labels and keyboard control for the Mixer, Transport, Toolbar, Inspector, track headers, clips and notes (F6 moves between panes)
 - **Freeze / bounce** tracks; mixdown and **stems** export to WAV / AIFF / FLAC / OGG
 - Customisable **keyboard shortcuts** (`.aerionkeys` import/export)
 - **Workspace layouts** — built-in Editing / Mixing / Recording presets plus saved custom layouts
@@ -152,7 +155,9 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 
 ---
 
-## Recent progress (December 2026)
+## Recent progress (January 2027)
+
+**v0.7.4 Alpha** is about keys and playing. **Ivorygrave** brings a grand, an upright and an electric piano. You can play and record with the computer keyboard, quantize with strength and swing, and humanize. The Score shows and writes the sustain pedal, and opens Guitar Pro 6 to 8 files. Clips and notes can be reached from the keyboard and with screen readers, and on Linux Aerion's shortcuts work while a plugin window has the focus and updates install themselves. **Break Down Song** listens to a finished recording and tells you which instruments play when and how each part sits in the mix, on your own computer.
 
 **v0.7.3 Alpha** adds the **Score**: notation and guitar tablature with playing techniques, Guitar Pro 3 to 5 import, whole songs, printing, MusicXML and practice tools. **Stormcrest** finishes a song: it listens, compares it with a style or a song you like, and sets tone, width, dynamics and loudness. Aerion runs far lighter on Linux and can use many Windows plugins there through yabridge.
 
@@ -210,7 +215,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 | Tests | Smoke tests for `ProjectData`, `AerionKeymap`, `AudioEngineManager` (incl. plugin settings, track heights, clip gain / reverse and sidechain sources through save and load, normalise, templates, master inserts, automation override), graphics engine choice, UI size, plugin fault handling (processing and saving) and dialogs; `AerionBench --verify` (pixel checks, fader drags, accessibility) runs in CI at 100 % and 125 % UI size and passed on Windows and macOS for v0.4.0; `AerionBench --audio` measures the audio side |
 | Packaging | Windows NSIS and macOS DMG; production signing and notarization wait on paid certificates (the workflow runs them once the secrets are added) |
 | Accessibility | Mixer, Transport, Toolbar, Inspector and track headers; Timeline clips and Piano Roll notes not yet |
-| Refract Tools | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
+| Refract Tools | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs), Break Down Song (EfficientAT) on ONNX Runtime, CPU only; GPU acceleration deferred |
 | Cloud | Google Drive client has placeholder OAuth credentials |
 
 ---

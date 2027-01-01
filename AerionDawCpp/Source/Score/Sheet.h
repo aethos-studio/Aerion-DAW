@@ -29,6 +29,7 @@ namespace Aerion::Score
         std::vector<SheetStaff> staves;
         std::map<Ticks, juce::StringArray> lyrics;   // a line for each time the bar is played
         std::map<Ticks, int> loudness;               // 0 = ppp .. 7 = fff
+        std::vector<std::pair<Ticks, Ticks>> pedals;  // pressed, lifted
 
         std::vector<int> open() const     { return instrument.openPitches(); }
         int program() const               // General MIDI, from 0

@@ -604,7 +604,7 @@ void ScoreEditor::collectPart (const std::vector<te::MidiClip*>& clips)
     {
         int high = 0, low = 0;
         for (auto& n : notes) { high += n.pitch >= 62; low += n.pitch <= 52; }
-        grand = high * 6 > (int) notes.size() && low * 6 > (int) notes.size();
+        grand = instrument.piano || (high * 6 > (int) notes.size() && low * 6 > (int) notes.size());
     }
     if (grand && ! instrument.drums && strings == 0)
     {
@@ -672,6 +672,7 @@ void ScoreEditor::collectPart (const std::vector<te::MidiClip*>& clips)
             if (shown[(size_t) i].technique.grace) graces.insert (o.start);
         }
     findLoudness();
+    findPedals (clips);
     for (auto& [at, pass, word] : words)
     {
         Ticks place = at, best = kQuarter / 4;
@@ -2158,6 +2159,29 @@ void ScoreEditor::press (juce::Point<float> p, juce::ModifierKeys mods)
         return repaint();
     }
 
+    // The ends of the pedal's line can be moved.
+    if (bool end = false; partAt (p.y) == myPlace)
+        if (const int k = pedalAt (*s, p, end); k >= 0)
+        {
+            if (mods.isPopupMenu())
+            {
+                juce::PopupMenu menu;
+                menu.addItem (1, "Remove Pedal", host.canEditScore());
+                return menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe = juce::Component::SafePointer<ScoreEditor> (this), at = pedals[(size_t) k].start] (int r)
+                {
+                    if (safe == nullptr || r == 0) return;
+                    safe->update();
+                    for (auto& q : std::vector<Pedal> (safe->pedals))
+                        if (q.mine && q.start == at) { safe->host.beginScoreUndo ("Remove Pedal"); safe->removePedal (q); return safe->changed(); }
+                });
+            }
+            if (! host.canEditScore()) return;
+            drag = Drag::pedal;
+            dragPedal = k; dragPedalEnd = end;
+            dragTicks = end ? pedals[(size_t) k].to : pedals[(size_t) k].from;
+            return repaint();
+        }
+
     // Beside the notes: the cursor goes there, and dragging selects.
     const Ticks at = ticksAt (*s, p.x, true);
     const bool onTab = showsTab() && (! showsStaff() || p.y > s->y + s->tabTop - stringGap() * 0.8f);
@@ -2196,6 +2220,20 @@ void ScoreEditor::mouseDrag (const juce::MouseEvent& e)
                     if ((showsTab() && boundsOf (s, it, h, true).intersects (box)) || (showsStaff() && boundsOf (s, it, h, false).intersects (box)))
                         chosen.addIfNotAlreadyThere (shown[(size_t) h.note].note);
         choose (chosen);
+        return repaint();
+    }
+    if (drag == Drag::pedal)
+    {
+        update();
+        const auto* s = systemAt (p.y);
+        if (s == nullptr || ! juce::isPositiveAndBelow (dragPedal, (int) pedals.size())) { drag = Drag::none; return; }
+        const auto& q = pedals[(size_t) dragPedal];
+        const float last = boxes[(size_t) s->last].x + boxes[(size_t) s->last].width;
+        const Ticks to = p.x > last - space ? bars[(size_t) s->last].end() : ticksAt (*s, p.x, true);
+        // Up to the next press and the one before.
+        const Ticks low  = dragPedalEnd ? q.from + 1 : dragPedal > 0 ? juce::jmax (clipStart, pedals[(size_t) dragPedal - 1].to) : clipStart;
+        const Ticks high = dragPedalEnd ? (dragPedal + 1 < (int) pedals.size() ? juce::jmin (clipEnd, pedals[(size_t) dragPedal + 1].from) : clipEnd) : q.to - 1;
+        if (to >= low && to <= high) dragTicks = to;
         return repaint();
     }
     if (drag != Drag::notes || dragNote < 0 || ! host.canEditScore()) return;
@@ -2251,6 +2289,11 @@ void ScoreEditor::mouseDrag (const juce::MouseEvent& e)
 
 void ScoreEditor::mouseUp (const juce::MouseEvent&)
 {
+    if (std::exchange (drag, drag == Drag::pedal ? Drag::none : drag) == Drag::pedal)
+    {
+        movePedal (dragPedal, dragPedalEnd, dragTicks);
+        return repaint();
+    }
     if (drag == Drag::notes && dragStarted)
     {
         changed();

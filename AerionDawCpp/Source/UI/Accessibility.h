@@ -7,7 +7,9 @@
 // laid over one of them: it gives the control a title, a role and a value for
 // screen readers, takes keyboard focus (Tab), and works the control from the
 // keyboard (Space / Return press it; Up / Down, Page Up / Page Down and Home
-// change a slider). Mouse input passes through to the view unchanged.
+// change a slider). An item, such as a clip, is selected by moving the focus to
+// it; Return opens it and Shift+F10 its menu. Mouse input passes through to the
+// view unchanged.
 
 #include <JuceHeader.h>
 #include "ThemeTokens.h"
@@ -16,7 +18,7 @@
 
 namespace Accessibility
 {
-    enum class Role { button, toggle, slider };
+    enum class Role { button, toggle, slider, item };
 
     struct Control
     {
@@ -25,8 +27,10 @@ namespace Accessibility
         Role role = Role::button;
         juce::Rectangle<int> bounds;
 
-        std::function<void()> press;          // button, toggle
-        std::function<bool()> isOn;           // toggle
+        std::function<void()> press;          // button, toggle; opens an item
+        std::function<bool()> isOn;           // toggle; an item: is it selected
+        std::function<void()> select;         // item, when the focus comes to it
+        std::function<void()> showMenu;       // item
 
         std::function<double()> getValue;     // slider
         std::function<void (double)> setValue;
@@ -122,6 +126,23 @@ namespace Accessibility
                 repaintFocusRing();
             }
 
+            if (control.role == Role::item)
+            {
+                // Everything else, Space and the clip shortcuts included, goes on to the view.
+                if (key == juce::KeyPress (juce::KeyPress::returnKey))
+                {
+                    press();
+                    return true;
+                }
+                if (key == juce::KeyPress (juce::KeyPress::F10Key, juce::ModifierKeys::shiftModifier, 0) && control.showMenu != nullptr)
+                {
+                    const auto show = control.showMenu;
+                    show();
+                    return true;
+                }
+                return false;
+            }
+
             if (control.role != Role::slider)
             {
                 if (key.isKeyCode (juce::KeyPress::spaceKey) || key.isKeyCode (juce::KeyPress::returnKey))
@@ -149,6 +170,13 @@ namespace Accessibility
         {
             ringVisible = cause != focusChangedByMouseClick;
             repaintFocusRing();
+
+            // One that is part of a selection leaves the selection as it is.
+            if (ringVisible && control.select != nullptr && (control.isOn == nullptr || ! control.isOn()))
+            {
+                const auto select = control.select;
+                select();
+            }
         }
 
         void focusLost (FocusChangeType) override   { repaintFocusRing(); }
@@ -169,6 +197,14 @@ namespace Accessibility
             else
             {
                 actions.addAction (juce::AccessibilityActionType::press, [this] { press(); });
+
+                if (control.role == Role::item)
+                {
+                    role = juce::AccessibilityRole::listItem;
+                    actions.addAction (juce::AccessibilityActionType::focus, [this] { grabKeyboardFocus(); });
+                    if (control.showMenu != nullptr)
+                        actions.addAction (juce::AccessibilityActionType::showMenu, [this] { if (const auto show = control.showMenu) show(); });
+                }
 
                 if (control.role == Role::toggle)
                 {
@@ -196,6 +232,13 @@ namespace Accessibility
 
                     if (proxy.control.isOn != nullptr && proxy.control.isOn())
                         state = state.withChecked();
+                }
+                else if (proxy.control.role == Role::item)
+                {
+                    state = state.withSelectable();
+
+                    if (proxy.control.isOn != nullptr && proxy.control.isOn())
+                        state = state.withSelected();
                 }
 
                 return state;
@@ -255,11 +298,11 @@ namespace Accessibility
                 owner.removeChildComponent (proxy.get());
         }
 
-        /** Makes the proxies match `controls`. Their order is the Tab order. */
-        void sync (std::vector<Control> controls)
+        /** Makes the proxies match `controls`. Their order is the Tab order;
+            a view's second pool starts at a higher number than its first. */
+        void sync (std::vector<Control> controls, int order = 1)
         {
             std::map<juce::String, std::unique_ptr<Proxy>> next;
-            int order = 1;
 
             for (auto& c : controls)
             {

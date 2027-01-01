@@ -84,11 +84,13 @@ namespace Aerion::Assistant
 {"name":"set_plugin_sound","title":"Load a sound file into a plugin","description":"Loads a sound file from the user's computer into a place from get_plugin_sounds. Use only a path the user gave you. Without file, a drum gets the kit's own sound back. Undo does not take it back.",
  "properties":{"plugin_id":{"type":"string"},"slot":{"type":"integer","minimum":0},"file":{"type":"string","description":"Full path of a WAV, AIFF, FLAC, OGG or MP3 file, or of a .nam file for an amp capture"}},"required":["plugin_id","slot"]},
 {"name":"find_beats","title":"Find beats and riffs","description":"Aerion's ready-made MIDI patterns for Drums, Bass, Guitar, Synth, Celtic and Soundscapes whose style or name contains the text. Without text: the styles and how many each has.","readOnly":true,
- "properties":{"text":{"type":"string"},"instrument":{"type":"string","enum":["drums","bass","guitar","synth","celtic","soundscape"]}}},
+ "properties":{"text":{"type":"string"},"instrument":{"type":"string","enum":["drums","bass","guitar","piano","synth","celtic","soundscape"]}}},
 {"name":"add_beat","title":"Add a beat or riff","description":"Puts a pattern from find_beats on a MIDI track as a clip.",
  "properties":{"track_id":{"type":"string"},"beat_id":{"type":"string","description":"From find_beats"},"start_beat":{"type":"number","minimum":0,"description":"Where the clip starts in the song"},"key":{"type":"string","description":"The root to play it from, e.g. F#. Not for drums."}},"required":["track_id","beat_id","start_beat"]},
 {"name":"measure_mix","title":"Measure the sound","description":"Renders a part of the song in the background, unheard, and measures the whole mix: loudness (LUFS), true peak, crest factor, stereo, and how the energy is spread over the frequency bands, in dB relative to the whole. With track_ids also each of those tracks alone, after its plugins and fader but before folder and master. Muted tracks are silent; solo is ignored. Pick a part where everything that matters plays, such as a chorus.","readOnly":true,
  "properties":{"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","description":"At most 60 seconds after the start"},"track_ids":{"type":"array","maxItems":24,"items":{"type":"string"},"description":"Audio and MIDI tracks"}},"required":["start_seconds","end_seconds"]},
+{"name":"break_down_song","title":"Listen to a recording","description":"Listens to the recording in an audio clip, such as a finished song the user wants to learn from: splits it into drums, bass, vocals and other instruments and gives the instruments heard in each with the times, where the arrangement changes, style, tempo, key, and the loudness, dynamics, width and tone of each part. Runs on the user's computer; the first time it can take several minutes, after that it is instant. For audio clips only, up to 10 minutes long; for the project's own mix use measure_mix.","readOnly":true,
+ "properties":{"clip_id":{"type":"string"}},"required":["clip_id"]},
 {"name":"undo","title":"Undo","description":"Takes back the last edit in Aerion, whoever made it.",
  "properties":{}}
 ])JSON";
@@ -1192,6 +1194,13 @@ namespace Aerion::Assistant
         return out;
     }
 
+    static SongListener& songListener()
+    {
+        static SongListener listener;
+        return listener;
+    }
+    void setSongListener (SongListener l)   { songListener() = std::move (l); }
+
     const juce::Array<Tool>& tools()
     {
         static const auto list = []
@@ -1305,6 +1314,19 @@ namespace Aerion::Assistant
                     catch (const Problem& problem) { done ({ problem.text, true }); }
                 });
                 return;
+            }
+            if (name == "break_down_song")
+            {
+                auto& clip = run.clip (run.text ("clip_id"));
+                if (dynamic_cast<te::WaveAudioClip*> (&clip) == nullptr)
+                    throw Problem { "That is not an audio clip. Read a MIDI clip with get_notes." };
+                if (songListener() == nullptr)
+                    throw Problem { "Listening to recordings is not available in this copy of Aerion." };
+                return songListener() (clip.itemID, [answer, done] (const juce::var& found, const juce::String& error)
+                {
+                    done (error == "cancelled" ? ToolResult { "The user stopped it.", true }
+                          : error.isNotEmpty() ? ToolResult { error, true } : answer (found));
+                });
             }
             if (name == "measure_mix")
                 return run.measure (done);   // a copy: a Problem is answered below

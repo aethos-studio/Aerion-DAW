@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What the system's password window says when Aerion installs an update. -->
+<policyconfig>
+  <vendor>Aethos Studio</vendor>
+  <action id="studio.aethos.aerion-daw.install-update">
+    <description>Install an update of Aerion DAW</description>
+    <message>Enter your password to install the Aerion DAW update</message>
+    <icon_name>aerion-daw</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/aerion-daw/install-update</annotate>
+  </action>
+</policyconfig>

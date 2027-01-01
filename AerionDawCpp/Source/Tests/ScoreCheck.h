@@ -301,6 +301,70 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         s.type ("home up n");
         check ("an empty place changes nothing", ! text().contains ("harm"), text());
     }
+    //== The sustain pedal
+    {
+        Scene s (engine, project, "none", bar * 2, 520);
+        for (int i = 0; i < 8; ++i) s.clip->getSequence().addNote (60 + i, te::BeatPosition::fromBeats (i), te::BeatDuration::fromBeats (1), 90, 0, nullptr);
+        s.roll->getScore()->refresh();
+        auto& score = *s.roll->getScore();
+        auto text = [&] { return score.getPedalText(); };
+        auto choose = [&] (int from, int to)
+        {
+            juce::Array<te::MidiNote*> notes;
+            for (auto* n : s.clip->getSequence().getNotes()) if (n->getNoteNumber() >= 60 + from && n->getNoteNumber() < 60 + to) notes.add (n);
+            ((ScoreHost&) *s.roll).setScoreSelection (notes);   // a private base
+        };
+        choose (0, 2); score.togglePedal();
+        check ("Shift+P presses the pedal under the notes", text() == "0-2", text());
+        choose (2, 4); score.togglePedal();
+        check ("the next one begins where it is lifted", text() == "0-2 2-4", text());
+        choose (1, 3); score.togglePedal();
+        check ("pressed anew across the change", text() == "0-1 1-3 3-4", text());
+        undo.undo();
+        check ("one Undo takes it back", text() == "0-2 2-4", text());
+        score.movePedal (1, true, S::kQuarter * 7);
+        check ("its end can be moved", text() == "0-2 2-7", text());
+        shot (s, "score_pedal");
+        score.movePedal (1, false, S::kQuarter * 3);
+        check ("and its beginning", text() == "0-2 3-7", text());
+        choose (4, 5); score.togglePedal();
+        check ("pressing again takes it away", text() == "0-2", text());
+
+        // The same controller in the Piano Roll's lane.
+        s.roll->showScore (false, false);
+        s.clip->state.setProperty (IDs::pianoRollCC, 64, nullptr);
+        auto values = [&] { juce::StringArray out; for (auto* e : s.clip->getSequence().getControllerEvents()) if (e->getType() == 64) out.add (juce::String (e->getBeatPosition().inBeats(), 1) + ":" + juce::String (e->getControllerValue() >> 7)); return out.joinIntoString (" "); };
+        check ("the lane holds the same pedal", values() == "0.0:127 2.0:0", values());
+        const auto lane = s.roll->getControllerLane();
+        auto mouse = [&] (float x, float y) { const juce::Point<float> p ((float) lane.getX() + x, (float) lane.getY() + y * (float) lane.getHeight());
+                                              return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, s.roll.get(), s.roll.get(), juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), 1, false); };
+        const int had = s.clip->getSequence().getNumControllerEvents();
+        s.roll->mouseDown (mouse (400.0f, 0.02f)); s.roll->mouseDrag (mouse (600.0f, 0.02f)); s.roll->mouseUp (mouse (600.0f, 0.02f));
+        check ("drawing in the lane adds points", s.clip->getSequence().getNumControllerEvents() == had + 2 && values().endsWith (":127"), values());
+        undo.undo();
+        check ("drawn in one step", s.clip->getSequence().getNumControllerEvents() == had, values());
+    }
+
+    // From note to note with the keyboard, as a screen reader says them.
+    {
+        Scene s (engine, project, "none", bar * 4, 760);
+        s.roll->showScore (false, false);
+        auto& list = s.clip->getSequence();
+        list.clear (nullptr);
+        for (auto [pitch, at] : { std::pair { 60, 0.0 }, { 64, 0.0 }, { 67, 0.0 }, { 65, 5.5 } })
+            list.addNote (pitch, te::BeatPosition::fromBeats (at), te::BeatDuration::fromBeats (1.0), 90, 0, nullptr);
+        auto after = [&] (const char* action) { s.roll->performAction (action); return s.roll->getLastAnnouncement(); };
+        auto says = [&] (const char* name, const char* action, const juce::String& expected) { const auto said = after (action); check (name, said == expected, said); };
+        says ("stepping starts at the first note", "pianoRoll.nextNote", "C4, bar 1 beat 1, 1 beat, velocity 90");
+        says ("up through the chord",             "pianoRoll.chordUp",  "E4, bar 1 beat 1, 1 beat, velocity 90");
+        says ("and up",                           "pianoRoll.chordUp",  "G4, bar 1 beat 1, 1 beat, velocity 90");
+        says ("no further",                       "pianoRoll.chordUp",  "Highest note here");
+        says ("on to the next note",              "pianoRoll.nextNote", "F4, bar 2 beat 2.5, 1 beat, velocity 90");
+        says ("and no further",                   "pianoRoll.nextNote", "Last note");
+        says ("a changed note is read again",     "pianoRoll.transposeUp", "F#4, bar 2 beat 2.5, 1 beat, velocity 90");
+        says ("back to the nearest pitch",        "pianoRoll.addPrevious", "G4, bar 1 beat 1, 1 beat, velocity 90, 2 notes selected");
+    }
+
     //== Every sign
     for (int how = 0; how < 3; ++how)
     {

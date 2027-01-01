@@ -37,6 +37,7 @@ fetch pastabass         sfzinstruments/karoryfer.pastabass       90135cd026db5d4
 fetch legato-vocal      sfzinstruments/legato_vocal_tutorial     fac6461ee4c7f498b23246eced644616fa58d2ec 'vowel_sustain/'
 fetch cithara-barbarica sfzinstruments/cithara-barbarica         a47c10dc4a26538a8a56d31d3436488138292ca2
 fetch VCSL              sgossner/VCSL                            7f9e4b50cf48d03092cbcb8091c77bc67cd81409 \
+    '/Chordophones/Zithers/Grand Piano, Steinway B/Sus/' '/Chordophones/Zithers/Grand Piano, Steinway B/Rel/' '/Chordophones/Zithers/Upright Piano, Knight/' \
     'Folk Harp/' 'Strumstick/' 'Frame Drum/' 'Baroque Soprano Recorder/' 'Baroque Tenor Recorder/' 'Baroque Alto Recorder/' 'Ocarina, Typical/' 'Hand Chimes/' \
     '/Idiophones/Friction Idiophones/Wine Glasses/Sustains/' '/Idiophones/Struck Idiophones/Vibraphone/Bowed/' \
     '/Membranophones/Other Membranophones/Ocean Drum/' '/Membranophones/Struck Membranophones/Bass Drum 2/'

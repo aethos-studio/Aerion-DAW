@@ -15,6 +15,7 @@
 #include "Audio/OutputAnalysers.h"
 #include "Audio/Timecode.h"
 #include "Audio/TapTempo.h"
+#include "UI/GridSteps.h"
 
 namespace Aerion { class OutputTap; }
 
@@ -163,7 +164,7 @@ public:
     tracktion::AudioTrack*  addAudioTrack();
     tracktion::AudioTrack*  addMidiTrack();
 
-    /** A file with notes, by its extension: .mid, .midi, .smf, Guitar Pro's .gp3, .gp4, .gp5,
+    /** A file with notes, by its extension: .mid, .midi, .smf, Guitar Pro's .gp3 to .gp,
         MusicXML, or text that holds tablature. */
     static bool isMidiFile (const juce::File&);
     /** True when Aerion can read the file as audio (a format it knows, and a
@@ -360,7 +361,11 @@ public:
     /** Moves the notes of the MIDI clips among `clips` to the nearest multiple of
         `stepBeats` in the song, keeping their lengths. One undo step.
         Returns how many notes there were. */
-    int quantizeMidiClips (const juce::Array<tracktion::Clip*>& clips, double stepBeats);
+    int quantizeMidiClips (const juce::Array<tracktion::Clip*>& clips, double stepBeats, const Aerion::Grid::Feel& feel = {});
+    /** Small random changes of when and how hard notes are played, as one undo
+        step. Returns how many notes there were. */
+    int humanizeMidiClips (const juce::Array<tracktion::Clip*>& clips, const Aerion::Grid::Looseness&);
+    void humanizeNotes (tracktion::MidiClip&, const juce::Array<tracktion::MidiNote*>&, const Aerion::Grid::Looseness&, juce::Random&);
 
     /** Ripple edit, on one track: moves the clips that start at or after `from`
         by `beats`, with the automation over them (when automation follows
@@ -379,6 +384,10 @@ public:
         with the song, the clip lies where the notes were played; otherwise it starts
         at the playhead. Returns why there is no clip, or nothing. */
     juce::String captureMidi (tracktion::Track* preferred, juce::Array<tracktion::Clip*>& captured);
+    /** Plays a note from the computer's keyboard as a MIDI keyboard would: to the armed
+        tracks, and for Capture MIDI. With no track armed for it, `selected` sounds. */
+    void playKey (tracktion::Track* selected, int note, float velocity);
+    void releaseKey (int note);
 
     /** Two or more clips of one kind on one track, none of them muted. */
     bool canJoinClips (const juce::Array<tracktion::Clip*>& clips);
@@ -1021,6 +1030,9 @@ private:
 
     std::vector<CopiedClipEntry> clipClipboard;
 
+    /** Keys held with playKey, and the track that sounds without being armed. */
+    std::map<int, tracktion::SafeSelectable<tracktion::AudioTrack>> heldKeys;
+    std::shared_ptr<tracktion::MidiInputDevice> findAllMidiInput() const;
     juce::uint32 lastPlayingAt = 0;         // timerCallback, for captureMidi: when and where the song last played
     double lastPlayingPosition = 0;
     struct ClipJoin;

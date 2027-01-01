@@ -94,6 +94,7 @@ struct ScorePart
         float marksY = -1.0f, diagramY = -1.0f, chordY = -1.0f, endingY = -1.0f, numberY = 0.0f, nameY = 0.0f;
     };
     struct Onset { Ticks start = 0, end = 0; int voice = 0; std::vector<int> notes; };
+    struct Pedal { Ticks from = 0, to = 0; double start = 0.0, end = 0.0; bool mine = true; };   // as drawn, and in beats of its clip
     enum class View { both, tab, staff };
 
     juce::ValueTree trackState;
@@ -107,6 +108,7 @@ struct ScorePart
     std::vector<Onset> onsets;
     std::map<Ticks, int> loudness;             // where a sign for it stands: 0 = ppp .. 7 = fff
     std::set<Ticks> graces;                    // chords with a small note in front
+    std::vector<Pedal> pedals;                 // pressed from..to, in order
     std::map<Ticks, juce::StringArray> lyrics; // by the time the bar is played
     std::vector<System> systems;
 };
@@ -150,6 +152,10 @@ public:
     juce::Rectangle<int> getNoteBounds (int noteIndex, bool tab);
     /** The notes with techniques, in time order: "57[pm h] 59[vib:1]". */
     juce::String getTechniqueText();
+    juce::String getPedalText();
+    /** What Shift+P and a drag of one end of the pedal's line do. */
+    void togglePedal();
+    void movePedal (int index, bool end, Ticks to);
     int getNumSystems()                        { update(); return (int) systems.size(); }
     int getNumBars()                           { update(); return (int) bars.size(); }
     int getNumParts()                          { update(); return (int) others.size() + 1; }
@@ -278,6 +284,16 @@ private:
     bool allSelected (const std::function<bool (const Aerion::Score::Technique&)>& has);
     void toggleDead();
     void findLoudness();
+    float pedalRowY (const System&) const;     // its middle; -1: this line has none
+
+    //== The sustain pedal (ScorePedal.cpp)
+    void findPedals (const std::vector<tracktion::MidiClip*>&);
+    void paintPedals (juce::Graphics&, const System&, float y);
+    void eachPass (Ticks from, Ticks to, const std::function<void (double, double)>& work);
+    std::pair<Ticks, Ticks> chosenSpan();
+    bool pedalCovers (Ticks from, Ticks to) const;
+    void removePedal (const Pedal&);
+    int pedalAt (const System&, juce::Point<float>, bool& end) const;
     juce::Rectangle<int> techniqueButtonBounds() const, songButtonBounds() const, fileButtonBounds() const, practiceButtonBounds() const;
 
     //== The song (ScoreSong.cpp)
@@ -369,12 +385,13 @@ private:
     juce::uint32 typedAt = 0;
     Ticks selectionAnchor = -1;
 
-    enum class Drag { none, box, notes };
+    enum class Drag { none, box, notes, pedal };
     Drag drag = Drag::none;
     bool dragOnTab = false, dragStarted = false;
     juce::Point<float> dragFrom;
     juce::Rectangle<float> box;
-    int dragNote = -1;
+    int dragNote = -1, dragPedal = -1;
+    bool dragPedalEnd = false;
     Ticks dragTicks = 0;
     struct Original { tracktion::MidiNote* note; double start; int pitch, string; };
     std::vector<Original> originals;

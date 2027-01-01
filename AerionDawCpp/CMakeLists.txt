@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 # AERION_PACKAGE_VERSION. The update check, About dialog, crash reports,
 # installers, the exe's file version and the macOS bundle all follow it, so they
 # cannot disagree. A local build, with no tag, uses AERION_DEFAULT_VERSION.
-set(AERION_DEFAULT_VERSION 0.7.3)
+set(AERION_DEFAULT_VERSION 0.7.4)
 set(AERION_PACKAGE_VERSION "" CACHE STRING
     "Version of a release build: the release tag without its leading v; empty for a local build (AERION_DEFAULT_VERSION)")
 if (AERION_PACKAGE_VERSION)
@@ -179,8 +179,8 @@ aerion_use_local_ai(AerionDaw TRUE)
 # Every model marked "bundled" in Resources/LocalAI/models.json ships inside the
 # app and its installer, so no feature downloads anything at run time. The files
 # come from AERION_MODELS_DIR/<id>/<version>/<file>; a model with a "buildUrl"
-# (Basic Pitch) is fetched there at configure time, the others (HTDemucs) are
-# made by Tools/LocalAI/export_htdemucs.py, which the release workflow runs.
+# (Basic Pitch) is fetched there at configure time, the others (HTDemucs,
+# EfficientAT) are made by the scripts in Tools/LocalAI, which the release workflow runs.
 # Each file must match the manifest's SHA-256. They are copied next to the exe
 # (Windows: Models/...) or into the bundle (macOS: Contents/Resources/Models/...).
 set(AERION_MODELS_DIR "${CMAKE_BINARY_DIR}/models" CACHE PATH "Folder holding the bundled Local AI models, as <id>/<version>/<file>")
@@ -396,6 +396,7 @@ target_sources(AerionDaw PRIVATE
     Source/UI/WindowFrame.cpp
     Source/UI/GlobalKeys.h
     Source/UI/GlobalKeys.cpp
+    Source/UI/KeyboardPlaying.cpp
     Source/MainComponent.h
     Source/MainComponent.cpp
     Source/MainComponentActions.cpp
@@ -410,6 +411,7 @@ target_sources(AerionDaw PRIVATE
     Source/Score/ChordShapes.cpp
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
+    Source/Score/GuitarPro7.cpp
     Source/Score/GuitarProImport.cpp
     Source/Score/MusicXml.cpp
     Source/Score/AsciiTab.cpp
@@ -471,12 +473,15 @@ target_sources(AerionDaw PRIVATE
     Source/AI/StemSeparator.cpp
     Source/AI/ClipStems.h
     Source/AI/ClipStems.cpp
+    Source/AI/SongBreakdown.h
+    Source/AI/SongBreakdown.cpp
     Source/AI/PitchTracker.cpp
     Source/AI/ClipPitch.cpp
     Source/Views/ModelManagerWindow.h
     Source/Views/ScoreEditor.h
     Source/Views/ScoreEditor.cpp
     Source/Views/ScoreTechniques.cpp
+    Source/Views/ScorePedal.cpp
     Source/Views/ScoreSong.cpp
     Source/Views/ScoreFiles.cpp
     Source/Views/ScorePractice.cpp
@@ -711,6 +716,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/GlobalKeysTests.cpp
         Source/UI/GlobalKeys.h
         Source/UI/GlobalKeys.cpp
+        Source/UI/KeyboardPlaying.cpp
         Source/UI/ThemeTypefaces.cpp
         Source/Tests/PluginFaultTests.cpp
         Source/Tests/ScoreTests.cpp
@@ -737,6 +743,7 @@ if (AERION_BUILD_TESTS)
     Source/Score/ChordShapes.cpp
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
+    Source/Score/GuitarPro7.cpp
     Source/Score/GuitarProImport.cpp
     Source/Score/MusicXml.cpp
     Source/Score/AsciiTab.cpp
@@ -786,6 +793,8 @@ if (AERION_BUILD_TESTS)
         Source/AI/StemSeparator.cpp
         Source/AI/ClipStems.h
         Source/AI/ClipStems.cpp
+        Source/AI/SongBreakdown.h
+        Source/AI/SongBreakdown.cpp
         Source/AI/PitchTracker.cpp
         Source/AI/ClipPitch.cpp
         Source/Updates/Downloader.h
@@ -803,6 +812,7 @@ if (AERION_BUILD_TESTS)
         Source/Tests/AudioAnalysisTests.cpp
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
+        Source/Tests/SongBreakdownTests.cpp
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/ScaleTests.cpp
         Source/Tests/PitchTests.cpp
@@ -869,9 +879,12 @@ target_link_libraries(AerionTests PRIVATE
         Source/Tests/PaintBenchmark.cpp
         Source/Views/ScoreEditor.cpp
         Source/Views/ScoreTechniques.cpp
+        Source/Views/ScorePedal.cpp
         Source/Views/ScoreSong.cpp
         Source/Views/ScoreFiles.cpp
         Source/Views/ScorePractice.cpp
+        Source/Tests/KeyGrabCheck.cpp
+        Source/UI/GlobalKeys.cpp
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
         Source/Assistant/MixMeasurement.cpp
@@ -900,6 +913,7 @@ target_link_libraries(AerionTests PRIVATE
     Source/Score/ChordShapes.cpp
     Source/Score/Performance.cpp
     Source/Score/GuitarPro.cpp
+    Source/Score/GuitarPro7.cpp
     Source/Score/GuitarProImport.cpp
     Source/Score/MusicXml.cpp
     Source/Score/AsciiTab.cpp
@@ -922,6 +936,9 @@ target_link_libraries(AerionTests PRIVATE
         Source/AI/ClipToMidi.cpp
         Source/AI/StemSeparator.cpp
         Source/AI/ClipStems.cpp
+        Source/AI/SongBreakdown.cpp
+        Source/AI/AudioAnalysis.cpp
+        Source/AI/ClipAnalysis.cpp
         Source/AI/PitchTracker.cpp
         Source/AI/ClipPitch.cpp
         Source/PluginFaultGuard.cpp
@@ -1249,7 +1266,7 @@ if (WIN32)
         REQUIRED)
     cpack_add_component(local_ai
         DISPLAY_NAME "Refract"   # Aerion's AI tools; AerionComponents.nsh finds the section by this name
-        DESCRIPTION "Convert to MIDI and Separate Stems, which run only on this computer (about 170 MB), and the Refract chat, which goes online with your own API key. Off until you use them. Your audio never leaves this computer."
+        DESCRIPTION "Convert to MIDI, Separate Stems and Break Down Song, which run only on this computer (about 200 MB), and the Refract chat, which goes online with your own API key. Off until you use them. Your audio never leaves this computer."
         DISABLED)
     if (AERION_BUILD_SUITE_PLUGINS)
         cpack_add_component(plugins_aetheris

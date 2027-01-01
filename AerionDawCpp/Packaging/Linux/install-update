@@ -1,0 +1,65 @@
+#!/bin/sh
+# Installs a downloaded Aerion DAW update. Aerion's updater runs this as root,
+# through pkexec, once Aerion has closed (Source/Updates/UpdateChecker.cpp);
+# the system asks for the password (studio.aethos.aerion-daw.policy).
+#
+#   install-update <SHA-256> <package> [<SHA-256> <package>]
+#
+# The download folder belongs to the user, so another program could swap a
+# package there. Each one is therefore first copied to a folder only root can
+# write to, and the copy is what gets checked and installed.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+fail() { echo "install-update: $1" >&2; exit "${2:-1}"; }
+
+main() {
+    [ "$(id -u)" = 0 ] || fail "must run as root"
+    [ $# = 2 ] || [ $# = 4 ] || fail "expected one or two packages, each with its checksum"
+
+    if command -v apt-get >/dev/null && [ -e /etc/debian_version ]; then kind=deb
+    elif command -v dnf >/dev/null; then kind=rpm
+    else fail "this system has neither apt nor dnf"; fi
+
+    work="$(mktemp -d /var/tmp/aerion-update.XXXXXX)" || fail "cannot make a folder for the update"
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 1' HUP INT TERM
+
+    count=0
+    first=
+    second=
+    while [ $# -ge 2 ]; do
+        sum="$1"; from="$2"; shift 2
+        count=$((count + 1))
+        package="$work/$count.$kind"
+
+        [ -f "$from" ] || fail "no such package: $from"
+        cp -- "$from" "$package" || fail "cannot copy $from"
+        [ "$(sha256sum < "$package" | cut -d ' ' -f 1)" = "$sum" ] || fail "the checksum of $from does not match"
+
+        if [ $kind = deb ]; then name="$(dpkg-deb -f "$package" Package)"
+        else name="$(rpm -qp --nosignature --qf '%{NAME}' "$package")"; fi
+        case "$name" in
+            aerion-daw|aetheris-suite-vst3) ;;
+            *) fail "$from is not an Aerion package" ;;
+        esac
+
+        if [ $count = 1 ]; then first="$package"; else second="$package"; fi
+    done
+
+    if [ $kind = deb ]; then
+        # _apt, the user apt reads packages as, may look at them but not change them.
+        chmod 755 "$work"; chmod 644 "$work"/*
+        export DEBIAN_FRONTEND=noninteractive
+        install_debs() { apt-get install -y -o DPkg::Lock::Timeout=300 "$first" ${second:+"$second"}; }
+        # A new dependency may need a newer package list than the system has.
+        install_debs || { apt-get update && install_debs; } || fail "apt could not install the update" 2
+    else
+        dnf install -y "$first" ${second:+"$second"} || fail "dnf could not install the update" 2
+    fi
+    echo "install-update: installed"
+}
+
+# In a function and with exit on the same line: the update replaces this file while it runs.
+main "$@"; exit

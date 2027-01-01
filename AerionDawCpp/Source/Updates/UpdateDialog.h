@@ -12,18 +12,19 @@
 #include "UpdateChecker.h"
 
 //==============================================================================
-/** Downloads one asset of a release on its own thread. */
+/** Downloads what a release needs on its own thread. */
 class UpdateDownloadThread : public juce::Thread
 {
 public:
-    UpdateDownloadThread (Updates::Asset a, juce::File t)
-        : juce::Thread ("Aerion update download"), asset (std::move (a)), target (std::move (t)) {}
+    explicit UpdateDownloadThread (std::vector<Updates::Asset> a)
+        : juce::Thread ("Aerion update download"), assets (std::move (a)),
+          target (Updates::downloadTargetFor (assets.front())) {}
 
     ~UpdateDownloadThread() override   { stopThread (10000); }
 
     void run() override
     {
-        error = Updates::download (asset, target, [this] (double p)
+        error = Updates::download (assets, target.getParentDirectory(), [this] (double p)
         {
             progress = p;
             return ! threadShouldExit();
@@ -31,13 +32,8 @@ public:
         done = true;
     }
 
-    static juce::File targetFor (const Updates::Asset& asset)
-    {
-        return Updates::getDownloadFolder().getChildFile (juce::File::createLegalFileName (asset.name));
-    }
-
-    const Updates::Asset asset;
-    const juce::File target;
+    const std::vector<Updates::Asset> assets;
+    const juce::File target;   // the first one: the update itself
     std::atomic<double> progress { 0.0 };
     std::atomic<bool> done { false };
     juce::String error;   // read only once done is true
@@ -102,7 +98,7 @@ public:
         // The silent installer has no pages of its own, so it is asked here.
         refract.setToggleState (Updates::updateIncludesRefract(), juce::dontSendNotification);
         refract.setColour (juce::ToggleButton::textColourId, Theme::textMain);
-        refract.setTooltip ("Convert to MIDI, Separate Stems and the Refract chat. About 170 MB on disk. "
+        refract.setTooltip ("Convert to MIDI, Separate Stems, Break Down Song and the Refract chat. About 200 MB on disk. "
                             "Untick to leave it out, or to remove it if it is installed.");
         refract.onClick = [this] { Updates::setUpdateIncludesRefract (refract.getToggleState()); };
         addChildComponent (refract);
@@ -203,6 +199,14 @@ public:
 private:
     const Updates::Asset& asset() const   { return Updates::assetFor (release, method); }
 
+    juce::int64 downloadSize() const
+    {
+        juce::int64 size = 0;
+        for (const auto& a : Updates::assetsFor (release, method, Updates::currentInstallation()))
+            size += a.size;
+        return size;
+    }
+
     void setButtons (const juce::String& p, const juce::String& s, const juce::String& t)
     {
         primary.setButtonText (p);
@@ -224,7 +228,7 @@ private:
     void showOffer (const juce::String& message = {})
     {
         status.setText (message.isNotEmpty() ? message
-                                              : "Download size " + juce::File::descriptionOfSizeInBytes (asset().size) + ".",
+                                              : "Download size " + juce::File::descriptionOfSizeInBytes (downloadSize()) + ".",
                         juce::dontSendNotification);
         status.setColour (juce::Label::textColourId, message.isNotEmpty() ? Theme::meterRed : Theme::textMuted);
         progressBar.setVisible (false);
@@ -237,7 +241,7 @@ private:
 
     void startDownload()
     {
-        worker = std::make_unique<UpdateDownloadThread> (asset(), UpdateDownloadThread::targetFor (asset()));
+        worker = std::make_unique<UpdateDownloadThread> (Updates::assetsFor (release, method, Updates::currentInstallation()));
         worker->startThread();
 
         shownProgress = 0.0;
@@ -288,7 +292,9 @@ private:
 
         if (Updates::installsQuietly (method))
         {
-            status.setText ("Aerion closes, asking to save your project, and opens again with the update.",
+            status.setText (method == Updates::InstallMethod::systemPackage
+                                ? "Aerion closes, your system asks for your password, and Aerion opens again with the update."
+                                : "Aerion closes, asking to save your project, and opens again with the update.",
                             juce::dontSendNotification);
             setButtons ("Restart Now", "Later", "Skip This Version");
             secondary.onClick = [this, downloaded] { finish (downloaded, false); };

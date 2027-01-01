@@ -71,6 +71,8 @@ void MainComponent::registerActions()
     actions.add ("transport.stop",   [this] { audioEngine.stop();   transport.repaint(); });
     actions.add ("transport.record", [this] { audioEngine.record(); transport.repaint(); });
     actions.add ("transport.captureMidi", [this] { captureMidi(); });
+    actions.add ("transport.keyboardPlaying", [this] { keyboardPlaying.setOn (! keyboardPlaying.isOn()); syncMenuBarState(); },
+                 always, [this] { return keyboardPlaying.isOn(); });
     actions.add ("transport.goToStart", [this]
     {
         const bool wasPlaying = audioEngine.isPlaying();
@@ -162,6 +164,7 @@ void MainComponent::registerActions()
     actions.add ("clip.selectAll", [this] { return timeline.selectAllClips(); });
     actions.add ("clip.split",     [this] { splitClipsAtPlayhead(); });
     actions.add ("clip.quantize",  [this] { quantizeSelection(); });
+    actions.add ("clip.humanize",  [this] { humanizeSelection(); });
 
     struct Nudge { const char* id; bool trim; double direction; };
     for (auto n : { Nudge { "clip.nudgeLeft", false, -1.0 }, Nudge { "clip.nudgeRight", false, 1.0 },
@@ -193,7 +196,7 @@ void MainComponent::registerActions()
 
     for (auto* id : { "clip.detectTempo", "clip.detectKey", "clip.detectChords" })
         actions.add (id, [this, id] { analyseSelectedClip (id); }, anyClip);
-    for (auto* id : { "clip.convertToMidi", "clip.separateStems" })   // these two need Refract
+    for (auto* id : { "clip.convertToMidi", "clip.separateStems", "clip.breakDown" })   // these need Refract
         actions.add (id, [this, id] { analyseSelectedClip (id); },
                      [this, anyClip] { return timeline.localAIInstalled && anyClip(); });
 

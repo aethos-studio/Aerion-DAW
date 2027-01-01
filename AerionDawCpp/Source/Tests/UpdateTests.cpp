@@ -137,6 +137,7 @@ public:
             {
                 const auto found = Updates::findUpdate (packages, v ("0.7.2"), false, platform);
                 expect (found.has_value() && found->installer.url == url, url);
+                expect (found.has_value() && found->suite.isValid() == (platform == Platform::linuxDeb), "the suite's package, if there is one");
             }
         }
 
@@ -172,6 +173,19 @@ public:
             expect (Updates::chooseInstallMethod (Platform::macOS,   withoutZip, installed) == InstallMethod::interactiveInstaller);
             expect (Updates::chooseInstallMethod (Platform::macOS,   withZip,    other)     == InstallMethod::interactiveInstaller);
 
+            expect (Updates::chooseInstallMethod (Platform::linuxDeb, withoutZip, installed) == InstallMethod::systemPackage);
+            expect (Updates::chooseInstallMethod (Platform::linuxRpm, withoutZip, installed) == InstallMethod::systemPackage);
+            expect (Updates::chooseInstallMethod (Platform::linuxDeb, withoutZip, other)     == InstallMethod::interactiveInstaller);
+            expect (Updates::installsQuietly (InstallMethod::systemPackage));
+
+            auto withSuite = withoutZip;
+            withSuite.suite.url = "https://x/suite.deb";
+            auto hasSuite = installed;
+            hasSuite.hasSuite = true;
+            expect (Updates::assetsFor (withSuite, InstallMethod::systemPackage, installed).size() == 1, "the suite is not installed");
+            expect (Updates::assetsFor (withSuite, InstallMethod::systemPackage, hasSuite).size() == 2, "both are updated");
+            expect (Updates::assetsFor (withoutZip, InstallMethod::systemPackage, hasSuite).size() == 1, "the release has no suite package");
+
             expect (&Updates::assetFor (withZip, InstallMethod::replaceApp) == &withZip.appArchive);
             expect (&Updates::assetFor (withZip, InstallMethod::interactiveInstaller) == &withZip.installer);
             expect (&Updates::assetFor (withZip, InstallMethod::silentInstaller) == &withZip.installer);
@@ -203,7 +217,95 @@ public:
             expect (! script.containsChar ('\r'), "a carriage return would end up in each command");
             expect (script.contains ("ditto -x -k"));
             expect (script.contains ("kill -0 \"$pid\""), "waits for Aerion to quit");
+
+            const juce::TemporaryFile file (".sh");
+            expect (Updates::writeScript (file.getFile(), script));
+            expect (! file.getFile().loadFileAsString().containsChar ('\r'), "the file on disk as well");
+           #if ! JUCE_WINDOWS
+            juce::ChildProcess check;
+            expect (check.start (juce::StringArray { "/bin/sh", "-n", file.getFile().getFullPathName() }));
+            expect (check.waitForProcessToFinish (5000) && check.getExitCode() == 0, "sh can read it");
+           #endif
         }
+
+        beginTest ("the Linux update passes on only packages that are still the downloaded ones");
+        {
+            const juce::TemporaryFile temp;
+            const auto folder = temp.getFile();
+            expect (folder.createDirectory().wasOk());
+            std::vector<Updates::Asset> assets (2);
+            assets[0].name = "AerionDAW-0.8.0-Linux-x86_64.deb";
+            assets[1].name = "AetherisSuite-0.8.0-Linux-x86_64.deb";
+            for (auto& a : assets)
+            {
+                const auto file = Updates::downloadTargetFor (a, folder);
+                file.replaceWithText (a.name);
+                a.size = file.getSize();
+                a.sha256 = juce::SHA256 (file).toHexString();
+            }
+            const auto command = Updates::systemPackageCommand (assets, folder);
+            expectEquals (command.size(), 6);
+            expect (command[0].endsWith ("pkexec") && command[1].endsWith ("install-update"));
+            expectEquals (command[2], assets[0].sha256);
+            expectEquals (command[5], Updates::downloadTargetFor (assets[1], folder).getFullPathName());
+
+            Updates::downloadTargetFor (assets[1], folder).replaceWithText ("something else");
+            expect (Updates::systemPackageCommand (assets, folder).isEmpty());
+            expect (Updates::systemPackageCommand ({}, folder).isEmpty());
+            folder.deleteRecursively();
+        }
+
+       #if JUCE_LINUX
+        beginTest ("the Linux update waits for Aerion, installs and opens it again");
+        {
+            const juce::TemporaryFile temp;
+            const auto folder = temp.getFile();
+            expect (folder.createDirectory().wasOk());
+            const auto script = folder.getChildFile ("apply-update.sh");
+            expect (Updates::writeScript (script, Updates::systemPackageScript()));
+            expect (! Updates::systemPackageScript().containsChar ('\r'));
+
+            // Stands in for Aerion, and for the command that installs.
+            const auto app = folder.getChildFile ("Aerion DAW"), installer = folder.getChildFile ("installer");
+            const auto trace = folder.getChildFile ("trace");
+            app.replaceWithText ("#!/bin/sh\necho opened >> '" + trace.getFullPathName() + "'\n", false, false, "\n");
+            installer.replaceWithText ("#!/bin/sh\necho \"install $2\" >> '" + trace.getFullPathName() + "'\nexit $1\n", false, false, "\n");
+            app.setExecutePermission (true);
+            installer.setExecutePermission (true);
+
+            const auto run = [&] (const char* relaunch, const char* code)
+            {
+                trace.deleteFile();
+                juce::ChildProcess p;
+                // 2147483647 is above the highest process number Linux gives out.
+                expect (p.start (juce::StringArray { "/bin/sh", script.getFullPathName(), "2147483647", app.getFullPathName(),
+                                                     relaunch, installer.getFullPathName(), code, "a package" }));
+                expect (p.waitForProcessToFinish (10000));
+                return trace.loadFileAsString();
+            };
+            expectEquals (run ("1", "0"),   juce::String ("install a package\nopened\n"));
+            expectEquals (run ("0", "0"),   juce::String ("install a package\n"));
+            expectEquals (run ("1", "126"), juce::String ("install a package\nopened\n"), "the password window was closed");
+            expect (folder.getChildFile ("update.log").loadFileAsString().contains ("no permission given"));
+
+            juce::ChildProcess aerion, update;
+            trace.deleteFile();
+            expect (aerion.start (juce::StringArray { "/bin/sleep", "30" }));
+            int pid = 0;
+            for (const auto& f : juce::File ("/proc/self/task").findChildFiles (juce::File::findDirectories, false))
+                for (const auto& child : juce::StringArray::fromTokens (f.getChildFile ("children").loadFileAsString(), " ", ""))
+                    if (child.isNotEmpty())
+                        pid = child.getIntValue();
+            expect (pid > 0);
+            expect (update.start (juce::StringArray { "/bin/sh", script.getFullPathName(), juce::String (pid), app.getFullPathName(),
+                                                      "1", installer.getFullPathName(), "0", "later" }));
+            expect (! update.waitForProcessToFinish (700) && ! trace.existsAsFile(), "waits while Aerion is open");
+            aerion.kill();
+            aerion.waitForProcessToFinish (2000);
+            expect (update.waitForProcessToFinish (5000) && trace.loadFileAsString().contains ("opened"));
+            folder.deleteRecursively();
+        }
+       #endif
 
         beginTest ("only a bundle the user can replace updates in place");
         {

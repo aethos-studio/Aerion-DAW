@@ -1,6 +1,7 @@
 #include "Help.h"
 #include "Pictures.h"
 #include "MasteringPicture.h"
+#include "HammerPicture.h"
 #include "Riffs.h"
 #include "UserPresets.h"
 
@@ -48,6 +49,7 @@ namespace
         if (id == "guitar")     return { 0xffa78bfa, 960, 210, "play", "model", { "wood", "pick", "mute", "soft", "strum", "gl", "vib", "r", "mono", "tune", "twin", nullptr, "drive", "bass", "mid", "treb", "bon", "gon", "cab", "room", "gain" }, true, true, true };
         if (id == "celtic")     return { 0xff5fd0a5, 960, 262, "kind", nullptr, { "orn", "a", "r", "gl", "vib", "air", "warm", "bright", "tune", nullptr, "drone", "key", "fifth", "mist", "room", "size", "mono", "gain" }, true, true, true };
         if (id == "soundscape") return { 0xff7fd6c2, 960, 321, "world", nullptr, { "one", "range", "pace", "lead", "a", "r", "dist", "warm", "bright", "tune", "gain" }, true, true, true };
+        if (id == "piano")      return { 0xffe3cfa4, 960, 270, "kind", nullptr, { "touch", "felt", "r", "reso", "mech", "warm", "bright", "width", "tune", nullptr, "drv", "trem", "rate", "room", "size", "gain" }, true, true, true };
         if (id == "amp")        return { 0xffecc94b, 860, 230, "model", "cab", { "gain", "bass", "mid", "treb", "pres", "depth", "vol", "room" } };
         if (id == "tuner")      return { 0xff48bb78, 600, 270, nullptr, nullptr, { "tun", "a4", "mute" } };
         return { 0xff63b3ed, 640, 0, nullptr, nullptr, {} };
@@ -78,6 +80,7 @@ namespace
         if (id == "guitar")     return std::make_unique<NeckPicture> (d, t, NeckPicture::guitar());
         if (id == "celtic")     return std::make_unique<HarpPicture> (d, t);
         if (auto* p = dynamic_cast<Soundscapes*> (&d)) return std::make_unique<WorldPicture> (*p, t);
+        if (auto* p = dynamic_cast<Ivorygrave*> (&d))  return std::make_unique<HammerPicture> (*p, t);
         if (id == "tuner")      return std::make_unique<TunerPicture> (d, t);
         return {};
     }

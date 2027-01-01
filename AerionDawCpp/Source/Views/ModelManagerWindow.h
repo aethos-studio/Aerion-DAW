@@ -294,7 +294,7 @@ public:
             g.setColour (problem.isNotEmpty() ? Theme::meterYellow : Theme::textMuted);
             g.drawFittedText (problem.isNotEmpty()
                                   ? problem
-                                  : off ? "Refract is off. Turning it on adds Convert to MIDI, Separate Stems and the Refract chat. "
+                                  : off ? "Refract is off. Turning it on adds Convert to MIDI, Separate Stems, Break Down Song and the Refract chat. "
                                           "The models run on this computer; the chat goes online only after you give it an API key."
                                   : "Models run on this computer. Your audio never leaves it, and nothing runs until you use a feature.",
                               b.removeFromTop (40), juce::Justification::topLeft, 2);

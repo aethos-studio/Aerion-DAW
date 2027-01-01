@@ -1,7 +1,7 @@
 #include "UpdateChecker.h"
 #include "Downloader.h"
 
-#if JUCE_MAC
+#if JUCE_MAC || JUCE_LINUX
  #include <spawn.h>
  #include <unistd.h>
  extern char** environ;
@@ -50,15 +50,15 @@ namespace
         return {};
     }
 
-    /** The first asset whose name ends with `extension`, served over HTTPS. Not
-        the suite's own Linux packages, which are beside Aerion's. */
-    Asset findAsset (const juce::var& assets, const juce::String& extension)
+    /** The first asset whose name ends with `extension`, served over HTTPS.
+        The suite's own Linux packages are beside Aerion's: only with `suite`. */
+    Asset findAsset (const juce::var& assets, const juce::String& extension, bool suite = false)
     {
         if (extension.isNotEmpty())
             if (auto* list = assets.getArray())
                 for (const auto& a : *list)
                     if (a["name"].toString().endsWithIgnoreCase (extension)
-                        && ! a["name"].toString().startsWithIgnoreCase ("AetherisSuite")
+                        && a["name"].toString().startsWithIgnoreCase ("AetherisSuite") == suite
                         && a["browser_download_url"].toString().startsWithIgnoreCase ("https://"))
                     {
                         Asset asset;
@@ -93,6 +93,14 @@ namespace
     // never installs an update over itself.
     constexpr const char* uninstallerName = "Uninstall.exe";
     constexpr const char* windowsShortcutName = "Aerion DAW.lnk";
+
+   #if JUCE_LINUX
+    // The packages put both there (CMake/LinuxPackages.cmake).
+    constexpr const char* linuxFolder      = "/opt/aerion-daw";
+    constexpr const char* linuxSuiteFolder = "/usr/lib/vst3/Aetheris Suite";
+   #endif
+    constexpr const char* linuxInstaller   = "/opt/aerion-daw/install-update";
+    constexpr const char* pkexec           = "/usr/bin/pkexec";
 }
 
 //==============================================================================
@@ -166,8 +174,8 @@ Platform currentPlatform()
    #elif JUCE_MAC
     return Platform::macOS;
    #elif JUCE_LINUX
-    // What the system installs, by the tool it has.
-    return juce::File ("/usr/bin/dpkg").existsAsFile() ? Platform::linuxDeb
+    // What the system installs. Fedora can have dpkg as well, and Ubuntu rpm.
+    return juce::File ("/etc/debian_version").existsAsFile() ? Platform::linuxDeb
          : juce::File ("/usr/bin/rpm").existsAsFile()  ? Platform::linuxRpm : Platform::unsupported;
    #else
     return Platform::unsupported;
@@ -218,6 +226,8 @@ std::optional<Release> findUpdate (const juce::var& releases, const Version& cur
 
             if (platform == Platform::macOS)
                 release.appArchive = findAsset (r["assets"], ".zip");
+            if (platform == Platform::linuxDeb || platform == Platform::linuxRpm)
+                release.suite = findAsset (r["assets"], installerExtension (platform), true);
 
             best = release;
         }
@@ -316,6 +326,33 @@ juce::String download (const Asset& asset, const juce::File& target,
     return Downloads::download (requestFor (asset), target, onProgress);
 }
 
+juce::File downloadTargetFor (const Asset& asset, const juce::File& folder)
+{
+    return folder.getChildFile (juce::File::createLegalFileName (asset.name));
+}
+
+juce::String download (const std::vector<Asset>& assets, const juce::File& folder,
+                       const std::function<bool (double)>& onProgress)
+{
+    juce::int64 total = 0, before = 0;
+    for (const auto& a : assets)
+        total += a.size;
+
+    for (const auto& a : assets)
+    {
+        const auto error = download (a, downloadTargetFor (a, folder), [&] (double p)
+        {
+            if (assets.size() > 1)
+                p = p < 0.0 || total <= 0 ? -1.0 : ((double) before + p * (double) a.size) / (double) total;
+            return onProgress (p);
+        });
+        if (error.isNotEmpty())
+            return error;
+        before += a.size;
+    }
+    return {};
+}
+
 juce::String verifyDownload (const juce::File& file, const Asset& asset)
 {
     return Downloads::verify (file, requestFor (asset));
@@ -358,6 +395,15 @@ Installation currentInstallation()
     here.canUpdateInPlace = canReplaceAppBundle (here.app);
    #else
     here.app = exe.getParentDirectory();
+    #if JUCE_LINUX
+    // Not on an image-based system (Silverblue), where dnf cannot install.
+    here.canUpdateInPlace = here.app == juce::File (linuxFolder)
+                         && juce::File (linuxInstaller).existsAsFile()
+                         && juce::File (pkexec).existsAsFile()
+                         && ! juce::File ("/run/ostree-booted").exists()
+                         && juce::File (currentPlatform() == Platform::linuxDeb ? "/usr/bin/apt-get" : "/usr/bin/dnf").existsAsFile();
+    here.hasSuite = juce::File (linuxSuiteFolder).isDirectory();
+    #endif
    #endif
 
     return here;
@@ -373,8 +419,8 @@ InstallMethod chooseInstallMethod (Platform platform, const Release& release, co
         case Platform::windows:     return InstallMethod::silentInstaller;
         case Platform::macOS:       return release.appArchive.isValid() ? InstallMethod::replaceApp
                                                                          : InstallMethod::interactiveInstaller;
-        case Platform::linuxDeb:    // the system's own installer opens the package and asks for the password
-        case Platform::linuxRpm:
+        case Platform::linuxDeb:
+        case Platform::linuxRpm:    return InstallMethod::systemPackage;
         case Platform::unsupported: break;
     }
     return InstallMethod::interactiveInstaller;
@@ -383,6 +429,14 @@ InstallMethod chooseInstallMethod (Platform platform, const Release& release, co
 const Asset& assetFor (const Release& release, InstallMethod method)
 {
     return method == InstallMethod::replaceApp ? release.appArchive : release.installer;
+}
+
+std::vector<Asset> assetsFor (const Release& release, InstallMethod method, const Installation& installation)
+{
+    std::vector<Asset> assets { assetFor (release, method) };
+    if (method == InstallMethod::systemPackage && installation.hasSuite && release.suite.isValid())
+        assets.push_back (release.suite);
+    return assets;
 }
 
 juce::String silentInstallerArguments (const juce::File& installFolder, bool relaunch, bool desktopShortcut, bool refract)
@@ -437,6 +491,52 @@ exit 0
 )SH").removeCharacters ("\r");
 }
 
+juce::String systemPackageScript()
+{
+    return juce::String (R"SH(#!/bin/sh
+# Installs a downloaded Aerion DAW update once Aerion has quit.
+# Arguments: <pid of Aerion> <Aerion> <1 to open it afterwards> <command that installs the update>
+pid="$1"; app="$2"; relaunch="$3"
+shift 3
+exec >>"$(dirname "$0")/update.log" 2>&1 </dev/null
+echo "$(date): $*"
+
+while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+
+"$@"
+result=$?
+case $result in
+    0)   echo "installed" ;;
+    126) echo "not installed: no permission given" ;;
+    *)   echo "not installed: exit code $result" ;;
+esac
+
+if [ "$relaunch" = "1" ]; then
+    cd / && exec "$app" >/dev/null 2>&1
+fi
+exit $result
+)SH").removeCharacters ("\r");
+}
+
+bool writeScript (const juce::File& file, const juce::String& script)
+{
+    return file.replaceWithText (script, false, false, "\n");
+}
+
+juce::StringArray systemPackageCommand (const std::vector<Asset>& assets, const juce::File& folder)
+{
+    juce::StringArray command { pkexec, linuxInstaller };
+    for (const auto& a : assets)
+    {
+        const auto file = downloadTargetFor (a, folder);
+        if (verifyDownload (file, a).isNotEmpty())
+            return {};
+        command.add (a.sha256.isNotEmpty() ? a.sha256 : juce::SHA256 (file).toHexString());
+        command.add (file.getFullPathName());
+    }
+    return assets.empty() ? juce::StringArray() : command;
+}
+
 //==============================================================================
 void setPendingUpdate (std::optional<PendingUpdate> update)   { pendingUpdate() = std::move (update); }
 std::optional<PendingUpdate> getPendingUpdate()                { return pendingUpdate(); }
@@ -449,7 +549,7 @@ void setRelaunchAfterUpdate (bool relaunch)
 
 namespace
 {
-   #if JUCE_MAC
+   #if JUCE_MAC || JUCE_LINUX
     /** Starts `sh script args...` in its own session, so it outlives Aerion. */
     bool startDetachedShellScript (const juce::File& script, const juce::StringArray& args)
     {
@@ -467,8 +567,16 @@ namespace
         posix_spawnattr_t attr;
         posix_spawnattr_init (&attr);
         posix_spawnattr_setflags (&attr, POSIX_SPAWN_SETSID);
+        posix_spawn_file_actions_t files;
+        posix_spawn_file_actions_init (&files);
+       #if JUCE_LINUX
+        // Else the script would keep Aerion's sound devices open, and the
+        // Aerion it starts could not open them.
+        posix_spawn_file_actions_addclosefrom_np (&files, 3);
+       #endif
         pid_t pid = 0;
-        const auto result = posix_spawn (&pid, "/bin/sh", nullptr, &attr, argv.data(), environ);
+        const auto result = posix_spawn (&pid, "/bin/sh", &files, &attr, argv.data(), environ);
+        posix_spawn_file_actions_destroy (&files);
         posix_spawnattr_destroy (&attr);
         return result == 0;
     }
@@ -491,7 +599,7 @@ namespace
             {
                #if JUCE_MAC
                 const auto script = update.file.getSiblingFile ("apply-update.sh");
-                if (! script.replaceWithText (replaceAppScript()))
+                if (! writeScript (script, replaceAppScript()))
                     return false;
 
                 const auto here = currentInstallation();
@@ -505,9 +613,30 @@ namespace
                #endif
             }
 
+            case InstallMethod::systemPackage:
+            {
+               #if JUCE_LINUX
+                const auto folder = update.file.getParentDirectory();
+                const auto script = folder.getChildFile ("apply-update.sh");
+                const auto command = systemPackageCommand (update.assets, folder);
+                if (command.isEmpty() || ! writeScript (script, systemPackageScript()))
+                    return false;
+
+                juce::StringArray args { juce::String ((int) getpid()),
+                                         juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(),
+                                         update.relaunch ? "1" : "0" };
+                args.addArray (command);
+                juce::Logger::writeToLog ("Updates: installing " + update.file.getFullPathName());
+                return startDetachedShellScript (script, args);
+               #else
+                return false;
+               #endif
+            }
+
             case InstallMethod::interactiveInstaller:
                 // Windows runs the installer (it asks for elevation itself);
-                // macOS opens the disk image in Finder.
+                // macOS opens the disk image in Finder, Linux the package in
+                // its software app.
                 juce::Logger::writeToLog ("Updates: starting " + update.file.getFullPathName());
                 return update.file.startAsProcess();
         }

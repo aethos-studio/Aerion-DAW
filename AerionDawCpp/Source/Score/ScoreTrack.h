@@ -81,6 +81,7 @@ namespace Aerion::Score
         std::vector<int> strings;         // open strings, lowest first; empty: no tablature
         int capo = 0;
         bool drums = false;
+        bool piano = false;               // two staves, unless the user chose a clef
         bool chosen = false;              // by the user or a file, not from the track's instrument
 
         std::vector<int> openPitches() const
@@ -108,6 +109,7 @@ namespace Aerion::Score
                 {
                     const auto name = external->getName();
                     if (name.containsIgnoreCase ("Thunderhide")) { i.drums = true; return i; }
+                    if (name.containsIgnoreCase ("Ivorygrave"))  { i.piano = true; return i; }
                     if (name.containsIgnoreCase ("Ravenstring") || name.containsIgnoreCase ("guitar")) { i.strings = tunings()[0].strings; return i; }
                     if (name.containsIgnoreCase ("Grimroot"))    { i.strings = { 28, 33, 38, 43 }; return i; }
                 }

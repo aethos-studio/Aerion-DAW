@@ -19,6 +19,7 @@
 #include "UpdaterCheck.h"
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
+int runKeyGrabCheck (const juce::String& pluginFile);   // KeyGrabCheck.cpp
 
 #if JUCE_WINDOWS
 // JUCE's own message pump; runDispatchLoopUntil is compiled out of this build.
@@ -661,7 +662,7 @@ namespace
                 seq.addNote (36 + rng.nextInt (49), te::BeatPosition::fromBeats (beats * i / numNotes),
                              te::BeatDuration::fromBeats (0.25 * (1 + rng.nextInt (4))), 40 + rng.nextInt (88), 0, nullptr);
             for (int i = 0; i < numCC; ++i)
-                seq.addControllerEvent (te::BeatPosition::fromBeats (beats * i / numCC), 1, rng.nextInt (128), nullptr);
+                seq.addControllerEvent (te::BeatPosition::fromBeats (beats * i / numCC), 1, rng.nextInt (128) << 7, nullptr);
 
             editor = std::make_unique<PianoRollEditor> (*clip, ae.getEdit(), pd, ae);
             editor->setBounds (0, 0, width, height);
@@ -796,12 +797,19 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
                 for (int n = 0; n < block; ++n)
                     b.setSample (c, n, 0.4f * (2.0f * random.nextFloat() - 1.0f));
             juce::MidiBuffer midi;
-            if (info.instrument && i % 375 == 0)
+            if (juce::String (info.id) == "piano")   // the pedal down, and 64 notes ringing
+            {
+                if (i == 0) { midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 0); d->setNonRealtime (true); }   // waits for its recordings
+                else        d->setNonRealtime (false);
+                if (i % 375 < 64) midi.addEvent (juce::MidiMessage::noteOn (1, 24 + i % 375, 0.8f), 0);
+            }
+            else if (info.instrument && i % 375 == 0)
                 for (int k = 0; k < 8; ++k)
                     midi.addEvent (juce::MidiMessage::noteOn (1, juce::String (info.id) == "drums" ? 36 + k * 2 : 48 + k * 3, 0.8f), 0);
             const auto start = juce::Time::getHighResolutionTicks();
             d->processBlock (b, midi);
             const double seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start);
+            if (d->isNonRealtime()) continue;
             busy += seconds; worst = juce::jmax (worst, seconds);
         }
         const double length = block / rate;
@@ -920,7 +928,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
     return manual.isEmpty() || updateManual (juce::File::getCurrentWorkingDirectory().getChildFile (manual), dir) ? 0 : 1;
 }
 
-#include "MakePlayedSounds.h"
+#include "MakePianoSounds.h"
 #include "PluginWindowCheck.h"
 #include "SuitePluginCheck.h"
 #include "SuiteDemo.h"
@@ -959,6 +967,8 @@ int main (int argc, char* argv[])
     if (auto folder = stringArg (args, "--demo-guitar"); folder.isNotEmpty())
         return SuiteDemo::runGuitar (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
 
+    if (auto folder = stringArg (args, "--demo-piano"); folder.isNotEmpty())
+        return SuiteDemo::runPiano (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     if (auto folder = stringArg (args, "--demo-folk"); folder.isNotEmpty())
         return SuiteDemo::runFolkTunes (juce::File::getCurrentWorkingDirectory().getChildFile (folder));
     if (auto folder = stringArg (args, "--demo-war"); folder.isNotEmpty())
@@ -1129,6 +1139,9 @@ int main (int argc, char* argv[])
         }
         return 0;
     }
+    for (auto& arg : args)
+        if (arg == "--plugin-keys" || arg.startsWith ("--plugin-keys="))
+            return runKeyGrabCheck (arg.fromFirstOccurrenceOf ("=", false, false));
     if (auto folder = stringArg (args, "--devices"); folder.isNotEmpty())
         return runDeviceBenchmark (juce::File::getCurrentWorkingDirectory().getChildFile (folder), stringArg (args, "--manual"));
 
@@ -1663,6 +1676,48 @@ int main (int argc, char* argv[])
                            juce::String ((int) AutomationLanes::get (*t).size()) + " lanes left");
                 }
                 AutomationLanes::setShown (*t, false);
+                syncTimeline();
+
+                // Clips: the focus selects one, Return opens it, and Space stays with playback.
+                const auto at = timeline.xToTime ((float) Timeline::kHeaderWidth + 20.0f);
+                auto added = t->insertMIDIClip ("Verse", { tracktion::TimePosition::fromSeconds (at), tracktion::TimeDuration::fromSeconds (1.5) }, nullptr);
+                syncTimeline();
+                auto& clips = timeline.getAccessibleClips();
+                check ("clips labelled", allLabelled (clips), juce::String (clips.size()) + " clips");
+                Accessibility::Proxy* midiItem = nullptr;
+                tracktion::MidiClip* midi = nullptr;
+                for (auto* track : audioEngine.getAudioTracks())
+                    for (auto* clip : track->getClips())
+                        if (midi == nullptr)
+                            if (auto* m = dynamic_cast<tracktion::MidiClip*> (clip))
+                                if (auto* item = clips.find (m->itemID.toString()))
+                                    { midi = m; midiItem = item; }
+                check ("a MIDI clip is on screen", midiItem != nullptr, "for the next checks");
+                if (midiItem != nullptr)
+                {
+                    const auto title = midiItem->getTitle();
+                    check ("its name says what and where", title.contains (midi->getTrack()->getName()) && title.contains (midi->getName())
+                                                             && title.contains (", bar "), title);
+                    timeline.setSelectedClip (nullptr);
+                    midiItem->focusGained (juce::Component::focusChangedByMouseClick);
+                    check ("a mouse click's focus selects nothing", timeline.selectedClip == nullptr, "");
+                    midiItem->focusGained (juce::Component::focusChangedByTabKey);
+                    check ("Tab to a clip selects it", timeline.selectedClip == midi, title);
+
+                    tracktion::MidiClip* opened = nullptr;
+                    const auto keptOpen = timeline.onMidiClipDoubleClicked;
+                    const auto keptWindow = timeline.onOpenMidiClipInWindow;
+                    timeline.onMidiClipDoubleClicked = timeline.onOpenMidiClipInWindow = [&] (tracktion::MidiClip& m) { opened = &m; };
+                    const bool used = midiItem->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+                    timeline.onMidiClipDoubleClicked = keptOpen;
+                    timeline.onOpenMidiClipInWindow = keptWindow;
+                    check ("Return opens it", used && opened == midi, "");
+                    check ("Space and the arrows go on to the shortcuts", ! midiItem->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey))
+                                                                           && ! midiItem->keyPressed (juce::KeyPress (juce::KeyPress::leftKey)), "");
+                    timeline.setSelectedClip (nullptr);
+                }
+                if (added != nullptr)
+                    added->removeFromParent();
                 syncTimeline();
             }
         }

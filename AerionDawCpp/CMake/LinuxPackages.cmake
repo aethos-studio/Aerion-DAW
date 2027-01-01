@@ -15,6 +15,10 @@ install(PROGRAMS "${CMAKE_BINARY_DIR}/linux/aerion-daw" DESTINATION "usr/bin" CO
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Linux/aerion-daw.desktop" DESTINATION "usr/share/applications" COMPONENT aerion)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Resources/aerion_logo.svg" DESTINATION "usr/share/icons/hicolor/scalable/apps" COMPONENT aerion RENAME "aerion-daw.svg")
 
+# Updates from inside Aerion: what installs them, and what the password window says.
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Linux/install-update" DESTINATION "${AERION_LINUX_FOLDER}" COMPONENT aerion)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/Packaging/Linux/studio.aethos.aerion-daw.policy" DESTINATION "usr/share/polkit-1/actions" COMPONENT aerion)
+
 if (AERION_BUILD_SUITE_PLUGINS)
     install(DIRECTORY "${AETHERIS_FOLDER}" DESTINATION "usr/lib/vst3" COMPONENT suite USE_SOURCE_PERMISSIONS PATTERN "Sounds.txt" EXCLUDE)
 endif()
@@ -43,7 +47,7 @@ set(CPACK_DEBIAN_AERION_PACKAGE_NAME "aerion-daw")
 set(CPACK_DEBIAN_AERION_FILE_NAME "AerionDAW-${AERION_PACKAGE_VERSION}-Linux-x86_64.deb")
 set(CPACK_DEBIAN_AERION_PACKAGE_SECTION "sound")
 # Loaded or started only when needed, so not found by looking at the program.
-set(CPACK_DEBIAN_AERION_PACKAGE_DEPENDS "libcurl4t64 | libcurl4, libsecret-tools, procps, xdg-utils, libx11-6, libxext6, libxrandr2, libxinerama1, libxcursor1, libxrender1")
+set(CPACK_DEBIAN_AERION_PACKAGE_DEPENDS "libcurl4t64 | libcurl4, libsecret-tools, procps, xdg-utils, pkexec | policykit-1, libx11-6, libxext6, libxrandr2, libxinerama1, libxcursor1, libxrender1")
 set(CPACK_DEBIAN_SUITE_PACKAGE_NAME "aetheris-suite-vst3")
 set(CPACK_DEBIAN_SUITE_FILE_NAME "AetherisSuite-${AERION_PACKAGE_VERSION}-Linux-x86_64.deb")
 set(CPACK_DEBIAN_SUITE_PACKAGE_SECTION "sound")
@@ -53,12 +57,12 @@ set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-only")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Multimedia")
 set(CPACK_RPM_AERION_PACKAGE_NAME "aerion-daw")
 set(CPACK_RPM_AERION_FILE_NAME "AerionDAW-${AERION_PACKAGE_VERSION}-Linux-x86_64.rpm")
-set(CPACK_RPM_AERION_PACKAGE_REQUIRES "libcurl.so.4()(64bit), libsecret, procps-ng, xdg-utils, libX11, libXext, libXrandr, libXinerama, libXcursor, libXrender")
+set(CPACK_RPM_AERION_PACKAGE_REQUIRES "libcurl.so.4()(64bit), libsecret, procps-ng, xdg-utils, polkit, libX11, libXext, libXrandr, libXinerama, libXcursor, libXrender")
 # The ONNX Runtime beside the program is Aerion's own business, not something the system offers.
 set(CPACK_RPM_SPEC_MORE_DEFINE "%global __provides_exclude_from ^(/${AERION_LINUX_FOLDER}|/usr/lib/vst3)/.*\n%global __requires_exclude ^libonnxruntime.*\n%global _build_id_links none")
 set(CPACK_RPM_SUITE_PACKAGE_NAME "aetheris-suite-vst3")
 set(CPACK_RPM_SUITE_FILE_NAME "AetherisSuite-${AERION_PACKAGE_VERSION}-Linux-x86_64.rpm")
 set(CPACK_RPM_SUITE_PACKAGE_SUGGESTS "aerion-daw")
-set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /opt /usr/lib/vst3 /usr/share/applications /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/scalable /usr/share/icons/hicolor/scalable/apps)
+set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /opt /usr/lib/vst3 /usr/share/applications /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/scalable /usr/share/icons/hicolor/scalable/apps /usr/share/polkit-1 /usr/share/polkit-1/actions)
 
 include(CPack)

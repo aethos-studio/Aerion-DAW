@@ -248,6 +248,7 @@ public:
             showScore (true, false);
 
         setWantsKeyboardFocus (true);
+        setTitle ("Piano Roll, " + midiClip.getName());
         setMouseCursor (juce::MouseCursor::NormalCursor);
 
         // Rendered into a cached layer with the playhead drawn over it, as the
@@ -504,6 +505,13 @@ public:
     //== The Score =============================================================
     bool isScoreShown() const   { return score != nullptr && score->isVisible(); }
     ScoreEditor* getScore()     { return score.get(); }
+    juce::Rectangle<int> getControllerLane() const   { return ccLaneArea(); }   // for tests
+    const juce::String& getLastAnnouncement() const  { return lastAnnouncement; }   // for tests
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::group);
+    }
 
     void showScore (bool show, bool remember = true)
     {
@@ -577,10 +585,16 @@ private:
         edits ("pianoRoll.paste",         [this] { pasteClipboard(); });
         edits ("pianoRoll.duplicate",     [this] { duplicateSelection(); });
         edits ("pianoRoll.delete",        [this] { deleteSelectedNotes ("Delete MIDI notes"); });
-        edits ("pianoRoll.nudgeLeft",     [nudge] { nudge (-1.0); });
-        edits ("pianoRoll.nudgeRight",    [nudge] { nudge (1.0); });
-        edits ("pianoRoll.transposeUp",   [this] { transposeSelectedNotes (1); });
-        edits ("pianoRoll.transposeDown", [this] { transposeSelectedNotes (-1); });
+        edits ("pianoRoll.nudgeLeft",     [this, nudge] { nudge (-1.0); announceSelection(); });
+        edits ("pianoRoll.nudgeRight",    [this, nudge] { nudge (1.0); announceSelection(); });
+        edits ("pianoRoll.transposeUp",   [this] { transposeSelectedNotes (1); announceSelection(); });
+        edits ("pianoRoll.transposeDown", [this] { transposeSelectedNotes (-1); announceSelection(); });
+        actions.add ("pianoRoll.previousNote", [this] { stepToNote (-1, false); });
+        actions.add ("pianoRoll.nextNote",     [this] { stepToNote (1, false); });
+        actions.add ("pianoRoll.addPrevious",  [this] { stepToNote (-1, true); });
+        actions.add ("pianoRoll.addNext",      [this] { stepToNote (1, true); });
+        actions.add ("pianoRoll.chordUp",      [this] { stepInChord (1); });
+        actions.add ("pianoRoll.chordDown",    [this] { stepInChord (-1); });
         edits ("pianoRoll.quantize",      [this] { quantizeSelectedNotes(); });
         edits ("pianoRoll.snapToScale",   [this] { snapSelectionToScale(); });
         const std::pair<const char*, bool ScaleView::*> views[] { { "pianoRoll.highlightScale", &ScaleView::highlight }, { "pianoRoll.onlyScale", &ScaleView::only },
@@ -609,6 +623,110 @@ private:
     }
 
     Aerion::ActionRegistry actions;
+
+    //== Notes from the keyboard ===============================================
+    // The note last stepped to is the cursor; it is also the selection, so the
+    // other keys act on it.
+    tracktion::MidiNote* noteCursor = nullptr;
+    juce::String lastAnnouncement;
+    static constexpr double kChordBeats = 0.02;   // notes this close start together
+
+    /** The note the keys step from: the cursor while it is selected, otherwise a selected note. */
+    tracktion::MidiNote* currentNote()
+    {
+        const auto selected = getSelectedNotes();
+        return selected.contains (noteCursor) ? noteCursor : selected.getFirst();
+    }
+
+    /** To where the previous or next notes start, at the pitch nearest to this
+        one. Without a selection: from the left edge of the view. */
+    void stepToNote (int direction, bool extend)
+    {
+        const auto* from = currentNote();
+        const double here = from != nullptr ? from->getStartBeat().inBeats() : viewBeat - (direction > 0 ? 2.0 * kChordBeats : 0.0);
+        const int pitch   = from != nullptr ? from->getNoteNumber() : 60;
+
+        tracktion::MidiNote* nearest = nullptr;   // in time
+        for (auto* n : midiClip.getSequence().getNotes())
+        {
+            const double ahead = (n->getStartBeat().inBeats() - here) * direction;
+            if (ahead > kChordBeats && (nearest == nullptr || ahead < (nearest->getStartBeat().inBeats() - here) * direction))
+                nearest = n;
+        }
+        if (nearest == nullptr)
+        {
+            announce (from == nullptr ? "No notes" : direction > 0 ? "Last note" : "First note");
+            return;
+        }
+        auto* to = nearest;
+        for (auto* n : midiClip.getSequence().getNotes())
+            if (std::abs ((n->getStartBeat() - nearest->getStartBeat()).inBeats()) <= kChordBeats
+                && std::abs (n->getNoteNumber() - pitch) < std::abs (to->getNoteNumber() - pitch))
+                to = n;
+        goToNote (*to, extend);
+    }
+
+    /** To the next note up or down that starts with this one. */
+    void stepInChord (int direction)
+    {
+        const auto* from = currentNote();
+        if (from == nullptr)
+            return stepToNote (1, false);
+
+        tracktion::MidiNote* to = nullptr;
+        for (auto* n : midiClip.getSequence().getNotes())
+        {
+            const int away = (n->getNoteNumber() - from->getNoteNumber()) * direction;
+            if (away > 0 && std::abs ((n->getStartBeat() - from->getStartBeat()).inBeats()) <= kChordBeats
+                && (to == nullptr || away < (to->getNoteNumber() - from->getNoteNumber()) * direction))
+                to = n;
+        }
+        if (to != nullptr)
+            goToNote (*to, false);
+        else
+            announce (direction > 0 ? "Highest note here" : "Lowest note here");
+    }
+
+    void goToNote (tracktion::MidiNote& note, bool extend)
+    {
+        if (extend) addToSelection (&note);
+        else        selectOnly (&note);
+        noteCursor = &note;
+
+        // Into view, by no more than it takes.
+        const double start = note.getStartBeat().inBeats();
+        if (start < viewBeat || start + juce::jmin (note.getLengthBeats().inBeats(), visibleBeats() * 0.5) > viewBeat + visibleBeats())
+            viewBeat = juce::jmax (0.0, start - visibleBeats() * 0.2);
+        const int top = rowOf[(size_t) juce::jlimit (0, 127, note.getNoteNumber())] * kRowH, view = gridArea().getHeight();
+        if (top < scrollY || top + kRowH > scrollY + view)
+            scrollY = juce::jlimit (0, juce::jmax (0, (int) rows.size() * kRowH - view), top + kRowH / 2 - view / 2);
+        updateScrollRanges();
+        repaint();
+        announceSelection();
+    }
+
+    /** "C4, bar 2 beat 3, 1 beat, velocity 90". */
+    juce::String describeNote (const tracktion::MidiNote& note) const
+    {
+        auto& ts = edit.tempoSequence;
+        const auto at = ts.toBarsAndBeats (ts.toTime (tracktion::BeatPosition::fromBeats (songBeatOf (note.getStartBeat().inBeats()))));
+        const double length = note.getLengthBeats().inBeats();
+        return noteName (note.getNoteNumber()) + ", bar " + juce::String (at.bars + 1) + " beat " + Aerion::Grid::beatsText (at.beats.inBeats() + 1.0)
+             + ", " + Aerion::Grid::beatsText (length) + (std::abs (length - 1.0) < 0.005 ? " beat" : " beats") + ", velocity " + juce::String (note.getVelocity());
+    }
+
+    void announceSelection()
+    {
+        const auto selected = getSelectedNotes();
+        if (auto* note = currentNote())
+            announce (describeNote (*note) + (selected.size() > 1 ? ", " + juce::String (selected.size()) + " notes selected" : juce::String()));
+    }
+
+    void announce (const juce::String& text)
+    {
+        lastAnnouncement = text;
+        juce::AccessibilityHandler::postAnnouncement (text, juce::AccessibilityHandler::AnnouncementPriority::medium);
+    }
 
     //== The scale =============================================================
     /** How this user's Piano Rolls treat the scale; the same in every clip. */
@@ -841,7 +959,7 @@ public:
 
     /** The toolbar's Quantize: the selected notes start on the nearest step in
         the song and keep their lengths. (Q also snaps where notes end.) */
-    void quantizeStarts (double stepBeats)
+    void quantizeStarts (double stepBeats, const Aerion::Grid::Feel& feel)
     {
         if (! canEditMidiClip() || stepBeats <= 0.0)
             return;
@@ -853,11 +971,25 @@ public:
         const double origin = midiClip.getContentStartBeat().inBeats();
         for (auto* n : notes)
         {
-            double start = std::round ((origin + n->getStartBeat().inBeats()) / stepBeats) * stepBeats - origin;
+            double start = Aerion::Grid::quantized (origin + n->getStartBeat().inBeats(), stepBeats, feel) - origin;
             while (start < 0.0)
                 start += stepBeats;
             n->setStartAndLength (tracktion::BeatPosition::fromBeats (start), n->getLengthBeats(), &edit.getUndoManager());
         }
+        updateScrollRanges();
+        notifyMidiContentChanged();
+        repaint();
+    }
+
+    void humanizeSelectedNotes()
+    {
+        const auto notes = getSelectedNotes();
+        if (! canEditMidiClip() || notes.isEmpty())
+            return;
+
+        beginUndo ("Humanize Notes");
+        juce::Random random;
+        audioEngine.humanizeNotes (midiClip, notes, loosenessOf (projectData), random);
         updateScrollRanges();
         notifyMidiContentChanged();
         repaint();
@@ -962,14 +1094,21 @@ public:
             return;
 
         beginUndo ("Quantize MIDI notes");
+        const auto feel = quantizeFeelOf (projectData);
+        // Which step of a pair swings is counted from the start of the song.
+        const double origin = feel.swings (snapInterval) ? midiClip.getContentStartBeat().inBeats() : 0.0;
         for (auto* n : notes)
         {
-            const double s = n->getStartBeat().inBeats();
-            const double l = n->getLengthBeats().inBeats();
-            const double ns = std::floor (s / snapInterval + 0.5) * snapInterval;
-            const double ne = std::floor ((s + l) / snapInterval + 0.5) * snapInterval;
-            n->setStartAndLength (tracktion::BeatPosition::fromBeats (ns),
-                                  tracktion::BeatDuration::fromBeats (juce::jmax (snapInterval, ne - ns)),
+            const double s = origin + n->getStartBeat().inBeats();
+            const double e = s + n->getLengthBeats().inBeats();
+            const double ns = Aerion::Grid::nearestLine (s, snapInterval, feel);
+            double ne = Aerion::Grid::nearestLine (e, snapInterval, feel);
+            if (ne - ns < 1.0e-6)   // at least one step long
+                ne = feel.swings (snapInterval) ? Aerion::Grid::nearestLine (ns + snapInterval * 1.01, snapInterval, feel) : ns + snapInterval;
+            const double start = juce::jmax (0.0, s + feel.strength * (ns - s) - origin);
+            const double end   = e + feel.strength * (ne - e) - origin;
+            n->setStartAndLength (tracktion::BeatPosition::fromBeats (start),
+                                  tracktion::BeatDuration::fromBeats (juce::jmax (0.01, end - start)),
                                   &edit.getUndoManager());
         }
         updateScrollRanges();
@@ -1144,6 +1283,7 @@ public:
         if (ca.contains (e.getPosition()))
         {
             dragMode = PRDragMode::ccLane;
+            beginUndo (e.mods.isRightButtonDown() ? "Delete Controller Point" : "Draw Controller");
             if (e.mods.isRightButtonDown())
                 tryRemoveCCEventAt (e);
             else
@@ -1154,6 +1294,7 @@ public:
         if (va.contains (e.getPosition()))
         {
             dragMode = PRDragMode::velocity;
+            beginUndo ("Change Velocity");
             updateVelocityAt (e.x, e.y);
             return;
         }
@@ -1538,12 +1679,8 @@ private:
 
     float ccValueToY (juce::Rectangle<int> ca, int rawValue) const
     {
-        if (isPitchMode())
-        {
-            const float n = juce::jlimit (0.0f, 1.0f, (float) (rawValue / 16383.0));
-            return (float) ca.getBottom() - 2.0f - n * (float) (ca.getHeight() - 4);
-        }
-        const float n = juce::jlimit (0.0f, 1.0f, (float) rawValue / 127.0f);
+        // Tracktion keeps every controller in 14 bits, as the pitch wheel has.
+        const float n = juce::jlimit (0.0f, 1.0f, isPitchMode() ? (float) rawValue / 16383.0f : (float) (rawValue >> 7) / 127.0f);
         return (float) ca.getBottom() - 2.0f - n * (float) (ca.getHeight() - 4);
     }
 
@@ -1553,7 +1690,7 @@ private:
                                     ((float) ca.getBottom() - (float) y) / (float) juce::jmax (1, ca.getHeight() - 4));
         if (isPitchMode())
             return (int) std::lround (t * 16383.0);
-        return (int) std::lround (t * 127.0);
+        return (int) std::lround (t * 127.0) << 7;
     }
 
     void applyCCValueAt (int x, int y, bool force)
@@ -1568,10 +1705,16 @@ private:
 
         const int v = yToCCValue (ca, y);
         auto& seq = midiClip.getSequence();
-        seq.setControllerValueAt (activeControllerType(),
-                                  tracktion::BeatPosition::fromBeats (b),
-                                  v,
-                                  &edit.getUndoManager());
+        auto* um = &edit.getUndoManager();
+        const int type = activeControllerType();
+        if (! force)                             // what the mouse passed over is drawn anew
+            seq.removeControllersBetween (type, tracktion::BeatPosition::fromBeats (juce::jmin (b, lastCCPaintBeat) + (b > lastCCPaintBeat ? 1.0e-4 : -1.0e-4)),
+                                          tracktion::BeatPosition::fromBeats (juce::jmax (b, lastCCPaintBeat) - 1.0e-4), um);
+        tracktion::MidiControllerEvent* here = nullptr;
+        for (auto* e : seq.getControllerEvents())
+            if (e->getType() == type && std::abs (e->getBeatPosition().inBeats() - b) < 1.0e-4) here = e;
+        if (here != nullptr) here->setControllerValue (v, um);
+        else                 seq.addControllerEvent (tracktion::BeatPosition::fromBeats (b), type, v, um);
         lastCCPaintBeat = b;
         updateScrollRanges();
         repaint();
@@ -1626,7 +1769,7 @@ private:
                        return a->getBeatPosition().inBeats() < b->getBeatPosition().inBeats();
                    });
 
-        const int refVal = isPitchMode() ? 8192 : 64;
+        const int refVal = isPitchMode() ? 8192 : 64 << 7;
         g.setColour (Theme::border.withAlpha (0.25f));
         const float refY = ccValueToY (ca, refVal);
         g.drawHorizontalLine ((int) refY, (float) ca.getX(), (float) ca.getRight());

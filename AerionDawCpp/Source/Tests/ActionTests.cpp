@@ -28,13 +28,13 @@ public:
                     "transport.metronome", "transport.follow", "tool.select", "tool.razor", "tool.comp", "tool.draw", 
                     "tool.erase", "tool.mute", "edit.ripple", "clip.copy", "clip.cut", "clip.paste", "clip.duplicate", "clip.selectAll",
                     "clip.split", "clip.nudgeLeft", "clip.nudgeRight", "clip.trimLeft", "clip.trimRight", 
-                    "clip.delete", "clip.quantize", "clip.detectTempo", "clip.detectKey", "clip.detectChords", 
-                    "clip.convertToMidi", "clip.separateStems", "audio.crossfade", "view.zoomIn", "view.zoomOut", 
+                    "clip.delete", "clip.quantize", "clip.humanize", "transport.keyboardPlaying", "clip.detectTempo", "clip.detectKey", "clip.detectChords", 
+                    "clip.convertToMidi", "clip.separateStems", "clip.breakDown", "audio.crossfade", "view.zoomIn", "view.zoomOut", 
                     "view.zoomInVertical", "view.zoomOutVertical", "view.fitProject", "view.fitTracks", 
                     "view.zoomToLoop", "view.automation", "view.nextPane", "app.settings", "track.mute", "track.solo", 
                     "track.arm", "pianoRoll.selectAll", "pianoRoll.copy", "pianoRoll.cut", "pianoRoll.paste", 
                     "pianoRoll.duplicate", "pianoRoll.delete", "pianoRoll.nudgeLeft", "pianoRoll.nudgeRight", 
-                    "pianoRoll.transposeUp", "pianoRoll.transposeDown", "pianoRoll.quantize", "pianoRoll.clearSel", 
+                    "pianoRoll.transposeUp", "pianoRoll.transposeDown", "pianoRoll.previousNote", "pianoRoll.nextNote", "pianoRoll.chordUp", "pianoRoll.chordDown", "pianoRoll.quantize", "pianoRoll.clearSel", 
                     "gesture.loopRange", "gesture.addMarker", "gesture.addTempo", "gesture.delTempo"
                 })
                 expect (ids.contains (id), juce::String ("missing: ") + id);

@@ -5,7 +5,7 @@
 
 class AudioEngineManager;
 
-// Reads Guitar Pro 3, 4 and 5 files.
+// Reads Guitar Pro files: versions 3 to 5 (GuitarPro.cpp) and 6 to 8 (GuitarPro7.cpp).
 namespace Aerion::GuitarPro
 {
     struct Note
@@ -34,6 +34,7 @@ namespace Aerion::GuitarPro
         juce::String marker;
         double length() const             { return numerator * 4.0 / denominator; }
     };
+    struct Foot { int bar = 0; double at = 0.0; bool down = false; };   // the sustain pedal
     struct Track
     {
         juce::String name;
@@ -43,6 +44,7 @@ namespace Aerion::GuitarPro
         juce::Colour colour;
         juce::String clef;                // treble, bass or grand; empty: by the notes
         std::vector<std::array<std::vector<Beat>, 2>> bars;   // by bar and voice
+        std::vector<Foot> pedal;          // in order
     };
     struct Tempo { int bar; double beat; int bpm; };
     struct Chord { int bar; double at; juce::String name; std::vector<int> frets; };
@@ -64,10 +66,16 @@ namespace Aerion::GuitarPro
         std::vector<int> order() const;   // the bars as they are played, repeats written out
     };
 
+    /** What can hold notes, by its extension alone, for lists of files. */
+    inline constexpr const char* kNoteFiles = "mid;midi;gp3;gp4;gp5;gpx;gp;musicxml;mxl;tab";
+
     bool isFile (const juce::File&);
     /** Nothing when the data is not a Guitar Pro file of a version Aerion reads, or
         is damaged; `problem` then says so in words for the user. */
     std::optional<Song> read (const juce::MemoryBlock&, juce::String& problem);
+    /** The same for version 6 and later, which read() asks when the data is one. */
+    bool isPacked (const juce::MemoryBlock&);
+    std::optional<Song> readPacked (const juce::MemoryBlock&, juce::String& problem);
 
     /** A Guitar Pro, MusicXML or ASCII tab file, by its name and, where that could
         mean anything (.xml, .txt), by what is in it. */

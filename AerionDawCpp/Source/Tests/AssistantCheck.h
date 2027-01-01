@@ -237,6 +237,23 @@ inline int runAssistantChecks (AudioEngineManager& engine, const std::function<v
         check ("assistant: measures a track in a folder", std::abs ((double) level["tracks"][0]["lufs"] + 6.0) < 0.3 && ! level["mix"]["silent"].isBool(),
                level["tracks"][0]["lufs"].toString() + " LUFS");
         const auto loud = levels (12.0f);
+        // Listening to a recording: the main window does it; here a stand-in.
+        const auto listen = [&] (const juce::String& clip)
+        {
+            ToolResult got;
+            runTool (engine, "break_down_song", juce::JSON::parse ("{\"clip_id\":\"" + clip + "\"}"), nullptr, [&] (ToolResult r) { got = r; });
+            return got;
+        };
+        const auto toneClip = tone->getClips().getFirst()->itemID.toString();
+        setSongListener (nullptr);
+        check ("assistant: says so when it cannot listen", listen (toneClip).isError);
+        juce::String error, asked;
+        setSongListener ([&] (const tracktion::EditItemID& id, auto done) { asked = id.toString(); done (juce::JSON::parse ("{\"style\":\"Jazz\"}"), error); });
+        const auto heard = listen (toneClip);
+        check ("assistant: listens to a recording", ! heard.isError && heard.text.contains ("Jazz") && asked == toneClip, heard.text);
+        error = "cancelled";
+        check ("assistant: hears that the user stopped it", listen (toneClip).isError && listen ("no such clip").isError);
+        setSongListener (nullptr);
         check ("assistant: measures above full scale", std::abs ((double) loud["tracks"][0]["true_peak_db"] - 6.0) < 0.3, loud["tracks"][0]["true_peak_db"].toString() + " dB");
         check ("assistant: a measurement ends", engine.activeMeasurement == nullptr);
 

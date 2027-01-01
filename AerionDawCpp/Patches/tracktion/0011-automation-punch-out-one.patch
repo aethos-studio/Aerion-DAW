@@ -1,0 +1,48 @@
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.cpp b/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.cpp
+index 038093d..4afda01 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.cpp
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.cpp
+@@ -29,6 +29,7 @@ namespace tracktion::inline engine
+         virtual bool isRecordingAutomation() const = 0;
+         virtual bool isParameterRecording (AutomatableParameter*) const = 0;
+         virtual void punchOut (bool toEnd) = 0;
++        virtual void punchOut (AutomatableParameter&, bool toEnd)   { punchOut (toEnd); }
+ 
+         //==============================================================================
+         virtual void postFirstAutomationChange (AutomatableParameter&, float originalValue, AutomationTrigger) = 0;
+@@ -584,7 +585,7 @@ namespace tracktion::inline engine
+                 }
+             }
+ 
+-            void punchOut (AutomatableParameter& param, bool toEnd)
++            void punchOut (AutomatableParameter& param, bool toEnd) override
+             {
+                 auto recordedParam = std::ranges::find_if (recordedParams,
+                                                            [&param] (auto& p) { return &p->parameter == &param; });
+@@ -951,6 +952,12 @@ namespace tracktion::inline engine
+         pimpl->punchOut (toEnd);
+     }
+ 
++    void AutomationRecordManager::punchOut (AutomatableParameter& param, bool toEnd)
++    {
++        if (pimpl->isParameterRecording (&param))
++            pimpl->punchOut (param, toEnd);
++    }
++
+     //==============================================================================
+     void AutomationRecordManager::addListener (Listener* l)
+     {
+diff --git a/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.h b/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.h
+index 10c3ad8..cbe0310 100644
+--- a/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.h
++++ b/modules/tracktion_engine/model/automation/tracktion_AutomationRecordManager.h
+@@ -62,6 +62,9 @@ public:
+     // if we're recording, stop and write the data back to the edit.
+     void punchOut (bool toEnd);
+ 
++    /** Stops recording one parameter; the others go on. */
++    void punchOut (AutomatableParameter&, bool toEnd);
++
+     //==============================================================================
+     /**
+         Listener interface for notifications of properties changing.

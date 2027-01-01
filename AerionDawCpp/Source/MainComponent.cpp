@@ -3,7 +3,9 @@
 #include "UI/Dialogs.h"
 #include "Views/CustomisePanels.h"
 #include "Views/WorkspaceChooser.h"
+#include "Views/SongBreakdownWindow.h"
 #include "CrashReporter.h"
+#include "Score/GuitarPro.h"
 
 namespace te = tracktion;
 
@@ -92,7 +94,22 @@ MainComponent::MainComponent()
         if (! audioEngine.getKeymap().isBound (key))
             return false;
         return repeat || keyPressed (key, nullptr);
-    });
+    },
+    [this] (const juce::KeyPress& key) { return audioEngine.getKeymap().isBound (key); });
+
+    keyboardPlaying.noteOn  = [this] (int note, float velocity) { audioEngine.playKey (getActionTrack(), note, velocity); };
+    keyboardPlaying.noteOff = [this] (int note) { audioEngine.releaseKey (note); };
+    keyboardPlaying.show = [this]
+    {
+        static const juce::String start = "KEYBOARD PLAYS ";
+        const auto now = toolbar.getHint();
+        if (keyboardPlaying.isOn() && (now.isEmpty() || now.startsWith (start)) && now != start + keyboardPlaying.describe())   // other notices go first
+            toolbar.setHint (start + keyboardPlaying.describe(),
+                             "The letters A to L play white keys, and W E T Y U O P the black ones. X and C change the octave, V and B the strength. Click to stop.",
+                             [this] { keyboardPlaying.setOn (false); syncMenuBarState(); });
+        else if (! keyboardPlaying.isOn() && now.startsWith (start))
+            toolbar.setHint ({}, {}, nullptr);
+    };
 
     // Defer plugin scan so the main window can appear before the cache load
     // and disk scan starts. The scan runs on a background thread and fires
@@ -178,6 +195,10 @@ MainComponent::MainComponent()
     {
         projectData.getProjectTree().setProperty (IDs::quantizeInterval, interval, nullptr);
     };
+    toolbar.onQuantizeSettingChanged = [this] (const juce::Identifier& id, int value)
+    {
+        projectData.getProjectTree().setProperty (id, value, nullptr);
+    };
     toolbar.onShowMetronomeSettings = [this] {
         auto popup = std::make_unique<MetronomeSettingsPopup> (audioEngine);
         popup->onOpenAudioSettings = [this] { showAudioSettings(); };
@@ -195,6 +216,7 @@ MainComponent::MainComponent()
     toolbar.onToggleSnap           = button ("edit.snap");
     toolbar.onAdaptiveGridChosen   = button ("edit.adaptiveGrid");
     toolbar.onQuantize             = button ("clip.quantize");
+    toolbar.onHumanize             = button ("clip.humanize");
     toolbar.onUndo                 = button ("edit.undo");
     toolbar.onRedo                 = button ("edit.redo");
     toolbar.onToggleRipple         = button ("edit.ripple");
@@ -744,6 +766,12 @@ MainComponent::MainComponent()
     if (auto* settings = audioEngine.getUserSettings())
         ModelManagerWindow::turnedOn = settings->getBoolValue (ModelManagerWindow::turnedOnKey, false);
     offerRefract();
+    Aerion::Assistant::setSongListener ([safe = juce::Component::SafePointer<MainComponent> (this)] (const tracktion::EditItemID& clip, auto done)
+    {
+        if (safe == nullptr)
+            return done ({}, "Aerion is closing.");
+        safe->breakDownClip (clip, [done] (const Aerion::AI::SongBreakdown& b) { done (b.error.isEmpty() ? b.forAssistant() : juce::var(), b.error); });
+    });
     inspector.onAnalyseClip = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
     audioEngine.knownClipTempo = [this] (tracktion::WaveAudioClip& clip)
     {
@@ -886,6 +914,8 @@ MainComponent::~MainComponent()
     syncWindow = nullptr;
     modelManagerWindow = nullptr;
     convertToMidiDialog = nullptr;
+    songBreakdownWindow = nullptr;
+    Aerion::Assistant::setSongListener (nullptr);
     loudnessWindow = nullptr;
     pluginOverviewWindow = nullptr;
     closeAllPianoRolls();
@@ -896,6 +926,8 @@ MainComponent::~MainComponent()
     detachFromObservedEditState();
     projectData.getProjectTree().removeListener (this);
     audioEngine.removeListener (this);
+    keyboardPlaying.show = nullptr;
+    keyboardPlaying.setOn (false);
     removeKeyListener (this);
     Aerion::GlobalKeys::remove();
 }
@@ -1125,19 +1157,89 @@ void MainComponent::separateClipStems (tracktion::EditItemID clipID)
         });
     };
 
+    confirmStemMemory ("Separate Stems", run);
+}
+
+void MainComponent::confirmStemMemory (const juce::String& title, std::function<void()> then, std::function<void()> refused)
+{
     // HTDemucs peaks at about 2.7 GB; warn on machines that may start swapping.
     const int memoryMB = juce::SystemStats::getMemorySizeInMegabytes();
     if (memoryMB > 0 && memoryMB < Aerion::AI::ClipStems::minMemoryMB)
     {
-        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Separate Stems",
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, title,
             "Stem Separation needs about 3 GB of free memory, and this computer has "
                 + juce::String (juce::roundToInt (memoryMB / 1024.0)) + " GB in all. "
                 "It may slow the computer down while it runs. Separate anyway?",
             "Separate", "Cancel", nullptr,
-            juce::ModalCallbackFunction::create ([run] (int choice) { if (choice == 1) run(); }));
+            juce::ModalCallbackFunction::create ([then, refused] (int choice)
+            {
+                if (choice == 1)             then();
+                else if (refused != nullptr) refused();
+            }));
         return;
     }
-    run();
+    then();
+}
+
+void MainComponent::breakDownClip (tracktion::EditItemID clipID, std::function<void (const Aerion::AI::SongBreakdown&)> done)
+{
+    auto fail = [done] (const juce::String& why)
+    {
+        Aerion::AI::SongBreakdown b;
+        b.error = why;
+        done (b);
+    };
+    if (dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipID)) == nullptr)
+        return fail ("Break Down Song works on audio clips.");
+    if (const auto problem = ModelManagerWindow::runtimeProblem(); problem.isNotEmpty())
+        return fail (problem);
+
+    const auto run = [safe = juce::Component::SafePointer<MainComponent> (this), clipID, done, fail]
+    {
+        if (safe == nullptr)
+            return;
+        // Both models come with Aerion; if one is missing, require() says so.
+        safe->localModels.require ("htdemucs", [safe, clipID, done, fail] (bool haveStems)
+        {
+            if (safe == nullptr || ! haveStems)
+                return fail ("cancelled");
+            safe->localModels.require ("efficientat", [safe, clipID, done, fail] (bool haveInstruments)
+            {
+                if (safe == nullptr || ! haveInstruments)
+                    return fail ("cancelled");
+                auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), clipID));
+                if (wave == nullptr)
+                    return fail ("The clip is gone.");
+                safe->analysisCache.setProjectFolder (safe->currentProjectFile.existsAsFile()
+                                                          ? safe->currentProjectFile.getParentDirectory() : juce::File());
+                const auto why = safe->songListener.start (*wave, { safe->localModels.fileFor ("htdemucs"), safe->localModels.find ("htdemucs")->version,
+                                                                    safe->localModels.fileFor ("efficientat") }, done);
+                if (why.isNotEmpty())
+                    return fail (why);
+                safe->updateJobChip();
+            });
+        });
+    };
+    confirmStemMemory ("Break Down Song", run, [fail] { fail ("cancelled"); });
+}
+
+void MainComponent::showSongBreakdown (const Aerion::AI::SongBreakdown& result)
+{
+    if (result.error == "cancelled")
+        return;
+    if (result.error.isNotEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Break Down Song", result.error);
+        return;
+    }
+    const auto safe = juce::Component::SafePointer<MainComponent> (this);
+    std::function<void()> ask;
+    if (menuBar.assistantOffered)
+        ask = [safe] { if (safe != nullptr) safe->showAssistant(); };
+    songBreakdownWindow = std::make_unique<SongBreakdownWindow> (result, std::move (ask), [safe]
+    {
+        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->songBreakdownWindow = nullptr; });
+    });
 }
 
 void MainComponent::insertSeparatedStems (const Aerion::AI::StemResult& result)
@@ -1244,6 +1346,15 @@ void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& acti
     if (action == "clip.separateStems")
     {
         separateClipStems (clip.itemID);
+        return;
+    }
+    if (action == "clip.breakDown")
+    {
+        breakDownClip (clip.itemID, [safe = juce::Component::SafePointer<MainComponent> (this)] (const SongBreakdown& result)
+        {
+            if (safe != nullptr)
+                safe->showSongBreakdown (result);
+        });
         return;
     }
 
@@ -1917,35 +2028,56 @@ void MainComponent::nudgeOrTrimClip (bool trim, double direction)
     timeline.repaint();
 }
 
-/** The toolbar's Quantize: the notes selected in an open Piano Roll, or else
-    all notes of the selected MIDI clips. */
-void MainComponent::quantizeSelection()
+/** The open Piano Roll that Quantize and Humanize work in: the active window first. */
+PianoRollEditor* MainComponent::editorWithSelectedNotes()
 {
-    auto& tree = projectData.getProjectTree();
-    const double chosen = tree.getProperty (IDs::quantizeInterval, 0.0);
-
-    auto tryEditor = [&] (PianoRollEditor* editor)
-    {
-        if (editor == nullptr || ! editor->isShowing() || ! editor->hasSelectedNotes())
-            return false;
-        editor->quantizeStarts (chosen > 0.0 ? chosen : editor->getSnapInterval());
-        return true;
-    };
+    auto usable = [] (PianoRollEditor* editor) { return editor != nullptr && editor->isShowing() && editor->hasSelectedNotes(); };
     for (auto& window : pianoRollWindows)
-        if (window != nullptr && window->isActiveWindow() && tryEditor (window->getEditor()))
-            return;
-    if (tryEditor (embeddedPianoRoll.get()))
-        return;
+        if (window != nullptr && window->isActiveWindow() && usable (window->getEditor()))
+            return window->getEditor();
+    if (usable (embeddedPianoRoll.get()))
+        return embeddedPianoRoll.get();
     for (auto& window : pianoRollWindows)
-        if (window != nullptr && tryEditor (window->getEditor()))
-            return;
+        if (window != nullptr && usable (window->getEditor()))
+            return window->getEditor();
+    return nullptr;
+}
 
+juce::Array<tracktion::Clip*> MainComponent::selectedClipsToEdit()
+{
     juce::Array<tracktion::Clip*> clips;
     for (auto* clip : timeline.getSelectedClips())
         if (! isClipTrackFrozenOrFreezing (audioEngine, clip))
             clips.add (clip);
+    return clips;
+}
+
+/** The notes selected in an open Piano Roll, or else all notes of the selected MIDI clips. */
+void MainComponent::humanizeSelection()
+{
+    if (auto* editor = editorWithSelectedNotes())
+        return editor->humanizeSelectedNotes();
+
+    const int notes = audioEngine.humanizeMidiClips (selectedClipsToEdit(), loosenessOf (projectData));
+    timeline.repaint();
+    if (notes > 0)
+        showHintFor (juce::String (notes) + (notes == 1 ? " NOTE" : " NOTES") + " HUMANIZED", "Undo puts them back. Click to hide this.");
+    else
+        showHintFor ("NOTHING TO HUMANIZE", "Select notes in the Piano Roll, or a MIDI clip in the Timeline, first.");
+}
+
+/** The toolbar's Quantize, on the same notes. */
+void MainComponent::quantizeSelection()
+{
+    auto& tree = projectData.getProjectTree();
+    const double chosen = tree.getProperty (IDs::quantizeInterval, 0.0);
+    const auto feel = quantizeFeelOf (projectData);
+
+    if (auto* editor = editorWithSelectedNotes())
+        return editor->quantizeStarts (chosen > 0.0 ? chosen : editor->getSnapInterval(), feel);
+
     const double step  = chosen > 0.0 ? chosen : (double) tree.getProperty (IDs::snapInterval, 1.0);
-    const int    notes = audioEngine.quantizeMidiClips (clips, step);
+    const int    notes = audioEngine.quantizeMidiClips (selectedClipsToEdit(), step, feel);
     timeline.repaint();
     if (notes > 0)
         showHintFor (juce::String (notes) + (notes == 1 ? " NOTE" : " NOTES") + " QUANTIZED TO " + Aerion::Grid::nameOf (step).toUpperCase(),
@@ -2279,7 +2411,7 @@ void MainComponent::collectAndSaveAs()
 void MainComponent::importAudioFile()
 {
     fileChooser = std::make_unique<juce::FileChooser> ("Import Audio, MIDI or Score...", juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Aerion Projects"),
-                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.mid;*.midi;*.gp3;*.gp4;*.gp5;*.musicxml;*.mxl;*.xml;*.tab;*.txt");
+                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg;*.xml;*.txt;*." + juce::String (Aerion::GuitarPro::kNoteFiles).replace (";", ";*."));
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {
@@ -3597,6 +3729,11 @@ void MainComponent::valueTreePropertyChanged (juce::ValueTree& v, const juce::Id
     else if (i == IDs::quantizeInterval)
     {
         toolbar.quantizeInterval = v.getProperty (i);
+        toolbar.repaint();
+    }
+    else if (i == IDs::quantizeStrength || i == IDs::quantizeSwing || i == IDs::humanizeAmount)
+    {
+        (i == IDs::quantizeStrength ? toolbar.quantizeStrength : i == IDs::quantizeSwing ? toolbar.quantizeSwing : toolbar.humanizeAmount) = v.getProperty (i);
         toolbar.repaint();
     }
     else if (i == IDs::autoCrossfadeEnabled)

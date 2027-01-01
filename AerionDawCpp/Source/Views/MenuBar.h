@@ -617,6 +617,7 @@ private:
         addAction (m, "transport.stop",     "Stop");
         addAction (m, "transport.record",   "Record");
         addAction (m, "transport.captureMidi", "Capture MIDI");
+        addAction (m, "transport.keyboardPlaying", "Play with Computer Keyboard");
         m.addSeparator();
         addAction (m, "transport.goToStart", "Go to Start");
         addAction (m, "transport.goToEnd",   "Go to End");

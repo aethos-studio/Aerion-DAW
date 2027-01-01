@@ -412,7 +412,7 @@ namespace
     };
 }
 
-bool isFile (const juce::File& f)         { return f.hasFileExtension ("gp3;gp4;gp5"); }
+bool isFile (const juce::File& f)         { return f.hasFileExtension ("gp3;gp4;gp5;gpx;gp"); }
 
 bool isScoreFile (const juce::File& f)
 {
@@ -428,6 +428,7 @@ bool isScoreFile (const juce::File& f)
 
 std::optional<Song> read (const juce::MemoryBlock& data, juce::String& problem)
 {
+    if (isPacked (data)) return readPacked (data, problem);
     Reader r { static_cast<const juce::uint8*> (data.getData()), data.getSize() };
     try
     {
@@ -437,7 +438,7 @@ std::optional<Song> read (const juce::MemoryBlock& data, juce::String& problem)
     }
     catch (const Damaged&)
     {
-        problem = r.version == 0 ? "This is not a Guitar Pro 3, 4 or 5 file." : "The Guitar Pro file is damaged, or Aerion cannot read this kind yet.";
+        problem = r.version == 0 ? "This is not a Guitar Pro file." : "The Guitar Pro file is damaged, or Aerion cannot read this kind yet.";
         return {};
     }
 }

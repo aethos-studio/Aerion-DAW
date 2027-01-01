@@ -2,6 +2,7 @@
 #include "Sheet.h"
 #include "ScoreTrack.h"
 #include "ChordShapes.h"
+#include "Pedal.h"
 #include "../UndoStep.h"
 #include "../Devices/Device.h"
 
@@ -14,6 +15,11 @@ static AudioEngineManager::PluginChoice instrumentFor (const Track& t)
     juce::String device = "synth", preset;
     if (t.drums) device = "drums";
     else if (t.program >= 32 && t.program < 40) device = "bass";
+    else if (t.program >= 0 && t.program < 8 && t.strings.empty())
+    {
+        device = "piano";
+        preset = t.program == 4 || t.program == 5 ? "Tines" : t.program == 3 ? "Tavern Upright" : "Close Grand";
+    }
     else if ((t.program >= 24 && t.program < 32) || (t.strings.size() >= 6 && t.program < 24 && t.program > 7) || t.program == 105)
     {
         device = "guitar";
@@ -205,6 +211,21 @@ te::MidiClip* import (AudioEngineManager& engine, const juce::File& file, double
                 if (! t.drums)
                     if (const auto text = n.technique.toText(); text.isNotEmpty()) added->state.setProperty (IDs::scoreTechnique, text, um);
             }
+            bool down = false;                   // the pedal, as often as its bars are played
+            double lifted = -1.0;
+            auto foot = [&] (double quarters, bool press)
+            {
+                if (press == down) return;
+                double beat = beatAt (quarters) - firstBeat;
+                if (press && std::abs (beat - lifted) < 1.0e-6) beat += Score::kRetake;
+                seq.addControllerEvent (te::BeatPosition::fromBeats (beat), Score::kPedal, press ? Score::kPedalDown : 0, um);
+                if (! press) lifted = beat;
+                down = press;
+            };
+            for (size_t i = 0; i < order.size() && ! t.pedal.empty(); ++i)
+                for (auto& f : t.pedal)
+                    if (f.bar == order[i] && f.at <= song->bars[(size_t) f.bar].length() + 1.0e-6) foot (juce::jmin (total - 0.02, barStarts[i] + f.at), f.down);
+            foot (total - 0.02, false);
             if (first == nullptr && ! notes.empty()) first = clip.get();
         }
     }

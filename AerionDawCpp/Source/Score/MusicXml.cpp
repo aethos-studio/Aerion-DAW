@@ -228,6 +228,26 @@ namespace
                 if (sheet.signs[Form::coda] == b) sign (*m, "coda", "coda", "coda");
                 if (sheet.signs[Form::doubleCoda] == b) sign (*m, "coda", "coda", "coda2");
 
+                // The pedal moves after `from`, up to and with `to`; what happens at the bar's start goes in front of its first note.
+                auto pedal = [&] (Ticks from, Ticks to)
+                {
+                    auto one = [&] (Ticks at, const char* type)
+                    {
+                        auto* d = add (*m, "direction");
+                        d->setAttribute ("placement", "below");
+                        auto* e = add (*add (*d, "direction-type"), "pedal");
+                        e->setAttribute ("type", type); e->setAttribute ("line", "yes");
+                        if (at != from) add (*d, "offset", units (at - from));
+                        if (p.staves.size() > 1) add (*d, "staff", (int) p.staves.size());
+                    };
+                    for (size_t i = 0; i < p.pedals.size(); ++i)
+                    {
+                        const auto [down, up] = p.pedals[i];
+                        const bool again = i > 0 && p.pedals[i - 1].second == down, changes = i + 1 < p.pedals.size() && p.pedals[i + 1].first == up;
+                        if (down >= from && down < to) one (down, again ? "change" : "start");
+                        if (up > from && up <= to && ! changes) one (up, "stop");
+                    }
+                };
                 bool wrote = false;
                 for (int k = 0; k < (int) p.staves.size(); ++k)
                     for (int v = 0; v < 2; ++v)
@@ -241,6 +261,7 @@ namespace
                         if (voice.symbols.empty())
                         {
                             if (first && number == 1) marks (*m, bar.start, bar.end(), bar.start);
+                            if (first) pedal (bar.start, bar.end());
                             auto* note = add (*m, "note");
                             add (*note, "rest")->setAttribute ("measure", "yes");
                             add (*note, "duration", units (bar.length));
@@ -261,6 +282,7 @@ namespace
                                         add (*add (*add (*d, "direction-type"), "dynamics"), kLoud[juce::jlimit (0, 7, loud)]);
                                         if (at != s.start) add (*d, "offset", units (at - s.start));
                                     }
+                            if (first) pedal (s.start, s.end());
                             symbol (*m, p, staff, voice, s, i, id, k, v, bar.fifths, slides, hammers);
                         }
                     }
@@ -595,6 +617,14 @@ namespace
                     {
                         if (leads) direction (*e, bar, b, at + real (text (e, "offset")) / divisions, feel);
                         for (auto* d : e->getChildWithTagNameIterator ("direction-type")) song.showDynamics = song.showDynamics || d->getChildByName ("dynamics") != nullptr;
+                        for (auto* d : e->getChildWithTagNameIterator ("direction-type"))
+                            if (const auto* x = d->getChildByName ("pedal"))
+                            {
+                                const auto type = x->getStringAttribute ("type");
+                                const double when = juce::jmax (0.0, at + real (text (e, "offset")) / divisions);
+                                if (type == "stop" || type == "change" || type == "discontinue") t.pedal.push_back ({ b, when, false });
+                                if (type == "start" || type == "change" || type == "resume") t.pedal.push_back ({ b, when, true });
+                            }
                     }
                     else if (e->hasTagName ("note"))
                     {
@@ -626,6 +656,7 @@ namespace
                 {
                     const double shift = bar.length() - furthest;
                     for (size_t i = firstNote; i < notes.size(); ++i) notes[i].start += shift;
+                    for (auto& f : t.pedal) f.at += shift;
                     if (leads)
                     {
                         for (auto& c : song.chords) if (c.bar == 0) c.at += shift;
@@ -633,6 +664,7 @@ namespace
                     }
                 }
             }
+            std::stable_sort (t.pedal.begin(), t.pedal.end(), [] (auto& x, auto& y) { return x.bar != y.bar ? x.bar < y.bar : x.at < y.at; });
             finish (t, notes, clefs, tuning, lines, grand, unpitched);
         }
 

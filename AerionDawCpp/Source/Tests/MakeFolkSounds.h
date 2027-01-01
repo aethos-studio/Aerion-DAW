@@ -202,7 +202,7 @@ inline int runFolk (const juce::File& sources, const juce::File& out, const juce
 {
     const auto file = out.getChildFile ("sounds.json");
     auto all = juce::JSON::parse (file); if (all.getDynamicObject() == nullptr) { std::cout << "no sounds in " << out.getFullPathName() << std::endl; return 1; }
-    if (! folk (sources, out, *all.getDynamicObject(), only) || ! played (sources, out, *all.getDynamicObject(), only)) return 1;
+    if (! folk (sources, out, *all.getDynamicObject(), only) || ! played (sources, out, *all.getDynamicObject(), only) || ! pianos (sources, out, *all.getDynamicObject(), only)) return 1;
     file.replaceWithText (juce::JSON::toString (all, true));
     return 0;
 }

@@ -6,7 +6,7 @@ THIRD-PARTY-LICENSES.txt at the root of the repository.
 The last folder holds the texts that are not in those trees, by the names used
 below: cinzel, figtree, jetbrains and inter (github.com/google/fonts, OFL.txt), bravura
 (github.com/steinbergmedia/bravura, redist/OFL.txt), lgpl
-and agpl (github.com/spdx/license-list-data), demucs and basicpitch with
+and agpl (github.com/spdx/license-list-data), demucs, efficientat and basicpitch with
 basicpitch-notice (their repositories) and vcsl (the CC0 text).
 Run it again when a library is updated."""
 import pathlib, re, sys
@@ -57,6 +57,7 @@ parts = [
     ("rpmalloc", "", head(third / "rpmalloc/rpmalloc.h", "rpmalloc.h", "without any restrictions.")),
     ("Basic Pitch (model)", "", text(other / "basicpitch-notice.txt") + "\n\n" + text(other / "basicpitch.txt")),
     ("HTDemucs (model)", "Converted to the ONNX format by Aethos Studio.", text(other / "demucs.txt")),
+    ("EfficientAT (model)", "Converted to the ONNX format by Aethos Studio.", text(other / "efficientat.txt")),
     ("The recordings of the Aetheris Suite",
      "Big Rusty Drums, Unruly Drums, Growlybass, Pastabass, Shinyguitar, Cithara Barbarica: Karoryfer Samples, https://github.com/sfzinstruments\n"
      "Legato Vocal Tutorial: https://github.com/sfzinstruments/legato_vocal_tutorial\n"

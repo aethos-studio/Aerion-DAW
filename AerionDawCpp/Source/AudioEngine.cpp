@@ -2155,7 +2155,7 @@ int AudioEngineManager::writeChordMarkers (te::TimeRange range, const std::vecto
     return written;
 }
 
-int AudioEngineManager::quantizeMidiClips (const juce::Array<te::Clip*>& clips, double stepBeats)
+int AudioEngineManager::quantizeMidiClips (const juce::Array<te::Clip*>& clips, double stepBeats, const Aerion::Grid::Feel& feel)
 {
     if (edit == nullptr || stepBeats <= 0.0)
         return 0;
@@ -2176,13 +2176,50 @@ int AudioEngineManager::quantizeMidiClips (const juce::Array<te::Clip*>& clips, 
         const juce::Array<te::MidiNote*> notes (midi->getSequence().getNotes());   // a copy: moving re-sorts the list
         for (auto* n : notes)
         {
-            double start = std::round ((origin + n->getStartBeat().inBeats()) / stepBeats) * stepBeats - origin;
+            double start = Aerion::Grid::quantized (origin + n->getStartBeat().inBeats(), stepBeats, feel) - origin;
             while (start < 0.0)
                 start += stepBeats;
             n->setStartAndLength (te::BeatPosition::fromBeats (start), n->getLengthBeats(), &um);
             ++count;
         }
     }
+    if (count > 0)
+        broadcastChange();
+    return count;
+}
+
+void AudioEngineManager::humanizeNotes (te::MidiClip& clip, const juce::Array<te::MidiNote*>& notes, const Aerion::Grid::Looseness& most, juce::Random& random)
+{
+    auto& um = edit->getUndoManager();
+    auto& ts = edit->tempoSequence;
+    const double origin = clip.getContentStartBeat().inBeats();
+    for (auto* n : notes)
+    {
+        const auto inSong = te::BeatPosition::fromBeats (origin + n->getStartBeat().inBeats());
+        const double beatsPerSecond = ts.getBeatsPerSecondAt (ts.toTime (inSong));
+        const double move = Aerion::Grid::drift (random) * most.milliseconds * 0.001 * beatsPerSecond;
+        const int velocity = juce::roundToInt (Aerion::Grid::drift (random) * most.velocity);
+        n->setStartAndLength (te::BeatPosition::fromBeats (juce::jmax (0.0, n->getStartBeat().inBeats() + move)), n->getLengthBeats(), &um);
+        n->setVelocity (juce::jlimit (1, 127, n->getVelocity() + velocity), &um);
+    }
+}
+
+int AudioEngineManager::humanizeMidiClips (const juce::Array<te::Clip*>& clips, const Aerion::Grid::Looseness& most)
+{
+    if (edit == nullptr)
+        return 0;
+
+    juce::Random random;
+    int count = 0;
+    for (auto* clip : clips)
+        if (auto* midi = dynamic_cast<te::MidiClip*> (clip); midi != nullptr && midi->getSequence().getNumNotes() > 0)
+        {
+            if (count == 0)
+                Aerion::UndoStep::begin (edit->getUndoManager(), "Humanize Notes");
+            const juce::Array<te::MidiNote*> notes (midi->getSequence().getNotes());   // a copy: moving re-sorts the list
+            humanizeNotes (*midi, notes, most, random);
+            count += notes.size();
+        }
     if (count > 0)
         broadcastChange();
     return count;
@@ -3257,11 +3294,12 @@ void AudioEngineManager::setTrackAutomationMode (te::Track* track, te::Automatio
     if (track == nullptr || track->automationMode.get() == mode)
         return;
 
-    // Read during playback stops writing at once (Tracktion can end only every
-    // pass together, so passes on other tracks end too and start again on
-    // their next move). Other modes take effect from the next pass.
+    // Read during playback stops writing at once, on this track only. Other
+    // modes take effect from the next pass.
     if (mode == te::AutomationMode::read && isPlaying())
-        edit->getAutomationRecordManager().punchOut (false);
+        for (auto* p : edit->getAllAutomatableParams (true))
+            if (p->getTrack() == track || (p->getTrack() == nullptr && track == edit->getMasterTrack()))
+                edit->getAutomationRecordManager().punchOut (*p, false);
 
     track->automationMode = mode;
     broadcastChange();
@@ -4785,6 +4823,8 @@ std::unique_ptr<juce::XmlElement> AudioEngineManager::createProjectXml (ProjectD
             .getProperty(IDs::snapAdaptive, false));
         settings->setAttribute("quantizeInterval", (double) projectData->getProjectTree()
             .getProperty(IDs::quantizeInterval, 0.0));
+        for (auto& id : { IDs::quantizeStrength, IDs::quantizeSwing, IDs::humanizeAmount })
+            settings->setAttribute (id, (int) projectData->getProjectTree().getProperty (id));
         root->addChildElement(settings.release());
     }
 
@@ -5132,6 +5172,8 @@ void AudioEngineManager::loadProject (const juce::File& file, class ProjectData*
                     IDs::snapAdaptive, settingsElem->getBoolAttribute("snapAdaptive", false), nullptr);
                 projectData->getProjectTree().setProperty(
                     IDs::quantizeInterval, settingsElem->getDoubleAttribute("quantizeInterval", 0.0), nullptr);
+                for (auto [id, usual] : { std::pair { IDs::quantizeStrength, 100 }, { IDs::quantizeSwing, 50 }, { IDs::humanizeAmount, 1 } })
+                    projectData->getProjectTree().setProperty (id, settingsElem->getIntAttribute (id, usual), nullptr);
             }
         }
 
@@ -6306,6 +6348,51 @@ void AudioEngineManager::finishJoin()
 
     if (join->done)
         join->done (made, join->problem);
+}
+
+std::shared_ptr<te::MidiInputDevice> AudioEngineManager::findAllMidiInput() const
+{
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (auto* v = dynamic_cast<te::VirtualMidiInputDevice*> (d.get()); v != nullptr && v->useAllInputs)
+            return d;
+    return {};
+}
+
+void AudioEngineManager::playKey (te::Track* selected, int note, float velocity)
+{
+    if (edit == nullptr || heldKeys.contains (note))
+        return;
+
+    edit->getTransport().ensureContextAllocated();
+    const auto input = findAllMidiInput();   // Tracktion's own, always there: no track's choice of input moves
+    bool heard = false;
+    if (input != nullptr)
+    {
+        if (! input->isEnabled())
+            input->setEnabled (true);
+        for (auto* in : edit->getAllInputDevices())
+            if (&in->getInputDevice() == input.get())
+                for (auto id : in->getTargets())
+                    heard = heard || in->isRecordingEnabled (id);
+        input->handleIncomingMidiMessage (juce::MidiMessage::noteOn (1, note, velocity), te::MPESourceID());
+    }
+    auto* track = heard ? nullptr : dynamic_cast<te::AudioTrack*> (selected);
+    if (track != nullptr)
+        track->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, note, velocity), te::MPESourceID());
+    heldKeys.emplace (note, te::SafeSelectable<te::AudioTrack> (track));
+}
+
+void AudioEngineManager::releaseKey (int note)
+{
+    const auto held = heldKeys.find (note);
+    if (held == heldKeys.end())
+        return;
+    auto* track = held->second.get();
+    heldKeys.erase (held);
+    if (const auto input = findAllMidiInput())
+        input->handleIncomingMidiMessage (juce::MidiMessage::noteOff (1, note), te::MPESourceID());
+    if (track != nullptr)
+        track->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, note), te::MPESourceID());
 }
 
 juce::String AudioEngineManager::captureMidi (te::Track* preferred, juce::Array<te::Clip*>& captured)

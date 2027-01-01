@@ -71,6 +71,7 @@ S::Sheet ScoreEditor::getSheet()
             p.tabOnly = showsTab() && ! showsStaff();
             p.lyrics = lyrics;
             if (trackState.getProperty (IDs::scoreDynamics, false)) p.loudness = loudness;
+            for (auto& q : pedals) p.pedals.push_back ({ q.from, q.to });
             for (auto& n : shown)
             {
                 S::SheetNote x;

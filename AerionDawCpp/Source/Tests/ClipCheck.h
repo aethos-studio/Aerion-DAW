@@ -66,6 +66,17 @@ inline int runClipChecks (AudioEngineManager& engine)
             check ("Capture MIDI: the armed track comes first", got.size() == 1 && got[0]->getTrack() == other, juce::String (got.size()) + " clips");
             check ("Capture MIDI: only once", engine.captureMidi (track, got).isNotEmpty(), "the notes were taken");
             engine.setTrackArmed (other, false);
+
+            // The computer's keyboard goes the same way, without a device of its own.
+            const auto inputs = engine.getMidiInputDeviceNames();
+            engine.playKey (track, 72, 0.5f);
+            juce::Thread::sleep (60);
+            engine.releaseKey (72);
+            engine.captureMidi (track, got);
+            auto* typed = got.isEmpty() ? nullptr : dynamic_cast<tracktion::MidiClip*> (got[0]);
+            check ("Computer keyboard: Capture MIDI has the note", typed != nullptr && typed->getSequence().getNumNotes() == 1 && typed->getSequence().getNote (0)->getNoteNumber() == 72,
+                   juce::String (got.size()) + " clips");
+            check ("Computer keyboard: the inputs stay as they were", inputs == engine.getMidiInputDeviceNames(), inputs.joinIntoString (", "));
             engine.deleteTrack (track); engine.deleteTrack (other);
             if (auto* v = dynamic_cast<tracktion::VirtualMidiInputDevice*> (keys.get()))
                 dm.deleteVirtualMidiDevice (*v);
