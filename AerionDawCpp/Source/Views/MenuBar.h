@@ -574,6 +574,7 @@ private:
         m.addSeparator();
         addAction (m, "chord.transposeUp",   "Transpose Chords Up");
         addAction (m, "chord.transposeDown", "Transpose Chords Down");
+        addAction (m, "chord.addPlayed",     "Add the Played Chord");
         addAction (m, "chord.toMidi",        "Chords to MIDI");
         return m;
     }
@@ -596,6 +597,11 @@ private:
         addAction (m, "audio.automationFollowsClips", "Automation Follows Clips");
         m.addSeparator();
         addAction (m, "audio.midiLearn",       "MIDI Learn");
+        juce::PopupMenu touch;
+        addAction (touch, "audio.touchLight",  "Light: soft playing sounds louder");
+        addAction (touch, "audio.touchNormal", "Normal: as the keyboard sends it");
+        addAction (touch, "audio.touchHeavy",  "Heavy: soft playing sounds quieter");
+        m.addSubMenu ("MIDI Keyboard Touch", touch);
         addAction (m, "audio.midiMappings",    "MIDI Mappings...");
         addAction (m, "audio.controlSurfaces", "Control Surfaces...");
         addAction (m, "audio.timecodeSync",    "Timecode and Sync...");
@@ -618,6 +624,7 @@ private:
         addAction (m, "transport.record",   "Record");
         addAction (m, "transport.captureMidi", "Capture MIDI");
         addAction (m, "transport.keyboardPlaying", "Play with Computer Keyboard");
+        addAction (m, "transport.keyGuide", "Mark the Song's Key on Keyboards");
         m.addSeparator();
         addAction (m, "transport.goToStart", "Go to Start");
         addAction (m, "transport.goToEnd",   "Go to End");

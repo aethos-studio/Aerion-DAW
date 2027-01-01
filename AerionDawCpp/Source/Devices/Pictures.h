@@ -952,6 +952,15 @@ private:
             for (float k = -6; k <= 6; ++k) if (const float ly = y + k * 9; face.reduced (0, 2).contains (face.getCentreX(), ly)) { g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (face.getX(), ly, face.getWidth(), 1.6f); }
             g.setColour (tint); g.fillRoundedRectangle (face.getX() + 1, y - 2, face.getWidth() - 2, 4, 1.5f);
         }
+        const int guide = Device::keyGuide ? Device::keyGuide() : 0;
+        auto mark = [&] (int n, float x, float y)   // a note of the song's key; the root is larger
+        {
+            if (((guide >> (n % 12)) & 1) == 0) return;
+            const bool root = n % 12 == guide / 4096;
+            const auto dot = juce::Rectangle<float> (root ? 9.0f : 6.0f, root ? 9.0f : 6.0f).withCentre ({ x, y });
+            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillEllipse (dot.expanded (1));
+            g.setColour (root ? tint.brighter (0.2f) : tint.withMultipliedSaturation (0.8f)); g.fillEllipse (dot);
+        };
         auto lit = [&] (int n) { return n < 128 && (n == down || device.noteDown[(size_t) n].load (std::memory_order_relaxed)); };
         for (int i = 0; i < kWhites; ++i)
         {
@@ -963,6 +972,7 @@ private:
             g.setGradientFill (ivory); g.fillRoundedRectangle (k, 3);
             if (on) { g.setGradientFill (juce::ColourGradient::vertical (tint.withAlpha (0.25f), 0, tint.withAlpha (0.85f), h)); g.fillRoundedRectangle (k, 3); }
             else    { g.setColour (juce::Colour (0xffc9c6bd)); g.fillRect (k.getX() + 1, k.getBottom() - 4, k.getWidth() - 2, 3.0f); }
+            mark (n, k.getCentreX(), h * 0.68f);
             if (n % 12 == 0) { g.setColour (juce::Colour (0xff4c4f55)); g.setFont (uiFont (8.0f)); g.drawText ("C" + juce::String (n / 12 - 1), k.withTop (h - 20), juce::Justification::centred); }
         }
         for (int i = 0; i < kWhites; ++i)
@@ -974,6 +984,7 @@ private:
                 g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (k.translated (2, 3), 2.5f);
                 g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (k, 2.5f);
                 Hardware::vertical (g, juce::Colour (0xff1c1f24), on ? tint.darker (0.3f) : juce::Colour (0xff3d434d), k); g.fillRoundedRectangle (k.reduced (2, 0).withTrimmedBottom (6), 2);
+                mark (n, k.getCentreX(), h * 0.60f - 14);
             }
         for (float x : { left(), r.getRight() - kSide })
         {
@@ -987,13 +998,13 @@ private:
     struct Shown
     {
         std::array<bool, 128> lit {};
-        int first = -1;
+        int first = -1, guide = 0;
         float bend = 0, mod = 0;
         bool operator== (const Shown&) const = default;
     };
     bool isMoving() override
     {
-        Shown now { {}, first, bend, mod };
+        Shown now { {}, first, Device::keyGuide ? Device::keyGuide() : 0, bend, mod };
         for (int n = 0; n < 128; ++n) now.lit[(size_t) n] = n == down || device.noteDown[(size_t) n].load (std::memory_order_relaxed);
         return std::exchange (shown, now) != now;
     }

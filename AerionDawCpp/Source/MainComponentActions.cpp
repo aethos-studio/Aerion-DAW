@@ -73,6 +73,8 @@ void MainComponent::registerActions()
     actions.add ("transport.captureMidi", [this] { captureMidi(); });
     actions.add ("transport.keyboardPlaying", [this] { keyboardPlaying.setOn (! keyboardPlaying.isOn()); syncMenuBarState(); },
                  always, [this] { return keyboardPlaying.isOn(); });
+    actions.add ("transport.keyGuide", [this] { audioEngine.setKeyGuide (! audioEngine.isKeyGuideOn()); syncMenuBarState(); },
+                 always, [this] { return audioEngine.isKeyGuideOn(); });
     actions.add ("transport.goToStart", [this]
     {
         const bool wasPlaying = audioEngine.isPlaying();
@@ -155,6 +157,7 @@ void MainComponent::registerActions()
         else             pasteClipsAtPlayhead();
     }, [this] { return pasteChords ? timeline.chords.canPaste() : audioEngine.hasCopiedClips(); });
     auto anyChord = [this] { return ! audioEngine.getChords().empty(); };
+    actions.add ("chord.addPlayed",     [this] { addPlayedChord(); }, [this] { return transport.getPlayedChord().isNotEmpty(); });
     actions.add ("chord.toMidi",        [this] { timeline.chords.toMidi(); }, anyChord);
     actions.add ("chord.transposeUp",   [this] { timeline.chords.transpose (1); }, anyChord);
     actions.add ("chord.transposeDown", [this] { timeline.chords.transpose (-1); }, anyChord);
@@ -237,6 +240,11 @@ void MainComponent::registerActions()
     actions.add ("audio.rescanPlugins",   [this] { audioEngine.scanPlugins(); browser.refresh(); });
     actions.add ("audio.midiLearn",       [this] { audioEngine.setMidiLearnActive (! audioEngine.isMidiLearnActive()); },
                  always, [this] { return audioEngine.isMidiLearnActive(); });
+    const std::pair<const char*, Aerion::KeyboardTouch> touches[] { { "audio.touchLight", Aerion::KeyboardTouch::light },
+        { "audio.touchNormal", Aerion::KeyboardTouch::normal }, { "audio.touchHeavy", Aerion::KeyboardTouch::heavy } };
+    for (auto& [id, touch] : touches)
+        actions.add (id, [this, t = touch] { audioEngine.setKeyboardTouch (t); syncMenuBarState(); },
+                     always, [this, t = touch] { return audioEngine.getKeyboardTouch() == t; });
     actions.add ("audio.midiMappings",    [this] { showMidiMappings(); });
     actions.add ("audio.controlSurfaces", [this] { showControlSurfaces(); });
     actions.add ("audio.timecodeSync",    [this] { showSyncWindow(); });

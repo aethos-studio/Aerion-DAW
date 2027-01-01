@@ -23,6 +23,7 @@ behind the hook a patch adds.
 | `0009-open-channels-only.patch` | Input and output devices are made only for the channels that were opened. PipeWire offers 64 on Linux; the 62 closed ones were served in every block, and in a debug build each logged a failed assertion from the audio thread, about 5,000 a second. |
 | `0010-linux-realtime-audio.patch` | Linux: the audio callback asks for realtime scheduling (it never did), and the audio workers ask for a priority the system grants (99 is refused where the limit is 95, and nobody noticed). Without a realtime limit both run as before. |
 | `0011-automation-punch-out-one.patch` | `AutomationRecordManager::punchOut` for a single parameter, which the v2 manager could do but did not offer. Aerion calls it when a track is set to Read during playback, so the other tracks keep recording. |
+| `0012-midi-keyboard-touch.patch` | `EngineBehaviour::getIncomingNoteVelocity`, asked for every note a MIDI device sends before anything else sees it, so what is heard, recorded and captured agree. Aerion bends the velocity there for MIDI Keyboard Touch (`Source/KeyboardTouch.h`). |
 
 Patches apply in file-name order, each on top of the ones before it. Keep their
 hunks at least four lines apart: the configure step tests each patch on its own

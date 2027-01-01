@@ -47,9 +47,9 @@ namespace Aerion::Arrangement
             return std::vector<Info> {
                 toolbar,
                 { "transport", "Transport",
-                  "sampleRate buffer cpu recordTime | secondaryTime | channel key tempo timeSig master",
+                  "sampleRate buffer cpu recordTime | secondaryTime | channel chord key tempo timeSig master",
                   { { "sampleRate", "Sample Rate" }, { "buffer", "Buffer" }, { "cpu", "CPU" }, { "recordTime", "Recording Time Left" },
-                    { "secondaryTime", "Second Time Display" }, { "channel", "Channel" }, { "key", "Key" }, { "tempo", "Tempo" },
+                    { "secondaryTime", "Second Time Display" }, { "channel", "Channel" }, { "chord", "Chord You Play" }, { "key", "Key" }, { "tempo", "Tempo" },
                     { "timeSig", "Time Signature" }, { "master", "Master" } },
                   { "Left", "Beside the time", "Right" }, false, {} },
                 { "inspector", "Inspector", "filters clip inserts sends",

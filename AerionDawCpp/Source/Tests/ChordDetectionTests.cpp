@@ -6,6 +6,9 @@
 #include "../AI/ClipAnalysis.h"
 #include "../AudioEngine.h"
 #include "../ProjectData.h"
+#include "../UI/LiveChord.h"
+#include "../KeyboardTouch.h"
+#include "../Devices/Device.h"
 
 namespace
 {
@@ -109,6 +112,96 @@ public:
 
     void runTest() override
     {
+        beginTest ("the chord being played: every type, settling, letting go");
+        {
+            using Live = Aerion::LiveChord;
+            auto notes = [] (std::initializer_list<int> list) { Live::Notes n; for (int i : list) n.set ((size_t) i); return n; };
+            for (int root = 0; root < 12; ++root)
+                for (int q = 0; q < A::numChordQualities; ++q)
+                {
+                    const auto shape = A::chordShape ((A::ChordQuality) q);
+                    Live::Notes held;
+                    for (int i = 0; i < 12; ++i) if (((shape.required | shape.optional) >> i) & 1) held.set ((size_t) (48 + root + i));
+                    expect (Live::nameOf (held).isNotEmpty(), A::chordName (root, (A::ChordQuality) q) + " has no name");
+                }
+            expectEquals (Live::nameOf (notes ({ 57, 60, 64, 67 })), juce::String ("Am7"));
+            expectEquals (Live::nameOf (notes ({ 48, 57, 64, 67 })), juce::String ("C6"));
+            expectEquals (Live::nameOf (notes ({ 54, 62, 69 })), juce::String ("D/F#"));
+            expectEquals (Live::nameOf (notes ({ 40, 47, 52 })), juce::String ("E5"));
+            for (auto& none : { notes ({}), notes ({ 60 }), notes ({ 48, 60 }), notes ({ 60, 64 }), notes ({ 60, 61, 62 }) })
+                expect (Live::nameOf (none).isEmpty(), Live::nameOf (none) + " for no chord");
+
+            Live live;
+            expect (live.update (notes ({ 60 }), 1.0));
+            live.update (notes ({ 60, 64 }), 1.02);
+            live.update (notes ({ 60, 64, 67 }), 1.04);
+            expect (live.getName().isEmpty(), "named before the fingers were down");
+            live.update (notes ({ 60, 64, 67 }), 1.10);
+            expectEquals (live.getName(), juce::String ("C"));
+            live.update (notes ({ 60, 64 }), 2.0);
+            live.update ({}, 2.1);
+            expectEquals (live.getName(), juce::String ("C"), "renamed while letting go");
+            expect (! live.isSounding());
+            expect (! live.update ({}, 11.0));
+            expect (live.update ({}, 12.3) && live.getName().isEmpty());
+        }
+
+        beginTest ("MIDI keyboard touch");
+        {
+            using Aerion::KeyboardTouch;
+            for (auto t : { KeyboardTouch::light, KeyboardTouch::normal, KeyboardTouch::heavy })
+            {
+                expectEquals (Aerion::withTouch (0, t), 0);
+                expectEquals (Aerion::withTouch (127, t), 127);
+                for (int v = 1; v < 127; ++v)
+                {
+                    const int now = Aerion::withTouch (v, t);
+                    expect (now >= 1 && now < 127 && now <= Aerion::withTouch (v + 1, t));
+                    expect (t == KeyboardTouch::normal ? now == v : t == KeyboardTouch::light ? now >= v : now <= v);
+                }
+            }
+        }
+
+        beginTest ("played notes, touch and key marks in the engine");
+        {
+            AudioEngineManager engine;
+            const auto touch = engine.getKeyboardTouch(); const bool guide = engine.isKeyGuideOn();
+            expect (engine.getPlayedNotes().none());
+            engine.playKey (nullptr, 60, 0.5f); engine.playKey (nullptr, 64, 0.5f); engine.playKey (nullptr, 67, 0.5f);
+            expectEquals (Aerion::LiveChord::nameOf (engine.getPlayedNotes()), juce::String ("C"));
+            for (int n : { 60, 64, 67 }) engine.releaseKey (n);
+            expect (engine.getPlayedNotes().none());
+
+            // A note from a real device, as its driver calls it.
+            for (auto& d : engine.getEngine().getDeviceManager().getMidiInDevices())
+                if (auto* in = dynamic_cast<tracktion::PhysicalMidiInputDevice*> (d.get()); in != nullptr && in->isEnabled())
+                {
+                    struct Heard : juce::MidiKeyboardState::Listener
+                    {
+                        void handleNoteOn (juce::MidiKeyboardState*, int, int, float v) override { velocity = juce::roundToInt (v * 127.0f); }
+                        void handleNoteOff (juce::MidiKeyboardState*, int, int, float) override {}
+                        int velocity = 0;
+                    } heard;
+                    in->keyboardState.addListener (&heard);
+                    engine.setKeyboardTouch (Aerion::KeyboardTouch::light);
+                    static_cast<juce::MidiInputCallback*> (in)->handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOn (1, 50, (juce::uint8) 40));
+                    expect (engine.getPlayedNotes()[50]);
+                    expectEquals (heard.velocity, Aerion::withTouch (40, Aerion::KeyboardTouch::light));
+                    static_cast<juce::MidiInputCallback*> (in)->handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOff (1, 50));
+                    expect (! engine.getPlayedNotes()[50]);
+                    in->keyboardState.removeListener (&heard);
+                    logMessage ("checked with " + in->getName());
+                    break;
+                }
+
+            engine.setKeyGuide (true);
+            engine.setProjectKey (AudioEngineManager::ProjectKey (9, true));   // A minor: the white keys
+            expectEquals (Devices::Device::keyGuide(), 9 * 4096 + 0xab5);
+            engine.setKeyGuide (false);
+            expectEquals (Devices::Device::keyGuide(), 0);
+            engine.setKeyGuide (guide); engine.setKeyboardTouch (touch);
+        }
+
         beginTest ("chord names");
         {
             expectEquals (A::chordName (9, true), juce::String ("Am"));

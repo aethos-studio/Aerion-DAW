@@ -2,6 +2,7 @@
 
 // Bottom transport bar and the metronome settings popup.
 
+#include "../UI/LiveChord.h"
 #include "../Workspace/Arrangement.h"
 #include "ViewShared.h"
 #include "KeyMenu.h"
@@ -182,6 +183,16 @@ public:
             repaint (keyBounds);
     }
 
+    /** Every display frame: CHORD names what is being played. */
+    void syncChord (const std::bitset<128>& held, double seconds)
+    {
+        if (played.update (held, seconds) && showChord)
+            repaint (chordBounds);
+    }
+    juce::String getPlayedChord() const   { return played.getName(); }
+    /** A click on CHORD. */
+    std::function<void()> onAddChord;
+
     /** Repaints only the master level (the meter tick during playback). */
     void repaintMasterMeter()
     {
@@ -234,7 +245,7 @@ public:
             return w;
         };
         auto centreWidth = [&] { return kDockW + kGap + kPrimaryW + (showSecondary ? kSecondaryW : 0); };
-        for (auto* id : { "secondaryTime", "recordTime", "channel", "key", "master", "" })
+        for (auto* id : { "secondaryTime", "recordTime", "chord", "channel", "key", "master", "" })
         {
             leftRuns  = runsOf (leftIds);
             rightRuns = runsOf (rightIds);
@@ -261,6 +272,7 @@ public:
         place (rightRuns, rightStart);
         showRecordTime = ! recordTimeBounds.isEmpty();
         showKey        = ! keyBounds.isEmpty();
+        showChord      = ! chordBounds.isEmpty();
         showMaster     = ! masterBounds.isEmpty();
         showChannel    = ! channelBounds.isEmpty();
 
@@ -312,6 +324,8 @@ public:
 
         if (showSecondary)
             controls.push_back (button ("secondaryTime", "Second time display: change format", secondaryBounds));
+        if (showChord)
+            controls.push_back (button ("chord", "Chord you play: add it to the song", chordBounds));
         if (showKey)
             controls.push_back (button ("key", "Project key", keyBounds));
         if (showChannel)
@@ -444,6 +458,19 @@ public:
             const auto name = AudioEngineManager::getShortKeyName (shownKey);
             drawValue (g, keyBounds, name, Theme::textMain, name.length() > 4 ? 9.0f : 12.0f);
             drawCaption (g, keyBounds, "KEY", true);
+        }
+        else if (cell == &chordBounds)
+        {
+            const auto& name = played.getName();
+            if (hovered == &chordBounds && name.isNotEmpty())
+            {
+                g.setColour (Theme::accent.withAlpha (0.12f));
+                g.fillRoundedRectangle (chordBounds.toFloat().reduced (2.0f), 5.0f);
+            }
+            drawValue (g, chordBounds, name.isNotEmpty() ? name : juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")),
+                       name.isEmpty() ? Theme::textMuted : played.isSounding() ? Theme::accent : Theme::textMain,
+                       name.length() > 5 ? 9.0f : 12.0f);
+            drawCaption (g, chordBounds, hovered == &chordBounds && name.isNotEmpty() ? "+ ADD" : "CHORD");
         }
         else if (cell == &tempoBounds)
         {
@@ -648,6 +675,10 @@ public:
             showFormatMenu (true);
         else if (showSecondary && secondaryBounds.contains (p))
             showFormatMenu (false);
+        else if (showChord && chordBounds.contains (p))
+        {
+            if (onAddChord) onAddChord();
+        }
         else if (showKey && keyBounds.contains (p))
             showKeyMenu();
         else if (showChannel && channelBounds.contains (p))
@@ -701,32 +732,33 @@ private:
     static constexpr int kDockW = 6 * kBtnS + 5 * kBtnGap + 2 * kDockPad;
     static constexpr int kSrW = 74, kBufW = 92, kCpuW = 60, kRecW = 78;
     static constexpr int kPrimaryW = 150, kSecondaryW = 112;
-    static constexpr int kKeyW = 52, kTempoW = 76, kSigW = 58, kMasterW = 112, kChannelW = 120;
+    static constexpr int kKeyW = 52, kChordW = 66, kTempoW = 76, kSigW = 58, kMasterW = 112, kChannelW = 120;
     static constexpr const char* kPrimaryFormatKey   = "transportPrimaryTimeFormat";
     static constexpr const char* kSecondaryFormatKey = "transportSecondaryTimeFormat";
 
     AudioEngineManager& audioEngine;
     ProjectData& projectData;
     juce::Rectangle<int> playBounds, stopBounds, recBounds, rewindBounds, forwardBounds, loopBounds, tempoBounds, timeSigBounds;
-    juce::Rectangle<int> primaryBounds, secondaryBounds, recordTimeBounds, keyBounds, masterBounds, channelBounds;
+    juce::Rectangle<int> primaryBounds, secondaryBounds, recordTimeBounds, keyBounds, chordBounds, masterBounds, channelBounds;
     juce::Rectangle<int> srBounds, bufBounds, cpuBounds, dockBounds;
 
     struct Cell { const char* id; int width; juce::Rectangle<int>* bounds; };
     struct Run  { bool alone = false; std::vector<Cell> cells; juce::Rectangle<int> bounds; };   // readouts in one panel
     std::vector<Run> leftRuns, rightRuns;
-    std::array<Cell, 9> cells()
+    std::array<Cell, 10> cells()
     {
         return { { { "sampleRate", kSrW, &srBounds }, { "buffer", kBufW, &bufBounds }, { "cpu", kCpuW, &cpuBounds },
-                   { "recordTime", kRecW, &recordTimeBounds }, { "channel", kChannelW, &channelBounds }, { "key", kKeyW, &keyBounds },
+                   { "recordTime", kRecW, &recordTimeBounds }, { "channel", kChannelW, &channelBounds }, { "chord", kChordW, &chordBounds }, { "key", kKeyW, &keyBounds },
                    { "tempo", kTempoW, &tempoBounds }, { "timeSig", kSigW, &timeSigBounds }, { "master", kMasterW, &masterBounds } } };
     }
-    bool showSecondary = true, showRecordTime = true, showKey = true, showMaster = true, showChannel = true;
+    bool showSecondary = true, showRecordTime = true, showKey = true, showChord = true, showMaster = true, showChannel = true;
     bool draggingMaster = false;
     TimeFormat primaryFormat = TimeFormat::bars, secondaryFormat = TimeFormat::seconds;
     double recordTimeSecs = -1.0;
     juce::uint32 lastRecordTimeCheckMs = 0;
     juce::Label tempoLabel, timeSigLabel;
     Accessibility::ProxyPool proxies { *this };
+    Aerion::LiveChord played;
 
     static TimeFormat toFormat (int v)
     {
@@ -795,7 +827,7 @@ private:
     const juce::Rectangle<int>* hitArea (juce::Point<int> p) const
     {
         for (auto* r : { &rewindBounds, &forwardBounds, &stopBounds, &playBounds, &recBounds, &loopBounds,
-                         &primaryBounds, &secondaryBounds, &keyBounds, &masterBounds, &channelBounds })
+                         &primaryBounds, &secondaryBounds, &keyBounds, &chordBounds, &masterBounds, &channelBounds })
             if (r->contains (p))
                 return r;
         return nullptr;

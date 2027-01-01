@@ -256,6 +256,7 @@ private:
     void closeAllPianoRolls();
     /** Shortcuts pressed in the Mixer, Piano Roll or Plugin Overview window. */
     bool keyPressedInPanelWindow (const juce::KeyPress& key);
+    void addPlayedChord();
     void trackColoursChanged();
     juce::TextButton tabInserts { "INSERTS" };
 

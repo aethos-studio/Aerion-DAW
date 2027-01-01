@@ -152,6 +152,7 @@ MainComponent::MainComponent()
             syncInspectorToTrack (track);
         showPluginOverview();
     };
+    transport.onAddChord = [this] { addPlayedChord(); };
     transport.onShowPluginOverview = [this] { showPluginOverview(); };
     transport.onShowTimecodeSettings = [this] { showSyncWindow(); };
     transport.getChannelName = [this]
@@ -2823,6 +2824,7 @@ void MainComponent::onDisplayFrame (double nowSec)
         // playhead at its new place.
         timeline.followPlayhead (pos, playing);
         transport.syncKey();
+        transport.syncChord (audioEngine.getPlayedNotes(), nowSec);
         playheadOverlay.update();
 
         if (embeddedPianoRoll != nullptr && embeddedPianoRoll->isVisible())
@@ -3018,6 +3020,40 @@ void MainComponent::bringMixerWindowForward()
 {
     if (mixerWindow != nullptr)
         mixerWindow->bringForward();
+}
+
+/** Puts the chord in the Transport in the chord lane, a bar long from the
+    playhead. When stopped the playhead goes on to its end, for the next one. */
+void MainComponent::addPlayedChord()
+{
+    const auto name = transport.getPlayedChord();
+    if (name.isEmpty())
+        return;
+    auto& ts = audioEngine.getEdit().tempoSequence;
+    const bool playing = audioEngine.isPlaying();
+    auto beat = ts.toBeats (tracktion::TimePosition::fromSeconds (audioEngine.getTransportPosition())).inBeats();
+    if (playing)
+        beat = std::round (beat);   // nobody clicks exactly on the beat
+    const auto from = ts.toTime (tracktion::BeatPosition::fromBeats (beat));
+    const int beats = juce::jmax (1, (int) ts.getTimeSigAt (from).numerator);
+    const double start = from.inSeconds(), end = ts.toTime (tracktion::BeatPosition::fromBeats (beat + beats)).inSeconds();
+
+    bool there = false;
+    for (auto* c : audioEngine.getChords())
+        if (std::abs (c->getPosition().getStart().inSeconds() - start) < 0.005)
+        {
+            audioEngine.renameChord (*c, name);
+            there = true;
+            break;
+        }
+    if (! there)
+        audioEngine.addChord (start, end, name);
+    if (! timeline.isChordLaneShown())
+        timeline.setChordLaneMode ("auto");
+    timeline.syncChordLane();
+    timeline.repaint();
+    if (! playing)
+        audioEngine.setTransportPosition (end);
 }
 
 bool MainComponent::keyPressedInPanelWindow (const juce::KeyPress& key)

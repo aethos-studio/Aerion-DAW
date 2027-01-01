@@ -1,5 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
+#include <bitset>
+#include "KeyboardTouch.h"
 #include "UI/StartupMark.h"
 #include "UndoStep.h"
 #include "Actions/Macros.h"
@@ -387,6 +389,14 @@ public:
     /** Plays a note from the computer's keyboard as a MIDI keyboard would: to the armed
         tracks, and for Capture MIDI. With no track armed for it, `selected` sounds. */
     void playKey (tracktion::Track* selected, int note, float velocity);
+    /** The notes held now on every MIDI keyboard and the computer keyboard. */
+    std::bitset<128> getPlayedNotes() const;
+    /** For notes from MIDI keyboards. Kept with the user's settings. */
+    void setKeyboardTouch (Aerion::KeyboardTouch);
+    Aerion::KeyboardTouch getKeyboardTouch() const;
+    /** Whether the keyboards of Aerion's instruments mark the song's key. */
+    void setKeyGuide (bool);
+    bool isKeyGuideOn() const noexcept   { return keyGuide; }
     void releaseKey (int note);
 
     /** Two or more clips of one kind on one track, none of them muted. */
@@ -1035,6 +1045,7 @@ private:
     /** Keys held with playKey, and the track that sounds without being armed. */
     std::map<int, tracktion::SafeSelectable<tracktion::AudioTrack>> heldKeys;
     std::shared_ptr<tracktion::MidiInputDevice> findAllMidiInput() const;
+    bool keyGuide = false;
     juce::uint32 lastPlayingAt = 0;         // timerCallback, for captureMidi: when and where the song last played
     double lastPlayingPosition = 0;
     struct ClipJoin;

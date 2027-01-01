@@ -181,6 +181,9 @@ namespace Devices
 
         /** For audition() in place of a note: the wheels, -1 to 1 and 0 to 1. */
         static constexpr int kPitchWheel = 128, kModWheel = 129;
+        /** Set by Aerion: the notes of the song's key for the keyboards to mark,
+            bit n for pitch class n, and the root times 4096. 0: none. */
+        static inline std::function<int()> keyGuide;
         /** Plays a note from the window (message thread); velocity 0 ends it. */
         void audition (int note, float velocity)
         {

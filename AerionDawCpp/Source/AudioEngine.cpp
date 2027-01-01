@@ -171,6 +171,9 @@ namespace
         bool keepPitch = false;
         bool keepPitchWhenSpeedChanges (te::Edit&) override   { return keepPitch; }
 
+        std::atomic<Aerion::KeyboardTouch> touch { Aerion::KeyboardTouch::normal };
+        int getIncomingNoteVelocity (int velocity) override   { return Aerion::withTouch (velocity, touch.load (std::memory_order_relaxed)); }
+
         // Notes with playing techniques from the Score: bends, slides, mutes...
         juce::MidiMessageSequence createPlaybackMidiSequence (const te::MidiList& list, te::MidiClip& clip, te::MidiList::TimeBase base, bool mpe) override
         {
@@ -692,6 +695,16 @@ AudioEngineManager::AudioEngineManager()
     engine.getPluginManager().createBuiltInType<ClipGainEnvelope::Plugin>();
     Devices::registerFormat (engine.getPluginManager().pluginFormatManager);
     Devices::addTo (engine.getPluginManager().knownPluginList);
+    Devices::Device::keyGuide = [this]
+    {
+        if (! keyGuide || edit == nullptr) return 0;
+        const auto key = getKeyAt (getTransportPosition());
+        int notes = key.root * 4096;
+        for (int n = 0; n < 12; ++n) if (key.contains (n)) notes |= 1 << n;
+        return notes;
+    };
+    keyGuide = appProperties.getUserSettings()->getBoolValue ("keyGuide", false);
+    setKeyboardTouch ((Aerion::KeyboardTouch) juce::jlimit (-1, 1, appProperties.getUserSettings()->getIntValue ("keyboardTouch", 0)));
     Devices::Riffs::addToTrack = [this] (juce::AudioProcessor& p, const juce::File& f) { return addMidiToTrackOf (p, f); };
 
     {
@@ -783,6 +796,7 @@ AudioEngineManager::~AudioEngineManager()
 {
     closing.store (true);
     Devices::Riffs::addToTrack = nullptr;
+    Devices::Device::keyGuide = nullptr;
     activeMeasurement = nullptr;   // it renders with this engine
     activeWindowUse = nullptr;
     cancelActiveFreezeJobs();
@@ -6390,6 +6404,35 @@ void AudioEngineManager::playKey (te::Track* selected, int note, float velocity)
     if (track != nullptr)
         track->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, note, velocity), te::MPESourceID());
     heldKeys.emplace (note, te::SafeSelectable<te::AudioTrack> (track));
+}
+
+std::bitset<128> AudioEngineManager::getPlayedNotes() const
+{
+    std::bitset<128> notes;
+    for (auto& d : engine.getDeviceManager().getMidiInDevices())
+        if (auto* in = dynamic_cast<te::PhysicalMidiInputDevice*> (d.get()); in != nullptr && in->isEnabled())
+            for (int n = 0; n < 128; ++n)
+                if (in->keyboardState.isNoteOnForChannels (0xffff, n)) notes.set ((size_t) n);
+    for (auto& [note, track] : heldKeys)
+        if (juce::isPositiveAndBelow (note, 128)) notes.set ((size_t) note);
+    return notes;
+}
+
+void AudioEngineManager::setKeyboardTouch (Aerion::KeyboardTouch touch)
+{
+    static_cast<AerionEngineBehaviour&> (engine.getEngineBehaviour()).touch = touch;
+    if (auto* s = appProperties.getUserSettings()) s->setValue ("keyboardTouch", (int) touch);
+}
+
+Aerion::KeyboardTouch AudioEngineManager::getKeyboardTouch() const
+{
+    return static_cast<AerionEngineBehaviour&> (engine.getEngineBehaviour()).touch;
+}
+
+void AudioEngineManager::setKeyGuide (bool on)
+{
+    keyGuide = on;
+    if (auto* s = appProperties.getUserSettings()) s->setValue ("keyGuide", on);
 }
 
 void AudioEngineManager::releaseKey (int note)

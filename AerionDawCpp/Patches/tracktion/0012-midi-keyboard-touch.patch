@@ -1,0 +1,32 @@
+diff --git a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+--- a/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
++++ b/modules/tracktion_engine/playback/devices/tracktion_MidiInputDevice.cpp
+@@ -545,8 +545,13 @@ void MidiInputDevice::handleNoteOff (juce::MidiKeyboardState*, int /*midiChannel
+     handleIncomingMidiMessage (juce::MidiMessage::noteOff (std::max (1, channelToUse.getChannelNumber()), midiNoteNumber), midiSourceID);
+ }
+ 
+-void MidiInputDevice::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
++void MidiInputDevice::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& received)
+ {
++    auto m = received;
++
++    if (m.isNoteOn())
++        m.setVelocity ((float) engine.getEngineBehaviour().getIncomingNoteVelocity (m.getVelocity()) / 127.0f);
++
+     const juce::ScopedValueSetter<bool> svs (eventReceivedFromDevice, true, false);
+     handleIncomingMidiMessage (m, midiSourceID);
+     keyboardState.processNextMidiEvent (m);
+diff --git a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+--- a/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
++++ b/modules/tracktion_engine/utilities/tracktion_EngineBehaviour.h
+@@ -149,6 +149,10 @@ public:
+ 
+     virtual bool shouldPlayMidiGuideNotes()                                         { return false; }
+ 
++    /// The velocity, 1 to 127, for a note that a MIDI device sent with `velocity`.
++    /// Called from the MIDI thread.
++    virtual int getIncomingNoteVelocity (int velocity)                              { return velocity; }
++
+     virtual int getNumberOfCPUsToUseForAudio()                                      { return juce::jmax (1, juce::SystemStats::getNumCpus()); }
+ 
+     /// Should muted tracks processing be disabled to save CPU

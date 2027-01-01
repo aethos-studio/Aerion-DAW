@@ -79,6 +79,7 @@ struct AerionActionCatalog
         add ("transport.record",       "Transport",  "Record",               "command + R");
         add ("transport.captureMidi",  "Transport",  "Capture MIDI",         "shift + R");
         add ("transport.keyboardPlaying", "Transport", "Play with Computer Keyboard On / Off", "command + shift + K");
+        add ("transport.keyGuide",     "Transport",  "Mark the Song's Key on Keyboards On / Off", "");
         add ("transport.goToStart",    "Transport",  "Go to Start",          "home");
         add ("transport.goToEnd",      "Transport",  "Go to End",            "end");
         add ("transport.previousMarker", "Transport", "Go to Previous Marker", "shift + B");
@@ -124,6 +125,7 @@ struct AerionActionCatalog
         add ("clip.convertToMidi",     "Clip",       "Convert to MIDI",      "");
         add ("clip.separateStems",     "Clip",       "Separate Stems",       "");
         add ("clip.breakDown",         "Clip",       "Break Down Song",      "");
+        add ("chord.addPlayed",        "Clip",       "Add the Played Chord to the Song", "");
         add ("chord.toMidi",           "Clip",       "Chords to MIDI",       "");
         add ("chord.transposeUp",      "Clip",       "Transpose Chords Up",  "");
         add ("chord.transposeDown",    "Clip",       "Transpose Chords Down", "");
@@ -148,6 +150,9 @@ struct AerionActionCatalog
         add ("audio.delayCompensation", "Audio",     "Plugin Delay Compensation On / Off", "");
         add ("audio.rescanPlugins",    "Audio",      "Rescan Plugins",       "");
         add ("audio.midiLearn",        "Audio",      "MIDI Learn On / Off",  "");
+        add ("audio.touchLight",       "Audio",      "MIDI Keyboard Touch: Light", "");
+        add ("audio.touchNormal",      "Audio",      "MIDI Keyboard Touch: Normal", "");
+        add ("audio.touchHeavy",       "Audio",      "MIDI Keyboard Touch: Heavy", "");
         add ("audio.midiMappings",     "Audio",      "MIDI Mappings",        "");
         add ("audio.controlSurfaces",  "Audio",      "Control Surfaces",     "");
         add ("audio.timecodeSync",     "Audio",      "Timecode and Sync",    "");
