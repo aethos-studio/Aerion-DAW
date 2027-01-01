@@ -1,0 +1,79 @@
+--- a/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
++++ b/modules/tracktion_engine/playback/tracktion_DeviceManager.cpp
+@@ -1551,7 +1551,10 @@
+                 const std::shared_lock sl (contextLock);
+ 
+                 for (auto c : activeContexts)
++                {
++                    c->alignToGlobalStreamTime (streamTime);   // Aerion patch
+                     c->nextBlockStarted();
++                }
+ 
+                 for (auto wi : waveInputs)
+                     wi->consumeNextAudioBlock (inputChannelData, numInputChannels, numSamples, streamTime);
+--- a/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
++++ b/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.cpp
+@@ -311,8 +311,13 @@
+         checkForTempoSequenceChanges();
+     }
+ 
++    // Aerion patch: the two are equal after resyncToReferenceSampleRange, at normal speed.
++    void alignToStream (int64_t streamSample)      { streamOffset = getReferenceSampleRange().getStart() - streamSample; }
++    int64_t getStreamOffset() const                { return streamOffset; }
++
+     void resyncToReferenceSampleRange (juce::Range<int64_t> newReferenceSampleRange)
+     {
++        streamOffset = 0;
+         const double sampleRate = getSampleRate();
+         const auto currentPos = tracktion::graph::sampleToTime (playHead.getPosition(), sampleRate);
+         referenceStreamRange = juce::Range<double> (static_cast<double> (newReferenceSampleRange.getStart()),
+@@ -439,6 +444,7 @@
+     int latencySamples = 0;
+     choc::buffer::FrameCount numSamplesToProcess = 0;
+     juce::Range<double> referenceStreamRange;
++    std::atomic<int64_t> streamOffset { 0 };   // Aerion patch: samples from stream time to the play head's reference
+     std::atomic<double> pendingPosition { 0.0 }, pendingPositionJumpTime { 0.0 };
+     std::atomic<bool> positionUpdatePending { false }, pendingRollInToLoop { false }, pendingPositionJumpTimeValid { false }, playPending { false };
+     double speedCompensation = 0.0, blockLengthScaleFactor = 1.0;
+@@ -1177,7 +1183,7 @@
+         return TimePosition();
+ 
+     const auto sampleRate = getSampleRate();
+-    const auto globalSamplePos = tracktion::graph::timeToSample (globalStreamTime, sampleRate);
++    const auto globalSamplePos = tracktion::graph::timeToSample (globalStreamTime, sampleRate) + nodePlaybackContext->getStreamOffset();
+     const auto timelinePosition = nodePlaybackContext->playHead.referenceSamplePositionToTimelinePosition (globalSamplePos);
+ 
+     return TimePosition::fromSamples (timelinePosition, sampleRate);
+@@ -1189,12 +1195,18 @@
+         return TimePosition();
+ 
+     const auto sampleRate = getSampleRate();
+-    const auto globalSamplePos = tracktion::graph::timeToSample (globalStreamTime, sampleRate);
++    const auto globalSamplePos = tracktion::graph::timeToSample (globalStreamTime, sampleRate) + nodePlaybackContext->getStreamOffset();
+     const auto timelinePosition = nodePlaybackContext->playHead.referenceSamplePositionToTimelinePositionUnlooped (globalSamplePos);
+ 
+     return TimePosition::fromSamples (timelinePosition, sampleRate);
+ }
+ 
++void EditPlaybackContext::alignToGlobalStreamTime (double streamTime)
++{
++    if (nodePlaybackContext)
++        nodePlaybackContext->alignToStream (tracktion::graph::timeToSample (streamTime, getSampleRate()));
++}
++
+ void EditPlaybackContext::resyncToGlobalStreamTime (juce::Range<double> globalStreamTime, double sampleRate)
+ {
+     if (! nodePlaybackContext)
+--- a/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.h
++++ b/modules/tracktion_engine/playback/tracktion_EditPlaybackContext.h
+@@ -130,6 +130,10 @@
+     TimePosition globalStreamTimeToEditTimeUnlooped (double) const;
+     void resyncToGlobalStreamTime (juce::Range<double>, double sampleRate);
+ 
++    /** Aerion patch: notes how far the play head's clock is from the stream's, called
++        before each block. They part when playback is slowed down or sped up. */
++    void alignToGlobalStreamTime (double streamTime);
++
+     /** @internal. Will be removed in a future release. */
+     tracktion::graph::PlayHead* getNodePlayHead() const;
+ 

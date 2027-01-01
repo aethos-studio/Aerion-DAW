@@ -4143,22 +4143,11 @@ public:
             bool isMidiTrack = (bool) audio->state.getProperty (IDs::isMidiTrack, false);
             if (isMidiTrack && audioEngine.isTrackArmed (audio))
             {
-                tracktion::MidiClip* recMidiClip = nullptr;
-                double recStartSec = 0.0;
-                for (auto* clip : audio->getClips())
-                {
-                    if (auto* mc = dynamic_cast<tracktion::MidiClip*> (clip))
-                    {
-                        double s = mc->getPosition().getStart().inSeconds();
-                        if (s <= audioEngine.getTransportPosition() + 0.01)
-                        {
-                            recMidiClip = mc;
-                            recStartSec = s;
-                        }
-                    }
-                }
+                // From where recording began, which need not be at a clip: one is made on stop.
+                auto& take = readLiveMidiTake (*audio);
+                const double recStartSec = take.start;
 
-                if (recMidiClip != nullptr)
+                if (take.active)
                 {
                     juce::Graphics::ScopedSaveState ss (g);
                     g.reduceClipRegion (kHeaderWidth, y - 1, getWidth() - kHeaderWidth, rowH + 1);   // clipBodyArea reaches y - 1
@@ -4193,29 +4182,24 @@ public:
                             g.drawLine (cb.getX()+2, cb.getY()+1, cb.getRight()-2, cb.getY()+1, 1.0f);
 
                             // Draw MIDI notes as minimap
-                            auto& seq = recMidiClip->getSequence();
-                            auto notes = seq.getNotes();
-                            if (notes.size() > 0)
+                            if (! take.notes.empty())
                             {
                                 int minNote = 127, maxNote = 0;
-                                for (auto* n : notes) {
-                                    minNote = juce::jmin (minNote, n->getNoteNumber());
-                                    maxNote = juce::jmax (maxNote, n->getNoteNumber());
-                                }
-                                int noteRange = juce::jmax (1, maxNote - minNote + 4);
-                                double clipSpan = juce::jmax (0.001, nowSec - recStartSec);
-                                auto innerCb = cb.reduced (2);
-                                auto& ts = audioEngine.getEdit().tempoSequence;
-
-                                for (auto* n : notes)
+                                for (auto& n : take.notes)
                                 {
-                                    double nsSec = ts.toTime (n->getStartBeat()).inSeconds() - recStartSec;
-                                    double neSec = ts.toTime (n->getEndBeat()).inSeconds()   - recStartSec;
-                                    int    pitch = n->getNoteNumber();
-                                    float noteY  = innerCb.getBottom() - (float)(pitch - minNote + 1) / noteRange * innerCb.getHeight();
-                                    float noteH  = innerCb.getHeight() / noteRange;
-                                    float noteX  = innerCb.getX() + (float)(nsSec / clipSpan) * innerCb.getWidth();
-                                    float noteW  = (float)((neSec - nsSec) / clipSpan) * innerCb.getWidth();
+                                    minNote = juce::jmin (minNote, n.pitch);
+                                    maxNote = juce::jmax (maxNote, n.pitch);
+                                }
+                                const int noteRange = juce::jmax (1, maxNote - minNote + 4);
+                                auto innerCb = cb.reduced (2);
+
+                                for (auto& n : take.notes)
+                                {
+                                    const double from = juce::jlimit (recStartSec, nowSec, n.start);
+                                    const double to   = juce::jlimit (from, nowSec, n.end < 0.0 ? nowSec : n.end);
+                                    const float noteX = timeToX (from), noteW = timeToX (to) - noteX;
+                                    const float noteY = innerCb.getBottom() - (float) (n.pitch - minNote + 1) / (float) noteRange * innerCb.getHeight();
+                                    const float noteH = innerCb.getHeight() / (float) noteRange;
                                     g.setColour (juce::Colours::white.withAlpha (0.85f));
                                     g.fillRect (noteX, noteY - noteH, juce::jmax (1.5f, noteW), noteH);
                                 }
@@ -4238,6 +4222,54 @@ public:
                 y = drawTrackRow(g, child, topIndex, indent + 16, y);
 
         return y;
+    }
+
+    /** The notes recorded on a track since recording began, for the REC block. */
+    struct LiveMidiTake
+    {
+        struct Note { int pitch = 0; double start = 0.0, end = -1.0; };   // end < 0: still held
+        std::vector<const void*> sources;                                 // one queue for each input; new ones are a new take
+        std::vector<Note> notes;
+        double start = 0.0;
+        bool active = false;
+    };
+    std::map<tracktion::EditItemID, LiveMidiTake> liveMidiTakes;
+
+    LiveMidiTake& readLiveMidiTake (tracktion::AudioTrack& track)
+    {
+        auto& take = liveMidiTakes[track.itemID];
+        std::vector<std::shared_ptr<choc::fifo::SingleReaderSingleWriterFIFO<juce::MidiMessage>>> queues;
+        std::vector<const void*> sources;
+        double start = std::numeric_limits<double>::max();
+        for (auto* in : audioEngine.getEdit().getEditInputDevices().getDevicesForTargetTrack (track))
+            if (in != nullptr && in->isRecordingActive (track.itemID))
+                if (auto queue = in->getRecordingNotes (track.itemID))
+                {
+                    start = juce::jmin (start, in->getPunchInTime (track.itemID).inSeconds());
+                    sources.push_back (queue.get());
+                    queues.push_back (std::move (queue));
+                }
+
+        take.active = ! queues.empty();
+        if (! take.active) return take;
+        if (sources != take.sources || ! juce::exactlyEqual (start, take.start))
+        {
+            take.notes.clear();
+            take.sources = sources;
+            take.start = start;
+        }
+
+        juce::MidiMessage m;
+        for (auto& queue : queues)
+            while (queue->pop (m))
+            {
+                if (m.isNoteOn())
+                    take.notes.push_back ({ m.getNoteNumber(), m.getTimeStamp(), -1.0 });
+                else if (m.isNoteOff())
+                    for (auto n = take.notes.rbegin(); n != take.notes.rend(); ++n)
+                        if (n->pitch == m.getNoteNumber() && n->end < 0.0) { n->end = juce::jmax (n->start, m.getTimeStamp()); break; }
+            }
+        return take;
     }
 
     static void drawFxBadge (juce::Graphics& g, juce::Rectangle<int> b, int numPlugins)

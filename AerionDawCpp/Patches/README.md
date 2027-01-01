@@ -24,6 +24,7 @@ behind the hook a patch adds.
 | `0010-linux-realtime-audio.patch` | Linux: the audio callback asks for realtime scheduling (it never did), and the audio workers ask for a priority the system grants (99 is refused where the limit is 95, and nobody noticed). Without a realtime limit both run as before. |
 | `0011-automation-punch-out-one.patch` | `AutomationRecordManager::punchOut` for a single parameter, which the v2 manager could do but did not offer. Aerion calls it when a track is set to Read during playback, so the other tracks keep recording. |
 | `0012-midi-keyboard-touch.patch` | `EngineBehaviour::getIncomingNoteVelocity`, asked for every note a MIDI device sends before anything else sees it, so what is heard, recorded and captured agree. Aerion bends the velocity there for MIDI Keyboard Touch (`Source/KeyboardTouch.h`). |
+| `0013-recording-keeps-time.patch` | Incoming MIDI and audio are timed by the sound device's clock and the play head by its own, which runs slower or faster at another practice speed. They stayed apart afterwards, so after two seconds at half speed a recording was written a second too late. The distance is now measured before each block and taken into account. |
 
 Patches apply in file-name order, each on top of the ones before it. Keep their
 hunks at least four lines apart: the configure step tests each patch on its own

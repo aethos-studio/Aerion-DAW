@@ -2787,7 +2787,13 @@ void AudioEngineManager::setTrackArmed (te::Track* t, bool enabled)
                 }
                 else if (isMidiInputType (devType))
                 {
-                    if (preferredMidiIdx < 0 || midiIdx == preferredMidiIdx)
+                    // An input has one track. Unless it was chosen here, leave it to an armed MIDI track.
+                    bool taken = false;
+                    for (auto id : in->getTargets())
+                        if (auto* other = te::findTrackForID (*edit, id))
+                            taken = taken || (other != t && isTrackArmed (other) && (bool) other->state.getProperty (IDs::isMidiTrack, false));
+
+                    if (preferredMidiIdx < 0 ? ! taken : midiIdx == preferredMidiIdx)
                     {
                         [[maybe_unused]] auto res = in->setTarget (t->itemID, true, &edit->getUndoManager(), 0);
                         in->setRecordingEnabled (t->itemID, true);

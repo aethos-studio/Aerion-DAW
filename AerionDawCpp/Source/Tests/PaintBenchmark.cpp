@@ -934,6 +934,7 @@ static int runDeviceBenchmark (const juce::File& dir, const juce::String& manual
 #include "SuiteDemo.h"
 #include "MemoryCheck.h"
 #include "LargeProjectCheck.h"
+#include "LiveRecordingCheck.h"
 
 int main (int argc, char* argv[])
 {
@@ -1121,6 +1122,9 @@ int main (int argc, char* argv[])
     for (auto& a : args)
         if (a == "--large" || a.startsWith ("--large="))
             return LargeProjectCheck::run (a.fromFirstOccurrenceOf ("=", false, false));
+    for (auto& a : args)
+        if (a == "--live-recording" || a.startsWith ("--live-recording="))
+            return LiveRecordingCheck::run (a.fromFirstOccurrenceOf ("=", false, false));
 
     if (args.contains ("--own-presets"))
     {

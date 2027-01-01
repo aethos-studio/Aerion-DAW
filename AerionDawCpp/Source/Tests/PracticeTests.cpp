@@ -40,10 +40,10 @@ namespace
         {
             if (c.bufferForMidiMessages != nullptr)
                 for (auto& m : *c.bufferForMidiMessages)
-                    if (m.isNoteOn()) { times.push_back (samples / kRate + m.getTimeStamp()); outside = outside || m.getTimeStamp() * kRate >= c.bufferNumSamples; }
+                    if (m.isNoteOn()) { songTimes.push_back (c.editTime.getStart().inSeconds() + m.getTimeStamp()); times.push_back (samples / kRate + m.getTimeStamp()); outside = outside || m.getTimeStamp() * kRate >= c.bufferNumSamples; }
             samples += c.bufferNumSamples;
         }
-        std::vector<double> times;
+        std::vector<double> times, songTimes;      // since the probe began, and where in the song
         double samples = 0.0;
         bool outside = false;
     };
@@ -265,6 +265,97 @@ public:
             expect (transport.getLoopRange() == loop && ! engine.isLooping(), "the loop is back");
             expectEquals (engine.getEdit().tempoSequence.getTempo (0)->getBpm(), tempo);
             transport.freePlaybackContext();
+            removeHostedAudio (dm);
+        }
+        beginTest ("MIDI is recorded, and played back, where it was played, also after practising");
+        {
+            AudioEngineManager engine;
+            pumpMessages (500);
+            auto& dm = engine.getEdit().engine.getDeviceManager();
+            auto& hosted = dm.getHostedAudioDeviceInterface();
+            te::HostedAudioDeviceInterface::Parameters params;
+            params.sampleRate = kRate; params.blockSize = 480; params.inputChannels = 0; params.outputChannels = 2; params.useMidiDevices = false;
+            hosted.initialise (params);
+            hosted.prepareToPlay (kRate, 480);
+            dm.dispatchPendingUpdates();
+            pumpMessages (300);
+            engine.getEngine().getPluginManager().createBuiltInType<NoteProbe>();
+
+            juce::AudioBuffer<float> buffer (2, 480);
+            juce::MidiBuffer midi;
+            double fed = juce::Time::getMillisecondCounterHiRes();
+            auto run = [&] (double ms)
+            {
+                const auto end = juce::Time::getMillisecondCounterHiRes() + ms;
+                while (juce::Time::getMillisecondCounterHiRes() < end)
+                {
+                    for (; fed < juce::Time::getMillisecondCounterHiRes(); fed += 10.0) { buffer.clear(); hosted.processBlock (buffer, midi); }
+                    pumpMessages (2);
+                }
+            };
+
+            for (int practised : { 100, 50, 125 })
+            {
+                auto* track = engine.addMidiTrack();
+                auto probe = engine.getEdit().getPluginCache().createNewPlugin (NoteProbe::xmlTypeName, {});
+                track->pluginList.insertPlugin (probe, 0, nullptr);
+                engine.playKey (nullptr, 40, 0.5f);      // turns the input on
+                engine.releaseKey (40);
+                engine.setTrackArmed (track, true);
+                run (300);
+                if (practised != 100)
+                {
+                    engine.setPracticeSpeed (practised);
+                    engine.play();
+                    run (2000);
+                    engine.stop();
+                    engine.setPracticeSpeed (100);
+                    run (100);
+                }
+                engine.setTransportPosition (4.0);
+                run (100);
+                engine.record();
+                run (600);
+                std::vector<double> played;
+                for (int note : { 60, 64, 67 })
+                {
+                    played.push_back (engine.getTransportPosition());
+                    engine.playKey (nullptr, note, 0.8f);
+                    run (200);
+                    engine.releaseKey (note);
+                    run (150);
+                }
+                engine.stop();
+                run (200);
+                const juce::String when = "after practising at " + juce::String (practised) + " %";
+                expectEquals (track->getClips().size(), 1, when);
+                if (auto* clip = dynamic_cast<te::MidiClip*> (track->getClips().getFirst()))
+                {
+                    auto& ts = engine.getEdit().tempoSequence;
+                    std::vector<double> written;
+                    for (auto* n : clip->getSequence().getNotes())
+                        written.push_back (ts.toTime (clip->getContentStartBeat() + te::toDuration (n->getStartBeat())).inSeconds());
+                    expectEquals ((int) written.size(), 3, when);
+                    for (size_t i = 0; i < juce::jmin (written.size(), played.size()); ++i)
+                    {
+                        logMessage (when + ": played " + juce::String (played[i], 3) + ", written " + juce::String (written[i], 3));
+                        expectWithinAbsoluteError (written[i], played[i], 0.04, when);
+                    }
+                    auto* p = dynamic_cast<NoteProbe*> (probe.get());
+                    engine.setTrackArmed (track, false);
+                    engine.setTransportPosition (3.5);
+                    run (100);
+                    p->songTimes.clear();
+                    engine.play();
+                    run (2600);
+                    engine.stop();
+                    run (100);
+                    expectEquals ((int) p->songTimes.size(), (int) written.size(), when);
+                    for (size_t i = 0; i < juce::jmin (written.size(), p->songTimes.size()); ++i)
+                        expectWithinAbsoluteError (p->songTimes[i], written[i], 0.002, when + ": played back");
+                }
+            }
+            engine.getEdit().getTransport().freePlaybackContext();
             removeHostedAudio (dm);
         }
         sine.deleteFile();
