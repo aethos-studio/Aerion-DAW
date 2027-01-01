@@ -9,7 +9,7 @@ namespace Devices
 class HammerPicture final : public Picture
 {
 public:
-    HammerPicture (Ivorygrave& p, juce::Colour t) : Picture (p, t, true), piano (p)   { setTitle ("The inside of the piano"); for (int i = 0; i < 128; ++i) seen[(size_t) i] = p.noteHits[(size_t) i].load(); }
+    HammerPicture (Ivorygrave& p, juce::Colour t) : Picture (p, t, false), piano (p)   { setTitle ("The inside of the piano"); for (int i = 0; i < 128; ++i) seen[(size_t) i] = p.noteHits[(size_t) i].load(); }
     ~HammerPicture() override   { play (-1, 0); }
     void mouseDown (const juce::MouseEvent& e) override   { play (noteAt (e.position), 0.35f + 0.6f * e.position.y / (float) getHeight()); }
     void mouseDrag (const juce::MouseEvent& e) override   { if (const int n = noteAt (e.position); n != down) play (n, 0.6f); }
@@ -31,6 +31,7 @@ private:
     }
     void tick() override
     {
+        moving = false;
         for (int i = 0; i < kCount; ++i)
         {
             const auto n = (size_t) (kFirst + i);
@@ -39,12 +40,19 @@ private:
             const bool open = device.noteDown[n].load (std::memory_order_relaxed) || piano.pedalNow.load() > 0.4f;
             s.hammer *= 0.72f;
             s.swing *= open ? 0.965f - 0.0008f * (float) i : 0.72f;
-            s.lift += 0.45f * ((open ? 1.0f : 0.0f) - s.lift);
+            const float lift = open ? 1.0f : 0.0f;
+            s.lift += 0.45f * (lift - s.lift);
+            moving = moving || s.hammer > 0.01f || s.swing > 0.02f || std::abs (lift - s.lift) > 0.01f;
         }
         for (auto [now, goal] : { std::pair { &pedals[0], piano.softNow.load() }, { &pedals[1], piano.keepNow.load() }, { &pedals[2], piano.pedalNow.load() } })
+        {
             *now += 0.5f * (goal - *now);
+            moving = moving || std::abs (goal - *now) > 0.01f;
+        }
         phase += 1.9f;
     }
+
+    bool isMoving() override   { return moving || std::exchange (wasMoving, moving); }
 
     void draw (juce::Graphics& g, juce::Rectangle<float> r) override
     {
@@ -122,5 +130,6 @@ private:
     std::array<int, 128> seen {};
     float pedals[3] {}, phase = 0;
     int down = -1;
+    bool moving = false, wasMoving = false;
 };
 }

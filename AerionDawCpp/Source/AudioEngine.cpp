@@ -343,9 +343,9 @@ namespace
     class AerionPluginWindow : public juce::DocumentWindow
     {
     public:
-        AerionPluginWindow (te::Plugin& p)
+        AerionPluginWindow (te::Plugin& p, AudioEngineManager& m)
             : DocumentWindow (p.getName(), Theme::bgBase, DocumentWindow::closeButton, true),
-              plugin (p)
+              plugin (p), manager (m)
         {
             setUsingNativeTitleBar (Theme::nativeTitleBars);
             setTitleBarHeight (28);
@@ -386,8 +386,15 @@ namespace
 
         void closeButtonPressed() override { plugin.windowState->closeWindowExplicitly(); }
 
+        /** Space and the shortcuts work here too. */
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            return (manager.onPluginWindowKey && manager.onPluginWindowKey (key)) || DocumentWindow::keyPressed (key);
+        }
+
     private:
         te::Plugin& plugin;
+        AudioEngineManager& manager;
         std::unique_ptr<te::Plugin::EditorComponent> editor;
     };
 
@@ -435,7 +442,7 @@ namespace
                 if (ext != nullptr) manager.beforeOpeningEditor (*ext);
                 if (ext != nullptr && faultMonitorFor (ext->engine).isBroken (ext)) return {};
 
-                auto w = std::make_unique<AerionPluginWindow> (ws->plugin);
+                auto w = std::make_unique<AerionPluginWindow> (ws->plugin, manager);
                 if (w->getEditor() == nullptr) return {};
 
                 // Its editor crashed while opening; the fault dialog says so.

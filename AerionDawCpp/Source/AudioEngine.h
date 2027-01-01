@@ -771,6 +771,8 @@ public:
         /** `by` no longer shows the plugin's editor: it is free to show again. */
         virtual void embeddedEditorReleased (tracktion::EditItemID, PluginWindowListener* /*by*/) {}
     };
+    /** A key that a plugin's own window had no use for. */
+    std::function<bool (const juce::KeyPress&)> onPluginWindowKey;
     void addPluginWindowListener (PluginWindowListener* l)      { pluginWindowListeners.add (l); }
     void removePluginWindowListener (PluginWindowListener* l)   { pluginWindowListeners.remove (l); }
     void notifyPluginWindowOpening (tracktion::Plugin& p)       { pluginWindowListeners.call ([&p] (PluginWindowListener& l) { l.pluginWindowOpening (p); }); }

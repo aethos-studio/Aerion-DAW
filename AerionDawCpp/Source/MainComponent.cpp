@@ -97,6 +97,15 @@ MainComponent::MainComponent()
     },
     [this] (const juce::KeyPress& key) { return audioEngine.getKeymap().isBound (key); });
 
+    // Later, as the key may close the window it came from.
+    audioEngine.onPluginWindowKey = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::KeyPress& key)
+    {
+        if (safe == nullptr || ! safe->audioEngine.getKeymap().isBound (key) || safe->audioEngine.getKeymap().matches ("clip.delete", key))
+            return false;
+        juce::MessageManager::callAsync ([safe, key] { if (safe != nullptr) safe->keyPressedInPanelWindow (key); });
+        return true;
+    };
+
     keyboardPlaying.noteOn  = [this] (int note, float velocity) { audioEngine.playKey (getActionTrack(), note, velocity); };
     keyboardPlaying.noteOff = [this] (int note) { audioEngine.releaseKey (note); };
     keyboardPlaying.show = [this]
@@ -930,6 +939,7 @@ MainComponent::~MainComponent()
     keyboardPlaying.setOn (false);
     removeKeyListener (this);
     Aerion::GlobalKeys::remove();
+    audioEngine.onPluginWindowKey = nullptr;
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key, juce::Component* origin)

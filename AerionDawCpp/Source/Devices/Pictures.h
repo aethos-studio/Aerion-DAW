@@ -862,7 +862,7 @@ private:
 class Keys final : public Picture
 {
 public:
-    Keys (Device& d, juce::Colour t, bool withWheels) : Picture (d, t, true), wheels (withWheels), first (juce::String (d.info.id) == "bass" || juce::String (d.info.id) == "guitar" ? 24 : 36)   { setTitle ("Keyboard"); }
+    Keys (Device& d, juce::Colour t, bool withWheels) : Picture (d, t, false), wheels (withWheels), first (juce::String (d.info.id) == "bass" || juce::String (d.info.id) == "guitar" ? 24 : 36)   { setTitle ("Keyboard"); }
     ~Keys() override   { play (-1, 0); if (bend != 0) device.audition (Device::kPitchWheel, 0); }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -960,6 +960,21 @@ private:
         }
         g.setGradientFill (juce::ColourGradient::vertical (juce::Colours::black.withAlpha (0.6f), 0, juce::Colours::transparentBlack, 9)); g.fillRect (left(), 0.0f, r.getWidth(), 9.0f);
     }
+    /** What draw() shows, to redraw only when it changed. */
+    struct Shown
+    {
+        std::array<bool, 128> lit {};
+        int first = -1;
+        float bend = 0, mod = 0;
+        bool operator== (const Shown&) const = default;
+    };
+    bool isMoving() override
+    {
+        Shown now { {}, first, bend, mod };
+        for (int n = 0; n < 128; ++n) now.lit[(size_t) n] = n == down || device.noteDown[(size_t) n].load (std::memory_order_relaxed);
+        return std::exchange (shown, now) != now;
+    }
+    Shown shown;
     const bool wheels;
     int first, down = -1, wheel = -1;
     float bend = 0, mod = 0;
