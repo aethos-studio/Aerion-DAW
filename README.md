@@ -214,7 +214,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 | Track heights | Done: drag a track's bottom edge (or use Track Height in its context menu); saved per track |
 | Tests | Smoke tests for `ProjectData`, `AerionKeymap`, `AudioEngineManager` (incl. plugin settings, track heights, clip gain / reverse and sidechain sources through save and load, normalise, templates, master inserts, automation override), graphics engine choice, UI size, plugin fault handling (processing and saving) and dialogs; `AerionBench --verify` (pixel checks, fader drags, accessibility) runs in CI at 100 % and 125 % UI size and passed on Windows and macOS for v0.4.0; `AerionBench --audio` measures the audio side |
 | Packaging | Windows NSIS and macOS DMG; production signing and notarization wait on paid certificates (the workflow runs them once the secrets are added) |
-| Accessibility | Mixer, Transport, Toolbar, Inspector and track headers; Timeline clips and Piano Roll notes not yet |
+| Accessibility | Mixer, Transport, Toolbar, Inspector, track headers, Timeline clips and Piano Roll notes |
 | Refract Tools | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs), Break Down Song (EfficientAT) on ONNX Runtime, CPU only; GPU acceleration deferred |
 | Cloud | Google Drive client has placeholder OAuth credentials |
 

@@ -54,6 +54,7 @@ private:
                               { if (safe != nullptr && c.getResult() != juce::File()) take (c.getResult()); });
     }
 
+    bool isBusy() override   { return master.getPhase() != Mastering::Phase::idle; }
     void tick() override
     {
         spectrum.update();

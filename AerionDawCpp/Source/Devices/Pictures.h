@@ -50,6 +50,8 @@ protected:
     virtual void tick() {}
     /** For a picture that moves only now and then. */
     virtual bool isMoving()   { return alwaysMoving; }
+    /** Works on something that is neither a sound nor a setting. */
+    virtual bool isBusy()     { return false; }
 
     juce::RangedAudioParameter& param (const char* id) const   { auto* p = device.findParameter (id); jassert (p != nullptr); return *p; }
     float  get (const char* id) const     { auto& p = param (id); return p.convertFrom0to1 (p.getValue()); }
@@ -104,12 +106,33 @@ protected:
 private:
     void timerCallback() override
     {
-        if (! isShowing()) return;
-        tick();
+        if (! isShowing()) { quiet = 0; return; }
         float now = 0; int i = 1;
         for (auto* p : device.getParameters()) now += p->getValue() * (float) (i = (i * 31) % 997);
-        if (std::exchange (seen, now) != now || isMoving()) repaint();
+        const bool changed = std::exchange (seen, now) != now;
+        quiet = changed || ! held.empty() || isMouseOver (true) || isBusy() || hasSound() ? 0 : quiet + 1;
+        if (alwaysMoving && quiet > kRest)
+        {
+            // Nothing to show: it stands still, and looks twice a second
+            // for what it is not told about, as a file that has loaded.
+            if (quiet % 15 == 0) repaint();
+            return;
+        }
+        tick();
+        if (changed || isMoving()) repaint();
     }
+    /** A sound goes in or out now, or a note is held. */
+    bool hasSound()
+    {
+        for (auto& n : device.noteDown) if (n.load (std::memory_order_relaxed)) return true;
+        const int at = device.momentPos.load (std::memory_order_acquire);
+        if (std::exchange (lastMoment, at) == at) return false;   // the host has stopped it
+        const auto& m = device.moments[(size_t) ((at - 1) & (Device::kMoments - 1))];
+        return m.in.load (std::memory_order_relaxed) > kSilence || m.out.load (std::memory_order_relaxed) > kSilence;
+    }
+    static constexpr int kRest = 120;            // four seconds: everything has died away by then
+    static constexpr float kSilence = 3.0e-5f;   // -90 dB
+    int quiet = 0, lastMoment = -1;
     const bool alwaysMoving;
     float seen = -1;
     std::vector<juce::RangedAudioParameter*> held;
