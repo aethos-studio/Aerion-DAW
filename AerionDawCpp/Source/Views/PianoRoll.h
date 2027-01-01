@@ -1095,8 +1095,7 @@ public:
 
         beginUndo ("Quantize MIDI notes");
         const auto feel = quantizeFeelOf (projectData);
-        // Which step of a pair swings is counted from the start of the song.
-        const double origin = feel.swings (snapInterval) ? midiClip.getContentStartBeat().inBeats() : 0.0;
+        const double origin = songBeatOf (0.0);   // the lines are the song's
         for (auto* n : notes)
         {
             const double s = origin + n->getStartBeat().inBeats();
@@ -1183,7 +1182,7 @@ public:
         beginUndo ("Paste MIDI notes");
         selectedNotes.clearQuick();
 
-        const double pasteBeat = isScoreShown() ? score->getCursorBeat() : snapBeat (viewBeat);
+        const double pasteBeat = isScoreShown() ? score->getCursorBeat() : snapPlace (viewBeat);
         for (auto& copied : noteClipboard)
             if (auto* inserted = insertCopiedNote (copied, pasteBeat))
                 selectedNotes.addIfNotAlreadyThere (inserted);
@@ -1699,7 +1698,7 @@ private:
             return;
 
         auto ca = ccLaneArea();
-        const double b = snapBeat ((double) xToBeat (x));
+        const double b = snapPlace ((double) xToBeat (x));
         if (! force && std::abs (b - lastCCPaintBeat) < 1.0e-7)
             return;
 
@@ -1864,13 +1863,24 @@ private:
         return std::round (b / snapInterval) * snapInterval;
     }
 
+    /** A place in the clip on the song's grid: a clip need not start on a line. */
+    double snapPlace (double b) const
+    {
+        if (! snapEnabled || snapInterval <= 0.0) return b;
+        const double origin = songBeatOf (0.0);
+        b = snapBeat (origin + b) - origin;
+        while (b < -1.0e-6) b += snapInterval;
+        return juce::jmax (0.0, b);
+    }
+
     double snapBeatForInsert (double b) const
     {
         if (! snapEnabled || snapInterval <= 0.0)
             return b;
 
         constexpr double epsilon = 1.0e-6;
-        return std::floor ((b + epsilon) / snapInterval) * snapInterval;
+        const double origin = songBeatOf (0.0);
+        return juce::jmax (0.0, std::floor ((origin + b + epsilon) / snapInterval) * snapInterval - origin);
     }
 
     juce::Rectangle<float> noteRect (tracktion::MidiNote* n, juce::Rectangle<int>) const
@@ -2104,6 +2114,36 @@ private:
         ::drawPill (g, prRecBounds,  "REC",  recording, Theme::recordRed);
     }
 
+public:
+    /** A beat of the song, where it is in the clip, and its number in the Timeline's ruler. */
+    struct BeatLine { double clipBeat; int bar, beat; };
+
+    /** The beats in view. */
+    std::vector<BeatLine> getBeatLines() const
+    {
+        std::vector<BeatLine> lines;
+        auto& ts = edit.tempoSequence;
+        const double origin = songBeatOf (0.0), from = origin + viewBeat, to = from + visibleBeats() + 1.0;
+        auto at = [&ts] (int bar, int beat)
+        {
+            tracktion::tempo::BarsAndBeats bb;
+            bb.bars = bar;
+            bb.beats = tracktion::BeatDuration::fromBeats ((double) beat);
+            return ts.toBeats (bb).inBeats();
+        };
+        for (int bar = juce::jmax (0, (int) ts.toBarsAndBeats (ts.toTime (tracktion::BeatPosition::fromBeats (from))).bars);; ++bar)
+        {
+            const double start = at (bar, 0);
+            if (start > to) break;
+            const int beats = juce::jmax (1, (int) ts.getTimeSigAt (tracktion::BeatPosition::fromBeats (start + 1.0e-6)).numerator);
+            for (int beat = 0; beat < beats; ++beat)
+                if (const double b = beat == 0 ? start : at (bar, beat); b >= from - 1.0e-6 && b <= to)
+                    lines.push_back ({ b - origin, bar + 1, beat + 1 });
+        }
+        return lines;
+    }
+
+private:
     void drawGrid (juce::Graphics& g, juce::Rectangle<int> ga)
     {
         drawToolbar (g);
@@ -2137,8 +2177,8 @@ private:
         g.setColour (Theme::bgPanel.darker (0.3f));
         g.fillRect (kKeyW, kToolbarH, getWidth() - kKeyW, kHdrH);
 
-        const double firstBeat = std::floor (viewBeat);
-        const double lastBeat  = viewBeat + visibleBeats() + 1.0;
+        const double origin = songBeatOf (0.0);
+        const double lastBeat = viewBeat + visibleBeats() + 1.0;
 
         if (snapEnabled && snapInterval > 0.0)
         {
@@ -2149,10 +2189,10 @@ private:
             while (visibleSnapStep * pxPerBeat < 4.0)
                 visibleSnapStep *= 2.0;
 
-            const double firstSnap = std::floor (viewBeat / visibleSnapStep) * visibleSnapStep;
-            for (double b = firstSnap; b <= lastBeat; b += visibleSnapStep)
+            const double firstSnap = std::floor ((origin + viewBeat) / visibleSnapStep) * visibleSnapStep;
+            for (double b = firstSnap; b <= origin + lastBeat; b += visibleSnapStep)
             {
-                const float x = beatToX (b);
+                const float x = beatToX (b - origin);
                 if (x < ga.getX() || x > ga.getRight())
                     continue;
 
@@ -2166,26 +2206,21 @@ private:
             }
         }
 
-        for (double b = std::floor (firstBeat); b <= lastBeat; b += 1.0)
+        float labelsFrom = 0.0f;   // where the last bar number ends
+        for (auto& line : getBeatLines())
         {
-            float x = beatToX (b);
+            const float x = beatToX (line.clipBeat);
             if (x < ga.getX() || x > ga.getRight()) continue;
 
-            int beatsPerBar = edit.tempoSequence.getTimeSigAt(tracktion::BeatPosition::fromBeats(b)).numerator;
-            bool isBar = (std::fmod (b, (double) beatsPerBar) < 0.001);
-            bool isBeat = (std::fmod (b, 1.0) < 0.001);
-            g.setColour (isBar ? Theme::border.brighter (0.2f)
-                               : isBeat ? Theme::border : Theme::border.withAlpha (0.2f));
+            const bool isBar = line.beat == 1;
+            g.setColour (isBar ? Theme::border.brighter (0.2f) : Theme::border);
             g.drawLine (x, (float) kGridTop, x, (float) ga.getBottom(), 1.0f);
-            if (isBeat)
-            {
-                g.setColour (isBar ? Theme::textMain : Theme::textMuted);
-                g.setFont (isBar ? Theme::uiSize (10.0f).boldened() : Theme::uiSize (9.0f));
-                int barNum = (int) std::floor (b / beatsPerBar) + 1;
-                int beatInBar = ((int) std::round (b)) % beatsPerBar + 1;
-                juce::String label = juce::String (barNum) + "." + juce::String (beatInBar);
-                g.drawText (label, (int) x + 3, kToolbarH + 5, 30, 14, juce::Justification::left);
-            }
+            if (x < labelsFrom || (! isBar && pxPerBeat < 30.0))
+                continue;
+            g.setColour (isBar ? Theme::textMain : Theme::textMuted);
+            g.setFont (isBar ? Theme::uiSize (10.0f).boldened() : Theme::uiSize (9.0f));
+            g.drawText (juce::String (line.bar) + "." + juce::String (line.beat), (int) x + 3, kToolbarH + 5, 36, 14, juce::Justification::left);
+            labelsFrom = x + 30.0f;
         }
         g.setColour (Theme::border);
         g.drawLine ((float) kKeyW, (float) kGridTop, (float) kKeyW, (float) ga.getBottom());

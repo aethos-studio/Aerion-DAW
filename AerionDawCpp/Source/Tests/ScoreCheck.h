@@ -741,6 +741,33 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
         }
         if (settings != nullptr) settings->setValue ("score.allTracks", allBefore);
     }
+    {
+        // A clip in the middle of a beat, and a change to 3/4 inside it.
+        auto& ts = edit.tempoSequence;
+        Scene s (engine, project, {}, 1.0, 500);
+        auto at = [&] (double b) { return ts.toTime (te::BeatPosition::fromBeats (b)); };
+        engine.setTimeSigAtBeat (12.0, 3, 4);
+        s.clip->setPosition ({ { at (9.5), at (24.5) } });
+        s.roll->showScore (false, false);
+        auto* note = s.clip->getSequence().addNote (60, te::BeatPosition::fromBeats (0.1), te::BeatDuration::fromBeats (1.0), 100, 0, nullptr);
+        const auto lines = s.roll->getBeatLines();
+        bool right = lines.size() > 8;
+        juce::StringArray bars;
+        for (auto& l : lines)
+        {
+            const auto song = ts.toBarsAndBeats (at (9.5 + l.clipBeat + 1.0e-4));
+            right = right && song.bars + 1 == l.bar && (int) song.beats.inBeats() + 1 == l.beat;
+            if (l.beat == 1) bars.add (juce::String (l.bar) + "@" + juce::String (l.clipBeat, 2));
+        }
+        check ("the Piano Roll counts the song's bars", right && lines.front().bar == 3 && lines.front().beat == 3 && bars[0] == "4@2.50" && bars[1] == "5@5.50", bars.joinIntoString (" "));
+        shot (s, "roll_song_bars");
+        const double step = s.roll->getSnapInterval();
+        s.roll->performAction ("pianoRoll.selectAll");
+        s.roll->performAction ("pianoRoll.quantize");
+        const double line = 9.5 + note->getStartBeat().inBeats();
+        check ("Q finds the song's lines", std::abs (line / step - std::round (line / step)) < 1.0e-6, juce::String (line, 3) + ", step " + juce::String (step, 3));
+        engine.removeTimeSigAtIndex (engine.getNumTimeSigs() - 1);
+    }
     if (settings != nullptr) settings->setValue ("pianoRoll.score", shownBefore);
     return failures;
 }
