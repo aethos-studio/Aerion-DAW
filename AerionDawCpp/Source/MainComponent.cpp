@@ -3283,6 +3283,14 @@ juce::PopupMenu MainComponent::panelMenu (Panel p)
     m.addItem ("Move to Right Edge",  [this, p] { movePanel (p, {}, Side::right); });
     m.addItem ("Move Above Timeline", [this, p] { movePanel (p, Panel::timeline, Side::above); });
     m.addItem ("Move Below Timeline", [this, p] { movePanel (p, Panel::timeline, Side::below); });
+    if (p != Panel::mixer)
+        m.addItem ("Move Below Mixer", ! isPanelInWindow (Panel::mixer), false, [this, p]
+        {
+            auto places = workspace.layout;
+            if (! places.move (p, Panel::mixer, Side::below)) return;
+            places.reveal (Panel::mixer);   // both in view, also when they were tabs of one panel
+            usePanelPlaces (p, places);
+        });
     juce::PopupMenu tabs;
     for (auto other : Aerion::Workspace::getAllPanels())
         if (other != p && other != Panel::timeline && ! Aerion::Workspace::isBar (other))

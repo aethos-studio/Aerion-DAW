@@ -265,6 +265,25 @@ struct LayoutTests : public juce::UnitTest
             expectEquals (text (l), was);
         }
 
+        beginTest ("The insert bar out of the Mixer's tabs, below it");
+        {
+            const juce::Rectangle<int> window (0, 0, 1920, 1052);
+            auto m = base;
+            m.windowHeight = 1080;
+
+            Layout l;
+            l.setSize (Panel::mixer, 606);
+            expect (l.move (Panel::inserts, Panel::mixer, Side::tab));
+            expect (l.isShown (Panel::inserts) && ! l.isShown (Panel::mixer));
+            expect (l.move (Panel::inserts, Panel::mixer, Side::below));
+            l.reveal (Panel::mixer);
+            expect (l.isStacked (Panel::inserts) && isTidy (l, window, m));
+            const auto g = l.compute (window, m);
+            expect (g.find (Panel::mixer) && g.find (Panel::inserts) && ! g.find (Panel::pianoRoll));
+            if (g.find (Panel::mixer) && g.find (Panel::inserts))
+                expect (g.find (Panel::inserts)->getY() >= g.find (Panel::mixer)->getBottom() && g.find (Panel::inserts)->getHeight() >= m.insertsMin);
+        }
+
         beginTest ("Dropping a dragged panel");
         {
             const juce::Rectangle<int> window (0, 28, 1400, 832);
