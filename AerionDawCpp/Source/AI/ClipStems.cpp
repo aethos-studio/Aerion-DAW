@@ -26,9 +26,22 @@ namespace Aerion::AI
     void ClipStems::separateFile (const juce::File& file, const juce::File& model, const juce::String& modelVersion,
                                   AnalysisCache& cache, Progress& progress, StemResult& result)
     {
+        separate (file, model, modelVersion, cache, progress, result, false);
+    }
+
+    void ClipStems::separateForListening (const juce::File& file, const juce::File& model, const juce::String& modelVersion,
+                                          AnalysisCache& cache, Progress& progress, StemResult& result)
+    {
+        separate (file, model, modelVersion, cache, progress, result, true);
+    }
+
+    void ClipStems::separate (const juce::File& file, const juce::File& model, const juce::String& modelVersion,
+                              AnalysisCache& cache, Progress& progress, StemResult& result, bool quick)
+    {
         progress.set (-1.0, "Reading audio");
         result.names = stemNames();
         result.files.clear();
+        result.audio.clear();
 
         const auto key = AnalysisCache::keyFor (file);
         if (key.isEmpty())
@@ -87,11 +100,16 @@ namespace Aerion::AI
         {
             progress.set (0.0, "Loading the model");
             StemSeparator separator (model);
-            stems = separator.separate (mix, &progress);
+            stems = separator.separate (mix, &progress, quick ? StemSeparator::quickOverlap : StemSeparator::defaultOverlap);
         }
         mix.setSize (0, 0);
         if (progress.shouldCancel() || stems.size() != (size_t) result.names.size())
             return;
+        if (quick)
+        {
+            result.audio = std::move (stems);
+            return;
+        }
 
         // Written to a side folder and renamed when complete, so a cancelled or
         // failed run never leaves a stem set that looks finished.
@@ -134,7 +152,7 @@ namespace Aerion::AI
         }
         result.files = written;
        #else
-        juce::ignoreUnused (model, cache, progress);
+        juce::ignoreUnused (model, cache, progress, quick);
         result.error = "This build of Aerion has no Refract.";
        #endif
     }

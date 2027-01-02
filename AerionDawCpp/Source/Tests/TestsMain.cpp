@@ -790,6 +790,17 @@ static int breakDownFile (const juce::File& file)
     Progress progress;
     SongBreakdown b;
     const auto start = juce::Time::getMillisecondCounterHiRes();
+    juce::String stage;                          // what each step took
+    double since = start;
+    progress.onChange = [&]
+    {
+        const auto now = progress.getText();
+        if (now == stage) return;
+        const auto t = juce::Time::getMillisecondCounterHiRes();
+        if (stage.isNotEmpty()) std::cout << juce::String ((t - since) / 1000.0, 2).paddedLeft (' ', 7) << " s  " << stage << std::endl;
+        stage = now;
+        since = t;
+    };
     try
     {
         SongListener::breakDown (file, { registry.fileFor ("htdemucs"), registry.find ("htdemucs")->version, registry.fileFor ("efficientat") }, cache, progress, b);

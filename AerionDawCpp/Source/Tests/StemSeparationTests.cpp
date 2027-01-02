@@ -257,6 +257,32 @@ public:
             expect (again.fromCache, "the second request uses the cached stems");
         }
 
+        beginTest ("two segments at once give the same stems as one (if downloaded)");
+        {
+            const auto audio = StemSeparator::resample (mix, rate, StemSeparator::sampleRate);
+            StemSeparator separator (model);
+            const auto one = separator.separate (audio, nullptr, StemSeparator::defaultOverlap, 1);
+            const auto two = separator.separate (audio, nullptr, StemSeparator::defaultOverlap, 2);
+            expect (one.size() == 4 && two.size() == 4);
+            float most = 0.0f;
+            for (size_t s = 0; s < juce::jmin (one.size(), two.size()); ++s)
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < audio.getNumSamples(); ++i)
+                        most = juce::jmax (most, std::abs (one[s].getSample (c, i) - two[s].getSample (c, i)));
+            expectLessThan (most, 1.0e-4f);
+        }
+
+        beginTest ("a separation for listening keeps its stems to itself (if downloaded)");
+        {
+            AnalysisCache cache (root.getChildFile ("listening-cache"));
+            Progress progress;
+            StemResult result;
+            ClipStems::separateForListening (file, model, version, cache, progress, result);
+            expect (result.error.isEmpty(), result.error);
+            expect (result.files.isEmpty() && result.audio.size() == 4);
+            expect (cache.folderFor (AnalysisCache::keyFor (file)).findChildFiles (juce::File::findFilesAndDirectories, true).isEmpty());
+        }
+
         beginTest ("a cancelled separation leaves no stem files behind (if downloaded)");
         {
             AnalysisCache cache (root.getChildFile ("cancel-cache"));

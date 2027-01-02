@@ -180,12 +180,16 @@ public:
         {
             Progress p;
             int calls = 0;
-            p.setCancelHook ([&] { ++calls; });
-            p.cancel();
-            expectEquals (calls, 1);
-            p.setCancelHook (nullptr);
-            p.setCancelHook ([&] { ++calls; });
-            expectEquals (calls, 2);
+            {
+                const Progress::ScopedCancelHook gone (&p, [&] { calls += 100; });
+            }
+            {
+                const Progress::ScopedCancelHook first (&p, [&] { ++calls; }), second (&p, [&] { ++calls; });
+                p.cancel();
+                expectEquals (calls, 2, "each thread's hook, but none that has ended");
+            }
+            const Progress::ScopedCancelHook late (&p, [&] { ++calls; });
+            expectEquals (calls, 3);
         }
 
         beginTest ("ONNX Runtime loads and runs a model");

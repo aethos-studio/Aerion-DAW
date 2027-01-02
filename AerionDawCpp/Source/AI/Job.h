@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <functional>
+#include <map>
 #include <mutex>
 
 // Local AI jobs (Milestone 7, Documentation/MILESTONE_7.md). A job runs once on
@@ -45,27 +46,42 @@ namespace Aerion::AI
         void cancel()
         {
             cancelled.store (true);
-            std::function<void()> hook;
-            {
-                std::scoped_lock sl (mutex);
-                hook = cancelHook;
-            }
-            if (hook)
+            std::scoped_lock sl (hookMutex);
+            for (auto& [id, hook] : cancelHooks)
                 hook();
         }
 
-        /** Registers (or, with nullptr, clears) what cancel() also does. Set by
-            the worker around a blocking call; the hook must stay valid until it is
-            cleared. If the job is already cancelled, the hook is called at once. */
-        void setCancelHook (std::function<void()> hook)
+        /** While it exists, cancel() also calls `hook`. Made around a blocking
+            call; several threads of one job may each have one. If the job is already
+            cancelled, the hook is called at once. It is never called after the
+            destructor returns, and must not make or destroy another one itself. */
+        class ScopedCancelHook
         {
+        public:
+            ScopedCancelHook (Progress* p, std::function<void()> hook) : progress (p)
             {
-                std::scoped_lock sl (mutex);
-                cancelHook = hook;
+                if (progress == nullptr)
+                    return;
+                std::scoped_lock sl (progress->hookMutex);
+                if (progress->shouldCancel())
+                    hook();
+                id = ++progress->lastHook;
+                progress->cancelHooks.emplace (id, std::move (hook));
             }
-            if (hook != nullptr && shouldCancel())
-                hook();
-        }
+
+            ~ScopedCancelHook()
+            {
+                if (progress == nullptr)
+                    return;
+                std::scoped_lock sl (progress->hookMutex);
+                progress->cancelHooks.erase (id);
+            }
+
+        private:
+            Progress* progress;
+            int id = 0;
+            JUCE_DECLARE_NON_COPYABLE (ScopedCancelHook)
+        };
 
         /** Set by InferenceService: called from the worker when the shown
             progress changes (at most every 0.5 % or on a new text). */
@@ -77,7 +93,9 @@ namespace Aerion::AI
         mutable std::mutex  mutex;
         juce::String        statusText;
         double              lastNotified = -2.0;
-        std::function<void()> cancelHook;
+        std::mutex          hookMutex;
+        std::map<int, std::function<void()>> cancelHooks;
+        int                 lastHook = 0;
     };
 
     class Job : public juce::ReferenceCountedObject

@@ -2,6 +2,7 @@
 #include "ClipAnalysis.h"
 #include "ClipStems.h"
 #include "StemSeparator.h"
+#include "Worker.h"
 
 #include <numeric>
 
@@ -16,6 +17,32 @@ namespace Aerion::AI
             const int s = juce::jmax (0, juce::roundToInt (seconds));
             return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
         }
+
+        /** Reads audio that is already in memory. */
+        class BufferReader final : public juce::AudioFormatReader
+        {
+        public:
+            BufferReader (const juce::AudioBuffer<float>& b, double rate) : juce::AudioFormatReader (nullptr, "Memory"), buffer (b)
+            {
+                sampleRate = rate;
+                bitsPerSample = 32;
+                usesFloatingPointData = true;
+                numChannels = (unsigned int) b.getNumChannels();
+                lengthInSamples = b.getNumSamples();
+            }
+
+            bool readSamples (int* const* dest, int numDest, int destStart, juce::int64 start, int num) override
+            {
+                clearSamplesBeyondAvailableLength (dest, numDest, destStart, start, num, lengthInSamples);
+                for (int c = 0; c < numDest && num > 0; ++c)
+                    if (dest[c] != nullptr && c < buffer.getNumChannels())
+                        juce::FloatVectorOperations::copy (reinterpret_cast<float*> (dest[c]) + destStart, buffer.getReadPointer (c, (int) start), num);
+                return true;
+            }
+
+        private:
+            const juce::AudioBuffer<float>& buffer;
+        };
 
         juce::String clocks (const std::vector<Seconds>& spans, double length)
         {
@@ -423,84 +450,174 @@ namespace Aerion::AI
             return;
         }
 
-        StemResult stems;
-        ClipStems::separateFile (file, models.stems, models.stemsVersion, cache, progress, stems);
-        if (stems.error.isNotEmpty() || progress.shouldCancel())
-        {
-            // That message is about Separate Stems.
-            out.error = stems.error.replace ("Separate Stems", "Break Down Song");
-            return;
-        }
-
        #if AERION_LOCAL_AI
-        SongBreakdown found;
+        // What needs no stems is found out beside the separation, which leaves
+        // some of the CPU free while it reads the file and loads its model.
+        struct Heard
         {
-            ClipAnalysisResult tempo, key;
-            ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::tempo, 0.0f, cache, progress, tempo);
-            if (progress.shouldCancel()) return;
-            ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::key, 0.0f, cache, progress, key);
-            if (progress.shouldCancel()) return;
-            if (tempo.tempo.sure)
-                found.bpm = tempo.tempo.bpm;
-            found.key = key.key;
-        }
+            Assistant::MixStats stats;
+            std::vector<float> levels;
+            std::vector<Seconds> plays;
+            std::vector<HeardSound> sounds;
+            double length = 0.0;
+        };
+        struct Failure
+        {
+            void run (const std::function<void()>& work)
+            {
+                try { work(); }
+                catch (...) { exception = std::current_exception(); }
+            }
+            void rethrow() const   { if (exception != nullptr) std::rethrow_exception (exception); }
+            std::exception_ptr exception;
+        };
 
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        OnnxSession session (models.instruments);
-        std::vector<std::vector<float>> partLevels;
-        std::vector<std::vector<Seconds>> plays;
-        std::vector<float> mixLevels;
-        float songDb = -100.0f;
-
-        // The mix first: the parts are judged against it.
+        // The stem's place among the kinds; the parts are judged against the mix.
         static constexpr Listening::Kind kinds[] = { Listening::Kind::mix, Listening::Kind::drums, Listening::Kind::bass,
                                                      Listening::Kind::other, Listening::Kind::vocals };
-        for (int i = 0; i <= stems.names.size(); ++i)
+        std::unique_ptr<OnnxSession> session;
+        const auto hear = [&session] (const juce::AudioBuffer<float>& audio, double rate, Listening::Kind kind,
+                                      float songDb, Progress& p)
         {
-            const auto name = i == 0 ? juce::String ("song") : stems.names[i - 1].toLowerCase();
-            progress.set ((double) i / (stems.names.size() + 1), i == 3 ? "Listening to the other instruments" : "Listening to the " + name);
-            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (i == 0 ? file : stems.files[i - 1]));
+            Heard h;
+            h.length = audio.getNumSamples() / rate;
+            BufferReader reader (audio, rate);
+            h.stats = Assistant::measure (reader);
+            h.levels = Listening::levels (audio, rate);
+            if (kind == Listening::Kind::mix)
+            {
+                if (! h.stats.silent)
+                    h.sounds = Listening::identify (Listening::listen (*session, audio, rate, { { 0.0, h.length } }, p), kind);
+                return h;
+            }
+            h.plays = Listening::playing (h.levels, songDb);
+            h.sounds = Listening::identify (Listening::listen (*session, audio, rate, h.plays, p), kind, h.plays);
+            return h;
+        };
+        const auto read = [] (const juce::File& f, juce::AudioBuffer<float>& audio, double& rate)
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
             if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
-            {
-                out.error = "Aerion cannot read " + (i == 0 ? file : stems.files[i - 1]).getFileName() + ".";
-                return;
-            }
-            const double rate = reader->sampleRate;
-            juce::AudioBuffer<float> audio (juce::jlimit (1, 2, (int) reader->numChannels), (int) reader->lengthInSamples);
-            reader->read (&audio, 0, audio.getNumSamples(), 0, true, true);
-            const auto stats = Assistant::measure (*reader);
-            reader.reset();
-            auto levels = Listening::levels (audio, rate);
+                return false;
+            rate = reader->sampleRate;
+            audio.setSize (juce::jlimit (1, 2, (int) reader->numChannels), (int) reader->lengthInSamples);
+            return reader->read (&audio, 0, audio.getNumSamples(), 0, true, true);
+        };
 
-            if (i == 0)
+        SongBreakdown found;
+        Heard mix;
+        juce::String mixError;
+        StemResult stems;
+        {
+            Progress beside;   // its steps are not shown
+            const Progress::ScopedCancelHook hook (&progress, [&beside] { beside.cancel(); });
+            Failure besideFailed, separationFailed;
             {
-                found.length = audio.getNumSamples() / rate;
-                found.mix = stats;
-                mixLevels = levels;
-                songDb = Listening::loudLevel (levels);
-                if (stats.silent)
+                Worker worker ([&]
                 {
-                    out.error = file.getFileName() + " is silent, so there is nothing to break down.";
-                    return;
-                }
-                found.styles = Listening::identify (Listening::listen (session, audio, rate, { { 0.0, found.length } }, progress), kinds[0]);
-            }
-            else
-            {
-                SongPart part;
-                part.name = stems.names[i - 1];
-                part.stats = stats;
-                part.plays = Listening::playing (levels, songDb);
-                part.sounds = Listening::identify (Listening::listen (session, audio, rate, part.plays, progress), kinds[i], part.plays);
-                partLevels.push_back (std::move (levels));
-                plays.push_back (part.plays);
-                found.parts.push_back (std::move (part));
-            }
+                    besideFailed.run ([&]
+                    {
+                        juce::AudioBuffer<float> audio;
+                        double rate = 0.0;
+                        // separateForListening() says what is wrong with a file that is too long.
+                        juce::AudioFormatManager formats;
+                        formats.registerBasicFormats();
+                        std::unique_ptr<juce::AudioFormatReader> info (formats.createReaderFor (file));
+                        if (info == nullptr || info->sampleRate <= 0.0 || (double) info->lengthInSamples / info->sampleRate > ClipStems::maxSeconds)
+                            return;
+                        info.reset();
+
+                        ClipAnalysisResult tempo, key;
+                        ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::tempo, 0.0f, cache, beside, tempo);
+                        if (beside.shouldCancel()) return;
+                        ClipAnalysis::analyseAudioFile (file, ClipAnalysisKind::key, 0.0f, cache, beside, key);
+                        if (beside.shouldCancel()) return;
+                        if (tempo.tempo.sure)
+                            found.bpm = tempo.tempo.bpm;
+                        found.key = key.key;
+
+                        if (! read (file, audio, rate))
+                        {
+                            mixError = "Aerion cannot read " + file.getFileName() + ".";
+                            return;
+                        }
+                        session = std::make_unique<OnnxSession> (models.instruments);
+                        mix = hear (audio, rate, Listening::Kind::mix, 0.0f, beside);
+                        if (mix.stats.silent)
+                            mixError = file.getFileName() + " is silent, so there is nothing to break down.";
+                    });
+                });
+                separationFailed.run ([&] { ClipStems::separateForListening (file, models.stems, models.stemsVersion, cache, progress, stems); });
+                if (separationFailed.exception != nullptr || stems.error.isNotEmpty())
+                    beside.cancel();
+            }   // waits for the worker
             if (progress.shouldCancel())
                 return;
+            separationFailed.rethrow();
+            if (stems.error.isNotEmpty())
+            {
+                // That message is about Separate Stems.
+                out.error = stems.error.replace ("Separate Stems", "Break Down Song");
+                return;
+            }
+            besideFailed.rethrow();
+            if (mixError.isNotEmpty())
+            {
+                out.error = mixError;
+                return;
+            }
         }
-        found.sections = Listening::sections (stems.names, partLevels, plays, mixLevels);
+        found.length = mix.length;
+        found.mix = mix.stats;
+        found.styles = mix.sounds;
+        const auto songDb = Listening::loudLevel (mix.levels);
+
+        // The four parts at once.
+        progress.set (0.99, "Listening to the parts");
+        const auto count = (size_t) stems.names.size();
+        std::vector<Heard> heard (count);
+        std::vector<Failure> failed (count);
+        std::vector<juce::String> unreadable (count);
+        {
+            std::vector<std::unique_ptr<Worker>> workers;
+            for (size_t i = 0; i < count; ++i)
+                workers.push_back (std::make_unique<Worker> ([&, i]
+                {
+                    failed[i].run ([&]
+                    {
+                        juce::AudioBuffer<float> audio;
+                        double rate = StemSeparator::sampleRate;
+                        if (i < stems.audio.size())
+                            audio = std::move (stems.audio[i]);
+                        else if (! read (stems.files[(int) i], audio, rate))
+                        {
+                            unreadable[i] = "Aerion cannot read " + stems.files[(int) i].getFileName() + ".";
+                            return;
+                        }
+                        heard[i] = hear (audio, rate, kinds[i + 1], songDb, progress);
+                    });
+                }));
+        }   // waits for them all
+        if (progress.shouldCancel())
+            return;
+
+        std::vector<std::vector<float>> partLevels;
+        std::vector<std::vector<Seconds>> plays;
+        for (size_t i = 0; i < count; ++i)
+        {
+            failed[i].rethrow();
+            if (unreadable[i].isNotEmpty())
+            {
+                out.error = unreadable[i];
+                return;
+            }
+            partLevels.push_back (std::move (heard[i].levels));
+            plays.push_back (heard[i].plays);
+            found.parts.push_back ({ stems.names[(int) i], std::move (heard[i].plays), std::move (heard[i].sounds), heard[i].stats });
+        }
+        found.sections = Listening::sections (stems.names, partLevels, plays, mix.levels);
         cache.store (cacheKey, "breakdown", found.toVar());
         keep (std::move (found));
        #else

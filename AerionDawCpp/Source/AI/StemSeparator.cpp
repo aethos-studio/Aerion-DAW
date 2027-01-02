@@ -1,4 +1,5 @@
 #include "StemSeparator.h"
+#include "Worker.h"
 
 namespace Aerion::AI
 {
@@ -202,8 +203,14 @@ namespace Aerion::AI
         sources = specShape.size() == 5 ? (int) specShape[1] : 4;
     }
 
+    int StemSeparator::defaultLanes()
+    {
+        // 16 GB machines report a little less.
+        return juce::SystemStats::getNumPhysicalCpus() >= 6 && juce::SystemStats::getMemorySizeInMegabytes() >= 15000 ? 2 : 1;
+    }
+
     std::vector<juce::AudioBuffer<float>> StemSeparator::separate (const juce::AudioBuffer<float>& mix,
-                                                                   Progress* progress, double overlap)
+                                                                   Progress* progress, double overlap, int lanes)
     {
         const int total = mix.getNumSamples();
         const int stride = (int) ((1.0 - juce::jlimit (0.0, 0.5, overlap)) * segment);   // apply_model's overlap
@@ -227,78 +234,120 @@ namespace Aerion::AI
         }
         std::vector<float> weightSum ((size_t) total, 0.0f);
 
-        std::vector<float> input ((size_t) segment * 2), mag ((size_t) 4 * bins * frames);
-        std::vector<float> wave ((size_t) segment * 2);
-        auto memory = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
-        const std::array<int64_t, 3> mixDims { 1, 2, segment };
-        const std::array<int64_t, 4> magDims { 1, 4, bins, frames };
-        const std::vector<const char*> inNames  { "mix", "mag" };
-        const std::vector<const char*> outNames { "spec", "wave" };
-
         const int chunks = total > 0 ? (total + stride - 1) / stride : 0;
-        for (int k = 0; k < chunks; ++k)
+        std::atomic<int> next { 0 };
+        std::atomic<bool> stop { false };
+        std::mutex joining;
+        int finished = 0;
+        std::exception_ptr failure;
+
+        // One lane: takes the next segment until none is left.
+        const auto work = [&]
         {
-            if (progress != nullptr && progress->shouldCancel())
-                return {};
+            std::vector<float> input ((size_t) segment * 2), mag ((size_t) 4 * bins * frames);
+            std::vector<float> waves ((size_t) sources * 2 * segment);
+            auto memory = Ort::MemoryInfo::CreateCpu (OrtArenaAllocator, OrtMemTypeDefault);
+            const std::array<int64_t, 3> mixDims { 1, 2, segment };
+            const std::array<int64_t, 4> magDims { 1, 4, bins, frames };
+            const std::vector<const char*> inNames  { "mix", "mag" };
+            const std::vector<const char*> outNames { "spec", "wave" };
 
-            // TensorChunk.padded: a short last chunk takes audio from before it
-            // and zeros after the end, so the model always sees a full segment.
-            const int offset = k * stride;
-            const int chunkLength = std::min (segment, total - offset);
-            const int delta = segment - chunkLength;
-            const int start = offset - delta / 2;
-            std::fill (input.begin(), input.end(), 0.0f);
-            for (int c = 0; c < 2; ++c)
+            for (int k = next++; k < chunks; k = next++)
             {
-                const float* src = mix.getReadPointer (std::min (c, mix.getNumChannels() - 1));
-                for (int i = std::max (0, -start); i < segment && start + i < total; ++i)
-                    input[(size_t) (c * segment + i)] = src[start + i];
+                if (stop.load() || (progress != nullptr && progress->shouldCancel()))
+                    return;
+
+                // TensorChunk.padded: a short last chunk takes audio from before it
+                // and zeros after the end, so the model always sees a full segment.
+                const int offset = k * stride;
+                const int chunkLength = std::min (segment, total - offset);
+                const int delta = segment - chunkLength;
+                const int start = offset - delta / 2;
+                std::fill (input.begin(), input.end(), 0.0f);
+                for (int c = 0; c < 2; ++c)
+                {
+                    const float* src = mix.getReadPointer (std::min (c, mix.getNumChannels() - 1));
+                    for (int i = std::max (0, -start); i < segment && start + i < total; ++i)
+                        input[(size_t) (c * segment + i)] = src[start + i];
+                }
+
+                const float* channels[] = { input.data(), input.data() + segment };
+                forward (channels, segment, mag.data());
+
+                std::vector<Ort::Value> inputs;
+                inputs.push_back (Ort::Value::CreateTensor<float> (memory, input.data(), input.size(),
+                                                                   mixDims.data(), mixDims.size()));
+                inputs.push_back (Ort::Value::CreateTensor<float> (memory, mag.data(), mag.size(),
+                                                                   magDims.data(), magDims.size()));
+                std::vector<Ort::Value> outputs;
+                try
+                {
+                    outputs = session.run (inNames, inputs, outNames, progress);
+                }
+                catch (...)
+                {
+                    if (stop.load() || (progress != nullptr && progress->shouldCancel()))
+                        return;
+                    throw;
+                }
+
+                const float* specOut = outputs[0].GetTensorData<float>();
+                const float* waveOut = outputs[1].GetTensorData<float>();
+                const int trim = delta / 2;                    // center_trim
+
+                for (int s = 0; s < sources; ++s)
+                {
+                    float* wave = waves.data() + (size_t) s * 2 * segment;
+                    std::copy_n (waveOut + (size_t) s * 2 * segment, (size_t) 2 * segment, wave);
+                    float* outChannels[] = { wave, wave + segment };
+                    inverseAdd (specOut + (size_t) s * 4 * bins * frames, segment, outChannels);
+                }
+
+                // At most two segments share a sample, so the order they are added in
+                // changes nothing.
+                const std::scoped_lock sl (joining);
+                for (int s = 0; s < sources; ++s)
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        float* dst = result[(size_t) s].getWritePointer (c, offset);
+                        const float* src = waves.data() + (size_t) (s * 2 + c) * segment + trim;
+                        for (int i = 0; i < chunkLength; ++i)
+                            dst[i] += weight[(size_t) i] * src[i];
+                    }
+                for (int i = 0; i < chunkLength; ++i)
+                    weightSum[(size_t) (offset + i)] += weight[(size_t) i];
+
+                ++finished;
+                if (progress != nullptr)
+                    progress->set ((double) finished / chunks, "Separating stems");
             }
+        };
 
-            const float* channels[] = { input.data(), input.data() + segment };
-            forward (channels, segment, mag.data());
-
-            std::vector<Ort::Value> inputs;
-            inputs.push_back (Ort::Value::CreateTensor<float> (memory, input.data(), input.size(),
-                                                               mixDims.data(), mixDims.size()));
-            inputs.push_back (Ort::Value::CreateTensor<float> (memory, mag.data(), mag.size(),
-                                                               magDims.data(), magDims.size()));
-            std::vector<Ort::Value> outputs;
+        const auto lane = [&]
+        {
             try
             {
-                outputs = session.run (inNames, inputs, outNames, progress);
+                work();
             }
             catch (...)
             {
-                if (progress != nullptr && progress->shouldCancel())
-                    return {};
-                throw;
+                const std::scoped_lock sl (joining);
+                if (failure == nullptr)
+                    failure = std::current_exception();
+                stop.store (true);
             }
+        };
 
-            const float* specOut = outputs[0].GetTensorData<float>();
-            const float* waveOut = outputs[1].GetTensorData<float>();
-            const int trim = delta / 2;                    // center_trim
-
-            for (int s = 0; s < sources; ++s)
-            {
-                std::copy (waveOut + (size_t) s * 2 * segment, waveOut + (size_t) (s + 1) * 2 * segment, wave.begin());
-                float* outChannels[] = { wave.data(), wave.data() + segment };
-                inverseAdd (specOut + (size_t) s * 4 * bins * frames, segment, outChannels);
-
-                for (int c = 0; c < 2; ++c)
-                {
-                    float* dst = result[(size_t) s].getWritePointer (c, offset);
-                    const float* src = outChannels[c] + trim;
-                    for (int i = 0; i < chunkLength; ++i)
-                        dst[i] += weight[(size_t) i] * src[i];
-                }
-            }
-            for (int i = 0; i < chunkLength; ++i)
-                weightSum[(size_t) (offset + i)] += weight[(size_t) i];
-
-            if (progress != nullptr)
-                progress->set ((float) (k + 1) / (float) chunks, "Separating stems");
-        }
+        {
+            std::vector<std::unique_ptr<Worker>> others;
+            for (int i = 1; i < juce::jmin (lanes, chunks); ++i)
+                others.push_back (std::make_unique<Worker> (lane));
+            lane();
+        }   // waits for the others
+        if (failure != nullptr)
+            std::rethrow_exception (failure);
+        if (progress != nullptr && progress->shouldCancel())
+            return {};
 
         for (auto& buffer : result)
             for (int c = 0; c < 2; ++c)

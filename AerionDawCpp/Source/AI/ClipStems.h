@@ -19,6 +19,7 @@ namespace Aerion::AI
         bool fromCache = false;
         juce::StringArray names;       // Drums, Bass, Other, Vocals
         juce::Array<juce::File> files; // one per name
+        std::vector<juce::AudioBuffer<float>> audio;   // instead of files: a quick separation, at 44.1 kHz
     };
 
     class ClipStems
@@ -38,6 +39,12 @@ namespace Aerion::AI
         static void separateFile (const juce::File& file, const juce::File& model, const juce::String& modelVersion,
                                   AnalysisCache& cache, Progress& progress, StemResult& result);
 
+        /** For listening only: the cached stems if there are any, or else a faster
+            separation that is left in result.audio and not written anywhere, so
+            Separate Stems never gets its slightly rougher stems. */
+        static void separateForListening (const juce::File& file, const juce::File& model, const juce::String& modelVersion,
+                                          AnalysisCache& cache, Progress& progress, StemResult& result);
+
         static juce::StringArray stemNames()   { return { "Drums", "Bass", "Other", "Vocals" }; }
         static juce::String folderName (const juce::String& modelVersion)   { return "stems-htdemucs-" + modelVersion; }
 
@@ -45,6 +52,9 @@ namespace Aerion::AI
         static constexpr int    minMemoryMB = 7500;   // "8 GB" machines report a little less
 
     private:
+        static void separate (const juce::File&, const juce::File& model, const juce::String& modelVersion,
+                              AnalysisCache&, Progress&, StemResult&, bool quick);
+
         InferenceService& service;
         AnalysisCache& cache;
     };

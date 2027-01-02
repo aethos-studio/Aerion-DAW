@@ -226,14 +226,7 @@ namespace Aerion::AI
         jassert (inNames.size() == inputs.size());
         Ort::RunOptions runOptions;
 
-        if (progress != nullptr)
-            progress->setCancelHook ([&runOptions] { runOptions.SetTerminate(); });
-
-        struct ClearHook
-        {
-            Progress* p;
-            ~ClearHook() { if (p != nullptr) p->setCancelHook (nullptr); }
-        } clearHook { progress };
+        const Progress::ScopedCancelHook hook (progress, [&runOptions] { runOptions.SetTerminate(); });
 
         return session->Run (runOptions, inNames.data(), inputs.data(), inputs.size(),
                              outNames.data(), outNames.size());
