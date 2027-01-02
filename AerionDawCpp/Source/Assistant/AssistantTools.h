@@ -38,12 +38,6 @@ namespace Aerion::Assistant
     using Confirm = std::function<void (const juce::String& title, const juce::String& message,
                                         const juce::String& confirmText, std::function<void (bool)>)>;
 
-    /** What break_down_song calls: a breakdown of the recording in an audio clip
-        (AI/SongBreakdown.h), or why there is none. The main window sets it;
-        without it the tool says that it is not available. */
-    using SongListener = std::function<void (const tracktion::EditItemID& clip, std::function<void (const juce::var& found, const juce::String& error)>)>;
-    void setSongListener (SongListener);
-
     /** Runs one tool on the open project. Message thread. `done` is called once,
         later when the user is asked first. */
     void runTool (AudioEngineManager&, const juce::String& name, const juce::var& arguments,

@@ -1,6 +1,6 @@
-# Pinned environment for export_htdemucs.py and export_instruments.py (Python 3.14). With exactly these
+# Pinned environment for export_htdemucs.py (Python 3.14). With exactly these
 # versions the export is byte-for-byte reproducible and matches the sha256 of
-# htdemucs and efficientat in Resources/LocalAI/models.json; the release workflow checks that.
+# htdemucs in Resources/LocalAI/models.json; the release workflow checks that.
 # Install with:
 #   pip install -r requirements-export.txt --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.16.0+cpu

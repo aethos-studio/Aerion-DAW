@@ -20,6 +20,7 @@
 
 int runTitleBarCheck();   // TitleBarCheck.cpp
 int runKeyGrabCheck (const juce::String& pluginFile);   // KeyGrabCheck.cpp
+int runFileDragCheck (const juce::StringArray& files);   // FileDragCheck.cpp
 
 #if JUCE_WINDOWS
 // JUCE's own message pump; runDispatchLoopUntil is compiled out of this build.
@@ -1146,6 +1147,9 @@ int main (int argc, char* argv[])
     for (auto& arg : args)
         if (arg == "--plugin-keys" || arg.startsWith ("--plugin-keys="))
             return runKeyGrabCheck (arg.fromFirstOccurrenceOf ("=", false, false));
+    for (auto& arg : args)
+        if (arg == "--file-drag" || arg.startsWith ("--file-drag="))
+            return runFileDragCheck (juce::StringArray::fromTokens (arg.fromFirstOccurrenceOf ("=", false, false), ",", {}));
     if (auto folder = stringArg (args, "--devices"); folder.isNotEmpty())
         return runDeviceBenchmark (juce::File::getCurrentWorkingDirectory().getChildFile (folder), stringArg (args, "--manual"));
 
@@ -2585,6 +2589,84 @@ int main (int argc, char* argv[])
                 click (2, {});     got.add (selected());
                 const auto result = got.joinIntoString (" | ");
                 check ("select several tracks", result == "0 | 0 2 | 2 | 1 | 1 2 3 | 0 1 | 2", result);
+            }
+
+            // Several selected tracks go together; pressed without a drag, one of them is selected alone.
+            {
+                const auto before = timeline.getVisibleRows();
+                const auto now = juce::Time::getCurrentTime();
+                auto event = [&] (int from, int y, juce::ModifierKeys mods, bool moved)
+                {
+                    const juce::Point<float> start (200.0f, (float) (timeline.rulerH() + before[from].y + 12)), at (200.0f, (float) y);
+                    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), moved ? at : start, mods.withFlags (juce::ModifierKeys::leftButtonModifier),
+                                             juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                             juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &timeline, &timeline, now, start, now, 1, moved);
+                };
+                auto press = [&] (int row, juce::ModifierKeys mods) { timeline.mouseDown (event (row, 0, mods, false)); timeline.mouseUp (event (row, 0, mods, false)); };
+                auto order = [&]
+                {
+                    juce::String s;
+                    for (auto& row : timeline.getVisibleRows())
+                        for (int i = 0; i < 4; ++i)
+                            if (row.track == before[i].track) s << i;
+                    return s;
+                };
+                press (0, {});
+                press (1, juce::ModifierKeys (juce::ModifierKeys::commandModifier));
+                const int to = timeline.rulerH() + before[2].y + before[2].height - 4;   // below the third
+                timeline.mouseDown (event (1, 0, {}, false));
+                timeline.mouseDrag (event (1, to, {}, true));
+                timeline.mouseUp (event (1, to, {}, true));
+                const auto moved = order();
+                const int still = timeline.getSelectedTracks().size();
+                audioEngine.getUndoManager().undo();
+                const auto back = order();
+                press (1, {});
+                const int alone = timeline.getSelectedTracks().size();
+                check ("drag several tracks", moved == "2013" && still == 2 && back == "0123" && alone == 1, moved + ", " + juce::String (still) + " selected, " + back + ", " + juce::String (alone));
+            }
+
+            // A folder shows what is inside, also when it is folded, and not what is muted.
+            {
+                auto rows = timeline.getVisibleRows();
+                tracktion::AudioTrack* withClips = nullptr;
+                for (auto& row : rows)
+                    if (auto* a = dynamic_cast<tracktion::AudioTrack*> (row.track); a != nullptr && withClips == nullptr && ! a->getClips().isEmpty())
+                        withClips = a;
+                auto* folder = audioEngine.addFolderTrack();
+                auto lane = [&]
+                {
+                    timeline.scrollTo (0.0, 0);
+                    for (auto& row : timeline.getVisibleRows())
+                        if (row.track == folder)
+                        {
+                            timeline.scrollTo (0.0, juce::jmax (0, row.y - 40));
+                            return timeline.createComponentSnapshot ({ timeline.kHeaderWidth, timeline.rulerH() + row.y - timeline.getScrollY(), 600, row.height - 2 });
+                        }
+                    return juce::Image();
+                };
+                auto different = [] (const juce::Image& a, const juce::Image& b)
+                {
+                    int n = 0;
+                    for (int py = 0; py < juce::jmin (a.getHeight(), b.getHeight()); ++py) for (int px = 0; px < juce::jmin (a.getWidth(), b.getWidth()); ++px) n += a.getPixelAt (px, py) != b.getPixelAt (px, py);
+                    return n;
+                };
+                audioEngine.moveTracksAfter ({ withClips }, nullptr, folder);
+                lane();   // starts reading the files
+                pumpMessages (1500);
+                const auto full = lane();
+                if (auto dir = stringArg (args, "--drag-picture"); dir.isNotEmpty())
+                    writeSnapshot (timeline, 1.25f, juce::File::getCurrentWorkingDirectory().getChildFile (dir).getChildFile ("timeline_folder.png"));
+                withClips->setMute (true);
+                const auto muted = lane();
+                audioEngine.moveTracksAfter ({ withClips }, folder, nullptr);
+                const int left = different (lane(), muted);
+                withClips->setMute (false);
+                const int shown = different (full, muted);
+                audioEngine.moveTracksAfter ({ withClips }, nullptr, nullptr);
+                audioEngine.deleteTrack (folder);
+                timeline.scrollTo (0.0, 0);
+                check ("a folder shows what is inside", shown > 500 && left == 0, juce::String (shown) + " pixels, " + juce::String (left) + " when muted");
             }
 
             // A clip dragged over another track: see-through where it would land, and gone again elsewhere.

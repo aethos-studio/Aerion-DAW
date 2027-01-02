@@ -18,7 +18,6 @@
 #include "../AI/ClipAnalysis.h"
 #include "../AI/ClipToMidi.h"
 #include "../AI/ClipStems.h"
-#include "../AI/SongBreakdown.h"
 #include "../Score/GuitarPro.h"
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
@@ -780,38 +779,6 @@ static int checkUpdatesAs (const juce::String& versionText)
     return error.isEmpty() ? 0 : 1;
 }
 
-/** What Break Down Song finds in a file, for comparing by ear. */
-static int breakDownFile (const juce::File& file)
-{
-    using namespace Aerion::AI;
-    ModelRegistry registry;
-    const juce::TemporaryFile cacheFolder;
-    AnalysisCache cache (cacheFolder.getFile());
-    Progress progress;
-    SongBreakdown b;
-    const auto start = juce::Time::getMillisecondCounterHiRes();
-    juce::String stage;                          // what each step took
-    double since = start;
-    progress.onChange = [&]
-    {
-        const auto now = progress.getText();
-        if (now == stage) return;
-        const auto t = juce::Time::getMillisecondCounterHiRes();
-        if (stage.isNotEmpty()) std::cout << juce::String ((t - since) / 1000.0, 2).paddedLeft (' ', 7) << " s  " << stage << std::endl;
-        stage = now;
-        since = t;
-    };
-    try
-    {
-        SongListener::breakDown (file, { registry.fileFor ("htdemucs"), registry.find ("htdemucs")->version, registry.fileFor ("efficientat") }, cache, progress, b);
-    }
-    catch (const std::exception& e) { b.error = e.what(); }
-    cacheFolder.getFile().deleteRecursively();
-    std::cout << (b.error.isEmpty() ? b.toText() : "No breakdown: " + b.error) << "\n"
-              << juce::String ((juce::Time::getMillisecondCounterHiRes() - start) / 1000.0, 1) << " s" << std::endl;
-    return b.error.isEmpty() ? 0 : 1;
-}
-
 /** What Aerion reads in each Guitar Pro file of a folder, for comparing by eye. */
 static int readGuitarProFiles (const juce::File& folder)
 {
@@ -884,9 +851,6 @@ int main (int argc, char* argv[])
     if ((argc == 3 || argc == 4) && juce::String (argv[1]) == "--convert-midi")
         return convertFileToMidi (juce::File (juce::String::fromUTF8 (argv[2])),
                                   argc == 4 ? juce::File (juce::String::fromUTF8 (argv[3])) : juce::File());
-
-    if (argc == 3 && juce::String (argv[1]) == "--break-down")
-        return breakDownFile (juce::File (juce::String::fromUTF8 (argv[2])));
 
     if (argc == 3 && juce::String (argv[1]) == "--read-guitar-pro")
         return readGuitarProFiles (juce::File (juce::String::fromUTF8 (argv[2])));

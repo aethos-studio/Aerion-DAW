@@ -179,8 +179,8 @@ aerion_use_local_ai(AerionDaw TRUE)
 # Every model marked "bundled" in Resources/LocalAI/models.json ships inside the
 # app and its installer, so no feature downloads anything at run time. The files
 # come from AERION_MODELS_DIR/<id>/<version>/<file>; a model with a "buildUrl"
-# (Basic Pitch) is fetched there at configure time, the others (HTDemucs,
-# EfficientAT) are made by the scripts in Tools/LocalAI, which the release workflow runs.
+# (Basic Pitch) is fetched there at configure time, HTDemucs is
+# made by the script in Tools/LocalAI, which the release workflow runs.
 # Each file must match the manifest's SHA-256. They are copied next to the exe
 # (Windows: Models/...) or into the bundle (macOS: Contents/Resources/Models/...).
 set(AERION_MODELS_DIR "${CMAKE_BINARY_DIR}/models" CACHE PATH "Folder holding the bundled Local AI models, as <id>/<version>/<file>")
@@ -473,8 +473,6 @@ target_sources(AerionDaw PRIVATE
     Source/AI/StemSeparator.cpp
     Source/AI/ClipStems.h
     Source/AI/ClipStems.cpp
-    Source/AI/SongBreakdown.h
-    Source/AI/SongBreakdown.cpp
     Source/AI/PitchTracker.cpp
     Source/AI/ClipPitch.cpp
     Source/Views/ModelManagerWindow.h
@@ -793,8 +791,6 @@ if (AERION_BUILD_TESTS)
         Source/AI/StemSeparator.cpp
         Source/AI/ClipStems.h
         Source/AI/ClipStems.cpp
-        Source/AI/SongBreakdown.h
-        Source/AI/SongBreakdown.cpp
         Source/AI/PitchTracker.cpp
         Source/AI/ClipPitch.cpp
         Source/Updates/Downloader.h
@@ -812,7 +808,6 @@ if (AERION_BUILD_TESTS)
         Source/Tests/AudioAnalysisTests.cpp
         Source/Tests/ConvertToMidiTests.cpp
         Source/Tests/StemSeparationTests.cpp
-        Source/Tests/SongBreakdownTests.cpp
         Source/Tests/ChordDetectionTests.cpp
         Source/Tests/ScaleTests.cpp
         Source/Tests/PitchTests.cpp
@@ -884,6 +879,7 @@ target_link_libraries(AerionTests PRIVATE
         Source/Views/ScoreFiles.cpp
         Source/Views/ScorePractice.cpp
         Source/Tests/KeyGrabCheck.cpp
+        Source/Tests/FileDragCheck.cpp
         Source/UI/GlobalKeys.cpp
         Source/Tests/MessagePump.cpp
         Source/Assistant/AssistantTools.cpp
@@ -936,7 +932,6 @@ target_link_libraries(AerionTests PRIVATE
         Source/AI/ClipToMidi.cpp
         Source/AI/StemSeparator.cpp
         Source/AI/ClipStems.cpp
-        Source/AI/SongBreakdown.cpp
         Source/AI/AudioAnalysis.cpp
         Source/AI/ClipAnalysis.cpp
         Source/AI/PitchTracker.cpp
@@ -1266,7 +1261,7 @@ if (WIN32)
         REQUIRED)
     cpack_add_component(local_ai
         DISPLAY_NAME "Refract"   # Aerion's AI tools; AerionComponents.nsh finds the section by this name
-        DESCRIPTION "Convert to MIDI, Separate Stems and Break Down Song, which run only on this computer (about 200 MB), and the Refract chat, which goes online with your own API key. Off until you use them. Your audio never leaves this computer."
+        DESCRIPTION "Convert to MIDI and Separate Stems, which run only on this computer (about 200 MB), and the Refract chat, which goes online with your own API key. Off until you use them. Your audio never leaves this computer."
         DISABLED)
     if (AERION_BUILD_SUITE_PLUGINS)
         cpack_add_component(plugins_aetheris

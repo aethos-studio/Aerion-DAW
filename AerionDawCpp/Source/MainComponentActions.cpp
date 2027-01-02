@@ -199,7 +199,7 @@ void MainComponent::registerActions()
 
     for (auto* id : { "clip.detectTempo", "clip.detectKey", "clip.detectChords" })
         actions.add (id, [this, id] { analyseSelectedClip (id); }, anyClip);
-    for (auto* id : { "clip.convertToMidi", "clip.separateStems", "clip.breakDown" })   // these need Refract
+    for (auto* id : { "clip.convertToMidi", "clip.separateStems" })   // these need Refract
         actions.add (id, [this, id] { analyseSelectedClip (id); },
                      [this, anyClip] { return timeline.localAIInstalled && anyClip(); });
 

@@ -27,13 +27,12 @@ What each part below is used for is told in CREDITS.md.
   22. rpmalloc
   23. Basic Pitch (model)
   24. HTDemucs (model)
-  25. EfficientAT (model)
-  26. The recordings of the Aetheris Suite
-  27. Cinzel (font)
-  28. Figtree (font, manual)
-  29. JetBrains Mono (font)
-  30. Inter (font)
-  31. Bravura (font)
+  25. The recordings of the Aetheris Suite
+  26. Cinzel (font)
+  27. Figtree (font, manual)
+  28. JetBrains Mono (font)
+  29. Inter (font)
+  30. Bravura (font)
 
 ==============================================================================
 1. JUCE 8
@@ -2374,35 +2373,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-25. EfficientAT (model)
-==============================================================================
-
-Converted to the ONNX format by Aethos Studio.
-
-MIT License
-
-Copyright (c) 2022 Florian Schmid
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-==============================================================================
-26. The recordings of the Aetheris Suite
+25. The recordings of the Aetheris Suite
 ==============================================================================
 
 Big Rusty Drums, Unruly Drums, Growlybass, Pastabass, Shinyguitar, Cithara Barbarica: Karoryfer Samples, https://github.com/sfzinstruments
@@ -2536,7 +2507,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 
 ==============================================================================
-27. Cinzel (font)
+26. Cinzel (font)
 ==============================================================================
 
 Copyright 2020 The Cinzel Project Authors (https://github.com/NDISCOVER/Cinzel)
@@ -2634,7 +2605,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ==============================================================================
-28. Figtree (font, manual)
+27. Figtree (font, manual)
 ==============================================================================
 
 Copyright 2022 The Figtree Project Authors (https://github.com/erikdkennedy/figtree)
@@ -2732,7 +2703,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ==============================================================================
-29. JetBrains Mono (font)
+28. JetBrains Mono (font)
 ==============================================================================
 
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
@@ -2830,7 +2801,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ==============================================================================
-30. Inter (font)
+29. Inter (font)
 ==============================================================================
 
 Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
@@ -2927,7 +2898,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ==============================================================================
-31. Bravura (font)
+30. Bravura (font)
 ==============================================================================
 
 Copyright © 2015, Steinberg Media Technologies GmbH (http://www.steinberg.net/),

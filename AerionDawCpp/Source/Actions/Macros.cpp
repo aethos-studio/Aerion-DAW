@@ -22,7 +22,7 @@ namespace Aerion
             static const std::set<juce::String> no {
                 "edit.undo", "edit.redo", "edit.macros",
                 "transport.metronomeSettings",
-                "clip.detectTempo", "clip.detectKey", "clip.detectChords", "clip.convertToMidi", "clip.separateStems", "clip.breakDown",
+                "clip.detectTempo", "clip.detectKey", "clip.detectChords", "clip.convertToMidi", "clip.separateStems",
                 "clip.setGain", "clip.setPitch", "clip.setSpeed", "clip.editPitch", "clip.correctPitch", "chord.toMidi",
                 "audio.rescanPlugins", "audio.midiMappings", "audio.controlSurfaces", "audio.timecodeSync", "audio.refractModels",
                 "view.saveWorkspace", "view.resetWorkspace", "view.editTheme", "view.customise", "view.behaviour",

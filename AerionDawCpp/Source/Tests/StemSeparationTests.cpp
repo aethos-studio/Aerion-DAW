@@ -272,17 +272,6 @@ public:
             expectLessThan (most, 1.0e-4f);
         }
 
-        beginTest ("a separation for listening keeps its stems to itself (if downloaded)");
-        {
-            AnalysisCache cache (root.getChildFile ("listening-cache"));
-            Progress progress;
-            StemResult result;
-            ClipStems::separateForListening (file, model, version, cache, progress, result);
-            expect (result.error.isEmpty(), result.error);
-            expect (result.files.isEmpty() && result.audio.size() == 4);
-            expect (cache.folderFor (AnalysisCache::keyFor (file)).findChildFiles (juce::File::findFilesAndDirectories, true).isEmpty());
-        }
-
         beginTest ("a cancelled separation leaves no stem files behind (if downloaded)");
         {
             AnalysisCache cache (root.getChildFile ("cancel-cache"));

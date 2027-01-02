@@ -134,6 +134,50 @@ public:
             engine.deleteTrack (track);
         }
 
+        beginTest ("several tracks move together, in the order they had");
+        {
+            juce::Array<tracktion::Track*> t;
+            for (auto* name : { "A", "B", "C", "D", "E" })
+            {
+                t.add (engine.addAudioTrack());
+                t.getLast()->setName (name);
+            }
+            const auto order = [&]
+            {
+                juce::String s;
+                for (auto* track : engine.getMixerTracks())
+                    if (t.contains (track) || track->isFolderTrack())
+                        s << (track->getParentFolderTrack() != nullptr ? "-" : "") << track->getName();
+                return s;
+            };
+            auto& undo = engine.getUndoManager();
+            engine.moveTracksAfter ({ t[3], t[0] }, t[4], nullptr);   // selected in another order
+            expectEquals (order(), juce::String ("BCEAD"));
+            undo.undo();
+            expectEquals (order(), juce::String ("ABCDE"), "one undo step");
+            undo.redo();
+            undo.undo();
+            engine.moveTracksAfter ({ t[1], t[2] }, t[2], nullptr);
+            expectEquals (order(), juce::String ("ABCDE"), "dropped where they are");
+            engine.moveTracksAfter ({ t[0], t[2] }, t[2], nullptr);
+            expectEquals (order(), juce::String ("BACDE"), "dropped after one of themselves");
+            undo.undo();
+
+            auto* folder = engine.addFolderTrack();
+            folder->setName ("F");
+            engine.moveTracksAfter ({ t[1], t[3] }, nullptr, folder);
+            expectEquals (order(), juce::String ("ACEF-B-D"));
+            engine.moveTracksAfter ({ t[0], t[4] }, nullptr, folder);
+            expectEquals (order(), juce::String ("CF-A-E-B-D"), "in front of those inside");
+            engine.moveTracksAfter ({ folder, t[1] }, nullptr, folder);
+            expectEquals (order(), juce::String ("CF-A-E-B-D"), "a folder does not go into itself");
+            engine.moveTracksAfter ({ t[1], t[4] }, folder, nullptr);
+            expectEquals (order(), juce::String ("CF-A-DEB"), "out of the folder");
+            engine.moveTracksAfter ({ folder, t[0] }, t[1], nullptr);
+            expectEquals (order(), juce::String ("CEBF-A-D"), "a folder brings its tracks");
+            engine.deleteTracks ({ folder, t[1], t[2], t[4] });
+        }
+
         beginTest ("folder mute cascades to child tracks");
         {
             auto* child = engine.addAudioTrack();

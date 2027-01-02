@@ -1,0 +1,130 @@
+diff --git a/modules/juce/modules/juce_gui_basics/native/juce_DragAndDrop_linux.cpp b/modules/juce/modules/juce_gui_basics/native/juce_DragAndDrop_linux.cpp
+index f73ee6c..2b4c989 100644
+--- a/modules/juce/modules/juce_gui_basics/native/juce_DragAndDrop_linux.cpp
++++ b/modules/juce/modules/juce_gui_basics/native/juce_DragAndDrop_linux.cpp
+@@ -172,25 +172,15 @@ public:
+ 
+         const auto& atoms = getAtoms();
+ 
+-        auto targetAction = atoms.XdndActionCopy;
+-
+-        for (int i = numElementsInArray (atoms.allowedActions); --i >= 0;)
+-        {
+-            if ((Atom) clientMsg.data.l[4] == atoms.allowedActions[i])
+-            {
+-                targetAction = atoms.allowedActions[i];
+-                break;
+-            }
+-        }
+-
+-        sendDragAndDropStatus (true, targetAction);
++        // Never "move": the source may then delete the original, which is only read here.
++        sendDragAndDropStatus (true, atoms.XdndActionCopy);
+ 
+         if (dragInfo.position != dropPos)
+         {
+             dragInfo.position = dropPos;
+ 
+             if (dragInfo.isEmpty())
+-                updateDraggedFileList (clientMsg, (::Window) peer->getNativeHandle());
++                updateDraggedFileList ((::Time) clientMsg.data.l[3], (::Window) peer->getNativeHandle());
+ 
+             if (! dragInfo.isEmpty())
+                 peer->handleDragMove (dragInfo);
+@@ -203,7 +193,7 @@ public:
+         {
+             // no data, transaction finished in handleDragAndDropSelection()
+             finishAfterDropDataReceived = true;
+-            updateDraggedFileList (clientMsg, (::Window) peer->getNativeHandle());
++            updateDraggedFileList ((::Time) clientMsg.data.l[2], (::Window) peer->getNativeHandle());
+         }
+         else
+         {
+@@ -276,7 +266,15 @@ public:
+                 if (srcMimeTypeAtomList[i] == atoms.allowedMimeTypes[j])
+                     dragAndDropCurrentMimeType = atoms.allowedMimeTypes[j];
+ 
+-        handleDragAndDropPosition (clientMsg, peer);
++        // Files that are also offered as text are files.
++        for (const auto type : srcMimeTypeAtomList)
++            if (XWindowSystemUtilities::Atoms::isMimeTypeFile (getDisplay(), type))
++                dragAndDropCurrentMimeType = type;
++
++        // This message has no position yet, only the types.
++        windowH = (::Window) peer->getNativeHandle();
++        dragInfo.position = Point<int> (-1, -1);
++        updateDraggedFileList (CurrentTime, windowH);
+     }
+ 
+     void handleDragAndDropExit()
+@@ -289,9 +287,17 @@ public:
+ 
+     void handleDragAndDropSelection (const XEvent& evt)
+     {
++        if (dragAndDropSourceWindow == 0)
++            return;     // an answer that came after the drag had ended
++
+         dragInfo.clear();
+ 
+-        if (evt.xselection.property != None)
++        if (evt.xselection.property == None)
++        {
++            if (finishAfterDropDataReceived)
++                handleDragAndDropDataReceived();
++        }
++        else
+         {
+             StringArray lines;
+ 
+@@ -500,16 +506,18 @@ private:
+         sendExternalDragAndDropMessage (msg);
+     }
+ 
+-    void sendDragAndDropFinish()
++    void sendDragAndDropFinish (bool accepted)
+     {
+         XClientMessageEvent msg;
+         zerostruct (msg);
+ 
+         msg.message_type = getAtoms().XdndFinished;
++        msg.data.l[1]    = accepted ? 1 : 0;
++        msg.data.l[2]    = accepted ? (long) getAtoms().XdndActionCopy : (long) None;
+         sendDragAndDropMessage (msg);
+     }
+ 
+-    void updateDraggedFileList (const XClientMessageEvent& clientMsg, ::Window requestor)
++    void updateDraggedFileList (::Time time, ::Window requestor)
+     {
+         jassert (dragInfo.isEmpty());
+ 
+@@ -520,7 +528,7 @@ private:
+             XWindowSystemUtilities::ScopedXLock xLock;
+             X11Symbols::getInstance()->xConvertSelection (display, getAtoms().XdndSelection, dragAndDropCurrentMimeType,
+                                                           XWindowSystemUtilities::Atoms::getCreating (display, "JXSelectionWindowProperty"),
+-                                                          requestor, (::Time) clientMsg.data.l[2]);
++                                                          requestor, time);
+         }
+     }
+ 
+@@ -578,7 +586,7 @@ private:
+     {
+         ComponentPeer::DragInfo dragInfoCopy (dragInfo);
+ 
+-        sendDragAndDropFinish();
++        sendDragAndDropFinish (! dragInfoCopy.isEmpty());
+         resetDragAndDrop();
+ 
+         if (! dragInfoCopy.isEmpty())
+diff --git a/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.h b/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.h
+index 62a3615..05ac748 100644
+--- a/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.h
++++ b/modules/juce/modules/juce_gui_basics/native/juce_XWindowSystem_linux.h
+@@ -92,7 +92,7 @@ namespace XWindowSystemUtilities
+         static String getName (::Display*, Atom);
+         static bool isMimeTypeFile (::Display*, Atom);
+ 
+-        static constexpr unsigned long DndVersion = 3;
++        static constexpr unsigned long DndVersion = 5;  // GNOME on Wayland sends 5 whatever the window asks for
+ 
+         Atom protocols, protocolList[3], changeState, state, userTime, activeWin, pid, windowType, windowState, windowStateHidden,
+              XdndAware, XdndEnter, XdndLeave, XdndPosition, XdndStatus, XdndDrop, XdndFinished, XdndSelection,

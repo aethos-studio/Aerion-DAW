@@ -252,6 +252,9 @@ public:
     // Move track after `preceding` within `folder` (nullptr = top level).
     // preceding = nullptr means insert as first child/top-level item.
     void moveTrackAfter (tracktion::Track* t, tracktion::Track* preceding, tracktion::FolderTrack* folder = nullptr);
+    /** The same for several tracks as one undo step. They end up next to each
+        other in the order they had; what is in a moved folder stays in it. */
+    void moveTracksAfter (const juce::Array<tracktion::Track*>& tracks, tracktion::Track* preceding, tracktion::FolderTrack* folder = nullptr);
 
     // Record-arm state (per track itemID).
     void setTrackArmed (tracktion::Track*, bool);

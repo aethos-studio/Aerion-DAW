@@ -28,7 +28,7 @@ Aerion is made by Aethos Studio and licensed under the GNU GPL v3. It is an **al
 
 Aerion is a **working alpha DAW**. You can record, edit, mix, and export a complete song session on Windows today. Milestones 1–8 are complete: editing, mixing, recording, project workflow, polish and stability, the complete core, local audio analysis and, since **v0.7.0 Alpha**, composition tools, a pitch editor, a workspace you can rearrange and the Aetheris Suite. **v0.7.1** and **v0.7.2** refine them, and **v0.7.3** adds the Score and Stormcrest.
 
-**Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems, Break Down Song and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
+**Aerion's AI pledge:** AI in Aerion is optional, runs only when you ask for it, and your audio never leaves your computer. **Refract**, Aerion's AI tools (Convert to MIDI, Separate Stems and the Refract chat), is opt-in: the Windows installer offers it as a component you tick, and on macOS you turn it on in Aerion. The audio tools work on your computer alone; their models come with Aerion, so nothing is downloaded. The **Refract chat** is the one part that goes online, and only after you enter your own API key: it carries out tasks in your project, writes MIDI parts and helps you mix when you ask. No credits sold by Aerion, no background CPU use when idle. Cloud project sync is still scaffolding only.
 
 ---
 
@@ -79,9 +79,8 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 - **Detect Chords**: every common chord type, inversions as slash chords, written as markers on the ruler
 - **Convert to MIDI** with Spotify's Basic Pitch: live preview, sensitivity and shortest-note controls, pitch bends
 - **Separate Stems** into vocals, drums, bass and other with HTDemucs, as time-aligned tracks in a folder, all undoable
-- **Break Down Song**: the instruments in a finished recording and when they play, how the arrangement is built, and the level, width and dynamics of each part
 - Runs on [ONNX Runtime](https://onnxruntime.ai) on the CPU, at low priority; results are cached per audio file
-- Convert to MIDI, Separate Stems and Break Down Song come with **Refract**, opt-in on both systems: a component of the Windows installer, a switch in **Audio › Refract Models…** on macOS; tempo, key and chord detection are always there
+- Convert to MIDI and Separate Stems come with **Refract**, opt-in on both systems: a component of the Windows installer, a switch in **Audio › Refract Models…** on macOS; tempo, key and chord detection are always there
 
 ### Refract chat (optional, online)
 
@@ -157,7 +156,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 
 ## Recent progress (January 2027)
 
-**v0.7.4 Alpha** is about keys and playing. **Ivorygrave** brings a grand, an upright and an electric piano. You can play and record with the computer keyboard, quantize with strength and swing, and humanize. The Score shows and writes the sustain pedal, and opens Guitar Pro 6 to 8 files. Clips and notes can be reached from the keyboard and with screen readers, and on Linux Aerion's shortcuts work while a plugin window has the focus and updates install themselves. **Break Down Song** listens to a finished recording and tells you which instruments play when and how each part sits in the mix, on your own computer.
+**v0.7.4 Alpha** is about keys and playing. **Ivorygrave** brings a grand, an upright and an electric piano. You can play and record with the computer keyboard, quantize with strength and swing, and humanize. The Score shows and writes the sustain pedal, and opens Guitar Pro 6 to 8 files. Clips and notes can be reached from the keyboard and with screen readers, and on Linux Aerion's shortcuts work while a plugin window has the focus and updates install themselves.
 
 **v0.7.3 Alpha** adds the **Score**: notation and guitar tablature with playing techniques, Guitar Pro 3 to 5 import, whole songs, printing, MusicXML and practice tools. **Stormcrest** finishes a song: it listens, compares it with a style or a song you like, and sets tone, width, dynamics and loudness. Aerion runs far lighter on Linux and can use many Windows plugins there through yabridge.
 
@@ -215,7 +214,7 @@ Aerion is a **working alpha DAW**. You can record, edit, mix, and export a compl
 | Tests | Smoke tests for `ProjectData`, `AerionKeymap`, `AudioEngineManager` (incl. plugin settings, track heights, clip gain / reverse and sidechain sources through save and load, normalise, templates, master inserts, automation override), graphics engine choice, UI size, plugin fault handling (processing and saving) and dialogs; `AerionBench --verify` (pixel checks, fader drags, accessibility) runs in CI at 100 % and 125 % UI size and passed on Windows and macOS for v0.4.0; `AerionBench --audio` measures the audio side |
 | Packaging | Windows NSIS and macOS DMG; production signing and notarization wait on paid certificates (the workflow runs them once the secrets are added) |
 | Accessibility | Mixer, Transport, Toolbar, Inspector, track headers, Timeline clips and Piano Roll notes |
-| Refract Tools | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs), Break Down Song (EfficientAT) on ONNX Runtime, CPU only; GPU acceleration deferred |
+| Refract Tools | Done (M7): tempo, key and chord detection, Convert to MIDI (Basic Pitch), Separate Stems (HTDemucs) on ONNX Runtime, CPU only; GPU acceleration deferred |
 | Cloud | Google Drive client has placeholder OAuth credentials |
 
 ---

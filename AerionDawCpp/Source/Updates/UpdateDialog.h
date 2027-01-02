@@ -98,7 +98,7 @@ public:
         // The silent installer has no pages of its own, so it is asked here.
         refract.setToggleState (Updates::updateIncludesRefract(), juce::dontSendNotification);
         refract.setColour (juce::ToggleButton::textColourId, Theme::textMain);
-        refract.setTooltip ("Convert to MIDI, Separate Stems, Break Down Song and the Refract chat. About 200 MB on disk. "
+        refract.setTooltip ("Convert to MIDI, Separate Stems and the Refract chat. About 200 MB on disk. "
                             "Untick to leave it out, or to remove it if it is installed.");
         refract.onClick = [this] { Updates::setUpdateIncludesRefract (refract.getToggleState()); };
         addChildComponent (refract);

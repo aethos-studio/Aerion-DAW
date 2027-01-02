@@ -30,20 +30,6 @@
       "codeLicence": "MIT",
       "weightsLicence": "MIT",
       "licenceUrl": "https://github.com/facebookresearch/demucs/blob/main/LICENSE"
-    },
-    {
-      "id": "efficientat",
-      "name": "EfficientAT",
-      "feature": "Break Down Song",
-      "version": "mn10_as",
-      "file": "instruments.onnx",
-      "bundled": true,
-      "sha256": "74bcdc846736a5d96e68f06daecd3293c89d37cc037aa9abcbf3801e0d156d38",
-      "size": 23977249,
-      "source": "Johannes Kepler University Linz, exported to ONNX by Aerion",
-      "codeLicence": "MIT",
-      "weightsLicence": "MIT",
-      "licenceUrl": "https://github.com/fschmid56/EfficientAT/blob/main/LICENSE"
     }
   ]
 }

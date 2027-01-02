@@ -124,7 +124,6 @@ struct AerionActionCatalog
         add ("clip.detectChords",      "Clip",       "Detect Chords",        "");
         add ("clip.convertToMidi",     "Clip",       "Convert to MIDI",      "");
         add ("clip.separateStems",     "Clip",       "Separate Stems",       "");
-        add ("clip.breakDown",         "Clip",       "Break Down Song",      "");
         add ("chord.addPlayed",        "Clip",       "Add the Played Chord to the Song", "");
         add ("chord.toMidi",           "Clip",       "Chords to MIDI",       "");
         add ("chord.transposeUp",      "Clip",       "Transpose Chords Up",  "");

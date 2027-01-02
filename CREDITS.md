@@ -52,7 +52,6 @@ They run on your own computer, and only when you ask for them.
 |---|---|---|---|
 | [Basic Pitch](https://github.com/spotify/basic-pitch) | Spotify AB | Apache 2.0 | Convert to MIDI |
 | [HTDemucs, Demucs v4](https://github.com/facebookresearch/demucs) | Meta Platforms, Inc. | MIT | Separate Stems. We converted it to the ONNX format |
-| [EfficientAT](https://github.com/fschmid56/EfficientAT) | Florian Schmid, Khaled Koutini and Gerhard Widmer, Johannes Kepler University Linz | MIT | Break Down Song. We converted it to the ONNX format |
 
 Refract, the assistant, can also talk to an online AI service of your choice, with your own key. Nothing of those services is part of Aerion.
 
@@ -109,7 +108,7 @@ These are not part of what you install:
 
 - CMake, NSIS, Python and Git
 - doctest, by Viktor Kirilov (MIT), which comes with Tracktion Engine
-- PyTorch, torchaudio, Demucs, einops, Julius, NumPy, ONNX and others, to convert the HTDemucs and EfficientAT models ([the full list](AerionDawCpp/Tools/LocalAI/requirements-export.txt))
+- PyTorch, torchaudio, Demucs, einops, Julius, NumPy, ONNX and others, to convert the HTDemucs model ([the full list](AerionDawCpp/Tools/LocalAI/requirements-export.txt))
 - Rubber Band, by Particular Programs Ltd (GPL v2 or later), only in a test program that compares ways of shifting pitch
 
 **AI assistants** helped to write Aerion: Claude (Anthropic) and Cursor. Much of the code, the plugins and this documentation was written with them, directed by Aethos Studio. The commits they had a part in name them.

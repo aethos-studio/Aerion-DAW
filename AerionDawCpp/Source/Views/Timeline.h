@@ -85,7 +85,7 @@ public:
     /** The same, when the user wants it in a window (Behaviour "double.midi"). */
     std::function<void (tracktion::MidiClip&)> onOpenMidiClipInWindow;
     // Clip menu Analyse items; the action is a keymap ID ("clip.detectTempo",
-    // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.breakDown", "clip.detectChords").
+    // "clip.detectKey", "clip.convertToMidi", "clip.separateStems", "clip.detectChords").
     std::function<void(tracktion::Clip&, const juce::String& action)> onAnalyseClip;
     std::function<void (const juce::Array<tracktion::Clip*>&)> onJoinClips;
     /** One of TargetCommands::isPitchCommand, on a clip. */
@@ -3330,6 +3330,200 @@ public:
         return l;
     }
 
+    /** Everything inside a folder in one picture on the folder's own lane: the
+        waveforms of its audio clips added up, and the notes of its MIDI clips.
+        Muted clips and tracks are left out. Kept in tiles like a clip's waveform,
+        counted from the start of the song. */
+    void drawFolderOverview (juce::Graphics& g, tracktion::FolderTrack& folder, juce::Colour colour, juce::Rectangle<int> area)
+    {
+        AERION_PROFILE_SCOPE ("Timeline.folderOverview");
+
+        struct Part
+        {
+            double start, end, offset = 0.0, speed = 1.0, length = 0.0, fadeIn = 0.0, fadeOut = 0.0;
+            float gain = 1.0f;
+            tracktion::WaveAudioClip* wave = nullptr;
+            tracktion::SmartThumbnail* thumb = nullptr;
+            tracktion::WarpTimeManager* warp = nullptr;
+            tracktion::MidiClip* midi = nullptr;
+        };
+        std::vector<Part> parts;
+        int lowest = 127, highest = 0;
+        juce::uint64 hash = 1469598103934665603ull;   // of all that the picture shows
+        const auto add = [&hash] (auto value)
+        {
+            juce::uint64 bits = 0;
+            static_assert (sizeof (value) <= sizeof (bits));
+            std::memcpy (&bits, &value, sizeof (value));
+            hash = (hash ^ bits) * 1099511628211ull;
+            hash ^= hash >> 29;
+        };
+
+        const auto& tempo = audioEngine.getEdit().tempoSequence;
+        for (auto* t : folder.getAllAudioSubTracks (true))
+        {
+            auto* audio = dynamic_cast<tracktion::AudioTrack*> (t);
+            if (audio == nullptr || audio->isMuted (false))
+                continue;
+            juce::File recording;   // still being written
+            if (audioEngine.isRecording() && audioEngine.isTrackArmed (audio))
+                for (auto* input : audioEngine.getEdit().getEditInputDevices().getDevicesForTargetTrack (*audio))
+                    if (input->isRecordingActive (audio->itemID))
+                        recording = input->getRecordingFile (audio->itemID);
+
+            for (auto* clip : audio->getClips())
+            {
+                if (clip->isMuted())
+                    continue;
+                const auto pos = clip->getPosition();
+                Part p { pos.getStart().inSeconds(), pos.getEnd().inSeconds() };
+                add (p.start); add (p.end);
+                if (auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (clip))
+                {
+                    if (recording != juce::File() && wave->getOriginalFile() == recording)
+                        continue;
+                    p.wave    = wave;
+                    p.thumb   = &audioEngine.getThumbnailForClip (*wave, *this);
+                    p.offset  = pos.getOffset().inSeconds();
+                    p.speed   = getEffectiveWaveSpeed (*wave);
+                    p.gain    = juce::Decibels::decibelsToGain (wave->getGainDB());
+                    p.fadeIn  = wave->getFadeIn().inSeconds();
+                    p.fadeOut = wave->getFadeOut().inSeconds();
+                    if (wave->getIsReversed())
+                        p.length = tracktion::AudioFile (audioEngine.getEngine(), wave->getOriginalFile()).getLength();
+                    else if (wave->getWarpTime())
+                        p.warp = &wave->getWarpTimeManager();
+                    add (p.offset); add (p.speed); add (p.gain); add (p.fadeIn); add (p.fadeOut); add (p.length);
+                    add (p.warp != nullptr ? (juce::int64) p.warp->getHash() : (juce::int64) 0);
+                    add (wave->state[tracktion::IDs::source].toString().hashCode64());
+                    add (p.thumb->getNumSamplesFinished());
+                }
+                else if (auto* midi = dynamic_cast<tracktion::MidiClip*> (clip))
+                {
+                    p.midi = midi;
+                    add (tempo.toBeats (pos.getEnd()).inBeats());
+                    for (auto* note : midi->getSequence().getNotes())
+                    {
+                        lowest  = juce::jmin (lowest, note->getNoteNumber());
+                        highest = juce::jmax (highest, note->getNoteNumber());
+                        add (note->getStartBeat().inBeats()); add (note->getLengthBeats().inBeats()); add (note->getNoteNumber());
+                    }
+                }
+                else
+                    continue;
+                parts.push_back (p);
+            }
+        }
+        if (parts.empty() || area.isEmpty())
+            return;
+
+        auto& entry = waveformCache[folder.itemID.getRawID()];
+        entry.lastPaint = paintCount;
+        const bool software = isSoftwareContext (g);
+        const float scale = physicalScaleOf (g);
+        if (entry.source != (juce::int64) hash || entry.colour != colour || entry.height != area.getHeight() || entry.software != software
+            || ! juce::approximatelyEqual (entry.scale, scale) || ! juce::approximatelyEqual (entry.pxPerSec, pxPerSec))
+        {
+            entry.tiles.clear();
+            entry.source   = (juce::int64) hash;
+            entry.colour   = colour;
+            entry.height   = area.getHeight();
+            entry.software = software;
+            entry.scale    = scale;
+            entry.pxPerSec = pxPerSec;
+        }
+
+        const int zero = (int) std::floor (timeToX (0.0) + 0.5f);
+        const int firstTile = juce::jmax (0, (area.getX() - zero) / kWaveTileW), lastTile = (area.getRight() - 1 - zero) / kWaveTileW;
+        juce::Graphics::ScopedSaveState state (g);
+        g.reduceClipRegion (area);
+
+        for (int tile = firstTile; tile <= lastTile; ++tile)
+        {
+            const int left = tile * kWaveTileW;
+            if (! g.clipRegionIntersects ({ zero + left, area.getY(), kWaveTileW, area.getHeight() }))
+                continue;
+            const int physX0 = juce::roundToInt ((float) left * scale);
+            auto& image = entry.tiles[tile];
+            if (image.isNull())
+            {
+                const int w = juce::jmax (1, juce::roundToInt ((float) (left + kWaveTileW) * scale) - physX0);
+                const int h = juce::jmax (1, juce::roundToInt ((float) area.getHeight() * scale));
+                image = makeImageFor (software, juce::Image::ARGB, w, h, true);
+                juce::Graphics ig (image);
+                const double perPixel = 1.0 / (scale * pxPerSec), from = physX0 * perPixel;
+                const auto toPixel = [&] (double seconds) { return (int) std::floor (juce::jlimit (-1.0, w + 1.0, (seconds - from) / perPixel) + 0.5); };
+
+                juce::RectangleList<int> covered;
+                juce::RectangleList<float> notes;
+                std::vector<float> power ((size_t) w, 0.0f);
+                for (const auto& p : parts)
+                {
+                    const int a = juce::jmax (0, toPixel (p.start)), b = juce::jmin (w, toPixel (p.end));
+                    if (b <= a)
+                        continue;
+                    covered.add (a, 0, b - a, h);
+                    if (p.midi != nullptr)
+                    {
+                        const auto first = tempo.toBeats (tracktion::TimePosition::fromSeconds (p.start));
+                        const double range = juce::jmax (12, highest - lowest + 1);
+                        const float noteH = juce::jlimit (1.0f, 5.0f * scale, (float) (h / range));
+                        for (auto* note : p.midi->getSequence().getNotes())
+                        {
+                            const auto at = [&] (double beat) { return (float) toPixel (juce::jlimit (p.start, p.end, tempo.toTime (first + tracktion::BeatDuration::fromBeats (beat)).inSeconds())); };
+                            const float x0 = at (note->getStartBeat().inBeats()), x1 = at (note->getEndBeat().inBeats());
+                            if (x1 > x0 && x1 >= 0.0f && x0 <= (float) w)
+                                notes.addWithoutMerging ({ x0, (float) (h - (note->getNoteNumber() - lowest + 1) / range * h), x1 - x0, noteH });
+                        }
+                        continue;
+                    }
+                    const int channels = p.thumb->getNumChannels();
+                    for (int x = a; x < b; ++x)
+                    {
+                        const double in = from + x * perPixel - p.start;
+                        double s0 = (p.offset + in) * p.speed, s1 = s0 + perPixel * p.speed;
+                        if (p.length > 0.0)
+                            std::tie (s0, s1) = std::pair (p.length - s1, p.length - s0);
+                        else if (p.warp != nullptr)
+                        {
+                            s0 = p.warp->warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (s0)).inSeconds();
+                            s1 = p.warp->warpTimeToSourceTime (tracktion::TimePosition::fromSeconds (s1)).inSeconds();
+                        }
+                        float peak = 0.0f;
+                        for (int c = 0; c < channels; ++c)
+                        {
+                            float low = 0.0f, high = 0.0f;
+                            p.thumb->getApproximateMinMax (s0, s1, c, low, high);
+                            peak = juce::jmax (peak, std::abs (low), std::abs (high));
+                        }
+                        peak *= p.gain;
+                        if (p.fadeIn > 0.0 && in < p.fadeIn)                     peak *= (float) juce::jmax (0.0, in / p.fadeIn);
+                        if (p.fadeOut > 0.0 && p.end - p.start - in < p.fadeOut) peak *= (float) juce::jmax (0.0, (p.end - p.start - in) / p.fadeOut);
+                        power[(size_t) x] += peak * peak;   // sounds that have nothing to do with each other add up so
+                    }
+                }
+
+                ig.setColour (waveBackground (colour).withAlpha (0.75f));
+                ig.fillRectList (covered);
+                juce::RectangleList<float> bars;
+                for (int x = 0; x < w; ++x)
+                    if (power[(size_t) x] > 0.0f)
+                    {
+                        const float half = juce::jmax (0.5f, juce::jmin (1.0f, std::sqrt (power[(size_t) x])) * (float) h * 0.5f);
+                        bars.addWithoutMerging ({ (float) x, (float) h * 0.5f - half, 1.0f, half * 2.0f });
+                    }
+                ig.setColour (colour.interpolatedWith (juce::Colours::white, 0.45f));
+                ig.fillRectList (bars);
+                ig.setColour (juce::Colours::white.withAlpha (0.6f));
+                ig.fillRectList (notes);
+            }
+            drawPhysicalImage (g, image, scale, { zero, area.getY() }, { physX0, 0 });
+        }
+
+        for (auto it = entry.tiles.begin(); it != entry.tiles.end();)
+            it = (it->first < firstTile - 8 || it->first > lastTile + 8) ? entry.tiles.erase (it) : std::next (it);
+    }
+
     int drawTrackRow(juce::Graphics& g, tracktion::Track* track, int topIndex, int indent, int y)
     {
         auto* folder = dynamic_cast<tracktion::FolderTrack*>(track);
@@ -3502,6 +3696,9 @@ public:
         for (auto& lane : getAutoLaneLayouts (track, y))
             if (previewTarget == nullptr && g.clipRegionIntersects ({ 0, lane.top, getWidth(), lane.height }))
                 drawAutomationLane (g, track, lane);
+
+        if (folder != nullptr && previewTarget == nullptr && g.clipRegionIntersects ({ kHeaderWidth, y, getWidth() - kHeaderWidth, laneH }))
+            drawFolderOverview (g, *folder, tColor, { kHeaderWidth, y + 2, getWidth() - kHeaderWidth - kVScrollW, laneH - 5 });
 
         // Clips (audio tracks only)
         if (audio != nullptr)
@@ -5124,7 +5321,11 @@ public:
                         return;
                     }
 
-                    if (! selectClickedTrack (*clickedTrack, e.mods))
+                    // One of several selected tracks: they stay selected, so that all can be
+                    // dragged. A click without a drag selects this one alone (mouseUp).
+                    selectOnMouseUp = selectedIds.size() > 1 && selectedIds.contains (clickedTrack->itemID.toString())
+                                        && ! e.mods.isCommandDown() && ! e.mods.isShiftDown();
+                    if (! selectOnMouseUp && ! selectClickedTrack (*clickedTrack, e.mods))
                         return;   // taken out of the selection: nothing to drag
 
                     dragging             = true;
@@ -5595,7 +5796,6 @@ public:
             analyseMenu.addSeparator();
             analyseMenu.addItem (62, "Convert to MIDI..." + km.menuHint ("clip.convertToMidi"), onAnalyseClip != nullptr);
             analyseMenu.addItem (63, "Separate Stems..." + km.menuHint ("clip.separateStems"), onAnalyseClip != nullptr);
-            analyseMenu.addItem (65, "Break Down Song..." + km.menuHint ("clip.breakDown"), onAnalyseClip != nullptr);
         }
         m.addSeparator();
         m.addSubMenu ("Analyse", analyseMenu);
@@ -5612,12 +5812,11 @@ public:
                     return;
                 }
 
-                if (result >= 60 && result <= 65)
+                if (result >= 60 && result <= 64)
                 {
                     if (auto* c = tracktion::findClipForID (safe->audioEngine.getEdit(), id); c != nullptr && safe->onAnalyseClip)
                         safe->onAnalyseClip (*c, result == 60 ? "clip.detectTempo" : result == 61 ? "clip.detectKey"
                                                   : result == 62 ? "clip.convertToMidi" : result == 63 ? "clip.separateStems"
-                                                  : result == 65 ? "clip.breakDown"
                                                   : "clip.detectChords");
                     return;
                 }
@@ -6038,7 +6237,7 @@ public:
                 else if (chosen == 3)
                 {
                     // Detach: move to top level after the parent folder
-                    audioEngine.moveTrackAfter (track, parentFolder, nullptr);
+                    audioEngine.moveTracksAfter (targets, parentFolder, nullptr);
                     repaint();
                 }
                 else if (chosen >= 100 && chosen < 100 + folders.size())
@@ -6047,7 +6246,7 @@ public:
                     tracktion::Track* lastChild = nullptr;
                     for (auto* child : targetFolder->getAllAudioSubTracks (false))
                         lastChild = child;
-                    audioEngine.moveTrackAfter (track, lastChild, targetFolder);
+                    audioEngine.moveTracksAfter (targets, lastChild, targetFolder);
                     repaint();
                 }
             });
@@ -6143,6 +6342,10 @@ public:
         }
         if (dragging && dragSourceTrack != nullptr)
         {
+            if (! e.mouseWasDraggedSinceMouseDown())
+                return;
+            selectOnMouseUp = false;
+            const auto moving = getCommandTracks (dragSourceTrack);
             int virtualY = e.y - rulerH() + scrollY;
             auto rows = getVisibleRows();
 
@@ -6180,7 +6383,7 @@ public:
                     {
                         int midTop = row.y + row.height / 4;
                         int midBot = row.y + row.height * 3 / 4;
-                        if (virtualY >= midTop && virtualY < midBot && f != dragSourceTrack)
+                        if (virtualY >= midTop && virtualY < midBot && ! moving.contains (f))
                         {
                             dropFolderTarget       = f;
                             dropFolderAsFirstChild = (virtualY < midTop + (midBot - midTop) / 3);
@@ -6607,7 +6810,11 @@ public:
         {
             if (dragSourceTrack != nullptr)
             {
+                if (std::exchange (selectOnMouseUp, false))
+                    selectClickedTrack (*dragSourceTrack, {});
+
                 auto rows = getVisibleRows();
+                const auto moving = getCommandTracks (dragSourceTrack);
 
                 if (dropDetachToTopLevel)
                 {
@@ -6615,18 +6822,18 @@ public:
                     for (auto& row : rows)
                         if (row.track == dragSourceTrack) { parent = row.parent; break; }
                     if (parent != nullptr)
-                        audioEngine.moveTrackAfter (dragSourceTrack, parent, nullptr);
+                        audioEngine.moveTracksAfter (moving, parent, nullptr);
                 }
                 else if (dropFolderTarget != nullptr)
                 {
                     if (dropFolderAsFirstChild)
-                        audioEngine.moveTrackAfter (dragSourceTrack, nullptr, dropFolderTarget);
+                        audioEngine.moveTracksAfter (moving, nullptr, dropFolderTarget);
                     else
                     {
                         tracktion::Track* lastChild = nullptr;
                         for (auto* child : dropFolderTarget->getAllAudioSubTracks (false))
                             lastChild = child;
-                        audioEngine.moveTrackAfter (dragSourceTrack, lastChild, dropFolderTarget);
+                        audioEngine.moveTracksAfter (moving, lastChild, dropFolderTarget);
                     }
                 }
                 else if (dropInsertBeforeRowIdx >= 0)
@@ -6646,12 +6853,7 @@ public:
                         }
                     }
 
-                    // Don't move if nothing changed
-                    bool alreadyThere = (preceding == dragSourceTrack) ||
-                                        (preceding == nullptr && dropInsertBeforeRowIdx == 0 &&
-                                         !rows.isEmpty() && rows[0].track == dragSourceTrack);
-                    if (!alreadyThere)
-                        audioEngine.moveTrackAfter (dragSourceTrack, preceding, targetParent);
+                    audioEngine.moveTracksAfter (moving, preceding, targetParent);   // nothing, if they are there already
                 }
             }
 
@@ -7171,6 +7373,7 @@ private:
     bool  transientPollScheduled  = false;
     bool dragging = false;
     tracktion::Track*      dragSourceTrack      = nullptr;
+    bool                   selectOnMouseUp      = false;   // one of several selected tracks was pressed
     int                    dropInsertBeforeRowIdx = -1;
     tracktion::FolderTrack* dropFolderTarget    = nullptr;
     bool                    dropFolderAsFirstChild = false;

@@ -3,7 +3,6 @@
 #include "UI/Dialogs.h"
 #include "Views/CustomisePanels.h"
 #include "Views/WorkspaceChooser.h"
-#include "Views/SongBreakdownWindow.h"
 #include "CrashReporter.h"
 #include "Score/GuitarPro.h"
 
@@ -776,12 +775,6 @@ MainComponent::MainComponent()
     if (auto* settings = audioEngine.getUserSettings())
         ModelManagerWindow::turnedOn = settings->getBoolValue (ModelManagerWindow::turnedOnKey, false);
     offerRefract();
-    Aerion::Assistant::setSongListener ([safe = juce::Component::SafePointer<MainComponent> (this)] (const tracktion::EditItemID& clip, auto done)
-    {
-        if (safe == nullptr)
-            return done ({}, "Aerion is closing.");
-        safe->breakDownClip (clip, [done] (const Aerion::AI::SongBreakdown& b) { done (b.error.isEmpty() ? b.forAssistant() : juce::var(), b.error); });
-    });
     inspector.onAnalyseClip = [this] (tracktion::Clip& clip, const juce::String& action) { analyseClip (clip, action); };
     audioEngine.knownClipTempo = [this] (tracktion::WaveAudioClip& clip)
     {
@@ -924,8 +917,6 @@ MainComponent::~MainComponent()
     syncWindow = nullptr;
     modelManagerWindow = nullptr;
     convertToMidiDialog = nullptr;
-    songBreakdownWindow = nullptr;
-    Aerion::Assistant::setSongListener (nullptr);
     loudnessWindow = nullptr;
     pluginOverviewWindow = nullptr;
     closeAllPianoRolls();
@@ -1171,7 +1162,7 @@ void MainComponent::separateClipStems (tracktion::EditItemID clipID)
     confirmStemMemory ("Separate Stems", run);
 }
 
-void MainComponent::confirmStemMemory (const juce::String& title, std::function<void()> then, std::function<void()> refused)
+void MainComponent::confirmStemMemory (const juce::String& title, std::function<void()> then)
 {
     // HTDemucs peaks at about 2.7 GB; warn on machines that may start swapping.
     const int memoryMB = juce::SystemStats::getMemorySizeInMegabytes();
@@ -1182,75 +1173,10 @@ void MainComponent::confirmStemMemory (const juce::String& title, std::function<
                 + juce::String (juce::roundToInt (memoryMB / 1024.0)) + " GB in all. "
                 "It may slow the computer down while it runs. Separate anyway?",
             "Separate", "Cancel", nullptr,
-            juce::ModalCallbackFunction::create ([then, refused] (int choice)
-            {
-                if (choice == 1)             then();
-                else if (refused != nullptr) refused();
-            }));
+            juce::ModalCallbackFunction::create ([then] (int choice) { if (choice == 1) then(); }));
         return;
     }
     then();
-}
-
-void MainComponent::breakDownClip (tracktion::EditItemID clipID, std::function<void (const Aerion::AI::SongBreakdown&)> done)
-{
-    auto fail = [done] (const juce::String& why)
-    {
-        Aerion::AI::SongBreakdown b;
-        b.error = why;
-        done (b);
-    };
-    if (dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (audioEngine.getEdit(), clipID)) == nullptr)
-        return fail ("Break Down Song works on audio clips.");
-    if (const auto problem = ModelManagerWindow::runtimeProblem(); problem.isNotEmpty())
-        return fail (problem);
-
-    const auto run = [safe = juce::Component::SafePointer<MainComponent> (this), clipID, done, fail]
-    {
-        if (safe == nullptr)
-            return;
-        // Both models come with Aerion; if one is missing, require() says so.
-        safe->localModels.require ("htdemucs", [safe, clipID, done, fail] (bool haveStems)
-        {
-            if (safe == nullptr || ! haveStems)
-                return fail ("cancelled");
-            safe->localModels.require ("efficientat", [safe, clipID, done, fail] (bool haveInstruments)
-            {
-                if (safe == nullptr || ! haveInstruments)
-                    return fail ("cancelled");
-                auto* wave = dynamic_cast<tracktion::WaveAudioClip*> (tracktion::findClipForID (safe->audioEngine.getEdit(), clipID));
-                if (wave == nullptr)
-                    return fail ("The clip is gone.");
-                safe->analysisCache.setProjectFolder (safe->currentProjectFile.existsAsFile()
-                                                          ? safe->currentProjectFile.getParentDirectory() : juce::File());
-                const auto why = safe->songListener.start (*wave, { safe->localModels.fileFor ("htdemucs"), safe->localModels.find ("htdemucs")->version,
-                                                                    safe->localModels.fileFor ("efficientat") }, done);
-                if (why.isNotEmpty())
-                    return fail (why);
-                safe->updateJobChip();
-            });
-        });
-    };
-    confirmStemMemory ("Break Down Song", run, [fail] { fail ("cancelled"); });
-}
-
-void MainComponent::showSongBreakdown (const Aerion::AI::SongBreakdown& result)
-{
-    if (result.error == "cancelled")
-        return;
-    if (result.error.isNotEmpty())
-    {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Break Down Song", result.error);
-        return;
-    }
-    const auto safe = juce::Component::SafePointer<MainComponent> (this);
-    std::function<void()> ask;
-    if (menuBar.assistantOffered)
-        ask = [safe] { if (safe != nullptr) safe->showAssistant(); };
-    songBreakdownWindow = std::make_unique<SongBreakdownWindow> (result, std::move (ask), [safe]
-    {
-        juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->songBreakdownWindow = nullptr; });
-    });
 }
 
 void MainComponent::insertSeparatedStems (const Aerion::AI::StemResult& result)
@@ -1357,15 +1283,6 @@ void MainComponent::analyseClip (tracktion::Clip& clip, const juce::String& acti
     if (action == "clip.separateStems")
     {
         separateClipStems (clip.itemID);
-        return;
-    }
-    if (action == "clip.breakDown")
-    {
-        breakDownClip (clip.itemID, [safe = juce::Component::SafePointer<MainComponent> (this)] (const SongBreakdown& result)
-        {
-            if (safe != nullptr)
-                safe->showSongBreakdown (result);
-        });
         return;
     }
 

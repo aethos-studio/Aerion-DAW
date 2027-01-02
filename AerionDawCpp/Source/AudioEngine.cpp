@@ -2611,9 +2611,13 @@ te::FolderTrack* AudioEngineManager::groupTracks (const juce::Array<te::Track*>&
     if (folder == nullptr)
         return nullptr;
 
-    for (auto* t : tracks)
-        if (t != nullptr && t != folder.get())
-            edit->moveTrack (t, te::TrackInsertPoint (folder.get(), nullptr));
+    te::Track* last = nullptr;
+    for (auto* t : getMixerTracks())   // in the order they had
+        if (tracks.contains (t) && t != folder.get())
+        {
+            edit->moveTrack (t, te::TrackInsertPoint (folder.get(), last));
+            last = t;
+        }
 
     setFolderSubmix (folder.get(), false);
     assignMissingTrackColours();
@@ -2696,8 +2700,45 @@ void AudioEngineManager::deleteTracks (const juce::Array<te::Track*>& tracks)
 
 void AudioEngineManager::moveTrackAfter (te::Track* t, te::Track* preceding, te::FolderTrack* folder)
 {
-    if (t == nullptr) return;
-    edit->moveTrack (t, te::TrackInsertPoint (folder, preceding));
+    moveTracksAfter ({ t }, preceding, folder);
+}
+
+void AudioEngineManager::moveTracksAfter (const juce::Array<te::Track*>& tracks, te::Track* preceding, te::FolderTrack* folder)
+{
+    juce::Array<te::Track*> moving;
+    for (auto* t : getMixerTracks())   // top to bottom
+    {
+        bool inMovedFolder = false;
+        for (te::Track* p = t->getParentFolderTrack(); p != nullptr; p = p->getParentFolderTrack())
+            inMovedFolder |= tracks.contains (p);
+        if (tracks.contains (t) && ! inMovedFolder)
+            moving.add (t);
+    }
+    for (te::Track* p = folder; p != nullptr; p = p->getParentFolderTrack())
+        if (moving.contains (p))
+            return;   // a folder does not go into itself
+
+    juce::Array<te::Track*> before;
+    if (folder == nullptr) before = getTopLevelTracks();
+    else                   for (auto* t : folder->getAllAudioSubTracks (false)) before.add (t);
+
+    // Dropped next to one of themselves: after the nearest track that stays.
+    for (int i = before.indexOf (preceding); preceding != nullptr && moving.contains (preceding);)
+        preceding = --i >= 0 ? before[i] : nullptr;
+
+    auto after = before;
+    after.removeValuesIn (moving);
+    for (int i = 0, at = after.indexOf (preceding) + 1; i < moving.size(); ++i)
+        after.insert (at + i, moving[i]);
+    if (moving.isEmpty() || after == before)
+        return;
+
+    Aerion::UndoStep::begin (edit->getUndoManager(), moving.size() == 1 ? "Move Track" : "Move Tracks");
+    for (auto* t : moving)
+    {
+        edit->moveTrack (t, te::TrackInsertPoint (folder, preceding));
+        preceding = t;
+    }
     broadcastChange();
 }
 
