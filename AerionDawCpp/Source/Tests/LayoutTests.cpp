@@ -275,8 +275,15 @@ struct LayoutTests : public juce::UnitTest
             l.setSize (Panel::mixer, 606);
             expect (l.move (Panel::inserts, Panel::mixer, Side::tab));
             expect (l.isShown (Panel::inserts) && ! l.isShown (Panel::mixer));
-            expect (l.move (Panel::inserts, Panel::mixer, Side::below));
-            l.reveal (Panel::mixer);
+            auto above = l;
+            expect (above.move (Panel::inserts, Panel::timeline, Side::below));
+            expect (above.isShown (Panel::inserts) && above.isShown (Panel::mixer));
+
+            // Dragged onto the bottom edge of its own panel.
+            const auto own = *l.compute (window, m).find (Panel::inserts);
+            const auto drop = l.findDrop (Panel::inserts, { own.getCentreX(), own.getBottom() - 30 }, window, m);
+            expect (drop && drop->describe (Panel::inserts) == "Inserts: below Mixer");
+            if (drop) expect (l.apply (Panel::inserts, *drop));
             expect (l.isStacked (Panel::inserts) && isTidy (l, window, m));
             const auto g = l.compute (window, m);
             expect (g.find (Panel::mixer) && g.find (Panel::inserts) && ! g.find (Panel::pianoRoll));

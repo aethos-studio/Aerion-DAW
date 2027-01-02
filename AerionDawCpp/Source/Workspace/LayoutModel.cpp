@@ -487,7 +487,9 @@ namespace Aerion::Workspace
         const auto state = *it;
         const int at = (int) (it - a->panels.begin());
         a->panels.erase (it);
-        if (a->active > at || a->active >= (int) a->panels.size()) a->active = juce::jmax (0, a->active - 1);
+        // Without the tab that showed, the first one shows: the Mixer, rather than an empty Piano Roll.
+        if (a->active == at)     a->active = 0;
+        else if (a->active > at) --a->active;
         return state;   // the area may now be empty, until tidy()
     }
 
