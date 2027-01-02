@@ -728,7 +728,7 @@ inline int runScoreChecks (AudioEngineManager& engine, ProjectData& project, std
             for (const int width : { 640, 460, 790 })
             {
                 s.roll->setBounds (0, 0, width, 500);
-                pumpMessages (4100);                     // what was said before is gone
+                pumpMessagesUntil ([&] { return yellow() == 0; }, 15000);   // what was said before goes after four seconds, later on a slow computer
                 const int quiet = yellow();
                 s.type ("ctrl+right ctrl+right ctrl+right 5");
                 const int said = yellow();
