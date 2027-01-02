@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>studio.aethos.aerion-daw</id>
+  <launchable type="desktop-id">aerion-daw.desktop</launchable>
+  <name>Aerion DAW</name>
+  <summary>Record, edit and mix music</summary>
+  <developer id="studio.aethos">
+    <name>Aethos Studio Ltd.</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>Aerion is a free, open-source music studio for writing, recording, mixing and finishing whole songs. Projects are single files on your own computer, and there is no account to make.</p>
+    <p>It comes with:</p>
+    <ul>
+      <li>Audio and MIDI recording, a Timeline, a Piano Roll, a Mixer and automation</li>
+      <li>A Score with notes and tablature, which opens Guitar Pro and MusicXML files</li>
+      <li>The Aetheris Suite: 24 instruments and effects, among them drums, bass, guitar amps, piano and reverbs</li>
+      <li>Hosting for your own VST3 plugins</li>
+      <li>Refract, optional AI tools: turn a recording into notes or split a song into stems on your own computer, or chat with an assistant using your own API key</li>
+    </ul>
+    <p>Aerion is an alpha. You can finish a song with it, but it is young, so keep backups of your projects.</p>
+  </description>
+  <icon type="stock">aerion-daw</icon>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Music</category>
+  </categories>
+  <url type="homepage">https://aethos.studio</url>
+  <url type="bugtracker">https://github.com/aethos-studio/Aerion-DAW/issues</url>
+  <url type="vcs-browser">https://github.com/aethos-studio/Aerion-DAW</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@AERION_METAINFO_VERSION@" date="@AERION_METAINFO_DATE@">
+      <url>https://github.com/aethos-studio/Aerion-DAW/releases/tag/v@AERION_PACKAGE_VERSION@</url>
+    </release>
+  </releases>
+</component>

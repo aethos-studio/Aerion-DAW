@@ -1,0 +1,26 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Aerion DAW
+Upstream-Contact: https://github.com/aethos-studio/Aerion-DAW/issues
+Source: https://github.com/aethos-studio/Aerion-DAW
+
+Files: *
+Copyright: Aethos Studio Ltd.
+License: GPL-3.0-only
+Comment:
+ Aerion and the Aetheris Suite contain the work of other people under licences
+ of their own. CREDITS.md names them, and THIRD-PARTY-LICENSES.txt has the full
+ texts. Both are next to the full text of the GPL (LICENSE), in
+ /opt/aerion-daw/Licences or "/usr/lib/vst3/Aetheris Suite/Shared".
+
+License: GPL-3.0-only
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License version 3, as published by the
+ Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ .
+ You should have received a copy of the GNU General Public License along with
+ this program. If not, see <https://www.gnu.org/licenses/>. On Debian and
+ Ubuntu it is also in /usr/share/common-licenses/GPL-3.
